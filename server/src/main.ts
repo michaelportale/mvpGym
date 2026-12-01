@@ -10,6 +10,8 @@ const { version } = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 ) as { version: string }
 
+// SQLite also creates WAL and shared-memory files beside the database.
+process.umask(process.umask() | 0o077)
 mkdirSync(dirname(databasePath), { recursive: true })
 const { PASSKEY_RP_ID: rpId, PASSKEY_ORIGIN: origin } = process.env
 if (Boolean(rpId) !== Boolean(origin)) {
