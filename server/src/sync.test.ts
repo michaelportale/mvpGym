@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { ZodError } from 'zod'
 import { openDatabase } from './db.ts'
 import { pullChanges, pushMutations } from './sync.ts'
 
@@ -123,12 +124,10 @@ it('paginates repeated touches, emits subtree tombstones, and prevents writes to
   })
   expect(pullChanges(db, alice, b.cursor, 1)).toMatchObject({ cursor: 5, hasMore: false })
   pushMutations(db, alice, [op(104, 'deleteWorkout', { id: workout.id })])
-  expect(pullChanges(db, alice, 5, 10).changes).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ op: 'delete', table: 'sets', id: set.id }),
-      expect.objectContaining({ op: 'delete', table: 'workouts', id: workout.id }),
-    ]),
-  )
+  expect(pullChanges(db, alice, 5, 10).changes).toEqual([
+    { op: 'delete', table: 'sets', id: set.id, deletedAt: expect.any(String) },
+    { op: 'delete', table: 'workouts', id: workout.id, deletedAt: expect.any(String) },
+  ])
   expect(() => pushMutations(db, alice, [op(105, 'logSet', { ...set, id: id(3) })])).toThrow()
   expect(() => pushMutations(db, alice, [op(106, 'startWorkout', workout)])).toThrow()
 })
@@ -179,4 +178,149 @@ it('hides another account’s settings from updates and pull', () => {
   ).toThrow(expect.objectContaining({ status: 404, code: 'row_not_found' }))
   expect(pullChanges(db, alice, 0, 10).changes).toEqual([settings(alice.userId, 'Alice')])
   expect(pullChanges(db, bob, 0, 10).changes).toEqual([settings(bob.userId, 'Bob')])
+})
+
+it('replays signed zeros irrespective of key order and detects different values', () => {
+  const negativeZero = op(102, 'logSet', { ...set, load: { value: -0, unit: 'lb' } })
+  const applied = pushMutations(db, alice, [start, negativeZero])
+  expect(pushMutations(db, alice, [negativeZero])).toEqual([applied[1]])
+  expect(
+    pushMutations(db, alice, [op(102, 'logSet', { ...set, load: { unit: 'lb', value: 0 } })]),
+  ).toEqual([applied[1]])
+  expect(() =>
+    pushMutations(db, alice, [op(102, 'logSet', { ...set, load: { value: 1, unit: 'lb' } })]),
+  ).toThrow(expect.objectContaining({ status: 409, code: 'mutation_conflict' }))
+  expect(() =>
+    pushMutations(db, alice, [
+      op(102, 'logSet', { ...set, load: { value: 0, unit: 'lb' }, rir: JSON.parse('1e1000') }),
+    ]),
+  ).toThrow(ZodError)
+  expect(pullChanges(db, alice, 0, 10).cursor).toBe(applied[1]?.appliedSeq)
+})
+
+it('compares normalized UUIDs while preserving case of free text', () => {
+  const args = { ...workout, note: 'Training Notes' }
+  const upper = { ...args, id: args.id.toUpperCase() }
+  const applied = pushMutations(db, alice, [op(101, 'startWorkout', upper)])
+  const stored = db
+    .prepare('SELECT args FROM mutations WHERE user_id = ? AND id = ?')
+    .get(alice.userId, id(101))
+  expect(JSON.parse(String(stored?.args))).toEqual(args)
+  expect(pushMutations(db, alice, [op(101, 'startWorkout', args)])).toEqual(applied)
+  expect(() =>
+    pushMutations(db, alice, [op(101, 'startWorkout', { ...args, note: 'training notes' })]),
+  ).toThrow(expect.objectContaining({ status: 409, code: 'mutation_conflict' }))
+})
+
+it('gives a fresh device archived references across owner-scoped pages', () => {
+  const exercise = {
+    id: id(10),
+    name: 'Alice custom exercise',
+    equipment: 'dumbbell',
+    primary: ['glutes'],
+    secondary: [],
+    mechanic: null,
+    loadKind: 'external',
+    perSide: false,
+    instructions: ['Alice exercise instructions'],
+    images: [],
+  }
+  const routine = { id: id(11), name: 'Alice routine', note: 'Alice routine note' }
+  pushMutations(db, alice, [op(110, 'createExercise', exercise)])
+  pushMutations(db, bob, [op(110, 'createExercise', { ...exercise, name: 'Bob private exercise' })])
+  pushMutations(db, alice, [op(111, 'createRoutine', routine)])
+  pushMutations(db, bob, [op(111, 'createRoutine', { ...routine, note: 'Bob private note' })])
+  pushMutations(db, alice, [
+    op(101, 'startWorkout', { ...workout, routineId: routine.id }),
+    op(102, 'logSet', { ...set, exerciseId: exercise.id }),
+    op(112, 'updateExercise', { id: exercise.id, patch: { name: 'Alice archived name' } }),
+  ])
+  pushMutations(db, bob, [
+    op(113, 'deleteExercise', { id: exercise.id }),
+    op(114, 'deleteRoutine', { id: routine.id }),
+  ])
+  pushMutations(db, alice, [
+    op(113, 'deleteExercise', { id: exercise.id }),
+    op(114, 'deleteRoutine', { id: routine.id }),
+  ])
+
+  function pullOneAtATime(actor: typeof alice) {
+    let cursor = 0
+    const changes = []
+    for (;;) {
+      const page = pullChanges(db, actor, cursor, 1)
+      expect(page.cursor).toBeGreaterThan(cursor)
+      expect(page.changes).toHaveLength(1)
+      changes.push(...page.changes)
+      if (!page.hasMore) return changes
+      cursor = page.cursor
+    }
+  }
+
+  const aliceChanges = pullOneAtATime(alice)
+  const archivedExercise = {
+    op: 'delete',
+    table: 'exercises',
+    id: exercise.id,
+    deletedAt: expect.any(String),
+    archivedRow: { ...exercise, name: 'Alice archived name', source: 'custom' },
+  }
+  const archivedRoutine = {
+    op: 'delete',
+    table: 'routines',
+    id: routine.id,
+    deletedAt: expect.any(String),
+    archivedRow: routine,
+  }
+  expect(aliceChanges).toEqual([
+    settings(alice.userId, 'Alice'),
+    archivedExercise,
+    archivedRoutine,
+    { op: 'put', table: 'workouts', id: workout.id, row: { ...workout, routineId: routine.id } },
+    { op: 'put', table: 'sets', id: set.id, row: { ...set, exerciseId: exercise.id } },
+    archivedExercise,
+    archivedExercise,
+    archivedRoutine,
+  ])
+  expect(JSON.stringify(aliceChanges)).not.toContain('Bob private')
+  expect(JSON.stringify(pullOneAtATime(bob))).not.toContain('Alice archived name')
+})
+
+it('limits change pages by serialized UTF-8 bytes and keeps every unreturned event', () => {
+  const note = '💪'.repeat(55_000)
+  const expectedIds = Array.from({ length: 6 }, (_, index) => id(40 + index))
+  for (const [index, rowId] of expectedIds.entries()) {
+    pushMutations(db, alice, [op(140 + index, 'startWorkout', { ...workout, id: rowId, note })])
+  }
+
+  const seen = []
+  let cursor = 0
+  let pages = 0
+  for (;;) {
+    const page = pullChanges(db, alice, cursor, 250)
+    expect(page.cursor).toBeGreaterThan(cursor)
+    expect(Buffer.byteLength(JSON.stringify(page.changes))).toBeLessThanOrEqual(1024 * 1024)
+    seen.push(...page.changes.map(({ id }) => id))
+    pages++
+    if (!page.hasMore) break
+    cursor = page.cursor
+  }
+  expect(pages).toBeGreaterThan(1)
+  expect(seen).toEqual([alice.userId, ...expectedIds])
+})
+
+it('returns an oversized first change alone and resumes with the next event', () => {
+  const [large, small] = pushMutations(db, alice, [
+    op(140, 'startWorkout', { ...workout, id: id(40), note: 'x'.repeat(1024 * 1024) }),
+    op(141, 'startWorkout', { ...workout, id: id(41) }),
+  ])
+  const page = pullChanges(db, alice, 1, 250)
+  expect(page.cursor).toBe(large?.appliedSeq)
+  expect(page.hasMore).toBe(true)
+  expect(page.changes.map(({ id }) => id)).toEqual([id(40)])
+  expect(pullChanges(db, alice, page.cursor, 250)).toMatchObject({
+    cursor: small?.appliedSeq,
+    hasMore: false,
+    changes: [{ id: id(41) }],
+  })
 })
