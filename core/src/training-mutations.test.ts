@@ -190,6 +190,20 @@ describe('training mutations', () => {
     expect(tx.rows.size).toBe(0)
   })
 
+  it('normalizes UUID identities and leaves the catalogue ID unchanged', () => {
+    const tx = new MemoryTrainingTx()
+    const id = routineItem.id.toUpperCase()
+    const input = { ...routineItem, id, routineId: routine.id.toUpperCase() }
+    expect(run(tx, 'addRoutineItem', input)).toEqual({ id: routineItem.id })
+    expect(tx.read('routine_items', routineItem.id)).toEqual(routineItem)
+
+    const patch = { exerciseId: exercise.id.toUpperCase() }
+    expect(run(tx, 'updateRoutineItem', { id, patch })).toEqual({ id: routineItem.id })
+    expect(tx.read('routine_items', routineItem.id).exerciseId).toBe(exercise.id)
+    expect(run(tx, 'deleteRoutineItem', { id })).toEqual({ id: routineItem.id })
+    expect(tx.rows.size).toBe(0)
+  })
+
   it('merges settings patches and trims display names', () => {
     const tx = new MemoryTrainingTx()
     const id = routine.id

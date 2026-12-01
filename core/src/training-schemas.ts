@@ -4,8 +4,8 @@ import { EQUIPMENT, type Exercise, MUSCLES } from './exercise.ts'
 import type { Routine, RoutineItem } from './routine.ts'
 import type { SetLog, Workout } from './workout.ts'
 
-export const rowId = z.uuidv7()
-const exerciseId = z.union([rowId, z.enum(CATALOGUE.map(({ id }) => id))])
+export const rowId = z.uuidv7().toLowerCase()
+const exerciseId = z.union([z.enum(CATALOGUE.map(({ id }) => id)), rowId])
 const nonnegativeInteger = z.int().nonnegative()
 const positiveInteger = z.int().positive()
 const name = z.string().regex(/\S/)

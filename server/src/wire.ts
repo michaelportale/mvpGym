@@ -1,6 +1,7 @@
+import { uuidv7Schema } from '@gym-next/core'
 import { z } from 'zod'
 
-export const mutationId = z.uuidv7()
+export const mutationId = uuidv7Schema
 export const maxBatch = 100
 export const defaultPage = 100
 export const maxPage = 250
