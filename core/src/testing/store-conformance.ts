@@ -75,13 +75,13 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
           undefined,
         )
       }
-      const codeOf = (mutation: string, args: unknown): string | undefined => {
+      const codeOf = (mutation: string, args: unknown): string => {
         try {
           run(mutation, args)
         } catch (error) {
-          return (error as { code?: string }).code
+          return (error as { code?: string }).code ?? `uncoded: ${String(error)}`
         }
-        return undefined
+        return 'ok'
       }
       const ids = (table: TrainingTable) => list(table).map((row) => row.id)
       return { run, codeOf, list, ids }
@@ -191,14 +191,20 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       run('deleteRoutine', { id: id(1) })
       run('updateWorkout', { id: id(3), patch: { name: 'Still fine' } })
       expect(list('workouts')[0]?.name).toBe('Still fine')
-      expect(codeOf('updateWorkout', { id: id(3), patch: { routineId: id(1) } })).toBeUndefined()
+      expect(
+        codeOf('updateWorkout', { id: id(3), patch: { routineId: id(1), name: 'Same link' } }),
+      ).toBe('ok')
+      expect(list('workouts')[0]?.name).toBe('Same link')
       expect(codeOf('updateWorkout', { id: id(3), patch: { routineId: id(97) } })).toBe(
         'row_not_found',
       )
       run('updateWorkout', { id: id(3), patch: { routineId: id(2) } })
       expect(list('workouts')[0]?.routineId).toBe(id(2))
       run('deleteRoutine', { id: id(2) })
-      expect(codeOf('updateWorkout', { id: id(3), patch: { routineId: id(2) } })).toBeUndefined()
+      expect(
+        codeOf('updateWorkout', { id: id(3), patch: { routineId: id(2), name: 'Same again' } }),
+      ).toBe('ok')
+      expect(list('workouts')[0]?.name).toBe('Same again')
     })
 
     it('cascades workout deletion to its sets only', () => {
