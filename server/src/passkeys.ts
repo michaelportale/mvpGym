@@ -166,12 +166,13 @@ export function createPasskeys(
   auth: ReturnType<typeof createAuth>,
   config: PasskeyConfig,
   now: () => number = Date.now,
+  monotonicNow: () => number = () => performance.now(),
 ) {
   validateConfig(config)
   const { rpId, origin } = config
   const loginSigningKey = randomBytes(32)
   const loginContext = `gym-next/passkey-login/v1\0${rpId}\0${origin}\0`
-  let lastLoginTime = -Infinity
+  let loginTimeOffset = now() - monotonicNow()
   const liveAccount = db.prepare(`
     SELECT users.login, users.display_name FROM users JOIN sessions ON sessions.user_id = users.id
     WHERE users.id = ? AND sessions.token_hash = ? AND sessions.expires_at > ?
@@ -210,9 +211,10 @@ export function createPasskeys(
   `)
 
   function loginTime(): number {
-    // A wall clock rollback must not revive ceremonies whose claims were pruned.
-    lastLoginTime = Math.max(lastLoginTime, now())
-    return lastLoginTime
+    // Keep accruing elapsed time after a wall clock rollback, even for newly issued ceremonies.
+    const elapsed = monotonicNow()
+    loginTimeOffset = Math.max(loginTimeOffset, now() - elapsed)
+    return Math.floor(loginTimeOffset + elapsed)
   }
 
   function signLoginCeremony(payload: string): Buffer {
