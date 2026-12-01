@@ -287,7 +287,7 @@ export function openApi(passkeysEnabled: boolean) {
       ),
     }
     paths['/v1/auth/passkeys/login/options'] = {
-      post: operation('passkeyLoginOptions', options, { public: true, errors: [429] }),
+      post: operation('passkeyLoginOptions', options, { public: true }),
     }
     paths['/v1/auth/passkeys/login/verify'] = {
       post: operation('verifyPasskeyLogin', response('Session issued', ref('Session')), {
