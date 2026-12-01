@@ -1,0 +1,160 @@
+import { ZodError } from 'zod'
+import { createMemoryStore, type MemoryStore } from './memory-store.ts'
+import { createTrainingTx, type RowBackend, TrainingStoreError } from './store-rules.ts'
+import type { Change, TrainingMutationName } from './sync-wire.ts'
+import {
+  type TrainingEntityTable,
+  type TrainingRow,
+  type TrainingTable,
+  type TrainingTx,
+  trainingMutations,
+} from './training-mutations.ts'
+
+export type PendingState = 'queued' | 'acked' | 'quarantined'
+
+export interface PendingMutation {
+  id: string
+  name: TrainingMutationName
+  args: unknown
+  state: PendingState
+  appliedSeq: number | null
+  error: string | null
+}
+
+/** Base rows are server truth; the queue holds local mutations not yet reflected in the base. */
+export interface ReplicaStorage extends RowBackend {
+  /** Enqueue order. */
+  pending(): PendingMutation[]
+  enqueue(m: PendingMutation): void
+  /** Replace by id. */
+  setPending(m: PendingMutation): void
+  drop(ids: readonly string[]): void
+  cursor(): number
+  setCursor(cursor: number): void
+  /** put = upsert body, clear deletedAt; delete = mark deleted (archivedRow becomes the body). */
+  applyChange(change: Change): void
+  /** If `fn` throws, base, queue and cursor are left unchanged. */
+  transaction<T>(fn: () => T): T
+}
+
+export interface RowReader {
+  read(table: TrainingTable, id: string): TrainingRow | undefined
+  list(table: TrainingTable): TrainingRow[]
+}
+
+const TABLES: readonly TrainingTable[] = [
+  'exercises',
+  'routines',
+  'routine_items',
+  'workouts',
+  'sets',
+  'settings',
+]
+
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
+
+function failureCode(error: unknown): string | null {
+  if (error instanceof TrainingStoreError) return error.code
+  if (error instanceof ZodError) return 'invalid'
+  return null
+}
+
+/** The user-visible state: base overlaid with a replay of the queue. Never touches the base. */
+export function buildView(
+  storage: ReplicaStorage,
+  now: string,
+): { view: RowReader; tx: TrainingTx; failed: { id: string; code: string }[] } {
+  // Soft-deleted base rows are not visible through RowBackend.list, so they are not copied.
+  let overlay: MemoryStore = createMemoryStore()
+  // MemoryStore.insert accepts every table at runtime; its type only excludes settings.
+  for (const table of TABLES)
+    for (const row of storage.list(table)) overlay.insert(table as TrainingEntityTable, copy(row))
+
+  const cursor = storage.cursor()
+  const failed: { id: string; code: string }[] = []
+  for (const m of storage.pending()) {
+    const replays = m.state === 'queued' || (m.state === 'acked' && (m.appliedSeq ?? 0) > cursor)
+    if (!replays) continue
+    const definition = trainingMutations.find((d) => d.name === m.name)
+    if (!definition) {
+      failed.push({ id: m.id, code: 'unknown_mutation' })
+      continue
+    }
+    const snapshot = overlay.clone()
+    try {
+      ;(definition.run as (tx: TrainingTx, input: unknown, ctx: undefined) => unknown)(
+        createTrainingTx(overlay, now),
+        copy(m.args),
+        undefined,
+      )
+    } catch (error) {
+      const code = failureCode(error)
+      if (code === null) throw error
+      overlay = snapshot // discard partial writes of the failed mutation
+      failed.push({ id: m.id, code })
+    }
+  }
+  return {
+    view: {
+      read: (table, id) => {
+        const state = overlay.get(table, id)
+        return state && state.deletedAt === null ? state.row : undefined
+      },
+      list: (table) => overlay.list(table),
+    },
+    tx: createTrainingTx(overlay, now),
+    failed,
+  }
+}
+
+export function createMemoryReplicaStorage(): ReplicaStorage {
+  let base = createMemoryStore()
+  let queue: PendingMutation[] = []
+  let cursor = 0
+
+  return {
+    get: (table, id) => base.get(table, id),
+    list: (table) => base.list(table),
+    exerciseVisible: (id) => base.exerciseVisible(id),
+    insert: (table, row) => base.insert(table, row),
+    write: (table, row) => base.write(table, row),
+    softDelete: (table, id, deletedAt) => base.softDelete(table, id, deletedAt),
+    liveChildIds: (table, parentId) => base.liveChildIds(table, parentId),
+    recordChange: () => {}, // the base mirrors the server; local change logs are not kept
+    pending: () => queue.map((m) => ({ ...m })),
+    enqueue: (m) => {
+      queue.push({ ...m })
+    },
+    setPending: (m) => {
+      queue = queue.map((q) => (q.id === m.id ? { ...m } : q))
+    },
+    drop: (ids) => {
+      queue = queue.filter((m) => !ids.includes(m.id))
+    },
+    cursor: () => cursor,
+    setCursor: (next) => {
+      cursor = next
+    },
+    applyChange(change) {
+      const table = change.table as TrainingEntityTable // insert/softDelete accept settings at runtime
+      if (change.op === 'put') {
+        base.insert(table, copy({ ...change.row, id: change.id })) // overwrites, clearing deletedAt
+        return
+      }
+      if ('archivedRow' in change)
+        base.insert(table, copy({ ...change.archivedRow, id: change.id }))
+      if (base.get(change.table, change.id)) base.softDelete(table, change.id, change.deletedAt)
+    },
+    transaction(fn) {
+      const saved = { base: base.clone(), queue: queue.map((m) => ({ ...m })), cursor }
+      try {
+        return fn()
+      } catch (error) {
+        base = saved.base
+        queue = saved.queue
+        cursor = saved.cursor
+        throw error
+      }
+    },
+  }
+}
