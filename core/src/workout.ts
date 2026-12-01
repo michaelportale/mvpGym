@@ -19,6 +19,7 @@ export interface SetLog {
 
 export interface Workout {
   id: string
+  routineId: string | null
   startedAt: string
   endedAt: string | null
   name: string | null
@@ -32,4 +33,26 @@ export function loadKg(load: Load | null): number | null {
 
 export function isDone(set: SetLog): boolean {
   return set.completedAt !== null
+}
+
+export function isFinished(workout: Workout): boolean {
+  return workout.endedAt !== null
+}
+
+function compareTimestamps(a: string | null, b: string | null): number {
+  if (a === b) return 0
+  if (a === null) return 1
+  if (b === null) return -1
+  const aMs = Date.parse(a)
+  const bMs = Date.parse(b)
+  if (Number.isFinite(aMs) && Number.isFinite(bMs)) return aMs - bMs
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+export function compareWorkouts(a: Workout, b: Workout): number {
+  const byStart = compareTimestamps(a.startedAt, b.startedAt)
+  if (byStart !== 0) return byStart
+  const byEnd = compareTimestamps(a.endedAt, b.endedAt)
+  if (byEnd !== 0) return byEnd
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
