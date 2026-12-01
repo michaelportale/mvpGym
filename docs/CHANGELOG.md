@@ -1,0 +1,21 @@
+# Changelog
+
+Newest first. Facts only; see git history for detail.
+
+## 2026-12-01 — P2 server implemented
+- Added `server/` password sessions with scrypt, opt-in passkeys (stateless login challenges, discoverable credentials) and account provisioning with private SQLite files.
+- Added SQLite migration, owner-scoped push/pull sync with idempotent mutation receipts, atomic batches of up to 100, tombstones for archived rows, and OpenAPI generated from the runtime Zod schemas.
+- Defined shared training mutations in `core/` (mutation descriptor, friend card timestamp fix) so the API and later MCP use one write path.
+- Bounded JSON request bodies, added loopback binding for private hosting (Tailscale Serve), and serialized test files that exercise password hashing. The P2 plan was completed and removed from the repo.
+- Recorded private/proprietary ownership and the independent-of-`openGym` decision; merged as PR #3 (PR #2 carried the private P1 domain).
+
+## 2026-11-28 — P1 domain logic
+- Added routine and progression rule types with validation, linear and double progression recommendations.
+- Added personal records and the friend card projection; added workout routine link, finished check and chronological ordering.
+
+## 2026-11-19 — Docs clarified
+- Architecture doc now states what exists today versus what is still planned, including that the public API is planned.
+
+## 2026-11-18 — Foundation
+- Architecture draft, npm workspaces, strict TypeScript, Biome, Vitest and CI.
+- `core/`: kg/lb units with increment rounding, UUIDv7 ids, exercise types and a catalogue built from free-exercise-db, set/workout types with entered-unit loads, estimated 1RM (Epley, Brzycki). `server/`: health endpoint over node:http with a SQLite handle. Merged as PR #1.
