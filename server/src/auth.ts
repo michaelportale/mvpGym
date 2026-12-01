@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { type Unit, uuidv7 } from '@gym-next/core'
+import { displayNameSchema, type Unit, uuidv7 } from '@gym-next/core'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
 import {
@@ -138,9 +138,10 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
     unit = 'kg',
   }: ProvisionInput): Promise<{ userId: string }> {
     const name = canonicalLogin(login)
-    const display = label(displayName, 256)
+    const display = displayNameSchema.safeParse(displayName)
     if (
       name === null ||
+      !display.success ||
       (unit !== 'kg' && unit !== 'lb') ||
       !isPasswordInput(password) ||
       [...password].length < MIN_PASSWORD_CODE_POINTS
@@ -151,7 +152,13 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
     const timestamp = now()
     const userId = uuidv7(timestamp, randomBytes(10))
     return transaction(db, () => {
-      const result = insertUser.run(userId, name, display, unit, new Date(timestamp).toISOString())
+      const result = insertUser.run(
+        userId,
+        name,
+        display.data,
+        unit,
+        new Date(timestamp).toISOString(),
+      )
       if (result.changes === 0) throw new HttpError(409, 'login_taken')
       insertCredential.run(userId, passwordHash)
       return { userId }

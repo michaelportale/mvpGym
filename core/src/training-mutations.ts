@@ -7,19 +7,25 @@ import {
   routineRow,
   rowId,
   setRow,
+  settingsRow,
   workoutInput,
   workoutRow,
 } from './training-schemas.ts'
 
-export type TrainingTable = 'exercises' | 'routines' | 'routine_items' | 'workouts' | 'sets'
+export type TrainingEntityTable = 'exercises' | 'routines' | 'routine_items' | 'workouts' | 'sets'
+export type TrainingTable = TrainingEntityTable | 'settings'
 export type TrainingRow = Record<string, unknown> & { id: string }
-export type TrainingWriteScope = 'exercises:write' | 'routines:write' | 'workouts:write'
+export type TrainingWriteScope =
+  | 'exercises:write'
+  | 'routines:write'
+  | 'workouts:write'
+  | 'settings:write'
 
 export interface TrainingTx {
   read(table: TrainingTable, id: string): TrainingRow
-  create(table: TrainingTable, row: TrainingRow): void
+  create(table: TrainingEntityTable, row: TrainingRow): void
   update(table: TrainingTable, row: TrainingRow): void
-  remove(table: TrainingTable, id: string): void
+  remove(table: TrainingEntityTable, id: string): void
 }
 
 const idArgs = z.strictObject({ id: rowId })
@@ -28,7 +34,7 @@ function createMutation<
   Name extends string,
   Scope extends TrainingWriteScope,
   Args extends z.ZodObject & z.ZodType<TrainingRow>,
->(name: Name, scope: Scope, table: TrainingTable, args: Args) {
+>(name: Name, scope: Scope, table: TrainingEntityTable, args: Args) {
   return defineMutation({
     name,
     scope,
@@ -72,7 +78,7 @@ function updateMutation<
 function deleteMutation<Name extends string, Scope extends TrainingWriteScope>(
   name: Name,
   scope: Scope,
-  table: TrainingTable,
+  table: TrainingEntityTable,
 ) {
   return defineMutation({
     name,
@@ -139,4 +145,11 @@ export const trainingMutations = [
     setRow,
   ),
   deleteMutation('deleteSet', 'workouts:write', 'sets'),
+  updateMutation(
+    'updateSettings',
+    'settings:write',
+    'settings',
+    settingsRow.omit({ id: true }).partial(),
+    settingsRow,
+  ),
 ] as const

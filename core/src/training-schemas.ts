@@ -13,6 +13,28 @@ const note = z.string().nullable()
 const timestamp = z.iso.datetime({ offset: true })
 const unit = z.enum(['kg', 'lb'])
 
+const MAX_DISPLAY_NAME_BYTES = 256
+
+export const displayNameSchema = z
+  .string()
+  .min(1)
+  .max(MAX_DISPLAY_NAME_BYTES)
+  .refine(
+    (value) => {
+      if (value.length > MAX_DISPLAY_NAME_BYTES || !value.isWellFormed()) return false
+      const trimmed = value.trim()
+      // Each percent escape in a URI-encoded string is one UTF-8 byte.
+      return (
+        trimmed.length > 0 &&
+        encodeURIComponent(trimmed).replace(/%[0-9A-F]{2}/g, '_').length <= MAX_DISPLAY_NAME_BYTES
+      )
+    },
+    { message: 'Display name must contain 1 to 256 UTF-8 bytes after trimming' },
+  )
+  .trim()
+
+export const settingsRow = z.strictObject({ id: rowId, displayName: displayNameSchema, unit })
+
 export const exerciseInput = z.strictObject({
   id: rowId,
   name,

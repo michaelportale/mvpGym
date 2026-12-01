@@ -56,6 +56,7 @@ const allTables = new Set<TrainingTable>([
   'routine_items',
   'workouts',
   'sets',
+  'settings',
 ])
 export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limit: number) {
   if (!can(actor, 'training:read', actor.userId)) throw new HttpError(403, 'forbidden')
@@ -88,7 +89,7 @@ export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limi
         const table = String(event.table_name) as TrainingTable
         if (!allTables.has(table)) throw new Error('Unknown table in change feed')
         const id = String(event.row_id)
-        const key = table + ':' + id
+        const key = `${table}:${id}`
         if (touched.has(key)) continue
         const current = db
           .prepare(`SELECT body,deleted_at FROM ${table} WHERE owner_id=? AND id=?`)
