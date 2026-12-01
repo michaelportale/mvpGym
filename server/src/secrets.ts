@@ -3,7 +3,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 const SCRYPT_V1_OPTIONS = { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }
 const SALT_BYTES = 16
 const KEY_BYTES = 32
-const MAX_PASSWORD_BYTES = 1024
+export const MAX_PASSWORD_BYTES = 1024
 const STORED_PASSWORD = /^scrypt-v1\$([0-9a-f]{32})\$([0-9a-f]{64})$/
 
 function deriveKey(password: string, salt: Buffer): Promise<Buffer> {
@@ -15,7 +15,7 @@ function deriveKey(password: string, salt: Buffer): Promise<Buffer> {
   })
 }
 
-function validPassword(password: string): boolean {
+export function isPasswordInput(password: unknown): password is string {
   return (
     typeof password === 'string' &&
     password.length > 0 &&
@@ -27,7 +27,7 @@ function validPassword(password: string): boolean {
 
 /** Accepts well-formed Unicode passwords from 1 to 1024 UTF-8 bytes. */
 export async function hashPassword(password: string): Promise<string> {
-  if (!validPassword(password)) {
+  if (!isPasswordInput(password)) {
     throw new RangeError('Password must be well-formed Unicode and contain 1 to 1024 UTF-8 bytes')
   }
 
@@ -37,7 +37,7 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, stored: unknown): Promise<boolean> {
-  if (!validPassword(password) || typeof stored !== 'string') return false
+  if (!isPasswordInput(password) || typeof stored !== 'string') return false
 
   const match = STORED_PASSWORD.exec(stored)
   const saltHex = match?.[1]
