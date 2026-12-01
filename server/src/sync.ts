@@ -26,10 +26,15 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
       if (!can(actor, definition.scope, actor.userId)) throw new HttpError(403, 'forbidden')
+      const argsJson = JSON.stringify(definition.args.parse(args))
       const previous = lookup.get(actor.userId, id)
       if (previous) {
-        if (previous.name !== name || !isDeepStrictEqual(JSON.parse(String(previous.args)), args))
+        if (previous.name !== name) throw new HttpError(409, 'mutation_conflict')
+        const previousArgs = definition.args.parse(JSON.parse(String(previous.args)))
+        // Compare JSON values so object key order and the sign on zero do not affect replay.
+        if (!isDeepStrictEqual(JSON.parse(JSON.stringify(previousArgs)), JSON.parse(argsJson))) {
           throw new HttpError(409, 'mutation_conflict')
+        }
         return {
           id,
           appliedSeq: Number(previous.applied_seq),
@@ -40,16 +45,19 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
       const appliedSeq = Number(
         db.prepare('SELECT MAX(seq) AS seq FROM changes WHERE user_id=?').get(actor.userId)?.seq,
       )
-      save.run(actor.userId, id, name, JSON.stringify(args), JSON.stringify(result), appliedSeq)
+      save.run(actor.userId, id, name, argsJson, JSON.stringify(result), appliedSeq)
       return { id, appliedSeq, result }
     })
   })
 }
 
-type Change = { table: TrainingTable; id: string } & (
-  | { op: 'put'; row: Record<string, unknown> }
-  | { op: 'delete'; deletedAt: string }
+type ArchiveTable = 'exercises' | 'routines'
+type Change = { id: string } & (
+  | { op: 'put'; table: TrainingTable; row: Record<string, unknown> }
+  | { op: 'delete'; table: ArchiveTable; deletedAt: string; archivedRow: Record<string, unknown> }
+  | { op: 'delete'; table: Exclude<TrainingTable, ArchiveTable>; deletedAt: string }
 )
+const maxChangeBytes = 1024 * 1024
 const allTables = new Set<TrainingTable>([
   'exercises',
   'routines',
@@ -58,6 +66,23 @@ const allTables = new Set<TrainingTable>([
   'sets',
   'settings',
 ])
+
+function currentChange(db: DatabaseSync, userId: string, table: TrainingTable, id: string): Change {
+  const current = db
+    .prepare(`SELECT body,deleted_at FROM ${table} WHERE owner_id=? AND id=?`)
+    .get(userId, id)
+  if (!current) throw new Error('Change refers to a missing row')
+  if (current.deleted_at === null) {
+    return { table, id, op: 'put', row: JSON.parse(String(current.body)) }
+  }
+
+  const deletedAt = String(current.deleted_at)
+  if (table === 'exercises' || table === 'routines') {
+    return { table, id, op: 'delete', deletedAt, archivedRow: JSON.parse(String(current.body)) }
+  }
+  return { table, id, op: 'delete', deletedAt }
+}
+
 export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limit: number) {
   if (!can(actor, 'training:read', actor.userId)) throw new HttpError(403, 'forbidden')
   if (
@@ -81,27 +106,27 @@ export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limi
         .prepare(
           'SELECT seq,table_name,row_id FROM changes WHERE user_id=? AND seq>? ORDER BY seq LIMIT ?',
         )
-        .all(actor.userId, cursor, limit + 1)
-      const hasMore = page.length > limit
-      if (hasMore) page.pop()
+        .all(actor.userId, cursor, limit)
       const touched = new Map<string, Change>()
+      let nextCursor = cursor
+      let bytes = 2 // JSON array brackets
       for (const event of page) {
         const table = String(event.table_name) as TrainingTable
         if (!allTables.has(table)) throw new Error('Unknown table in change feed')
         const id = String(event.row_id)
         const key = `${table}:${id}`
-        if (touched.has(key)) continue
-        const current = db
-          .prepare(`SELECT body,deleted_at FROM ${table} WHERE owner_id=? AND id=?`)
-          .get(actor.userId, id)
-        if (!current) throw new Error('Change refers to a missing row')
-        const change: Change =
-          current.deleted_at === null
-            ? { table, id, op: 'put', row: JSON.parse(String(current.body)) }
-            : { table, id, op: 'delete', deletedAt: String(current.deleted_at) }
-        touched.set(key, change)
+        if (!touched.has(key)) {
+          const change = currentChange(db, actor.userId, table, id)
+          const nextBytes =
+            bytes + Buffer.byteLength(JSON.stringify(change)) + (touched.size ? 1 : 0)
+          // Leave the first unreturned event beyond the cursor. A large first event can stand alone.
+          if (touched.size > 0 && nextBytes > maxChangeBytes) break
+          touched.set(key, change)
+          bytes = nextBytes
+        }
+        nextCursor = Number(event.seq)
       }
-      return { cursor: Number(page.at(-1)?.seq ?? cursor), hasMore, changes: [...touched.values()] }
+      return { cursor: nextCursor, hasMore: nextCursor < high, changes: [...touched.values()] }
     },
     'read',
   )
