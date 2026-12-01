@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { changeSchema, pullResponseSchema, pushResponseSchema } from '@gym-next/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { ZodError } from 'zod'
 import { openDatabase } from './db.ts'
@@ -342,4 +343,17 @@ it('returns an oversized first change alone and resumes with the next event', ()
     hasMore: false,
     changes: [{ id: id(41) }],
   })
+})
+
+it('produces push and pull payloads that parse with the shared core wire schemas', () => {
+  const receipts = pushMutations(db, alice, [start, log])
+  expect(pushResponseSchema.parse(JSON.parse(JSON.stringify({ receipts })))).toEqual({ receipts })
+  const page = JSON.parse(JSON.stringify(pullChanges(db, alice, 0, 250)))
+  expect(pullResponseSchema.parse(page)).toEqual(page)
+  expect(page.changes.length).toBeGreaterThan(0)
+  const deleted = { table: 'sets', id: id(2), op: 'delete', deletedAt: time }
+  expect(changeSchema.parse(deleted)).toEqual(deleted)
+  expect(() =>
+    changeSchema.parse({ table: 'exercises', id: id(3), op: 'delete', deletedAt: time }),
+  ).toThrow()
 })

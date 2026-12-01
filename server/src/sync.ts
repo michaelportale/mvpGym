@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { type TrainingTable, trainingMutations } from '@gym-next/core'
+import { type Change, type TrainingTable, trainingMutations } from '@gym-next/core'
 import { type Actor, can } from './auth.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
@@ -51,12 +51,6 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
   })
 }
 
-type ArchiveTable = 'exercises' | 'routines'
-type Change = { id: string } & (
-  | { op: 'put'; table: TrainingTable; row: Record<string, unknown> }
-  | { op: 'delete'; table: ArchiveTable; deletedAt: string; archivedRow: Record<string, unknown> }
-  | { op: 'delete'; table: Exclude<TrainingTable, ArchiveTable>; deletedAt: string }
-)
 const maxChangeBytes = 1024 * 1024
 const allTables = new Set<TrainingTable>([
   'exercises',

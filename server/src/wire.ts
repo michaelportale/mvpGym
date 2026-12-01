@@ -1,10 +1,10 @@
-import { uuidv7Schema } from '@gym-next/core'
+import { MAX_PULL_PAGE, MAX_PUSH_BATCH, uuidv7Schema } from '@gym-next/core'
 import { z } from 'zod'
 
 export const mutationId = uuidv7Schema
-export const maxBatch = 100
+export const maxBatch = MAX_PUSH_BATCH
 export const defaultPage = 100
-export const maxPage = 250
+export const maxPage = MAX_PULL_PAGE
 export const mutationBody = z.strictObject({
   id: mutationId,
   args: z.record(z.string(), z.unknown()),

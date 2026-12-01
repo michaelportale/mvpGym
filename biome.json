@@ -10,6 +10,7 @@
       "!**/node_modules",
       "!**/coverage",
       "!.serena",
+      "!.superpowers",
       "!.work",
       "!core/src/catalogue.json"
     ]
