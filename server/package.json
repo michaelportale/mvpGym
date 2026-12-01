@@ -4,7 +4,8 @@
   "type": "module",
   "dependencies": {
     "@gym-next/core": "*",
-    "@simplewebauthn/server": "14.1.0"
+    "@simplewebauthn/server": "14.1.0",
+    "zod": "4.6.7"
   },
   "scripts": {
     "start": "node src/main.ts"
