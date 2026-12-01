@@ -143,9 +143,11 @@ describe('passkey ceremony service', () => {
   let passkeys: ReturnType<typeof createPasskeys>
   let actor: Actor
   let now: number
+  let elapsed: number
 
   beforeEach(() => {
     now = Date.parse('2026-12-01T12:00:00Z')
+    elapsed = 0
     db = new DatabaseSync(':memory:')
     db.exec(AUTH_SCHEMA)
     db.exec(PASSKEY_SCHEMA)
@@ -154,7 +156,13 @@ describe('passkey ceremony service', () => {
     createUser.run(bob, 'bob', 'Bob', 'kg', new Date(now).toISOString())
     auth = createAuth(db, () => now)
     actor = auth.authenticate(auth.issueSession(alice, 'Phone').token)
-    passkeys = createPasskeys(db, auth, config, () => now)
+    passkeys = createPasskeys(
+      db,
+      auth,
+      config,
+      () => now,
+      () => elapsed,
+    )
   })
 
   afterEach(() => db.close())
@@ -434,7 +442,13 @@ describe('passkey ceremony service', () => {
   it('rejects options signed before the service restarted', async () => {
     const key = await enroll()
     const { ceremonyId, options } = await passkeys.authenticationOptions()
-    const restarted = createPasskeys(db, auth, config, () => now)
+    const restarted = createPasskeys(
+      db,
+      auth,
+      config,
+      () => now,
+      () => elapsed,
+    )
     const response = key.assertion(options.challenge, handle(alice))
     await expect(restarted.login(ceremonyId, response, 'Phone')).rejects.toMatchObject(
       invalidCeremony,
@@ -487,6 +501,30 @@ describe('passkey ceremony service', () => {
     await expect(passkeys.login(first.ceremonyId, response, 'Phone A')).rejects.toMatchObject(
       invalidCeremony,
     )
+  })
+
+  it('expires newly issued login challenges after five elapsed minutes despite a wall clock rollback', async () => {
+    const key = await enroll()
+    await passkeys.authenticationOptions()
+    now -= 6 * 60_000
+    const fresh = await passkeys.authenticationOptions()
+    const expires = await passkeys.authenticationOptions()
+    elapsed += 5 * 60_000 - 1
+    await expect(
+      passkeys.login(
+        fresh.ceremonyId,
+        key.assertion(fresh.options.challenge, handle(alice), { counter: 0 }),
+        'Phone',
+      ),
+    ).resolves.toMatchObject({ userId: alice })
+    elapsed += 1
+    await expect(
+      passkeys.login(
+        expires.ceremonyId,
+        key.assertion(expires.options.challenge, handle(alice), { counter: 0 }),
+        'Phone',
+      ),
+    ).rejects.toMatchObject(invalidCeremony)
   })
 
   it('bounds authenticated registration challenges and releases capacity at expiry', async () => {
