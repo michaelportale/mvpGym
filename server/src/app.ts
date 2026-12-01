@@ -1,31 +1,138 @@
-import http from 'node:http'
+import http, { type IncomingMessage } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
-import type { Unit } from '@gym-next/core'
+import { CATALOGUE, trainingMutations, type Unit } from '@gym-next/core'
+import { z } from 'zod'
+import { can, createAuth } from './auth.ts'
+import { HttpError, readJson, sendJson } from './http.ts'
+import { openApi } from './openapi.ts'
+import { createPasskeys } from './passkeys.ts'
+import { pullChanges, pushMutations } from './sync.ts'
+import {
+  defaultPage,
+  loginBody,
+  mutationBody,
+  pushBody,
+  verifyLoginBody,
+  verifyRegistrationBody,
+} from './wire.ts'
 
 export const DEFAULT_UNIT: Unit = 'kg'
-
 export interface AppOptions {
   db: DatabaseSync
   version: string
+  passkeys?: { rpId: string; origin: string }
 }
 
-function send(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { 'content-type': 'application/json' })
-  res.end(JSON.stringify(body))
+function pageNumber(params: URLSearchParams, name: string, fallback: number): number {
+  const values = params.getAll(name)
+  if (values.length === 0) return fallback
+  if (values.length !== 1 || !/^(0|[1-9]\d*)$/.test(values[0] ?? ''))
+    throw new HttpError(400, 'invalid_cursor_or_limit')
+  return Number(values[0])
 }
 
-export function createApp({ db, version }: AppOptions): http.Server {
-  return http.createServer((req, res) => {
-    const { pathname } = new URL(req.url ?? '/', 'http://localhost')
-    if (req.method === 'GET' && pathname === '/health') {
-      try {
-        db.prepare('SELECT 1').get()
-        send(res, 200, { ok: true, version, db: 'ok', unit: DEFAULT_UNIT })
-      } catch {
-        send(res, 503, { ok: false, db: 'error' })
+export function createApp({ db, version, passkeys: config }: AppOptions): http.Server {
+  const auth = createAuth(db)
+  const passkeys = config && createPasskeys(db, auth, config)
+  const spec = openApi(Boolean(passkeys))
+  const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
+  function actorFor(req: IncomingMessage, action?: string) {
+    const bearer = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? null
+    const actor = auth.authenticate(bearer)
+    if (action && !can(actor, action, actor.userId)) throw new HttpError(403, 'forbidden')
+    return actor
+  }
+
+  async function route(req: IncomingMessage, res: http.ServerResponse) {
+    const target = req.url ?? '/'
+    if (!target.startsWith('/') || target.startsWith('//')) throw new HttpError(400, 'invalid_url')
+    const { pathname, searchParams } = new URL(target, 'http://localhost')
+    const path = `${req.method} ${pathname}`
+    switch (path) {
+      case 'GET /health':
+        try {
+          db.prepare('SELECT 1').get()
+        } catch {
+          return sendJson(res, 503, { ok: false, db: 'error' })
+        }
+        return sendJson(res, 200, { ok: true, version, db: 'ok', unit: DEFAULT_UNIT })
+      case 'GET /openapi.json':
+        return sendJson(res, 200, spec)
+      case 'GET /v1/catalogue':
+        actorFor(req, 'training:read')
+        return sendJson(res, 200, { exercises: CATALOGUE })
+      case 'POST /v1/auth/login': {
+        const body = loginBody.parse(await readJson(req))
+        return sendJson(res, 200, await auth.login(body, req.socket.remoteAddress ?? 'local'))
       }
-      return
+      case 'POST /v1/auth/logout':
+        auth.logout(actorFor(req, 'session:manage'))
+        res.writeHead(204).end()
+        return
+      case 'GET /v1/sync/pull': {
+        const actor = actorFor(req)
+        if ([...searchParams.keys()].some((k) => k !== 'cursor' && k !== 'limit'))
+          throw new HttpError(400, 'invalid_cursor_or_limit')
+        return sendJson(
+          res,
+          200,
+          pullChanges(
+            db,
+            actor,
+            pageNumber(searchParams, 'cursor', 0),
+            pageNumber(searchParams, 'limit', defaultPage),
+          ),
+        )
+      }
+      case 'POST /v1/sync/push': {
+        actorFor(req)
+        const { mutations } = pushBody.parse(await readJson(req))
+        return sendJson(res, 200, { receipts: pushMutations(db, actorFor(req), mutations) })
+      }
     }
-    send(res, 404, { error: 'not_found' })
+    if (req.method === 'POST' && pathname.startsWith('/v1/mutations/')) {
+      const name = pathname.slice('/v1/mutations/'.length)
+      if (!knownMutations.has(name)) throw new HttpError(404, 'not_found')
+      actorFor(req)
+      const body = mutationBody.parse(await readJson(req))
+      const [receipt] = pushMutations(db, actorFor(req), [{ ...body, name }])
+      return sendJson(res, 200, receipt)
+    }
+    if (passkeys) {
+      switch (path) {
+        case 'POST /v1/auth/passkeys/register/options':
+          return sendJson(
+            res,
+            200,
+            await passkeys.registrationOptions(actorFor(req, 'passkeys:manage')),
+          )
+        case 'POST /v1/auth/passkeys/register/verify': {
+          actorFor(req, 'passkeys:manage')
+          const { ceremonyId, response } = verifyRegistrationBody.parse(await readJson(req))
+          return sendJson(
+            res,
+            200,
+            await passkeys.register(actorFor(req, 'passkeys:manage'), ceremonyId, response),
+          )
+        }
+        case 'POST /v1/auth/passkeys/login/options':
+          return sendJson(res, 200, await passkeys.authenticationOptions())
+        case 'POST /v1/auth/passkeys/login/verify': {
+          const { ceremonyId, response, device } = verifyLoginBody.parse(await readJson(req))
+          return sendJson(res, 200, await passkeys.login(ceremonyId, response, device))
+        }
+      }
+    }
+    throw new HttpError(404, 'not_found')
+  }
+
+  return http.createServer((req, res) => {
+    res.setHeader('cache-control', 'no-store')
+    void route(req, res).catch((error: unknown) => {
+      if (error instanceof HttpError) return sendJson(res, error.status, { error: error.code })
+      if (error instanceof z.ZodError) return sendJson(res, 400, { error: 'invalid_input' })
+      console.error('gym-next could not complete an HTTP request')
+      return sendJson(res, 500, { error: 'internal_error' })
+    })
   })
 }
