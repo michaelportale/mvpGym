@@ -4,16 +4,23 @@ import { createApp } from './app.ts'
 import { openDatabase } from './db.ts'
 
 const port = Number(process.env.PORT ?? 3000)
-const host = process.env.HOST
+const host = process.env.HOST ?? '127.0.0.1'
 const databasePath = process.env.DATABASE_PATH ?? './data/app.db'
 const { version } = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 ) as { version: string }
 
 mkdirSync(dirname(databasePath), { recursive: true })
+const { PASSKEY_RP_ID: rpId, PASSKEY_ORIGIN: origin } = process.env
+if (Boolean(rpId) !== Boolean(origin)) {
+  throw new Error('Set PASSKEY_RP_ID and PASSKEY_ORIGIN together')
+}
 const db = openDatabase(databasePath)
-const server = createApp({ db, version })
+const server = createApp({ db, version, passkeys: rpId && origin ? { rpId, origin } : undefined })
 
 server.listen({ port, host }, () => {
-  console.log(`gym-next server listening on ${host ?? ''}:${port}`)
+  const address = server.address()
+  if (address && typeof address !== 'string') {
+    console.log(`gym-next server listening on ${address.address}:${address.port}`)
+  }
 })
