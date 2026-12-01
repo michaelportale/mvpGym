@@ -314,7 +314,7 @@ describe('passkey ceremony service', () => {
     expect(db.prepare('SELECT credential_id FROM passkeys').all()).toEqual([])
   })
 
-  it('rolls back the counter if session issuance fails', async () => {
+  it('rolls back the counter and replay claim if session issuance fails', async () => {
     const key = await enroll()
     const { ceremonyId, options } = await passkeys.authenticationOptions()
     const response = key.assertion(options.challenge, handle(alice))
@@ -326,6 +326,9 @@ describe('passkey ceremony service', () => {
       counter: 0,
     })
     expect(db.prepare('SELECT count(*) AS count FROM sessions').get()).toEqual({ count: 1 })
+    await expect(passkeys.login(ceremonyId, response, 'Phone')).resolves.toMatchObject({
+      userId: alice,
+    })
   })
 
   it('compares the current counter atomically before issuing a session', async () => {
@@ -351,7 +354,7 @@ describe('passkey ceremony service', () => {
     expect(db.prepare('SELECT count(*) AS count FROM sessions').get()).toEqual({ count: 2 })
   })
 
-  it('expires stored challenges and separates registration and authentication', async () => {
+  it('expires both challenges and separates registration and authentication', async () => {
     const registration = await passkeys.registrationOptions(actor)
     const authentication = await passkeys.authenticationOptions()
     const key = localAuthenticator()
@@ -378,33 +381,125 @@ describe('passkey ceremony service', () => {
     )
   })
 
-  it('turns malformed response objects into client errors and consumes their challenge', async () => {
+  it('rejects malformed responses and leaves an anonymous challenge usable by its legitimate signer', async () => {
+    const key = await enroll()
     const registration = await passkeys.registrationOptions(actor)
     await expect(passkeys.register(actor, registration.ceremonyId, null)).rejects.toMatchObject(
       invalidResponse,
+    )
+    await expect(passkeys.register(actor, registration.ceremonyId, null)).rejects.toMatchObject(
+      invalidCeremony,
     )
     const { ceremonyId, options } = await passkeys.authenticationOptions()
     await expect(
       passkeys.login(ceremonyId, { response: { authenticatorData: 100 } }, 'Phone'),
     ).rejects.toMatchObject(invalidResponse)
     await expect(
-      passkeys.login(
-        ceremonyId,
-        localAuthenticator().assertion(options.challenge, handle(alice)),
-        'Phone',
-      ),
-    ).rejects.toMatchObject(invalidCeremony)
+      passkeys.login(ceremonyId, key.assertion(options.challenge, handle(alice)), 'Phone'),
+    ).resolves.toMatchObject({ userId: alice })
   })
 
-  it('bounds outstanding challenges and releases capacity when they expire', async () => {
-    for (let count = 0; count < 256; count++) await passkeys.authenticationOptions()
-    await expect(passkeys.authenticationOptions()).rejects.toMatchObject({
+  it('issues abandoned anonymous options without storing challenges or blocking an enrolled user', async () => {
+    const key = await enroll()
+    const pending = db.prepare('SELECT count(*) AS count FROM passkey_challenges')
+    const initial = await passkeys.authenticationOptions()
+    expect(initial.ceremonyId.length).toBeLessThan(128)
+    expect(pending.get()).toEqual({ count: 0 })
+    for (let count = 0; count < 300; count++) await passkeys.authenticationOptions()
+    const { ceremonyId, options } = await passkeys.authenticationOptions()
+    expect(ceremonyId).not.toBe(initial.ceremonyId)
+    expect(pending.get()).toEqual({ count: 0 })
+    expect(db.prepare('SELECT count(*) AS count FROM passkey_login_claims').get()).toEqual({
+      count: 0,
+    })
+    const response = key.assertion(options.challenge, handle(alice))
+    await expect(passkeys.login(ceremonyId, response, 'Phone')).resolves.toMatchObject({
+      userId: alice,
+    })
+  })
+
+  it('rejects a changed ceremony ID without consuming the genuine challenge', async () => {
+    const key = await enroll()
+    const { ceremonyId, options } = await passkeys.authenticationOptions()
+    const index = ceremonyId.length - 2
+    const replacement = ceremonyId[index] === 'a' ? 'b' : 'a'
+    const changed = `${ceremonyId.slice(0, index)}${replacement}${ceremonyId.slice(index + 1)}`
+    const response = key.assertion(options.challenge, handle(alice))
+    await expect(passkeys.login(changed, response, 'Phone')).rejects.toMatchObject(invalidCeremony)
+    await expect(passkeys.login(ceremonyId, response, 'Phone')).resolves.toMatchObject({
+      userId: alice,
+    })
+  })
+
+  it('rejects options signed before the service restarted', async () => {
+    const key = await enroll()
+    const { ceremonyId, options } = await passkeys.authenticationOptions()
+    const restarted = createPasskeys(db, auth, config, () => now)
+    const response = key.assertion(options.challenge, handle(alice))
+    await expect(restarted.login(ceremonyId, response, 'Phone')).rejects.toMatchObject(
+      invalidCeremony,
+    )
+
+    const fresh = await restarted.authenticationOptions()
+    await expect(
+      restarted.login(
+        fresh.ceremonyId,
+        key.assertion(fresh.options.challenge, handle(alice)),
+        'Phone',
+      ),
+    ).resolves.toMatchObject({ userId: alice })
+  })
+
+  it('commits only one of two valid simultaneous replays with a zero counter', async () => {
+    const key = await enroll()
+    const { ceremonyId, options } = await passkeys.authenticationOptions()
+    const response = key.assertion(options.challenge, handle(alice), { counter: 0 })
+    const attempts = await Promise.allSettled([
+      passkeys.login(ceremonyId, response, 'Phone A'),
+      passkeys.login(ceremonyId, response, 'Phone B'),
+    ])
+    expect(attempts.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
+    expect(attempts.find(({ status }) => status === 'rejected')).toMatchObject({
+      reason: invalidCeremony,
+    })
+    expect(db.prepare('SELECT count(*) AS count FROM sessions').get()).toEqual({ count: 2 })
+    expect(db.prepare('SELECT count(*) AS count FROM passkey_login_claims').get()).toEqual({
+      count: 1,
+    })
+  })
+
+  it('prunes expired accepted claims and keeps them unusable after the clock moves back', async () => {
+    const key = await enroll()
+    const first = await passkeys.authenticationOptions()
+    const response = key.assertion(first.options.challenge, handle(alice), { counter: 0 })
+    await passkeys.login(first.ceremonyId, response, 'Phone A')
+    now += 6 * 60_000
+    const second = await passkeys.authenticationOptions()
+    await passkeys.login(
+      second.ceremonyId,
+      key.assertion(second.options.challenge, handle(alice), { counter: 0 }),
+      'Phone B',
+    )
+    expect(db.prepare('SELECT count(*) AS count FROM passkey_login_claims').get()).toEqual({
+      count: 1,
+    })
+    now -= 6 * 60_000
+    await expect(passkeys.login(first.ceremonyId, response, 'Phone A')).rejects.toMatchObject(
+      invalidCeremony,
+    )
+  })
+
+  it('bounds authenticated registration challenges and releases capacity at expiry', async () => {
+    for (let count = 0; count < 256; count++) {
+      const other = auth.authenticate(auth.issueSession(alice, `Device ${count}`).token)
+      await passkeys.registrationOptions(other)
+    }
+    await expect(passkeys.registrationOptions(actor)).rejects.toMatchObject({
       status: 429,
       code: 'too_many_passkey_challenges',
     })
-    await expect(passkeys.registrationOptions(actor)).resolves.toHaveProperty('ceremonyId')
     now += 6 * 60_000
-    await expect(passkeys.authenticationOptions()).resolves.toHaveProperty('ceremonyId')
+    await expect(passkeys.registrationOptions(actor)).resolves.toHaveProperty('ceremonyId')
     expect(db.prepare('SELECT count(*) AS count FROM passkey_challenges').get()).toEqual({
       count: 1,
     })
