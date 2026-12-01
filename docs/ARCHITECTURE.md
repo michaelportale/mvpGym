@@ -1,20 +1,20 @@
 # Architecture
 
-Status: draft v1 (2026-11-17). Codename `gym-next`; the product name is undecided.
+Status: v1 (2026-12-01). Codename `gym-next`; the product name is undecided.
 
 An iPhone-first strength-training app for a small circle of people (the owner, a partner,
-friends), with a public API that AI agents use the same way the app does.
+friends), with a public API and MCP server that AI agents use the same way the app does.
 
 ## Goals
 
 1. **Works with no signal.** Gyms have bad reception. Logging a set never waits on the network.
-2. **One way to change data.** The app, the HTTP API and AI agents all go through the same
-   validated mutations. There is no second write path to keep in sync.
+2. **One way to change data.** The app, the HTTP API and AI agents (including MCP write tools)
+   all go through the same validated mutations. There is no second write path to keep in sync.
 3. **Private by construction.** A friend can only ever read a precomputed card, never your rows.
 4. **Boring to run.** One process, one SQLite file, continuous backups, automatic HTTPS.
 
 Non-goals for v1: web client, nutrition, body measurements, WHOOP/HealthKit, advanced
-progression schemes, MCP write tools, horizontal scaling.
+progression schemes, horizontal scaling.
 
 ## System
 
@@ -22,27 +22,28 @@ progression schemes, MCP write tools, horizontal scaling.
  iPhone app (Expo)                 Server (one Node 24 process)            Agents
  ┌───────────────────┐   push      ┌──────────────────────────────┐        ┌─────────────┐
  │ UI reads local DB │ mutations   │ HTTP API (OpenAPI contract)  │◄───────│ MCP server  │
- │ expo-sqlite       │────────────►│  ├ auth: passkeys, sessions, │ scoped │ (thin, uses │
- │ mutation queue    │◄────────────│  │       scoped tokens       │ token  │  the API)   │
- │ core/ (same code) │  pull diffs │  ├ mutations (validated)     │        └─────────────┘
- └───────────────────┘  by cursor  │  ├ authz: one can() check    │
+ │ expo-sqlite       │────────────►│  ├ auth: passkeys, sessions, │ scoped │ (thin, read │
+ │ mutation queue    │◄────────────│  │       scoped tokens       │ token  │  + write    │
+ │ core/ (same code) │  pull diffs │  ├ mutations (validated)     │        │  over API)  │
+ └───────────────────┘  by cursor  │  ├ authz: one can() check    │        └─────────────┘
                                    │  ├ projections (friend card) │
                                    │  └ core/ (same code)         │
                                    │ SQLite (WAL) ─► Litestream ─► off-site backup
                                    └──────────────────────────────┘
-                                     Caddy (auto HTTPS) · Docker · one small VPS
+                                     Private testing: Tailscale Serve → loopback on a Mac
 ```
 
 ## Repository
 
-npm workspaces, TypeScript everywhere, strict mode.
+npm workspaces, TypeScript everywhere, strict mode. The application source is
+private and proprietary. The exercise catalogue has its own Unlicense notice in `NOTICE.md`.
 
-| Package   | What it is                                                                           | Runs on                                      |
-| --------- | ------------------------------------------------------------------------------------ | -------------------------------------------- |
-| `core/`   | Pure domain logic: units, exercises, sets, workouts, e1RM, progression, PRs. No I/O. | phone + server + tests                       |
-| `server/` | HTTP API, auth, mutations, sync, projections, SQLite.                                | Node 24, `.ts` run directly (type stripping) |
-| `mcp/`    | MCP server that calls the HTTP API with a scoped token.                              | Node 24                                      |
-| `app/`    | The Expo iPhone app. Moves in at the end of P1 (see Migration).                      | iOS                                          |
+| Package   | What it is                                                                             | Runs on                                      |
+| --------- | -------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `core/`   | Pure domain logic: units, exercises, sets, workouts, routines, e1RM, progression, PRs. | phone + server + tests                       |
+| `server/` | HTTP API, auth, mutations, sync, projections, SQLite.                                  | Node 24, `.ts` run directly (type stripping) |
+| `mcp/`    | MCP server exposing read + scoped write tools over the HTTP API.                       | Node 24                                      |
+| `app/`    | Independent Expo iPhone app built on `core/` and `server/` sync in P5.                 | iOS                                          |
 
 TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parameter
 properties, so Node can strip types without a build), relative imports carry `.ts`.
@@ -52,23 +53,25 @@ properties, so Node can strip types without a build), relative imports carry `.t
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline.
 
-| Table                        | Key columns                                                                 |
-| ---------------------------- | --------------------------------------------------------------------------- |
-| `users`                      | id, display_name, unit (`kg`/`lb`), created_at                              |
-| `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at               |
-| `sessions`                   | token hash, user_id, device name, expires_at                                |
-| `api_tokens`                 | token hash, user_id, name, scopes (JSON), expires_at, revoked_at            |
-| `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles |
-| `routines` / `routine_items` | routine, ordered exercises with target sets/reps/load rule                  |
-| `workouts` / `sets`          | a session; its sets (exercise, weight, reps, rir, completed_at)             |
-| `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                   |
-| `friend_cards`               | user_id, card JSON, computed_at                                             |
-| `mutations`                  | id, user_id, name, args, applied_seq, result                                |
-| `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                    |
+| Table                        | Key columns                                                                                     |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| `users`                      | id, display_name, unit (`kg`/`lb`), created_at                                                  |
+| `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                   |
+| `sessions`                   | token hash, user_id, device name, expires_at                                                    |
+| `api_tokens`                 | token hash, user_id, name, scopes (JSON), expires_at, revoked_at                                |
+| `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                     |
+| `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                        |
+| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.) |
+| `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                                       |
+| `friend_cards`               | user_id, card JSON, computed_at                                                                 |
+| `mutations`                  | id, user_id, name, args, applied_seq, result                                                    |
+| `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                        |
 
 ## Mutations and sync
 
-Every write is a named mutation defined once in `core/`:
+Every write is a named mutation defined once in `core/`. In P2, its argument schema is a
+Zod v4 object. Validate incoming JSON with that schema and use
+`z.toJSONSchema(args, { io: 'input' })` to describe the input for OpenAPI and MCP.
 
 ```ts
 defineMutation({
@@ -90,10 +93,12 @@ each touched row to `changes`.
 for everything touched since then, plus the new cursor. The phone writes them, then replays its
 still-unacknowledged mutations on top (rebase). The server is the single ordering authority.
 
-**Conflicts.** Logged sets are append-only and never conflict. Edits to routines and settings
-resolve last-writer-wins per field in server order. Deletes are tombstones in `changes`.
-Why not CRDTs: the only concurrent edits in this domain are routine edits by a person and an
-agent; per-field last-writer-wins in server order is correct for that and needs no library.
+**Conflicts.** Creating a new row (workout, set, routine) never conflicts because ids are
+client UUIDv7s. Edits to existing sets, routines and settings resolve last-writer-wins per
+field in server order (`seq`). Deletes are soft tombstones (`deleted_at` on rows + tombstone
+entries in `changes`). Why not CRDTs: the only concurrent edits in this domain are routine edits
+by a person and an agent (or rare multi-device corrections); per-field last-writer-wins in
+server order is correct for that and needs no library.
 
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
 app, the API and the agents cannot drift apart.
@@ -104,7 +109,7 @@ app, the API and the agents cannot drift apart.
   as fallback. A session is an opaque token stored in the iOS keychain; only its hash is stored.
 - **Agents:** scoped API tokens a person creates in the app (a recognisable prefix, 256 random
   bits, stored as SHA-256, expiry, revocable). Scopes are per category: `workouts`, `routines`,
-  `bodyweight`, each `read` or `write`.
+  `bodyweight`, each `read` or `write`. Both the HTTP API and MCP enforce the same token scopes.
 - **One permission check.** Every route and mutation calls `can(actor, action, resource)`. It
   is the only authorization code and has its own test table.
 
@@ -112,33 +117,37 @@ app, the API and the agents cannot drift apart.
 
 Mutual and opt-in: one person makes a short-lived code, the other accepts, either can end it.
 After every mutation that touches workouts, the server recomputes that user's `friend_cards`
-row with `core/` (main-lift e1RM, recent PRs, streak, sessions per week). Friends can read
-cards and nothing else; `can()` has no path from a friendship to `workouts` or `sets`.
+row with `core/` (main-lift e1RM, recent PRs, weekly streak, sessions per week). Friends can
+read cards and nothing else; `can()` has no path from a friendship to `workouts` or `sets`.
 
 ## Operations
 
-One Docker image; Caddy in front for HTTPS; SQLite in WAL mode; Litestream streams the database
-to S3-compatible storage. GitHub Actions: typecheck, lint, test on every PR; a version tag
-builds the iOS app and uploads it to TestFlight.
+During personal testing, the Node server runs on the owner's MacBook, with the Mac mini as the
+next host. Bind Node to loopback and use Tailscale Serve for private HTTPS. Give this service
+its own SQLite database. Sync and agent requests require the host to be awake and reachable.
 
-## Migration from openGym
+The planned public deployment uses a Docker image and Caddy. Litestream will back up SQLite to
+S3-compatible storage. GitHub Actions runs typecheck, lint and tests on PRs. A future release
+workflow will build the iOS app and upload it to TestFlight.
 
-- P1 rewrites the 28 domain modules `native/src/shared/training.js` imports from openGym's
-  `frontend/src/lib`, as `core/` here, in this codebase's own design. Ideas and formulas (Epley,
-  linear progression) are free to use; openGym's code and its exercise catalogue are not
-  copied. The catalogue starts from yuhonas/free-exercise-db (Unlicense, 876 exercises).
-- While P1 runs, the app stays in the openGym repo and is pointed at `core/` module by module;
-  its existing tests check behaviour parity.
-- When the app has no openGym imports left, it moves into `app/` with its own git history.
-- Existing data (one user, eight workouts) is imported from `state-<uid>.json` by a script.
+## Independent app and data import
+
+- `core/` and `server/` are built cleanly in `gym-next`'s own domain model. Ideas and formulas
+  (Epley, linear/double progression) are free to use; `openGym`'s code and exercise catalogue
+  are never copied, and `core/` does not imitate `openGym`'s legacy `training.js` API.
+- The catalogue starts from `yuhonas/free-exercise-db` (Unlicense, filtered to 678 strength
+  exercises; see `NOTICE.md`).
+- In P5, build a new Expo iPhone app in `app/` with its own bundle ID and TestFlight listing.
+  Its data layer uses `core/`, local `expo-sqlite`, and push/pull sync.
+- Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases
 
-| Phase | Delivers                                                                                                                       |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------ |
-| P0    | Repo, TypeScript setup, CI, this document, `core/` and `server/` skeletons                                                     |
-| P1    | `core/`: units, exercises + catalogue, sets/workouts, e1RM, linear and double progression, PRs; then the app moves into `app/` |
-| P2    | `server/`: schema + migrations, auth, mutations, push/pull sync, OpenAPI                                                       |
-| P3    | Scoped tokens, `mcp/` with read tools                                                                                          |
-| P4    | Friends: codes, cards, revoke                                                                                                  |
-| P5    | App switched to the new sync; data imported; deployed publicly; demo account                                                   |
+| Phase | Delivers                                                                                                         |
+| ----- | ---------------------------------------------------------------------------------------------------------------- |
+| P0    | Repo, TypeScript setup, CI, this document, `core/` and `server/` skeletons                                       |
+| P1    | `core/`: units, ids, exercises + catalogue, sets/workouts, e1RM, routines, linear & double progression, PRs/card |
+| P2    | `server/`: schema + migrations, auth, validated mutations, push/pull sync, OpenAPI                               |
+| P3    | Scoped API tokens, `mcp/` with read + scoped write tools generated from mutation schemas                         |
+| P4    | Friends: invite codes, precomputed cards, revoke                                                                 |
+| P5    | Independent Expo iPhone app on `core/` + sync, optional personal history import, public deployment and demo      |
