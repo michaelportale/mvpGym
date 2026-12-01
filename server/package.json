@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@gym-next/core": "*"
+    "@gym-next/core": "*",
+    "@simplewebauthn/server": "14.1.0"
   },
   "scripts": {
     "start": "node src/main.ts"
