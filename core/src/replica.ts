@@ -65,7 +65,13 @@ function failureCode(error: unknown): string {
 export function buildView(
   storage: ReplicaStorage,
   now: string,
-): { view: RowReader; tx: TrainingTx; failed: { id: string; code: string }[] } {
+): {
+  view: RowReader
+  tx: TrainingTx
+  /** The replayed overlay itself, for callers that cache and extend it. */
+  overlay: MemoryStore
+  failed: { id: string; code: string }[]
+} {
   // Soft-deleted base rows are not visible through RowBackend.list, so they are not copied.
   let overlay: MemoryStore = createMemoryStore()
   // MemoryStore.insert accepts every table at runtime; its type only excludes settings.
@@ -94,15 +100,17 @@ export function buildView(
       failed.push({ id: m.id, code: failureCode(error) })
     }
   }
+  const built = overlay
   return {
     view: {
       read: (table, id) => {
-        const state = overlay.get(table, id)
+        const state = built.get(table, id)
         return state && state.deletedAt === null ? state.row : undefined
       },
-      list: (table) => overlay.list(table),
+      list: (table) => built.list(table),
     },
-    tx: createTrainingTx(overlay, now),
+    tx: createTrainingTx(built, now),
+    overlay: built,
     failed,
   }
 }

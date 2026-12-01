@@ -27,6 +27,12 @@ const sessionSchema = z.looseObject({
   userId: z.string(),
 })
 
+/**
+ * Statuses that blame the mutations themselves; the engine bisects and quarantines on these.
+ * Anything else (403, 429, other 4xx, 5xx) is transient and must never quarantine.
+ */
+const REJECTED: ReadonlySet<number> = new Set([400, 404, 409, 413, 422])
+
 const trimSlash = (url: string) => url.replace(/\/+$/, '')
 
 async function errorCode(res: { status: number; json(): Promise<unknown> }): Promise<string> {
@@ -54,7 +60,7 @@ async function request<T>(
   try {
     const res = await fetch(url, init)
     if (res.status === 401) return { kind: 'unauthorized' }
-    if (res.status >= 400 && res.status < 500)
+    if (REJECTED.has(res.status))
       return { kind: 'rejected', status: res.status, code: await errorCode(res) }
     if (res.status < 200 || res.status >= 300) return { kind: 'unavailable' }
     const parsed = schema.safeParse(await res.json())
@@ -104,7 +110,7 @@ export function createHttpTransport(opts: {
         pullResponseSchema,
       )
       if (res.kind === 'ok') return { kind: 'ok', ...res.data }
-      // Pull has no per-request rejection: any other 4xx is treated as a transient failure.
+      // Pull has no per-request rejection: treat it as a transient failure.
       return res.kind === 'rejected' ? { kind: 'unavailable' } : res
     },
   }

@@ -274,6 +274,53 @@ describe('sync engine', () => {
     ])
   })
 
+  it('view after mutate reflects the new row without a rebuild', () => {
+    const { engine } = engineWith(fakeTransport({}).transport)
+    const before = engine.view()
+    engine.mutate('startWorkout', workoutArgs)
+    engine.mutate('logSet', setArgs(2))
+    expect(engine.view()).toBe(before) // same cached overlay, not a replay of the queue
+    expect(before.read('workouts', id(1))).toEqual(workoutArgs)
+    expect(before.list('sets')).toEqual([setArgs(2)])
+  })
+
+  it('failed mutate leaves the cached view unchanged', () => {
+    const { engine } = engineWith(fakeTransport({}).transport)
+    engine.mutate('startWorkout', workoutArgs)
+    engine.mutate('logSet', setArgs(2))
+    const rows = () => [engine.view().list('workouts'), engine.view().list('sets')]
+    const before = JSON.stringify(rows())
+    expect(() => engine.mutate('logSet', { ...setArgs(3), workoutId: id(99) })).toThrow(
+      TrainingStoreError,
+    )
+    expect(() => engine.mutate('logSet', { nope: 1 })).toThrow(ZodError)
+    expect(JSON.stringify(rows())).toBe(before)
+    expect(engine.pending()).toHaveLength(2)
+    engine.mutate('logSet', setArgs(3)) // still usable after the failures
+    expect(
+      engine
+        .view()
+        .list('sets')
+        .map((s) => s.id),
+    ).toEqual([id(2), id(3)])
+  })
+
+  it('view after sync reflects pulled changes', async () => {
+    const remote = { ...workoutArgs, id: id(9) }
+    const t = fakeTransport({
+      pull: () => ({
+        kind: 'ok',
+        cursor: 1,
+        hasMore: false,
+        changes: [{ id: id(9), op: 'put', table: 'workouts', row: remote }],
+      }),
+    })
+    const { engine } = engineWith(t.transport)
+    expect(engine.view().read('workouts', id(9))).toBeUndefined()
+    await engine.sync()
+    expect(engine.view().read('workouts', id(9))).toEqual(remote)
+  })
+
   it('discard of a non-quarantined id throws RangeError and leaves the queue alone', () => {
     const { engine } = engineWith(fakeTransport({}).transport)
     const m = engine.mutate('startWorkout', workoutArgs).mutationId

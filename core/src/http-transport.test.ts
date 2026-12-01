@@ -61,7 +61,15 @@ describe('http transport', () => {
     expect(await transport(f.fetch).pull(0, 10)).toEqual({ kind: 'unauthorized' })
   })
 
-  it('maps other 4xx to rejected with the body error code', async () => {
+  it('maps per-mutation 4xx (400, 404, 409, 413, 422) to rejected with the body error code', async () => {
+    for (const status of [400, 404, 413, 422]) {
+      const f = fakeFetch(status, { error: `e${status}` })
+      expect(await transport(f.fetch).push(batch)).toEqual({
+        kind: 'rejected',
+        status,
+        code: `e${status}`,
+      })
+    }
     const f = fakeFetch(409, { error: 'mutation_conflict' })
     expect(await transport(f.fetch).push(batch)).toEqual({
       kind: 'rejected',
@@ -76,8 +84,11 @@ describe('http transport', () => {
     })
   })
 
-  it('maps 5xx, thrown errors and malformed 200 bodies to unavailable', async () => {
+  it('maps 403, 429, other 4xx, 5xx, thrown errors and malformed 200 bodies to unavailable', async () => {
     for (const fetch of [
+      fakeFetch(403, { error: 'forbidden' }).fetch,
+      fakeFetch(429, { error: 'too_many_attempts' }).fetch,
+      fakeFetch(415, { error: 'unsupported_media_type' }).fetch,
       fakeFetch(503, { error: 'internal_error' }).fetch,
       throwingFetch,
       fakeFetch(200, { receipts: 'nope' }).fetch,
