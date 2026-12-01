@@ -1,0 +1,310 @@
+import { trainingMutations } from '@gym-next/core'
+import { z } from 'zod'
+import {
+  defaultPage,
+  loginBody,
+  maxPage,
+  mutationBody,
+  mutationEnvelope,
+  mutationId,
+  pushBody,
+  verifyLoginBody,
+  verifyRegistrationBody,
+} from './wire.ts'
+
+type Schema = z.core.JSONSchema.JSONSchema
+type Response = {
+  description: string
+  headers: typeof noStore
+  content?: ReturnType<typeof json>
+}
+type Operation = {
+  operationId: string
+  security: { bearerAuth: string[] }[]
+  responses: Record<number, Response>
+  requestBody?: { required: true; content: ReturnType<typeof json> }
+  parameters?: { name: string; in: 'query'; schema: Schema }[]
+}
+
+const errorDescriptions = {
+  400: 'Invalid request',
+  401: 'Missing, expired or invalid credentials',
+  403: 'Permission denied',
+  404: 'Resource unavailable',
+  409: 'Conflict with an existing mutation or resource',
+  413: 'Request body exceeds the size limit',
+  415: 'Unsupported request body format or encoding',
+  429: 'Too many attempts',
+  500: 'Internal error',
+}
+type ErrorStatus = keyof typeof errorDescriptions
+
+const jsonErrors = [400, 413, 415] as const
+const writeErrors = [...jsonErrors, 401, 403, 404, 409] as const
+const noStore = { 'Cache-Control': { schema: { type: 'string', const: 'no-store' } } } as const
+const string = { type: 'string' } as const
+const dateTime = { type: 'string', format: 'date-time' } as const
+const unit = { type: 'string', enum: ['kg', 'lb'] } satisfies Schema
+const id = embeddedInputSchema(mutationId)
+const cursor = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const
+
+function object(properties: NonNullable<Schema['properties']>): Schema {
+  return {
+    type: 'object',
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  }
+}
+
+function inputSchema(schema: z.ZodType): Schema {
+  return z.toJSONSchema(schema, { io: 'input' })
+}
+
+function embeddedInputSchema(schema: z.ZodType): Schema {
+  const { $schema: _dialect, ...nested } = inputSchema(schema)
+  return nested
+}
+
+function ref(name: string): Schema {
+  return { $ref: `#/components/schemas/${name}` }
+}
+
+function json(schema: Schema) {
+  return { 'application/json': { schema } }
+}
+
+function response(description: string, schema?: Schema): Response {
+  return { description, headers: noStore, ...(schema && { content: json(schema) }) }
+}
+
+function operation(
+  operationId: string,
+  success: Response,
+  opts: {
+    public?: boolean
+    status?: 200 | 204
+    request?: Schema
+    errors?: readonly ErrorStatus[]
+  } = {},
+): Operation {
+  const errors: ErrorStatus[] = [...(opts.errors ?? []), 500]
+  const responses = Object.fromEntries(
+    errors.map((status) => [status, response(errorDescriptions[status], ref('Error'))]),
+  )
+  responses[opts.status ?? 200] = success
+
+  return {
+    operationId,
+    security: opts.public ? [] : [{ bearerAuth: [] }],
+    responses,
+    ...(opts.request && { requestBody: { required: true, content: json(opts.request) } }),
+  }
+}
+
+function stringLiteral(name: string): Schema {
+  return { type: 'string', const: name }
+}
+
+export function openApi(passkeysEnabled: boolean) {
+  const schemas: Record<string, Schema> = Object.fromEntries(
+    trainingMutations.map((definition) => [`${definition.name}Args`, definition.inputSchema()]),
+  )
+  const exerciseProperties = schemas.createExerciseArgs?.properties
+  if (!exerciseProperties) throw new Error('Exercise argument schema must describe an object')
+
+  schemas.ExerciseRow = object({ ...exerciseProperties, source: stringLiteral('custom') })
+  schemas.CatalogueExercise = object({
+    ...exerciseProperties,
+    id: { type: 'string', description: 'Shipped exercise ID' },
+    source: stringLiteral('catalogue'),
+  })
+  schemas.SettingsRow = object({ id, displayName: string, unit })
+  schemas.Error = object({ error: string })
+  schemas.Session = object({ token: string, expiresAt: dateTime, userId: id })
+  schemas.MutationReceipt = object({
+    id,
+    appliedSeq: { ...cursor, minimum: 1 },
+    result: object({ id }),
+  })
+
+  const directBody = inputSchema(mutationBody)
+  const envelope = embeddedInputSchema(mutationEnvelope)
+  const queued = trainingMutations.map(({ name }) => ({
+    ...envelope,
+    properties: { ...envelope.properties, name: stringLiteral(name), args: ref(`${name}Args`) },
+  }))
+  const push = inputSchema(pushBody)
+  const pullRows = {
+    exercises: 'ExerciseRow',
+    routines: 'createRoutineArgs',
+    routine_items: 'addRoutineItemArgs',
+    workouts: 'startWorkoutArgs',
+    sets: 'logSetArgs',
+    settings: 'SettingsRow',
+  }
+  const putChanges = Object.entries(pullRows).map(([table, row]) =>
+    object({ table: stringLiteral(table), id, op: stringLiteral('put'), row: ref(row) }),
+  )
+  const tombstone = { id, op: stringLiteral('delete'), deletedAt: dateTime }
+  const deleteChanges = [
+    object({
+      table: { type: 'string', enum: ['routine_items', 'workouts', 'sets'] },
+      ...tombstone,
+    }),
+    ...(['exercises', 'routines'] as const).map((table) =>
+      object({ table: stringLiteral(table), ...tombstone, archivedRow: ref(pullRows[table]) }),
+    ),
+  ]
+
+  const health = operation(
+    'health',
+    response(
+      'Service is ready',
+      object({ ok: { const: true }, version: string, db: stringLiteral('ok'), unit }),
+    ),
+    { public: true },
+  )
+  health.responses[503] = response(
+    'Database unavailable',
+    object({ ok: { const: false }, db: stringLiteral('error') }),
+  )
+
+  const paths: Record<string, { get?: Operation; post?: Operation }> = {
+    '/health': { get: health },
+    '/openapi.json': {
+      get: operation(
+        'getOpenApi',
+        response('API description', {
+          type: 'object',
+          properties: { openapi: string, info: { type: 'object' }, paths: { type: 'object' } },
+          required: ['openapi', 'info', 'paths'],
+        }),
+        { public: true },
+      ),
+    },
+    '/v1/catalogue': {
+      get: operation(
+        'getCatalogue',
+        response(
+          'Built-in exercises',
+          object({ exercises: { type: 'array', items: ref('CatalogueExercise') } }),
+        ),
+        { errors: [401, 403] },
+      ),
+    },
+    '/v1/auth/login': {
+      post: operation('login', response('Session issued', ref('Session')), {
+        public: true,
+        request: inputSchema(loginBody),
+        errors: [...jsonErrors, 401, 429],
+      }),
+    },
+    '/v1/auth/logout': {
+      post: operation('logout', response('Session revoked'), { status: 204, errors: [401, 403] }),
+    },
+    '/v1/sync/push': {
+      post: operation(
+        'pushMutations',
+        response(
+          'Mutation receipts in request order',
+          object({
+            receipts: { type: 'array', items: ref('MutationReceipt') },
+          }),
+        ),
+        {
+          request: {
+            ...push,
+            properties: {
+              mutations: {
+                ...embeddedInputSchema(pushBody.shape.mutations),
+                items: { oneOf: queued },
+              },
+            },
+          },
+          errors: writeErrors,
+        },
+      ),
+    },
+    '/v1/sync/pull': {
+      get: {
+        ...operation(
+          'pullChanges',
+          response(
+            'Current rows and tombstones, paged by change count and approximately 1 MiB of data',
+            object({
+              cursor,
+              hasMore: { type: 'boolean' },
+              changes: {
+                type: 'array',
+                maxItems: maxPage,
+                items: { oneOf: [...putChanges, ...deleteChanges] },
+              },
+            }),
+          ),
+          { errors: [400, 401, 403] },
+        ),
+        parameters: [
+          { name: 'cursor', in: 'query', schema: { ...cursor, default: 0 } },
+          {
+            name: 'limit',
+            in: 'query',
+            schema: { type: 'integer', minimum: 1, maximum: maxPage, default: defaultPage },
+          },
+        ],
+      },
+    },
+  }
+
+  for (const { name } of trainingMutations) {
+    paths[`/v1/mutations/${name}`] = {
+      post: operation(name, response('Applied mutation receipt', ref('MutationReceipt')), {
+        request: {
+          ...directBody,
+          properties: { ...directBody.properties, args: ref(`${name}Args`) },
+        },
+        errors: writeErrors,
+      }),
+    }
+  }
+
+  if (passkeysEnabled) {
+    const options = response(
+      'Passkey ceremony options',
+      object({
+        ceremonyId: string,
+        options: { type: 'object', properties: { challenge: string }, required: ['challenge'] },
+      }),
+    )
+    paths['/v1/auth/passkeys/register/options'] = {
+      post: operation('passkeyRegistrationOptions', options, { errors: [401, 403, 409, 429] }),
+    }
+    paths['/v1/auth/passkeys/register/verify'] = {
+      post: operation(
+        'verifyPasskeyRegistration',
+        response('Passkey registered', object({ registered: { type: 'boolean', const: true } })),
+        { request: inputSchema(verifyRegistrationBody), errors: [...jsonErrors, 401, 403, 409] },
+      ),
+    }
+    paths['/v1/auth/passkeys/login/options'] = {
+      post: operation('passkeyLoginOptions', options, { public: true }),
+    }
+    paths['/v1/auth/passkeys/login/verify'] = {
+      post: operation('verifyPasskeyLogin', response('Session issued', ref('Session')), {
+        public: true,
+        request: inputSchema(verifyLoginBody),
+        errors: [...jsonErrors, 401],
+      }),
+    }
+  }
+
+  return {
+    openapi: '3.1.1',
+    info: { title: 'gym-next API', version: '1.0.0' },
+    paths,
+    components: {
+      securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'opaque' } },
+      schemas,
+    },
+  }
+}

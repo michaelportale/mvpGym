@@ -1,0 +1,264 @@
+import { trainingMutations } from '@gym-next/core'
+import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { openApi } from './openapi.ts'
+import {
+  defaultPage,
+  loginBody,
+  maxBatch,
+  maxPage,
+  mutationId,
+  verifyLoginBody,
+  verifyRegistrationBody,
+} from './wire.ts'
+
+const json = 'application/json'
+const secure = [{ bearerAuth: [] }]
+const id = z.toJSONSchema(mutationId, { io: 'input' })
+
+describe('OpenAPI', () => {
+  it('describes protected and public operations with unique operation IDs', () => {
+    const doc = openApi(false)
+    expect(doc.openapi).toMatch(/^3\.1\./)
+    expect(doc.components.securitySchemes.bearerAuth).toEqual({
+      type: 'http',
+      scheme: 'bearer',
+      bearerFormat: 'opaque',
+    })
+
+    const paths = doc.paths
+    expect(paths['/health']?.get?.security).toEqual([])
+    expect(paths['/openapi.json']?.get?.security).toEqual([])
+    expect(paths['/v1/auth/login']?.post?.security).toEqual([])
+    expect(paths['/v1/catalogue']?.get).toMatchObject({
+      security: secure,
+      responses: {
+        200: {
+          headers: { 'Cache-Control': { schema: { type: 'string', const: 'no-store' } } },
+          content: {
+            [json]: {
+              schema: {
+                required: ['exercises'],
+                properties: {
+                  exercises: { items: { $ref: '#/components/schemas/CatalogueExercise' } },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    expect(doc.components.schemas.CatalogueExercise).toMatchObject({
+      properties: { id: { type: 'string' }, source: { type: 'string', const: 'catalogue' } },
+    })
+    expect(paths['/v1/auth/logout']?.post).toMatchObject({
+      security: secure,
+      responses: { 204: { description: expect.any(String) } },
+    })
+    expect(paths['/v1/auth/logout']?.post?.responses[204]?.content).toBeUndefined()
+
+    const ids = Object.values(paths)
+      .flatMap((path) => Object.values(path))
+      .map(({ operationId }) => operationId)
+    expect(ids).toHaveLength(new Set(ids).size)
+    for (const id of ids) expect(id).toMatch(/^[a-z][a-zA-Z]+$/)
+  })
+
+  it('derives every direct and queued mutation input from the runtime registry', () => {
+    const doc = openApi(false)
+    const queued = doc.paths['/v1/sync/push']?.post
+    expect(queued?.security).toEqual(secure)
+    const request = queued?.requestBody?.content[json].schema
+    const { $schema: _dialect, ...idProperty } = id
+    // Nested property schemas use the OpenAPI document's dialect.
+    expect(request?.properties?.mutations).toMatchObject({
+      minItems: 1,
+      maxItems: maxBatch,
+      items: {
+        oneOf: trainingMutations.map(({ name }) =>
+          expect.objectContaining({
+            required: expect.arrayContaining(['id', 'name', 'args']),
+            properties: expect.objectContaining({
+              id: idProperty,
+              name: { type: 'string', const: name },
+              args: { $ref: `#/components/schemas/${name}Args` },
+            }),
+          }),
+        ),
+      },
+    })
+    expect(JSON.stringify(request?.properties?.mutations)).not.toContain('"$schema"')
+    expect(queued?.responses[200]?.content?.[json].schema).toMatchObject({
+      properties: { receipts: { items: { $ref: '#/components/schemas/MutationReceipt' } } },
+    })
+
+    for (const definition of trainingMutations) {
+      const name = definition.name
+      expect(doc.components.schemas[`${name}Args`]).toEqual(definition.inputSchema())
+      expect(doc.paths[`/v1/mutations/${name}`]?.post).toMatchObject({
+        operationId: name,
+        security: secure,
+        requestBody: {
+          required: true,
+          content: {
+            [json]: {
+              schema: {
+                additionalProperties: false,
+                properties: { id: idProperty, args: { $ref: `#/components/schemas/${name}Args` } },
+                required: expect.arrayContaining(['id', 'args']),
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            content: { [json]: { schema: { $ref: '#/components/schemas/MutationReceipt' } } },
+          },
+          409: { description: expect.any(String) },
+        },
+      })
+    }
+
+    expect(doc.components.schemas.MutationReceipt).toMatchObject({
+      required: ['id', 'appliedSeq', 'result'],
+      properties: {
+        id: idProperty,
+        appliedSeq: { type: 'integer', minimum: 1 },
+        result: { required: ['id'], properties: { id: idProperty } },
+      },
+    })
+  })
+
+  it('describes sync pagination, put rows and delete tombstones', () => {
+    const doc = openApi(false)
+    const pull = doc.paths['/v1/sync/pull']?.get
+    expect(pull?.security).toEqual(secure)
+    expect(pull?.parameters).toMatchObject([
+      { name: 'cursor', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 } },
+      {
+        name: 'limit',
+        in: 'query',
+        schema: { type: 'integer', minimum: 1, maximum: maxPage, default: defaultPage },
+      },
+    ])
+    expect(pull?.responses[200]?.content?.[json].schema).toMatchObject({
+      required: ['cursor', 'hasMore', 'changes'],
+      properties: {
+        changes: {
+          items: {
+            oneOf: expect.arrayContaining([
+              expect.objectContaining({
+                required: ['table', 'id', 'op', 'row'],
+                properties: expect.objectContaining({
+                  table: { type: 'string', const: 'sets' },
+                  op: { type: 'string', const: 'put' },
+                  row: { $ref: '#/components/schemas/logSetArgs' },
+                }),
+              }),
+              expect.objectContaining({
+                required: ['table', 'id', 'op', 'row'],
+                properties: expect.objectContaining({
+                  table: { type: 'string', const: 'settings' },
+                  op: { type: 'string', const: 'put' },
+                  row: { $ref: '#/components/schemas/SettingsRow' },
+                }),
+              }),
+              ...[
+                ['exercises', 'ExerciseRow'],
+                ['routines', 'createRoutineArgs'],
+              ].map(([table, schema]) =>
+                expect.objectContaining({
+                  required: expect.arrayContaining([
+                    'table',
+                    'id',
+                    'op',
+                    'deletedAt',
+                    'archivedRow',
+                  ]),
+                  properties: expect.objectContaining({
+                    table: { type: 'string', const: table },
+                    archivedRow: { $ref: `#/components/schemas/${schema}` },
+                  }),
+                }),
+              ),
+              expect.objectContaining({
+                required: ['table', 'id', 'op', 'deletedAt'],
+                properties: expect.objectContaining({
+                  op: { type: 'string', const: 'delete' },
+                  deletedAt: { type: 'string', format: 'date-time' },
+                }),
+              }),
+            ]),
+          },
+        },
+      },
+    })
+    expect(doc.components.schemas.SettingsRow).toMatchObject({
+      required: ['id', 'displayName', 'unit'],
+      properties: { unit: { type: 'string', enum: ['kg', 'lb'] } },
+    })
+    expect(doc.components.schemas.ExerciseRow).toMatchObject({
+      required: expect.arrayContaining(['source']),
+      properties: { source: { type: 'string', const: 'custom' } },
+    })
+  })
+
+  it('documents the login input, session response and bounded error formats', () => {
+    const doc = openApi(false)
+    const operation = doc.paths['/v1/auth/login']?.post
+    expect(operation?.requestBody?.content[json].schema).toEqual(
+      z.toJSONSchema(loginBody, { io: 'input' }),
+    )
+    expect(operation?.responses[200]?.content?.[json].schema).toEqual({
+      $ref: '#/components/schemas/Session',
+    })
+    expect(doc.components.schemas.Session).toMatchObject({
+      required: ['token', 'expiresAt', 'userId'],
+      additionalProperties: false,
+    })
+    expect(operation?.responses[429]?.content?.[json].schema).toEqual({
+      $ref: '#/components/schemas/Error',
+    })
+    expect(doc.components.schemas.Error).toEqual({
+      type: 'object',
+      properties: { error: { type: 'string' } },
+      required: ['error'],
+      additionalProperties: false,
+    })
+  })
+
+  it('includes passkey operations only when configured', () => {
+    const off = openApi(false).paths
+    expect(Object.keys(off).some((path) => path.startsWith('/v1/auth/passkeys/'))).toBe(false)
+    const on = openApi(true).paths
+    const prefix = '/v1/auth/passkeys'
+    const registerOptions = on[`${prefix}/register/options`]?.post
+    const loginOptions = on[`${prefix}/login/options`]?.post
+    expect(registerOptions?.security).toEqual(secure)
+    expect(loginOptions?.security).toEqual([])
+    for (const operation of [registerOptions, loginOptions]) {
+      expect(operation?.requestBody).toBeUndefined()
+      expect(operation?.responses[200]?.content?.[json].schema).toMatchObject({
+        required: ['ceremonyId', 'options'],
+      })
+    }
+
+    const registration = on[`${prefix}/register/verify`]?.post
+    expect(registration?.security).toEqual(secure)
+    expect(registration?.requestBody?.content[json].schema).toEqual(
+      z.toJSONSchema(verifyRegistrationBody, { io: 'input' }),
+    )
+    expect(registration?.responses[200]?.content?.[json].schema).toMatchObject({
+      required: ['registered'],
+      properties: { registered: { type: 'boolean', const: true } },
+    })
+    const login = on[`${prefix}/login/verify`]?.post
+    expect(login?.security).toEqual([])
+    expect(login?.requestBody?.content[json].schema).toEqual(
+      z.toJSONSchema(verifyLoginBody, { io: 'input' }),
+    )
+    expect(login?.responses[200]?.content?.[json].schema).toEqual({
+      $ref: '#/components/schemas/Session',
+    })
+  })
+})
