@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { TrainingRow, TrainingTable, TrainingTx } from '@gym-next/core'
+import type { TrainingEntityTable, TrainingRow, TrainingTable, TrainingTx } from '@gym-next/core'
 import { HttpError } from './http.ts'
 
 export function trainingStore(db: DatabaseSync, userId: string, now: string): TrainingTx {
@@ -35,7 +35,7 @@ export function trainingStore(db: DatabaseSync, userId: string, now: string): Tr
   }
 
   const changed = db.prepare('INSERT INTO changes(user_id,table_name,row_id,op) VALUES(?,?,?,?)')
-  function remove(table: TrainingTable, id: string) {
+  function remove(table: TrainingEntityTable, id: string) {
     read(table, id)
     if (table === 'workouts' || table === 'routines') {
       const [child, parent] =
@@ -72,12 +72,20 @@ export function trainingStore(db: DatabaseSync, userId: string, now: string): Tr
     },
     update(table, row) {
       const before = read(table, row.id)
-      validateLinks(table, row, before)
-      db.prepare(`UPDATE ${table} SET body=? WHERE owner_id=? AND id=?`).run(
-        JSON.stringify(row),
-        userId,
-        row.id,
-      )
+      if (table === 'settings') {
+        db.prepare('UPDATE users SET display_name=?, unit=? WHERE id=?').run(
+          String(row.displayName),
+          String(row.unit),
+          userId,
+        )
+      } else {
+        validateLinks(table, row, before)
+        db.prepare(`UPDATE ${table} SET body=? WHERE owner_id=? AND id=?`).run(
+          JSON.stringify(row),
+          userId,
+          row.id,
+        )
+      }
       changed.run(userId, table, row.id, 'put')
     },
     remove,

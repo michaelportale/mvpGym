@@ -144,8 +144,11 @@ describe('training mutations', () => {
     },
   ] as const
 
-  it('exports exactly the scoped create, update and delete descriptors with strict input schemas', () => {
-    const names = entities.flatMap(({ create, update, remove }) => [create, update, remove])
+  it('exports exactly the scoped descriptors with strict input schemas', () => {
+    const names = [
+      ...entities.flatMap(({ create, update, remove }) => [create, update, remove]),
+      'updateSettings',
+    ]
     expect(trainingMutations.map(({ name }) => name)).toHaveLength(names.length)
     expect(trainingMutations.map(({ name }) => name)).toEqual(expect.arrayContaining(names))
 
@@ -160,6 +163,15 @@ describe('training mutations', () => {
       }
     }
 
+    const settings = mutation('updateSettings')
+    expect(settings.scope).toBe('settings:write')
+    expect(settings.inputSchema()).toMatchObject({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        patch: { type: 'object', minProperties: 1, additionalProperties: false },
+      },
+    })
     expect(mutation('updateSet').inputSchema()).toMatchObject({
       properties: { patch: { type: 'object', minProperties: 1, additionalProperties: false } },
     })
@@ -176,6 +188,37 @@ describe('training mutations', () => {
     expect(tx.read(table, id)).toEqual({ ...expected, ...patch })
     expect(run(tx, remove, { id })).toEqual({ id })
     expect(tx.rows.size).toBe(0)
+  })
+
+  it('merges settings patches and trims display names', () => {
+    const tx = new MemoryTrainingTx()
+    const id = routine.id
+    tx.rows.set(`settings:${id}`, { id, displayName: 'Alice', unit: 'kg' })
+
+    expect(run(tx, 'updateSettings', { id, patch: { displayName: '  Alicia 💪  ' } })).toEqual({
+      id,
+    })
+    expect(tx.read('settings', id)).toEqual({ id, displayName: 'Alicia 💪', unit: 'kg' })
+    expect(run(tx, 'updateSettings', { id, patch: { unit: 'lb' } })).toEqual({ id })
+    expect(tx.read('settings', id)).toEqual({ id, displayName: 'Alicia 💪', unit: 'lb' })
+  })
+
+  it.each([
+    {},
+    { displayName: '  ' },
+    { displayName: '💪'.repeat(65) },
+    { displayName: '\ud800' },
+    { unit: 'stone' },
+    { login: 'private' },
+    { id: workout.id },
+  ])('rejects invalid settings patches (%j)', (patch) => {
+    const tx = new MemoryTrainingTx()
+    const id = routine.id
+    const before = { id, displayName: 'Alice', unit: 'kg' }
+    tx.rows.set(`settings:${id}`, before)
+
+    expect(() => run(tx, 'updateSettings', { id, patch })).toThrow(z.ZodError)
+    expect(tx.read('settings', id)).toEqual(before)
   })
 
   it('rejects an update that makes the stored workout end before it started across offsets', () => {

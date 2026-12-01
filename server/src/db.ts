@@ -72,6 +72,18 @@ function migrate(db: DatabaseSync): void {
       op TEXT NOT NULL CHECK(op IN ('put','delete'))
     ) STRICT;
     CREATE INDEX user_changes ON changes(user_id,seq);
+    CREATE VIEW settings AS
+      SELECT
+        id,
+        id AS owner_id,
+        json_object('id', id, 'displayName', display_name, 'unit', unit) AS body,
+        NULL AS deleted_at
+      FROM users;
+    CREATE TRIGGER initial_settings AFTER INSERT ON users
+      BEGIN
+        INSERT INTO changes (user_id, table_name, row_id, op)
+        VALUES (NEW.id, 'settings', NEW.id, 'put');
+      END;
     CREATE TABLE mutations (
       user_id TEXT NOT NULL REFERENCES users(id),
       id TEXT NOT NULL,
