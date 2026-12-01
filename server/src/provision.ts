@@ -41,6 +41,8 @@ if (
 } else {
   try {
     const password = await readPassword()
+    // SQLite also creates WAL and shared-memory files beside the database.
+    process.umask(process.umask() | 0o077)
     mkdirSync(dirname(path), { recursive: true })
     const db = openDatabase(path)
     try {
