@@ -163,6 +163,24 @@ describe('OpenAPI', () => {
                   row: { $ref: '#/components/schemas/SettingsRow' },
                 }),
               }),
+              ...[
+                ['exercises', 'ExerciseRow'],
+                ['routines', 'createRoutineArgs'],
+              ].map(([table, schema]) =>
+                expect.objectContaining({
+                  required: expect.arrayContaining([
+                    'table',
+                    'id',
+                    'op',
+                    'deletedAt',
+                    'archivedRow',
+                  ]),
+                  properties: expect.objectContaining({
+                    table: { type: 'string', const: table },
+                    archivedRow: { $ref: `#/components/schemas/${schema}` },
+                  }),
+                }),
+              ),
               expect.objectContaining({
                 required: ['table', 'id', 'op', 'deletedAt'],
                 properties: expect.objectContaining({

@@ -146,12 +146,16 @@ export function openApi(passkeysEnabled: boolean) {
   const putChanges = Object.entries(pullRows).map(([table, row]) =>
     object({ table: stringLiteral(table), id, op: stringLiteral('put'), row: ref(row) }),
   )
-  const deleteChange = object({
-    table: { type: 'string', enum: Object.keys(pullRows).filter((table) => table !== 'settings') },
-    id,
-    op: stringLiteral('delete'),
-    deletedAt: dateTime,
-  })
+  const tombstone = { id, op: stringLiteral('delete'), deletedAt: dateTime }
+  const deleteChanges = [
+    object({
+      table: { type: 'string', enum: ['routine_items', 'workouts', 'sets'] },
+      ...tombstone,
+    }),
+    ...(['exercises', 'routines'] as const).map((table) =>
+      object({ table: stringLiteral(table), ...tombstone, archivedRow: ref(pullRows[table]) }),
+    ),
+  ]
 
   const health = operation(
     'health',
@@ -227,14 +231,14 @@ export function openApi(passkeysEnabled: boolean) {
         ...operation(
           'pullChanges',
           response(
-            'Page of training changes',
+            'Current rows and tombstones, paged by change count and approximately 1 MiB of data',
             object({
               cursor,
               hasMore: { type: 'boolean' },
               changes: {
                 type: 'array',
                 maxItems: maxPage,
-                items: { oneOf: [...putChanges, deleteChange] },
+                items: { oneOf: [...putChanges, ...deleteChanges] },
               },
             }),
           ),
