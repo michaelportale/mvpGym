@@ -53,10 +53,12 @@ const TABLES: readonly TrainingTable[] = [
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
-function failureCode(error: unknown): string | null {
+/** Any replay error is reported, so one corrupt queued entry can never wedge the view. */
+function failureCode(error: unknown): string {
   if (error instanceof TrainingStoreError) return error.code
   if (error instanceof ZodError) return 'invalid'
-  return null
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === 'string' ? code : 'replay_error'
 }
 
 /** The user-visible state: base overlaid with a replay of the queue. Never touches the base. */
@@ -88,10 +90,8 @@ export function buildView(
         undefined,
       )
     } catch (error) {
-      const code = failureCode(error)
-      if (code === null) throw error
       overlay = snapshot // discard partial writes of the failed mutation
-      failed.push({ id: m.id, code })
+      failed.push({ id: m.id, code: failureCode(error) })
     }
   }
   return {

@@ -1,0 +1,309 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ZodError } from 'zod'
+import { buildView, createMemoryReplicaStorage, type ReplicaStorage } from './replica.ts'
+import { TrainingStoreError } from './store-rules.ts'
+import {
+  createSyncEngine,
+  type PullResult,
+  type PushResult,
+  type SyncTransport,
+} from './sync-engine.ts'
+import type { Change } from './sync-wire.ts'
+
+const NOW = '2026-11-30T12:00:00Z'
+const NOW_MS = Date.parse(NOW)
+const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
+const workoutArgs = {
+  id: id(1),
+  routineId: null,
+  startedAt: NOW,
+  endedAt: null,
+  name: null,
+  note: null,
+}
+const setArgs = (n: number, position = n) => ({
+  id: id(n),
+  workoutId: id(1),
+  position,
+  exerciseId: 'Barbell_Bench_Press_-_Medium_Grip',
+  kind: 'working',
+  load: { value: 100, unit: 'kg' },
+  reps: 5,
+  rir: null,
+  completedAt: NOW,
+})
+
+type Batch = readonly { id: string; name: string; args: unknown }[]
+
+/** Scripted transport: each call is answered by the next scripted handler. */
+function fakeTransport(opts: {
+  push?: (batch: Batch) => PushResult | Promise<PushResult>
+  pull?: (cursor: number, limit: number) => PullResult | Promise<PullResult>
+}) {
+  const pushes: string[][] = []
+  const pulls: [number, number][] = []
+  const transport: SyncTransport = {
+    async push(batch) {
+      pushes.push(batch.map((m) => m.id))
+      if (!opts.push) throw new Error('unexpected push')
+      return opts.push(batch)
+    },
+    async pull(cursor, limit) {
+      pulls.push([cursor, limit])
+      if (!opts.pull) throw new Error('unexpected pull')
+      return opts.pull(cursor, limit)
+    },
+  }
+  return { transport, pushes, pulls }
+}
+
+/** A fake server: acks every mutation it sees and serves them back as put changes. */
+function okServer(reject: (m: Batch[number]) => boolean = () => false) {
+  const log: { seq: number; change: Change }[] = []
+  let seq = 0
+  return fakeTransport({
+    push(batch) {
+      const poison = batch.find(reject)
+      if (poison) return { kind: 'rejected', status: 400, code: 'invalid_input' }
+      return {
+        kind: 'ok',
+        receipts: batch.map((m) => {
+          seq += 1
+          const args = m.args as { id: string }
+          const table = m.name === 'startWorkout' ? 'workouts' : 'sets'
+          log.push({ seq, change: { id: args.id, op: 'put', table, row: { ...args } } })
+          return { id: m.id, appliedSeq: seq }
+        }),
+      }
+    },
+    pull(cursor) {
+      const changes = log.filter((e) => e.seq > cursor).map((e) => e.change)
+      return { kind: 'ok', cursor: seq, hasMore: false, changes }
+    },
+  })
+}
+
+function engineWith(
+  transport: SyncTransport,
+  storage: ReplicaStorage = createMemoryReplicaStorage(),
+) {
+  let counter = 0
+  const engine = createSyncEngine({
+    storage,
+    transport,
+    now: () => NOW_MS,
+    random: () => {
+      counter += 1
+      const bytes = new Uint8Array(10)
+      bytes[9] = counter
+      return bytes
+    },
+  })
+  return { engine, storage }
+}
+
+describe('sync engine', () => {
+  it('mutate then sync pushes once and pulls', async () => {
+    const server = okServer()
+    const { engine, storage } = engineWith(server.transport)
+    const { mutationId, result } = engine.mutate('startWorkout', workoutArgs)
+    expect(result).toEqual({ id: id(1) })
+    expect(mutationId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    )
+    expect(engine.pending()).toMatchObject([{ id: mutationId, state: 'queued' }])
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+
+    const report = await engine.sync()
+    expect(report).toEqual({ outcome: 'synced', pushed: 1, pulled: 1, quarantined: [] })
+    expect(server.pushes).toEqual([[mutationId]])
+    expect(server.pulls).toEqual([[0, 250]])
+    expect(engine.pending()).toEqual([])
+    expect(storage.cursor()).toBe(1)
+    expect(storage.get('workouts', id(1))?.row).toEqual(workoutArgs)
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+  })
+
+  it('unauthorized keeps all queued mutations and returns outcome unauthorized', async () => {
+    const t = fakeTransport({ push: () => ({ kind: 'unauthorized' }) })
+    const { engine } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    engine.mutate('logSet', setArgs(2))
+    const before = engine.pending()
+    const report = await engine.sync()
+    expect(report).toEqual({ outcome: 'unauthorized', pushed: 0, pulled: 0, quarantined: [] })
+    expect(t.pulls).toEqual([])
+    expect(engine.pending()).toEqual(before)
+    expect(before.every((m) => m.state === 'queued')).toBe(true)
+  })
+
+  it('rejected batch of 3 with one poison quarantines only it and acks the other 2', async () => {
+    let poisonId = ''
+    const server = okServer((m) => m.id === poisonId)
+    const { engine } = engineWith(server.transport)
+    const a = engine.mutate('startWorkout', workoutArgs).mutationId
+    const b = engine.mutate('logSet', setArgs(2)).mutationId
+    const c = engine.mutate('logSet', setArgs(3)).mutationId
+    poisonId = b
+
+    const report = await engine.sync()
+    expect(server.pushes).toEqual([[a, b, c], [a], [b, c], [b], [c]])
+    expect(report).toEqual({ outcome: 'synced', pushed: 2, pulled: 2, quarantined: [b] })
+    expect(engine.pending()).toEqual([
+      expect.objectContaining({ id: b, state: 'quarantined', error: 'invalid_input' }),
+    ])
+    expect(
+      engine
+        .view()
+        .list('sets')
+        .map((s) => s.id),
+    ).toEqual([id(3)])
+
+    engine.discard(b)
+    expect(engine.pending()).toEqual([])
+  })
+
+  it('pull unavailable after ok push keeps sets visible in view()', async () => {
+    const t = fakeTransport({
+      push: (batch) => ({
+        kind: 'ok',
+        receipts: batch.map((m, i) => ({ id: m.id, appliedSeq: i + 1 })),
+      }),
+      pull: () => ({ kind: 'unavailable' }),
+    })
+    const { engine, storage } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    engine.mutate('logSet', setArgs(2))
+    const report = await engine.sync()
+    expect(report).toEqual({ outcome: 'offline', pushed: 2, pulled: 0, quarantined: [] })
+    expect(engine.pending().map((m) => [m.state, m.appliedSeq])).toEqual([
+      ['acked', 1],
+      ['acked', 2],
+    ])
+    expect(storage.list('sets')).toEqual([]) // not in base: visible only via acked replay
+    expect(engine.view().list('sets')).toEqual([setArgs(2)])
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+  })
+
+  it('invalid args throw from mutate and enqueue nothing', () => {
+    const { engine } = engineWith(fakeTransport({}).transport)
+    expect(() => engine.mutate('logSet', { nope: 1 })).toThrow(ZodError)
+    expect(() => engine.mutate('logSet', setArgs(2))).toThrow(TrainingStoreError) // no workout
+    expect(engine.pending()).toEqual([])
+  })
+
+  it('pushes in chunks of MAX_PUSH_BATCH, in order, and stops on unavailable without pulling', async () => {
+    let calls = 0
+    const t = fakeTransport({
+      push: (batch) => {
+        calls += 1
+        if (calls === 2) return { kind: 'unavailable' }
+        return { kind: 'ok', receipts: batch.map((m, i) => ({ id: m.id, appliedSeq: i + 1 })) }
+      },
+    })
+    const { engine } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    for (let n = 2; n <= 101; n++) engine.mutate('logSet', setArgs(n))
+    const report = await engine.sync()
+    expect(t.pushes.map((b) => b.length)).toEqual([100, 1])
+    expect(t.pulls).toEqual([])
+    expect(report).toMatchObject({ outcome: 'offline', pushed: 100, pulled: 0 })
+    expect(engine.pending().filter((m) => m.state === 'queued')).toHaveLength(1)
+  })
+
+  it('pulls every page until hasMore is false and drops acked mutations past the cursor', async () => {
+    const pages: PullResult[] = [
+      { kind: 'ok', cursor: 1, hasMore: true, changes: [] },
+      {
+        kind: 'ok',
+        cursor: 2,
+        hasMore: false,
+        changes: [{ id: id(1), op: 'put', table: 'workouts', row: workoutArgs }],
+      },
+    ]
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: [{ id: batch[0]?.id ?? '', appliedSeq: 2 }] }),
+      pull: () => pages.shift() ?? { kind: 'unavailable' },
+    })
+    const { engine, storage } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    const report = await engine.sync()
+    expect(t.pulls).toEqual([
+      [0, 250],
+      [1, 250],
+    ])
+    expect(report).toEqual({ outcome: 'synced', pushed: 1, pulled: 1, quarantined: [] })
+    expect(storage.cursor()).toBe(2)
+    expect(engine.pending()).toEqual([])
+  })
+
+  it('a corrupt persisted entry never wedges view, mutate or sync and becomes discardable', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.enqueue({
+      id: 'corrupt',
+      name: 'logSet',
+      args: undefined,
+      state: 'queued',
+      appliedSeq: null,
+      error: null,
+    })
+    const server = okServer((m) => m.id === 'corrupt')
+    const { engine } = engineWith(server.transport, storage)
+    expect(engine.view().list('sets')).toEqual([])
+    engine.mutate('startWorkout', workoutArgs)
+    const report = await engine.sync()
+    expect(report).toMatchObject({ outcome: 'synced', pushed: 1, quarantined: ['corrupt'] })
+    engine.discard('corrupt')
+    expect(engine.pending()).toEqual([])
+  })
+
+  it('quarantines queued entries that no longer replay against the base, even when offline', async () => {
+    const t = fakeTransport({
+      push: () => ({ kind: 'unavailable' }),
+    })
+    const storage = createMemoryReplicaStorage()
+    const { engine } = engineWith(t.transport, storage)
+    storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
+    const m = engine.mutate('logSet', setArgs(2)).mutationId
+    storage.applyChange({ id: id(1), op: 'delete', table: 'workouts', deletedAt: NOW })
+    expect(buildView(storage, NOW).failed).toEqual([{ id: m, code: 'row_not_found' }])
+    const report = await engine.sync()
+    expect(report).toEqual({ outcome: 'offline', pushed: 0, pulled: 0, quarantined: [m] })
+    expect(engine.pending()).toEqual([
+      expect.objectContaining({ id: m, state: 'quarantined', error: 'row_not_found' }),
+    ])
+  })
+
+  it('discard of a non-quarantined id throws RangeError and leaves the queue alone', () => {
+    const { engine } = engineWith(fakeTransport({}).transport)
+    const m = engine.mutate('startWorkout', workoutArgs).mutationId
+    expect(() => engine.discard(m)).toThrow(RangeError)
+    expect(() => engine.discard('missing')).toThrow(RangeError)
+    expect(engine.pending()).toHaveLength(1)
+  })
+
+  it('sync while a sync is in flight returns the in-flight promise', async () => {
+    let release: (r: PushResult) => void = () => {}
+    const t = fakeTransport({
+      push: () =>
+        new Promise<PushResult>((resolve) => {
+          release = resolve
+        }),
+    })
+    const { engine } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    const first = engine.sync()
+    const second = engine.sync()
+    expect(second).toBe(first)
+    await vi.waitFor(() => expect(t.pushes).toHaveLength(1))
+    release({ kind: 'unauthorized' })
+    await first
+    expect(t.pushes).toHaveLength(1)
+    const third = engine.sync()
+    expect(third).not.toBe(first)
+    await vi.waitFor(() => expect(t.pushes).toHaveLength(2))
+    release({ kind: 'unauthorized' })
+    await third
+    expect(t.pushes).toHaveLength(2)
+  })
+})

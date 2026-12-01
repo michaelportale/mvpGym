@@ -102,6 +102,15 @@ describe('replica', () => {
     expect(failed).toEqual([{ id: 'm2', code: 'invalid' }])
   })
 
+  it('a replay that throws a non-store error is reported as replay_error without partial writes', () => {
+    const storage = seeded()
+    storage.enqueue(logSet({ id: 'bad', args: undefined }))
+    storage.enqueue(logSet())
+    const { view, failed } = buildView(storage, NOW)
+    expect(failed).toEqual([{ id: 'bad', code: 'replay_error' }])
+    expect(view.list('sets')).toHaveLength(1)
+  })
+
   it('applyChange: delete with archivedRow keeps the archived body; plain delete of absent row is ignored; put revives', () => {
     const storage = createMemoryReplicaStorage()
     const ex = { id: id(7), name: 'Old lift' }
