@@ -18,11 +18,11 @@ override files.
 | Task                                             | Command                                                     | ~Time |
 | ------------------------------------------------ | ----------------------------------------------------------- | ----- |
 | Install                                          | `npm install`                                               | ~5s   |
-| Full check (typecheck + lint + test)             | `npm run check`                                             | ~25s  |
+| Full check (typecheck + lint + test)             | `npm run check`                                             | ~15s  |
 | Typecheck                                        | `npm run typecheck`                                         | <1s   |
 | Lint                                             | `npm run lint`                                              | <1s   |
 | Format (writes files)                            | `npm run format`                                            | <1s   |
-| Tests (all)                                      | `npm test`                                                  | ~20s  |
+| Tests (all)                                      | `npm test`                                                  | ~12s  |
 | Test (single file)                               | `npx vitest run core/src/units.test.ts`                     | <1s   |
 | Regenerate catalogue (network; output committed) | `npm run catalogue`                                         | ~2s   |
 | Start server                                     | `PORT=3000 DATABASE_PATH=./data/app.db npm start -w server` | -     |
