@@ -28,22 +28,34 @@ const sessionSchema = z.looseObject({
 })
 
 /**
- * Statuses that blame the mutations themselves; the engine bisects and quarantines on these.
- * Anything else (403, 429, other 4xx, 5xx) is transient and must never quarantine.
+ * The per-mutation failures the sync push route emits (server/src/sync.ts, training-store.ts,
+ * http.ts, app.ts), by status. Only these blame the mutations, so only these may lead the engine
+ * to bisect and quarantine. Anything else (a route-level not_found from a wrong base URL or a
+ * proxy, an unreadable body, 403, 429, 5xx) is transient and must never quarantine.
  */
-const REJECTED: ReadonlySet<number> = new Set([400, 404, 409, 413, 422])
+const MUTATION_ERRORS: Readonly<Record<number, readonly string[]>> = {
+  400: ['invalid_input', 'invalid_json', 'unknown_mutation'],
+  404: ['row_not_found'],
+  409: ['mutation_conflict', 'id_taken'],
+  413: ['payload_too_large'],
+}
 
 const trimSlash = (url: string) => url.replace(/\/+$/, '')
 
-async function errorCode(res: { status: number; json(): Promise<unknown> }): Promise<string> {
+async function errorCode(res: { json(): Promise<unknown> }): Promise<string | null> {
   try {
     const parsed = errorBody.safeParse(await res.json())
-    if (parsed.success) return parsed.data.error
+    return parsed.success ? parsed.data.error : null
   } catch {
-    // fall through to the status-derived code
+    return null
   }
-  return `http_${res.status}`
 }
+
+type Response<T> =
+  | { kind: 'ok'; data: T }
+  | { kind: 'failed'; status: number; code: string | null }
+  | { kind: 'unauthorized' }
+  | { kind: 'unavailable' }
 
 /** Fetch and decode a 2xx body, or classify the failure. Never throws. */
 async function request<T>(
@@ -51,17 +63,12 @@ async function request<T>(
   url: string,
   init: Parameters<FetchLike>[1],
   schema: z.ZodType<T>,
-): Promise<
-  | { kind: 'ok'; data: T }
-  | { kind: 'rejected'; status: number; code: string }
-  | { kind: 'unauthorized' }
-  | { kind: 'unavailable' }
-> {
+): Promise<Response<T>> {
   try {
     const res = await fetch(url, init)
     if (res.status === 401) return { kind: 'unauthorized' }
-    if (REJECTED.has(res.status))
-      return { kind: 'rejected', status: res.status, code: await errorCode(res) }
+    if (res.status >= 400 && res.status < 500)
+      return { kind: 'failed', status: res.status, code: await errorCode(res) }
     if (res.status < 200 || res.status >= 300) return { kind: 'unavailable' }
     const parsed = schema.safeParse(await res.json())
     // A 2xx body we cannot read is never treated as an ack.
@@ -93,6 +100,12 @@ export function createHttpTransport(opts: {
         },
         pushResponseSchema,
       )
+      if (res.kind === 'failed') {
+        const { status, code } = res
+        return code !== null && MUTATION_ERRORS[status]?.includes(code)
+          ? { kind: 'rejected', status, code }
+          : { kind: 'unavailable' }
+      }
       if (res.kind !== 'ok') return res
       return {
         kind: 'ok',
@@ -110,8 +123,10 @@ export function createHttpTransport(opts: {
         pullResponseSchema,
       )
       if (res.kind === 'ok') return { kind: 'ok', ...res.data }
-      // Pull has no per-request rejection: treat it as a transient failure.
-      return res.kind === 'rejected' ? { kind: 'unavailable' } : res
+      if (res.kind !== 'failed') return res
+      // The cursor belongs to a different server history (reset or restore).
+      if (res.status === 400 && res.code === 'invalid_cursor') return { kind: 'reset' }
+      return { kind: 'unavailable' }
     },
   }
 }
@@ -128,7 +143,8 @@ export async function login(opts: {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ login: opts.login, password: opts.password, device: opts.device }),
   })
-  if (res.status !== 200) throw new LoginError(res.status, await errorCode(res))
+  if (res.status !== 200)
+    throw new LoginError(res.status, (await errorCode(res)) ?? `http_${res.status}`)
   const { token, expiresAt, userId } = sessionSchema.parse(await res.json())
   return { token, expiresAt, userId }
 }

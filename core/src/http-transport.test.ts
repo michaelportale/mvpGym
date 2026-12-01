@@ -61,27 +61,40 @@ describe('http transport', () => {
     expect(await transport(f.fetch).pull(0, 10)).toEqual({ kind: 'unauthorized' })
   })
 
-  it('maps per-mutation 4xx (400, 404, 409, 413, 422) to rejected with the body error code', async () => {
-    for (const status of [400, 404, 413, 422]) {
-      const f = fakeFetch(status, { error: `e${status}` })
-      expect(await transport(f.fetch).push(batch)).toEqual({
-        kind: 'rejected',
-        status,
-        code: `e${status}`,
-      })
+  it('maps per-mutation statuses with a known mutation code to rejected', async () => {
+    for (const [status, code] of [
+      [400, 'invalid_input'],
+      [400, 'invalid_json'],
+      [400, 'unknown_mutation'],
+      [404, 'row_not_found'],
+      [409, 'mutation_conflict'],
+      [409, 'id_taken'],
+      [413, 'payload_too_large'],
+    ] as const) {
+      const f = fakeFetch(status, { error: code })
+      expect(await transport(f.fetch).push(batch)).toEqual({ kind: 'rejected', status, code })
     }
-    const f = fakeFetch(409, { error: 'mutation_conflict' })
-    expect(await transport(f.fetch).push(batch)).toEqual({
-      kind: 'rejected',
-      status: 409,
-      code: 'mutation_conflict',
+  })
+
+  it('maps route-level or unreadable 4xx bodies to unavailable, never rejected', async () => {
+    for (const f of [
+      fakeFetch(400, 'not json'),
+      fakeFetch(404, { error: 'not_found' }),
+      fakeFetch(400, { error: 'invalid_url' }),
+      fakeFetch(409, { error: 'something_new' }),
+      fakeFetch(422, { error: 'invalid_input' }), // known code, but not a status the server sends
+    ]) {
+      expect(await transport(f.fetch).push(batch)).toEqual({ kind: 'unavailable' })
+    }
+  })
+
+  it('pull maps 400 invalid_cursor to reset and other 400s to unavailable', async () => {
+    expect(await transport(fakeFetch(400, { error: 'invalid_cursor' }).fetch).pull(9, 10)).toEqual({
+      kind: 'reset',
     })
-    const bare = fakeFetch(400, 'not json')
-    expect(await transport(bare.fetch).push(batch)).toEqual({
-      kind: 'rejected',
-      status: 400,
-      code: 'http_400',
-    })
+    expect(
+      await transport(fakeFetch(400, { error: 'invalid_cursor_or_limit' }).fetch).pull(9, 10),
+    ).toEqual({ kind: 'unavailable' })
   })
 
   it('maps 403, 429, other 4xx, 5xx, thrown errors and malformed 200 bodies to unavailable', async () => {

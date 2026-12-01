@@ -77,6 +77,7 @@ function okServer(reject: (m: Batch[number]) => boolean = () => false) {
       }
     },
     pull(cursor) {
+      if (cursor > seq) return { kind: 'reset' } // like the server's 400 invalid_cursor
       const changes = log.filter((e) => e.seq > cursor).map((e) => e.change)
       return { kind: 'ok', cursor: seq, hasMore: false, changes }
     },
@@ -319,6 +320,190 @@ describe('sync engine', () => {
     expect(engine.view().read('workouts', id(9))).toBeUndefined()
     await engine.sync()
     expect(engine.view().read('workouts', id(9))).toEqual(remote)
+  })
+
+  it('rejecting every entry of a multi-entry chunk quarantines nothing and reports offline', async () => {
+    const server = okServer(() => true)
+    const { engine } = engineWith(server.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    engine.mutate('logSet', setArgs(2))
+    engine.mutate('logSet', setArgs(3))
+    const report = await engine.sync()
+    expect(report).toEqual({ outcome: 'offline', pushed: 0, pulled: 0, quarantined: [] })
+    expect(server.pulls).toEqual([])
+    expect(engine.pending().map((m) => m.state)).toEqual(['queued', 'queued', 'queued'])
+    expect(engine.view().list('sets')).toHaveLength(2)
+  })
+
+  it('a rejected single-entry chunk is still quarantined', async () => {
+    const server = okServer(() => true)
+    const { engine } = engineWith(server.transport)
+    const m = engine.mutate('startWorkout', workoutArgs).mutationId
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced', quarantined: [m] })
+  })
+
+  it('retry moves a quarantined entry back to queued and into the view', async () => {
+    let poisonId = ''
+    const server = okServer((m) => m.id === poisonId)
+    const { engine } = engineWith(server.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    const b = engine.mutate('logSet', setArgs(2)).mutationId
+    poisonId = b
+    await engine.sync()
+    expect(engine.view().list('sets')).toEqual([])
+    engine.retry(b)
+    expect(engine.pending()).toEqual([
+      expect.objectContaining({ id: b, state: 'queued', error: null }),
+    ])
+    expect(engine.view().list('sets')).toEqual([setArgs(2)])
+    expect(() => engine.retry(b)).toThrow(RangeError)
+    expect(() => engine.retry('missing')).toThrow(RangeError)
+    poisonId = ''
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced', pushed: 1 })
+    expect(engine.pending()).toEqual([])
+  })
+
+  it('reset re-queues acked, re-pushes and re-pulls', async () => {
+    const storage = createMemoryReplicaStorage()
+    // Local state from an older server history: base rows, cursor 50, an acked entry at seq 60.
+    storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
+    storage.applyChange({ id: id(8), op: 'put', table: 'sets', row: setArgs(8) })
+    storage.setCursor(50)
+    storage.enqueue({
+      id: 'old-ack',
+      name: 'logSet',
+      args: setArgs(7),
+      state: 'acked',
+      appliedSeq: 60,
+      error: null,
+    })
+    const server = okServer()
+    const { engine } = engineWith(server.transport, storage)
+    const fresh = engine.mutate('logSet', setArgs(2)).mutationId
+
+    const report = await engine.sync()
+    expect(server.pulls).toEqual([
+      [50, 250],
+      [0, 250],
+    ])
+    expect(server.pushes).toEqual([[fresh], ['old-ack', fresh]])
+    expect(report.outcome).toBe('synced')
+    expect(storage.get('sets', id(8))).toBeUndefined() // the old history is gone
+    expect(storage.cursor()).toBe(3)
+    expect(engine.pending()).toEqual([])
+    expect(
+      engine
+        .view()
+        .list('sets')
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual([id(2), id(7)])
+  })
+
+  it('a second reset in the same sync reports offline', async () => {
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })) }),
+      pull: () => ({ kind: 'reset' }),
+    })
+    const { engine } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline' })
+    expect(t.pulls).toEqual([
+      [0, 250],
+      [0, 250],
+    ])
+    expect(t.pushes).toHaveLength(2) // pushed, reset re-queued it, pushed again
+    // Acked against the cursor-0 base, so it still replays and stays visible.
+    expect(engine.pending().map((m) => m.state)).toEqual(['acked'])
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+  })
+
+  it('push ok then pull unavailable drops nothing', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setCursor(10) // a stale cursor above the receipts' seqs
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 3 })) }),
+      pull: () => ({ kind: 'unavailable' }),
+    })
+    const { engine } = engineWith(t.transport, storage)
+    const m = engine.mutate('startWorkout', workoutArgs).mutationId
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline', pushed: 1 })
+    expect(engine.pending()).toEqual([expect.objectContaining({ id: m, state: 'acked' })])
+  })
+
+  it('lower cursor from server is not applied', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setCursor(5)
+    const t = fakeTransport({
+      pull: () => ({
+        kind: 'ok',
+        cursor: 3,
+        hasMore: false,
+        changes: [{ id: id(1), op: 'put', table: 'workouts', row: workoutArgs }],
+      }),
+    })
+    const { engine } = engineWith(t.transport, storage)
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline', pulled: 0 })
+    expect(storage.cursor()).toBe(5)
+    expect(storage.get('workouts', id(1))).toBeUndefined()
+  })
+
+  it('a missing receipt leaves that entry queued', async () => {
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: [{ id: batch[0]?.id ?? '', appliedSeq: 1 }] }),
+      pull: () => ({
+        kind: 'ok',
+        cursor: 1,
+        hasMore: false,
+        changes: [{ id: id(1), op: 'put', table: 'workouts', row: workoutArgs }],
+      }),
+    })
+    const { engine } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    const b = engine.mutate('logSet', setArgs(2)).mutationId
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced', pushed: 1 })
+    expect(engine.pending()).toEqual([expect.objectContaining({ id: b, state: 'queued' })])
+    expect(engine.view().list('sets')).toEqual([setArgs(2)])
+  })
+
+  it('an ok pull that stops below an acked appliedSeq keeps the entry and its row visible', async () => {
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 5 })) }),
+      pull: () => ({ kind: 'ok', cursor: 4, hasMore: false, changes: [] }),
+    })
+    const { engine } = engineWith(t.transport)
+    const m = engine.mutate('startWorkout', workoutArgs).mutationId
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced' })
+    expect(engine.pending()).toEqual([
+      expect.objectContaining({ id: m, state: 'acked', appliedSeq: 5 }),
+    ])
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+  })
+
+  it('mutate during an in-flight sync is not pushed by it and stays queued', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const server = okServer()
+    const t = fakeTransport({
+      push: async (batch) => {
+        await gate
+        return server.transport.push(batch)
+      },
+      pull: (cursor, limit) => server.transport.pull(cursor, limit),
+    })
+    const { engine } = engineWith(t.transport)
+    const a = engine.mutate('startWorkout', workoutArgs).mutationId
+    const running = engine.sync()
+    await vi.waitFor(() => expect(t.pushes).toHaveLength(1))
+    const b = engine.mutate('logSet', setArgs(2)).mutationId
+    release()
+    await running
+    expect(t.pushes).toEqual([[a]])
+    expect(engine.pending()).toEqual([expect.objectContaining({ id: b, state: 'queued' })])
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+    expect(engine.view().list('sets')).toEqual([setArgs(2)])
   })
 
   it('discard of a non-quarantined id throws RangeError and leaves the queue alone', () => {

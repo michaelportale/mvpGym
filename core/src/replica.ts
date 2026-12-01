@@ -33,6 +33,8 @@ export interface ReplicaStorage extends RowBackend {
   setCursor(cursor: number): void
   /** put = upsert body, clear deletedAt; delete = mark deleted (archivedRow becomes the body). */
   applyChange(change: Change): void
+  /** Forget all base rows (live and deleted) and set the cursor to 0; the queue is kept. */
+  resetBase(): void
   /** If `fn` throws, base, queue and cursor are left unchanged. */
   transaction<T>(fn: () => T): T
 }
@@ -152,6 +154,10 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
       if ('archivedRow' in change)
         base.insert(table, copy({ ...change.archivedRow, id: change.id }))
       if (base.get(change.table, change.id)) base.softDelete(table, change.id, change.deletedAt)
+    },
+    resetBase() {
+      base = createMemoryStore()
+      cursor = 0
     },
     transaction(fn) {
       const saved = { base: base.clone(), queue: queue.map((m) => ({ ...m })), cursor }

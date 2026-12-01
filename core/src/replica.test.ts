@@ -142,6 +142,24 @@ describe('replica', () => {
     expect(storage.pending().map((m) => m.id)).toEqual(['b'])
   })
 
+  it('resetBase clears live and deleted base rows and the cursor but keeps the queue', () => {
+    const storage = seeded()
+    storage.applyChange({
+      id: id(7),
+      op: 'delete',
+      table: 'exercises',
+      deletedAt: NOW,
+      archivedRow: { id: id(7), name: 'Old' },
+    })
+    storage.setCursor(12)
+    storage.enqueue(logSet())
+    storage.resetBase()
+    expect(storage.get('workouts', id(1))).toBeUndefined()
+    expect(storage.get('exercises', id(7))).toBeUndefined()
+    expect(storage.cursor()).toBe(0)
+    expect(storage.pending().map((m) => m.id)).toEqual(['m1'])
+  })
+
   it('transaction restores base, queue and cursor when fn throws', () => {
     const storage = seeded()
     storage.enqueue(logSet())

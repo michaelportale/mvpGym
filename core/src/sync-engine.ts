@@ -18,6 +18,8 @@ export type PushResult =
 
 export type PullResult =
   | { kind: 'ok'; cursor: number; hasMore: boolean; changes: Change[] }
+  /** The local cursor belongs to a different server history (server reset or restore). */
+  | { kind: 'reset' }
   | { kind: 'unauthorized' }
   | { kind: 'unavailable' }
 
@@ -39,6 +41,8 @@ export interface SyncEngine {
   pending(): readonly PendingMutation[]
   /** Only quarantined mutations can be discarded; anything else throws RangeError. */
   discard(mutationId: string): void
+  /** Move a quarantined mutation back to queued; anything else throws RangeError. */
+  retry(mutationId: string): void
   /** Concurrent calls share the in-flight sync. */
   sync(): Promise<SyncReport>
 }
@@ -76,8 +80,14 @@ export function createSyncEngine(deps: {
   async function runSync(): Promise<SyncReport> {
     const report: SyncReport = { outcome: 'synced', pushed: 0, pulled: 0, quarantined: [] }
 
-    // Push in enqueue order; each chunk resolves before the next is sent.
-    async function push(batch: PendingMutation[]): Promise<Outcome | null> {
+    /**
+     * Push in enqueue order; each request resolves before the next is sent. Rejections bisect
+     * down to single entries, which are collected in `poison` rather than quarantined here.
+     */
+    async function push(
+      batch: PendingMutation[],
+      poison: { m: PendingMutation; code: string }[],
+    ): Promise<Outcome | null> {
       const result = await transport.push(batch.map(({ id, name, args }) => ({ id, name, args })))
       switch (result.kind) {
         case 'ok': {
@@ -97,12 +107,11 @@ export function createSyncEngine(deps: {
         case 'rejected': {
           const [only] = batch
           if (batch.length === 1 && only) {
-            quarantine(only, result.code)
-            report.quarantined.push(only.id)
+            poison.push({ m: only, code: result.code })
             return null
           }
           const mid = Math.floor(batch.length / 2)
-          return (await push(batch.slice(0, mid))) ?? (await push(batch.slice(mid)))
+          return (await push(batch.slice(0, mid), poison)) ?? (await push(batch.slice(mid), poison))
         }
         case 'unauthorized':
           return 'unauthorized'
@@ -111,46 +120,84 @@ export function createSyncEngine(deps: {
       }
     }
 
-    const queued = storage.pending().filter((m) => m.state === 'queued')
-    for (let i = 0; i < queued.length; i += MAX_PUSH_BATCH) {
-      const stop = await push(queued.slice(i, i + MAX_PUSH_BATCH))
-      if (stop === 'unauthorized') return { ...report, outcome: stop }
-      if (stop === 'offline') {
-        report.outcome = stop
-        break
+    async function pushQueued(): Promise<Outcome | null> {
+      const queued = storage.pending().filter((m) => m.state === 'queued')
+      for (let i = 0; i < queued.length; i += MAX_PUSH_BATCH) {
+        const chunk = queued.slice(i, i + MAX_PUSH_BATCH)
+        const poison: { m: PendingMutation; code: string }[] = []
+        const stop = await push(chunk, poison)
+        // Safety brake: a server rejecting every entry of a multi-entry chunk is far more likely
+        // broken (or misrouted) than every mutation being bad. Quarantine nothing; retry later.
+        if (chunk.length > 1 && poison.length === chunk.length) return 'offline'
+        for (const { m, code } of poison) {
+          quarantine(m, code)
+          report.quarantined.push(m.id)
+        }
+        if (stop) return stop
       }
+      return null
     }
 
-    if (report.outcome === 'synced') {
+    /** Pull to the end. Returns the cursor reached when the server said there is no more. */
+    async function pullAll(): Promise<number | 'offline' | 'unauthorized' | 'reset'> {
       for (;;) {
         const cursor = storage.cursor()
         const page = await transport.pull(cursor, MAX_PULL_PAGE)
-        if (page.kind === 'unauthorized') return { ...report, outcome: 'unauthorized' }
-        if (page.kind === 'unavailable') {
-          report.outcome = 'offline'
-          break
-        }
+        if (page.kind === 'unauthorized') return 'unauthorized'
+        if (page.kind === 'unavailable') return 'offline'
+        if (page.kind === 'reset') return 'reset'
+        // Never rewind; a page that claims more without advancing would loop forever.
+        if (page.cursor < cursor || (page.hasMore && page.cursor === cursor)) return 'offline'
         storage.transaction(() => {
           for (const change of page.changes) storage.applyChange(change)
           storage.setCursor(page.cursor)
         })
         invalidate()
         report.pulled += page.changes.length
-        if (!page.hasMore) break
-        if (page.cursor <= cursor) {
-          // A server that claims more but does not advance would loop forever.
+        if (!page.hasMore) return page.cursor
+      }
+    }
+
+    let resets = 0
+    for (;;) {
+      const pushStop = await pushQueued()
+      if (pushStop === 'unauthorized') return { ...report, outcome: pushStop }
+      if (pushStop === 'offline') {
+        report.outcome = 'offline'
+        break
+      }
+      const pulled = await pullAll()
+      if (pulled === 'unauthorized') return { ...report, outcome: pulled }
+      if (pulled === 'reset') {
+        if (resets > 0) {
           report.outcome = 'offline'
           break
         }
+        resets += 1
+        // The server's history no longer matches ours, possibly restored from a backup older
+        // than our acks: drop the base and re-push every acked mutation (receipts are
+        // idempotent by mutation id), then pull from 0.
+        storage.transaction(() => {
+          storage.resetBase()
+          for (const m of storage.pending())
+            if (m.state === 'acked') storage.setPending({ ...m, state: 'queued', appliedSeq: null })
+        })
+        invalidate()
+        continue
       }
-      const cursor = storage.cursor()
+      if (pulled === 'offline') {
+        report.outcome = 'offline'
+        break
+      }
+      // Drop acks only against a cursor that this sync's pull actually reached.
       const done = storage
         .pending()
-        .filter((m) => m.state === 'acked' && m.appliedSeq !== null && m.appliedSeq <= cursor)
+        .filter((m) => m.state === 'acked' && m.appliedSeq !== null && m.appliedSeq <= pulled)
       if (done.length > 0) {
         storage.drop(done.map((m) => m.id))
         invalidate()
       }
+      break
     }
 
     // Queued entries that no longer replay become discardable. Acked ones are already on the
@@ -203,6 +250,13 @@ export function createSyncEngine(deps: {
       if (m?.state !== 'quarantined')
         throw new RangeError(`mutation ${mutationId} is not quarantined`)
       storage.drop([mutationId])
+      invalidate()
+    },
+    retry(mutationId) {
+      const m = storage.pending().find((p) => p.id === mutationId)
+      if (m?.state !== 'quarantined')
+        throw new RangeError(`mutation ${mutationId} is not quarantined`)
+      storage.setPending({ ...m, state: 'queued', error: null })
       invalidate()
     },
     sync() {
