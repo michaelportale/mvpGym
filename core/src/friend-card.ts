@@ -112,12 +112,21 @@ export function buildFriendCard(
     )
   }
 
-  const eligible = workouts.filter((workout) => {
-    if (!isFinished(workout) || workout.endedAt === null) return false
-    const startMs = Date.parse(workout.startedAt)
-    const endMs = Date.parse(workout.endedAt)
-    return Number.isFinite(startMs) && Number.isFinite(endMs) && startMs <= nowMs && endMs <= nowMs
-  })
+  const eligible = workouts
+    .filter((workout) => {
+      if (!isFinished(workout) || workout.endedAt === null) return false
+      const startMs = Date.parse(workout.startedAt)
+      const endMs = Date.parse(workout.endedAt)
+      return (
+        Number.isFinite(startMs) && Number.isFinite(endMs) && startMs <= nowMs && endMs <= nowMs
+      )
+    })
+    .map((workout) => ({
+      ...workout,
+      sets: workout.sets.filter(
+        (set) => set.completedAt !== null && Date.parse(set.completedAt) <= nowMs,
+      ),
+    }))
 
   const mainLifts: MainLiftSummary[] = []
   const seenLiftIds = new Set<string>()

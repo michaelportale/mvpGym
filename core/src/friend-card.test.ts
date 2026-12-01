@@ -67,6 +67,18 @@ const mkWorkout = (
 })
 
 describe('buildFriendCard', () => {
+  it('computes lift records only from sets completed by the card timestamp', () => {
+    const now = '2026-11-28T12:00:00Z'
+    const earlier = '2026-11-27T10:00:00Z'
+    const workout = mkWorkout('w1', earlier, [
+      mkSet('earlier', 'squat', kg(80), 1, earlier),
+      mkSet('future', 'squat', kg(100), 1, '2026-11-29T10:00:00Z'),
+      mkSet('undated', 'squat', kg(120), 1, 'unknown'),
+    ])
+    const card = buildFriendCard([workout], lookup, { now, mainLiftIds: ['squat'] })
+    expect(card.mainLifts).toMatchObject([{ e1rmKg: 80, achievedAt: earlier }])
+  })
+
   it('returns an empty card when there are no workouts', () => {
     expect(
       buildFriendCard([], lookup, {
