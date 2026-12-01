@@ -35,7 +35,7 @@ progression schemes, horizontal scaling.
 
 ## Repository
 
-npm workspaces, TypeScript everywhere, strict mode. Michael Portale's application source is
+npm workspaces, TypeScript everywhere, strict mode. The application source is
 private and proprietary. The exercise catalogue has its own Unlicense notice in `NOTICE.md`.
 
 | Package   | What it is                                                                             | Runs on                                      |
@@ -161,3 +161,9 @@ workflow will build the iOS app and upload it to TestFlight.
 | P3    | Scoped API tokens, `mcp/` with read + scoped write tools generated from mutation schemas                         |
 | P4    | Friends: invite codes, precomputed cards, revoke                                                                 |
 | P5    | Independent Expo iPhone app on `core/` + sync, optional personal history import, public deployment and demo      |
+
+## Build, test, run
+
+- `npm install`, then `npm run check` (typecheck, Biome lint, Vitest). Node 24 is pinned in `.nvmrc`.
+- Run the server: `PORT=3000 DATABASE_PATH=./data/app.db npm start -w server`.
+- `npm run catalogue` regenerates `core/src/catalogue.json` from the pinned upstream data (SHA-256 verified); never edit it by hand.

@@ -5,3 +5,8 @@ coverage/
 *.db-wal
 *.db-shm
 .DS_Store
+
+# Docs allowlist: only these may live in docs/
+docs/*
+!docs/ARCHITECTURE.md
+!docs/CHANGELOG.md
