@@ -26,10 +26,10 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
       if (!can(actor, definition.scope, actor.userId)) throw new HttpError(403, 'forbidden')
-      const argsJson = JSON.stringify(definition.args.parse(args))
       const previous = lookup.get(actor.userId, id)
+      if (previous && previous.name !== name) throw new HttpError(409, 'mutation_conflict')
+      const argsJson = JSON.stringify(definition.args.parse(args))
       if (previous) {
-        if (previous.name !== name) throw new HttpError(409, 'mutation_conflict')
         const previousArgs = definition.args.parse(JSON.parse(String(previous.args)))
         // Compare JSON values so object key order and the sign on zero do not affect replay.
         if (!isDeepStrictEqual(JSON.parse(JSON.stringify(previousArgs)), JSON.parse(argsJson))) {
