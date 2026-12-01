@@ -1,18 +1,10 @@
 # gym-next
 
-An iPhone-first strength-training app for a small circle of people (the owner, a partner,
-friends), with a planned public API and MCP server that AI agents will use the same way the app
-does.
-
-That is the design, not the full current state. What exists today is `core/` (units, UUIDv7
-ids, exercise model + 678-entry catalogue, workouts/sets, routines, e1RM, linear and double
-progression, PRs, and friend-card projection) and a `server/` skeleton with `GET /health` over
-SQLite. Still planned, per [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): validated mutations
-and offline push/pull sync, auth and scoped tokens, the read/write MCP server, precomputed
-friend cards on the server, and the Expo iPhone app.
-
-Status: **P1 complete (`core/` domain logic); P2 (`server/`) next.** See
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
+gym-next is a private, iPhone-first strength-training project. The training model and HTTP
+server are implemented. The server stores training rows in SQLite, authenticates people with
+password sessions or configured passkeys, and serves the exercise catalogue, writes and offline
+sync over HTTP. The next phase adds scoped agent tokens and MCP. The iPhone app follows in P5.
+See [the architecture and phase plan](docs/ARCHITECTURE.md).
 
 ## Requirements
 
@@ -42,6 +34,43 @@ tailscale serve --bg --https=8443 http://127.0.0.1:3100
 ```
 
 Open `/health` on the HTTPS URL printed by Serve from a device on your tailnet.
+
+## Accounts and API access
+
+Provision an account locally on the host Mac using the same database path as the server.
+From the repository root in zsh, enter a password of at least 15 characters at the hidden prompt:
+
+```sh
+read -rs 'gym_password?New gym-next password: '
+printf '%s\n' "$gym_password" | DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/provision.ts alice "Alice" kg
+unset gym_password
+```
+
+Use `POST /v1/auth/login` with JSON fields `login`, `password`, and `device`. Send the returned
+token in `Authorization: Bearer <token>`. Sessions expire after 30 days. `POST /v1/auth/logout`
+revokes the current token. Connect your phone over HTTPS through Tailscale Serve. The Node
+process defaults to `127.0.0.1`.
+
+- `GET /openapi.json` lists the operations and exact input shapes for the running configuration.
+- `GET /v1/catalogue` returns the shared exercises. Use the original catalogue ID or a UUIDv7
+  for an exercise you create.
+- `POST /v1/mutations/<name>` accepts `{ "id": "<mutation UUIDv7>", "args": { ... } }`.
+  The mutation ID identifies the request. An entity's ID goes in its arguments.
+- `POST /v1/sync/push` accepts a `mutations` array of 1–100 objects with `id`, `name`, and
+  `args`. The batch commits together. Retry a lost response with the same mutation IDs and
+  payloads. Reusing an ID with different arguments returns a conflict.
+- `GET /v1/sync/pull?cursor=0&limit=100` returns the owner's current rows and deletion markers.
+  Apply them by table and row ID. Save the returned cursor with the changes, and keep pulling
+  while `hasMore` is true. A page may end early to keep the response near 1 MiB. During a
+  fresh sync, stage unresolved references across pages. Archived exercise and routine markers
+  include `archivedRow` so historical workouts can still display their names. For sets or
+  routine items with the same position, sort by ID.
+
+**Optional passkeys.** Set both `PASSKEY_RP_ID` (your chosen domain) and `PASSKEY_ORIGIN`
+(the exact HTTPS origin, including any nondefault port) before starting the server. A signed-in
+user can enroll a discoverable passkey. Enrollment and login each use an options endpoint
+followed by a verification endpoint. See the generated contract for their paths. Choose a stable
+domain before enrolling production devices because passkeys are tied to the relying-party ID.
 
 ## Ownership
 
