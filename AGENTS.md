@@ -11,18 +11,18 @@ structural changes).
 **Precedence:** the closest `AGENTS.md` to the files you change wins; explicit user prompts
 override files.
 
-## Commands (verified 2026-11-28; CI pins Node 24 via `.nvmrc`)
+## Commands (verified 2026-12-01; CI pins Node 24 via `.nvmrc`)
 
 > Source: `.github/workflows/ci.yml` + `package.json`. Run from repo root.
 
 | Task                                             | Command                                                     | ~Time |
 | ------------------------------------------------ | ----------------------------------------------------------- | ----- |
 | Install                                          | `npm install`                                               | ~5s   |
-| Full check (typecheck + lint + test)             | `npm run check`                                             | <2s   |
+| Full check (typecheck + lint + test)             | `npm run check`                                             | ~15s  |
 | Typecheck                                        | `npm run typecheck`                                         | <1s   |
 | Lint                                             | `npm run lint`                                              | <1s   |
 | Format (writes files)                            | `npm run format`                                            | <1s   |
-| Tests (all)                                      | `npm test`                                                  | <1s   |
+| Tests (all)                                      | `npm test`                                                  | ~12s  |
 | Test (single file)                               | `npx vitest run core/src/units.test.ts`                     | <1s   |
 | Regenerate catalogue (network; output committed) | `npm run catalogue`                                         | ~2s   |
 | Start server                                     | `PORT=3000 DATABASE_PATH=./data/app.db npm start -w server` | -     |
@@ -31,8 +31,8 @@ override files.
 
 ```
 core/     pure domain logic (no I/O, no node:*; tsconfig has types: []). Barrel: core/src/index.ts
-server/   node:http API + node:sqlite; .ts run directly by Node 24 type stripping
-mcp/      planned (P3): MCP server with read + scoped write tools over HTTP API
+server/   node:http API, auth, SQLite migration, validated mutations, owner sync and OpenAPI
+mcp/      planned (P3): scoped agent tokens and MCP tools over the HTTP API
 app/      planned (P5): Expo iPhone app over core/ + expo-sqlite sync
 scripts/  repo tooling; build-catalogue.ts regenerates core/src/catalogue.json
 docs/     ARCHITECTURE.md (authoritative design + phase plan)
@@ -48,18 +48,20 @@ docs/     ARCHITECTURE.md (authoritative design + phase plan)
 
 ## Utilities (check before creating new)
 
-| Need                              | Use                                                 | Location                               |
-| --------------------------------- | --------------------------------------------------- | -------------------------------------- |
-| Unit conversion & plate rounding  | `toKg`, `fromKg`, `convert`, `roundToIncrement`     | `core/src/units.ts`                    |
-| Time-ordered client IDs           | `uuidv7(nowMs, random)`                             | `core/src/ids.ts`                      |
-| Exercise model & catalogue lookup | `CATALOGUE`, `exerciseById`, `EQUIPMENT`, `MUSCLES` | `core/src/exercise.ts`, `catalogue.ts` |
-| Set/workout helpers               | `loadKg`, `isDone`, `isFinished`, `compareWorkouts` | `core/src/workout.ts`                  |
-| Routines & prescriptions          | `Routine`, `RoutineItem`, `assertValidRoutineItem`  | `core/src/routine.ts`                  |
-| Estimated 1RM                     | `estimate1RM`, `bestE1RM`                           | `core/src/e1rm.ts`                     |
-| Progression                       | `recommendProgression` (linear & double)            | `core/src/progression.ts`              |
-| Personal records                  | `exercisePRs`, `findPrEvents`                       | `core/src/prs.ts`                      |
-| Friend card projection            | `buildFriendCard`                                   | `core/src/friend-card.ts`              |
-| SQLite WAL handle                 | `openDatabase`, `schemaVersion`                     | `server/src/db.ts`                     |
+| Need                              | Use                                                 | Location                                                 |
+| --------------------------------- | --------------------------------------------------- | -------------------------------------------------------- |
+| Unit conversion & plate rounding  | `toKg`, `fromKg`, `convert`, `roundToIncrement`     | `core/src/units.ts`                                      |
+| Time-ordered client IDs           | `uuidv7(nowMs, random)`                             | `core/src/ids.ts`                                        |
+| Exercise model & catalogue lookup | `CATALOGUE`, `exerciseById`, `EQUIPMENT`, `MUSCLES` | `core/src/exercise.ts`, `catalogue.ts`                   |
+| Set/workout helpers               | `loadKg`, `isDone`, `isFinished`, `compareWorkouts` | `core/src/workout.ts`                                    |
+| Routines & prescriptions          | `Routine`, `RoutineItem`, `assertValidRoutineItem`  | `core/src/routine.ts`                                    |
+| Estimated 1RM                     | `estimate1RM`, `bestE1RM`                           | `core/src/e1rm.ts`                                       |
+| Progression                       | `recommendProgression` (linear & double)            | `core/src/progression.ts`                                |
+| Personal records                  | `exercisePRs`, `findPrEvents`                       | `core/src/prs.ts`                                        |
+| Friend card projection            | `buildFriendCard`                                   | `core/src/friend-card.ts`                                |
+| Shared training mutation registry | `trainingMutations`, `defineMutation`               | `core/src/training-mutations.ts`, `core/src/mutation.ts` |
+| Owner sync                        | `pushMutations`, `pullChanges`                      | `server/src/sync.ts`                                     |
+| SQLite WAL handle                 | `openDatabase`, `schemaVersion`                     | `server/src/db.ts`                                       |
 
 ## Heuristics (quick decisions)
 
@@ -73,10 +75,10 @@ docs/     ARCHITECTURE.md (authoritative design + phase plan)
 ## Key Decisions
 
 - TypeScript `strict`, `noUncheckedIndexedAccess`, `erasableSyntaxOnly`, `verbatimModuleSyntax`; relative imports end in `.ts`; no enums, namespaces, or parameter properties.
-- Runtime dependency-free so far; Node 24 built-ins (`node:http`, `node:sqlite`) run `.ts` directly without a build step.
+- Node 24 runs TypeScript directly. Zod v4 validates wire data and generates input schemas. SimpleWebAuthn verifies passkey ceremonies.
 - Decoupled from `openGym`: build `gym-next` cleanly in its own model; never copy `openGym` code/data or mirror `training.js`.
 - v1 agents get both read and scoped write access across HTTP API and MCP via the same mutation schemas.
-- P2 uses Zod v4 in `core/` for mutation input validation and JSON Schema export.
+- Personal testing uses Tailscale Serve and a loopback-only Node listener by default.
 
 ## Boundaries
 
@@ -102,7 +104,7 @@ docs/     ARCHITECTURE.md (authoritative design + phase plan)
 
 ## Codebase State
 
-- Status: **P1 (`core/` domain logic) complete** — `units`, `ids`, `exercise`, `catalogue`, `workout`, `routine`, `e1rm`, `progression`, `prs`, and `friend-card` are implemented and tested; **P2 (`server/` schema, auth, mutations, sync, OpenAPI)** is next.
+- Status: **P2 server implemented.** Password sessions, opt-in passkeys, SQLite migration, training mutations, owner-scoped sync and generated OpenAPI are available. **P3** adds scoped agent tokens and MCP.
 - CI pins Node 24 (`.nvmrc`); local machine also runs cleanly on Node 26.
 - P5 builds a separate Expo app with its own bundle ID and TestFlight listing.
 

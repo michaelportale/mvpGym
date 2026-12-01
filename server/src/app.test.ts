@@ -31,7 +31,7 @@ describe('server', () => {
   it('opens the database in WAL mode', () => {
     const row = db.prepare('PRAGMA journal_mode').get()
     expect(row?.journal_mode).toBe('wal')
-    expect(schemaVersion(db)).toBe(0)
+    expect(schemaVersion(db)).toBe(1)
   })
 
   it('serves /health', async () => {

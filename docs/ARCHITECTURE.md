@@ -100,13 +100,23 @@ entries in `changes`). Why not CRDTs: the only concurrent edits in this domain a
 by a person and an agent (or rare multi-device corrections); per-field last-writer-wins in
 server order is correct for that and needs no library.
 
+The P2 transport accepts direct mutations or atomic batches of up to 100. Each mutation has a
+client-generated UUIDv7 distinct from the row ID. Receipts are keyed by owner and mutation ID.
+Replaying the same request returns the persisted result. Reusing that ID with different
+arguments is a conflict. Pull reads one consistent snapshot, advances over scanned events, and
+returns current rows or tombstones. The bundled catalogue is available separately. Archiving a
+workout or routine emits tombstones for its child rows. Existing references to archived custom
+exercises or routines preserve training history.
+
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
 app, the API and the agents cannot drift apart.
 
 ## Auth and authorization
 
-- **People:** passkeys (iOS Associated Domains, so this needs the public domain), with password
-  as fallback. A session is an opaque token stored in the iOS keychain; only its hash is stored.
+- **People:** locally provisioned accounts use scrypt password verification and revocable 30-day
+  sessions. Passkeys can be enrolled after login when the operator supplies a relying-party ID
+  and exact HTTPS origin. Native iOS passkeys also require Associated Domains. The server stores
+  only a digest of each session token. The planned iPhone client will keep the token in the keychain.
 - **Agents:** scoped API tokens a person creates in the app (a recognisable prefix, 256 random
   bits, stored as SHA-256, expiry, revocable). Scopes are per category: `workouts`, `routines`,
   `bodyweight`, each `read` or `write`. Both the HTTP API and MCP enforce the same token scopes.
