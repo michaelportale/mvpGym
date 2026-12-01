@@ -200,6 +200,10 @@ export function createSyncEngine(deps: {
       break
     }
 
+    // Only a completed pull makes the base trustworthy (after a reset it may even be empty), so
+    // a local replay failure only means something when this sync's pull finished.
+    if (report.outcome !== 'synced') return report
+
     // Queued entries that no longer replay become discardable. Acked ones are already on the
     // server, so they are left to be dropped by the cursor.
     const { failed } = buildView(storage, nowIso())

@@ -258,21 +258,77 @@ describe('sync engine', () => {
     expect(engine.pending()).toEqual([])
   })
 
-  it('quarantines queued entries that no longer replay against the base, even when offline', async () => {
+  it('quarantines queued entries that no longer replay after a completed pull', async () => {
     const t = fakeTransport({
-      push: () => ({ kind: 'unavailable' }),
+      push: () => ({ kind: 'ok', receipts: [] }), // no receipt: the entry stays queued
+      pull: () => ({
+        kind: 'ok',
+        cursor: 2,
+        hasMore: false,
+        changes: [{ id: id(1), op: 'delete', table: 'workouts', deletedAt: NOW }],
+      }),
     })
+    const storage = createMemoryReplicaStorage()
+    const { engine } = engineWith(t.transport, storage)
+    storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
+    const m = engine.mutate('logSet', setArgs(2)).mutationId
+    const report = await engine.sync()
+    expect(report).toEqual({ outcome: 'synced', pushed: 0, pulled: 1, quarantined: [m] })
+    expect(engine.pending()).toEqual([
+      expect.objectContaining({ id: m, state: 'quarantined', error: 'row_not_found' }),
+    ])
+  })
+
+  it('never quarantines locally when the pull did not complete', async () => {
+    const t = fakeTransport({ push: () => ({ kind: 'unavailable' }) })
     const storage = createMemoryReplicaStorage()
     const { engine } = engineWith(t.transport, storage)
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     const m = engine.mutate('logSet', setArgs(2)).mutationId
     storage.applyChange({ id: id(1), op: 'delete', table: 'workouts', deletedAt: NOW })
     expect(buildView(storage, NOW).failed).toEqual([{ id: m, code: 'row_not_found' }])
+    expect(await engine.sync()).toEqual({
+      outcome: 'offline',
+      pushed: 0,
+      pulled: 0,
+      quarantined: [],
+    })
+    expect(engine.pending()).toEqual([expect.objectContaining({ id: m, state: 'queued' })])
+  })
+
+  it('reset then an unavailable re-push quarantines nothing', async () => {
+    const storage = createMemoryReplicaStorage()
+    // The workout lives only in the base; its startWorkout left the queue long ago.
+    storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
+    storage.setCursor(50)
+    storage.enqueue({
+      id: 'old-ack',
+      name: 'logSet',
+      args: setArgs(7),
+      state: 'acked',
+      appliedSeq: 60,
+      error: null,
+    })
+    let pushes = 0
+    const t = fakeTransport({
+      push: (batch) => {
+        pushes += 1
+        return pushes === 1
+          ? { kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })) }
+          : { kind: 'unavailable' }
+      },
+      pull: () => ({ kind: 'reset' }),
+    })
+    const { engine } = engineWith(t.transport, storage)
+    const fresh = engine.mutate('logSet', setArgs(2)).mutationId
     const report = await engine.sync()
-    expect(report).toEqual({ outcome: 'offline', pushed: 0, pulled: 0, quarantined: [m] })
-    expect(engine.pending()).toEqual([
-      expect.objectContaining({ id: m, state: 'quarantined', error: 'row_not_found' }),
+    expect(report).toMatchObject({ outcome: 'offline', quarantined: [] })
+    expect(t.pushes).toEqual([[fresh], ['old-ack', fresh]])
+    expect(engine.pending().map((m) => [m.id, m.state])).toEqual([
+      ['old-ack', 'queued'],
+      [fresh, 'queued'],
     ])
+    expect(() => engine.view()).not.toThrow()
   })
 
   it('view after mutate reflects the new row without a rebuild', () => {
