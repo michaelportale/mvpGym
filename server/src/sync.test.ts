@@ -69,6 +69,13 @@ it('replays identical mutation receipts after reordered keys and rejects conflic
   ).toThrow()
   expect(pullChanges(db, alice, 0, 10).changes).toHaveLength(3)
 })
+it('rejects a reused ID with a different operation before validating its arguments', () => {
+  const applied = pushMutations(db, alice, [start])
+  expect(() => pushMutations(db, alice, [op(101, 'deleteWorkout', {})])).toThrow(
+    expect.objectContaining({ status: 409, code: 'mutation_conflict' }),
+  )
+  expect(pushMutations(db, alice, [start])).toEqual(applied)
+})
 it('rolls back an entire queue on late failure, including the cursor and receipt', () => {
   const update = op(103, 'updateSettings', { id: alice.userId, patch: { unit: 'lb' } })
   expect(() =>
@@ -97,6 +104,18 @@ it('keeps users isolated for parent lookup, mutation replay and pull, including 
     { table: 'workouts', row: { id: workout.id, note: null } },
   ])
   expect(JSON.stringify(page)).not.toContain('B only')
+})
+it('syncs independently inserted sets that share a parent and position', () => {
+  const second = { ...set, id: id(3), reps: 6 }
+  pushMutations(db, alice, [start])
+  pushMutations(db, alice, [op(103, 'logSet', second)])
+  pushMutations(db, alice, [log])
+
+  const page = pullChanges(db, alice, 0, 10)
+  expect(page.changes.filter(({ table }) => table === 'sets')).toEqual([
+    { table: 'sets', op: 'put', id: second.id, row: second },
+    { table: 'sets', op: 'put', id: set.id, row: set },
+  ])
 })
 it('paginates repeated touches, emits subtree tombstones, and prevents writes to a deleted parent', () => {
   pushMutations(db, alice, [
