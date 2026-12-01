@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { DatabaseSync } from 'node:sqlite'
 import {
@@ -19,9 +19,10 @@ export interface PasskeyConfig {
   origin: string
 }
 
-type Purpose = 'register' | 'authenticate'
 const CHALLENGE_MS = 5 * 60_000
-const MAX_CHALLENGES_PER_PURPOSE = 256
+const MAX_REGISTRATION_CHALLENGES = 256
+const MAX_LOGIN_CEREMONY_LENGTH = 128
+const CHALLENGE_ENCODING_LENGTH = 43
 const MAX_PASSKEYS_PER_USER = 16
 const transports = new Set(['ble', 'hybrid', 'internal', 'nfc', 'smart-card', 'usb'])
 
@@ -71,6 +72,10 @@ function normalizeTransports(value: unknown): string[] {
 
 function invalidResponse(): HttpError {
   return new HttpError(400, 'invalid_passkey_response')
+}
+
+function invalidCeremony(): HttpError {
+  return new HttpError(400, 'invalid_passkey_ceremony')
 }
 
 function invalidCredentials(): HttpError {
@@ -164,6 +169,9 @@ export function createPasskeys(
 ) {
   validateConfig(config)
   const { rpId, origin } = config
+  const loginSigningKey = randomBytes(32)
+  const loginContext = `gym-next/passkey-login/v1\0${rpId}\0${origin}\0`
+  let lastLoginTime = -Infinity
   const liveAccount = db.prepare(`
     SELECT users.login, users.display_name FROM users JOIN sessions ON sessions.user_id = users.id
     WHERE users.id = ? AND sessions.token_hash = ? AND sessions.expires_at > ?
@@ -184,18 +192,61 @@ export function createPasskeys(
   `)
   const removeExpired = db.prepare('DELETE FROM passkey_challenges WHERE expires_at <= ?')
   const removeRegistration = db.prepare('DELETE FROM passkey_challenges WHERE session_hash = ?')
-  const countChallenges = db.prepare(
-    'SELECT count(*) AS count FROM passkey_challenges WHERE purpose = ?',
-  )
+  const countChallenges = db.prepare('SELECT count(*) AS count FROM passkey_challenges')
   const insertChallenge = db.prepare(`
-    INSERT INTO passkey_challenges (id, purpose, challenge, user_id, session_hash, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO passkey_challenges (id, challenge, user_id, session_hash, expires_at)
+    VALUES (?, ?, ?, ?, ?)
   `)
   const takeChallenge = db.prepare(`
     DELETE FROM passkey_challenges
-    WHERE id = ? AND purpose = ? AND user_id IS ? AND session_hash IS ? AND expires_at > ?
+    WHERE id = ? AND user_id = ? AND session_hash = ? AND expires_at > ?
     RETURNING challenge
   `)
+  const findClaim = db.prepare('SELECT 1 FROM passkey_login_claims WHERE challenge = ?')
+  const removeExpiredClaims = db.prepare('DELETE FROM passkey_login_claims WHERE expires_at <= ?')
+  const claimChallenge = db.prepare(`
+    INSERT INTO passkey_login_claims (challenge, expires_at) VALUES (?, ?)
+    ON CONFLICT(challenge) DO NOTHING
+  `)
+
+  function loginTime(): number {
+    // A wall clock rollback must not revive ceremonies whose claims were pruned.
+    lastLoginTime = Math.max(lastLoginTime, now())
+    return lastLoginTime
+  }
+
+  function signLoginCeremony(payload: string): Buffer {
+    return createHmac('sha256', loginSigningKey).update(loginContext).update(payload).digest()
+  }
+
+  function readLoginCeremony(ceremonyId: string) {
+    if (typeof ceremonyId !== 'string' || ceremonyId.length > MAX_LOGIN_CEREMONY_LENGTH) {
+      throw invalidCeremony()
+    }
+    const [issued, expires, challenge, mac, extra] = ceremonyId.split('.')
+    if (
+      !issued ||
+      !expires ||
+      extra !== undefined ||
+      !base64url(challenge, CHALLENGE_ENCODING_LENGTH) ||
+      challenge.length !== CHALLENGE_ENCODING_LENGTH ||
+      !base64url(mac, CHALLENGE_ENCODING_LENGTH) ||
+      mac.length !== CHALLENGE_ENCODING_LENGTH
+    ) {
+      throw invalidCeremony()
+    }
+    const expectedMac = signLoginCeremony(`${issued}.${expires}.${challenge}`)
+    if (!timingSafeEqual(Buffer.from(mac, 'base64url'), expectedMac)) throw invalidCeremony()
+
+    const issuedAt = Number.parseInt(issued, 36)
+    const expiresAt = Number.parseInt(expires, 36)
+    const time = loginTime()
+    if (!(issuedAt <= time && expiresAt > time && expiresAt - issuedAt === CHALLENGE_MS)) {
+      throw invalidCeremony()
+    }
+    return { challenge, expiresAt }
+  }
+
   function requireSession(actor: Actor, time: string) {
     const row = liveAccount.get(actor.userId, actor.sessionHash, time)
     if (typeof row?.login !== 'string' || typeof row.display_name !== 'string') {
@@ -204,45 +255,29 @@ export function createPasskeys(
     return { login: row.login, displayName: row.display_name }
   }
 
-  function saveChallenge(purpose: Purpose, challenge: string, actor: Actor | null): string {
+  function saveRegistration(challenge: string, actor: Actor): string {
     return transaction(db, () => {
       const timestamp = now()
       const time = new Date(timestamp).toISOString()
       removeExpired.run(time)
-      if (actor) {
-        requireSession(actor, time)
-        removeRegistration.run(actor.sessionHash)
-      }
-      if (Number(countChallenges.get(purpose)?.count) >= MAX_CHALLENGES_PER_PURPOSE) {
+      requireSession(actor, time)
+      removeRegistration.run(actor.sessionHash)
+      if (Number(countChallenges.get()?.count) >= MAX_REGISTRATION_CHALLENGES) {
         throw new HttpError(429, 'too_many_passkey_challenges')
       }
       const id = randomUUID()
       const expiresAt = new Date(timestamp + CHALLENGE_MS).toISOString()
-      insertChallenge.run(
-        id,
-        purpose,
-        challenge,
-        actor?.userId ?? null,
-        actor?.sessionHash ?? null,
-        expiresAt,
-      )
+      insertChallenge.run(id, challenge, actor.userId, actor.sessionHash, expiresAt)
       return id
     })
   }
 
-  function consumeChallenge(id: string, purpose: Purpose, actor: Actor | null): string {
-    if (typeof id !== 'string' || id.length !== 36)
-      throw new HttpError(400, 'invalid_passkey_ceremony')
+  function consumeRegistration(id: string, actor: Actor): string {
+    if (typeof id !== 'string' || id.length !== 36) throw invalidCeremony()
     const time = new Date(now()).toISOString()
-    if (actor) requireSession(actor, time)
-    const row = takeChallenge.get(
-      id,
-      purpose,
-      actor?.userId ?? null,
-      actor?.sessionHash ?? null,
-      time,
-    )
-    if (typeof row?.challenge !== 'string') throw new HttpError(400, 'invalid_passkey_ceremony')
+    requireSession(actor, time)
+    const row = takeChallenge.get(id, actor.userId, actor.sessionHash, time)
+    if (typeof row?.challenge !== 'string') throw invalidCeremony()
     return row.challenge
   }
 
@@ -269,11 +304,11 @@ export function createPasskeys(
         transports: normalizeTransports(JSON.parse(row.transports as string)),
       })),
     })
-    return { ceremonyId: saveChallenge('register', options.challenge, actor), options }
+    return { ceremonyId: saveRegistration(options.challenge, actor), options }
   }
 
   async function register(actor: Actor, ceremonyId: string, response: unknown) {
-    const expectedChallenge = consumeChallenge(ceremonyId, 'register', actor)
+    const expectedChallenge = consumeRegistration(ceremonyId, actor)
     const attestation = readRegistrationResponse(response)
     let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>
     try {
@@ -329,11 +364,16 @@ export function createPasskeys(
       timeout: CHALLENGE_MS,
       userVerification: 'required',
     })
-    return { ceremonyId: saveChallenge('authenticate', options.challenge, null), options }
+    const issuedAt = loginTime()
+    const expiresAt = issuedAt + CHALLENGE_MS
+    const payload = `${issuedAt.toString(36)}.${expiresAt.toString(36)}.${options.challenge}`
+    const mac = signLoginCeremony(payload).toString('base64url')
+    return { ceremonyId: `${payload}.${mac}`, options }
   }
 
   async function login(ceremonyId: string, response: unknown, device: string) {
-    const expectedChallenge = consumeChallenge(ceremonyId, 'authenticate', null)
+    const { challenge, expiresAt } = readLoginCeremony(ceremonyId)
+    if (findClaim.get(challenge)) throw invalidCeremony()
     const assertion = readAuthenticationResponse(response)
     const key = getPasskey.get(assertion.id)
     if (
@@ -352,7 +392,7 @@ export function createPasskeys(
       requireFirstParty(assertion.response.clientDataJSON)
       verification = await verifyAuthenticationResponse({
         response: assertion,
-        expectedChallenge,
+        expectedChallenge: challenge,
         expectedOrigin: origin,
         expectedRPID: rpId,
         credential: { id: assertion.id, publicKey: Uint8Array.from(publicKey), counter },
@@ -364,6 +404,10 @@ export function createPasskeys(
     if (!verification.verified) throw invalidCredentials()
 
     return transaction(db, () => {
+      const time = loginTime()
+      if (expiresAt <= time) throw invalidCeremony()
+      removeExpiredClaims.run(time)
+      if (claimChallenge.run(challenge, expiresAt).changes !== 1) throw invalidCeremony()
       const result = advanceCounter.run(
         verification.authenticationInfo.newCounter,
         assertion.id,
