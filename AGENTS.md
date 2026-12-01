@@ -11,18 +11,18 @@ structural changes).
 **Precedence:** the closest `AGENTS.md` to the files you change wins; explicit user prompts
 override files.
 
-## Commands (verified 2026-11-28; CI pins Node 24 via `.nvmrc`)
+## Commands (verified 2026-12-01; CI pins Node 24 via `.nvmrc`)
 
 > Source: `.github/workflows/ci.yml` + `package.json`. Run from repo root.
 
 | Task                                             | Command                                                     | ~Time |
 | ------------------------------------------------ | ----------------------------------------------------------- | ----- |
 | Install                                          | `npm install`                                               | ~5s   |
-| Full check (typecheck + lint + test)             | `npm run check`                                             | <2s   |
+| Full check (typecheck + lint + test)             | `npm run check`                                             | ~25s  |
 | Typecheck                                        | `npm run typecheck`                                         | <1s   |
 | Lint                                             | `npm run lint`                                              | <1s   |
 | Format (writes files)                            | `npm run format`                                            | <1s   |
-| Tests (all)                                      | `npm test`                                                  | <1s   |
+| Tests (all)                                      | `npm test`                                                  | ~20s  |
 | Test (single file)                               | `npx vitest run core/src/units.test.ts`                     | <1s   |
 | Regenerate catalogue (network; output committed) | `npm run catalogue`                                         | ~2s   |
 | Start server                                     | `PORT=3000 DATABASE_PATH=./data/app.db npm start -w server` | -     |
