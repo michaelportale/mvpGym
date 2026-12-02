@@ -33,17 +33,33 @@ it('accepts plain deletes on the remaining tables and rejects archivedRow there'
   }
 })
 
-it('parses push receipts and pull pages strictly', () => {
+it('tolerates extra fields on response envelopes and receipts', () => {
   const push = { receipts: [{ id, appliedSeq: 3, result: { id } }] }
   expect(pushResponseSchema.parse(push)).toEqual(push)
-  expect(() => pushResponseSchema.parse({ ...push, extra: 1 })).toThrow()
+  expect(pushResponseSchema.safeParse({ ...push, extra: 1 }).success).toBe(true)
+  const receipt = { id, appliedSeq: 3, result: { id }, extra: 1 }
+  expect(pushResponseSchema.safeParse({ receipts: [receipt] }).success).toBe(true)
   const pull = {
     cursor: 1,
     hasMore: false,
     changes: [{ id, op: 'put', table: 'sets', row: { id } }],
   }
   expect(pullResponseSchema.parse(pull)).toEqual(pull)
-  expect(() => pullResponseSchema.parse({ ...pull, extra: 1 })).toThrow()
+  expect(pullResponseSchema.safeParse({ ...pull, extra: 1 }).success).toBe(true)
+})
+
+it('still rejects an unknown change op or table inside a pull page', () => {
+  const page = (change: unknown) => ({ cursor: 1, hasMore: false, changes: [change] })
+  expect(
+    pullResponseSchema.safeParse(page({ id, op: 'upsert', table: 'sets', row: { id } })).success,
+  ).toBe(false)
+  expect(
+    pullResponseSchema.safeParse(page({ id, op: 'put', table: 'friends', row: { id } })).success,
+  ).toBe(false)
+  expect(
+    pullResponseSchema.safeParse(page({ id, op: 'put', table: 'sets', row: { id }, extra: 1 }))
+      .success,
+  ).toBe(false)
 })
 
 it('pins the batch and page limits', () => {

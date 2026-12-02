@@ -33,16 +33,18 @@ export const changeSchema = z.union([
 ])
 export type Change = z.infer<typeof changeSchema>
 
-export const pullResponseSchema = z.strictObject({
+// Response envelopes are loose so a server adding a field never reads as unavailable; the Change
+// union stays strict because an unknown op or table must never be applied.
+export const pullResponseSchema = z.looseObject({
   cursor: z.number().int().nonnegative(),
   hasMore: z.boolean(),
   changes: z.array(changeSchema),
 })
 export type PullResponse = z.infer<typeof pullResponseSchema>
 
-export const pushResponseSchema = z.strictObject({
+export const pushResponseSchema = z.looseObject({
   receipts: z.array(
-    z.strictObject({
+    z.looseObject({
       id: z.string(),
       appliedSeq: z.number().int().nonnegative(),
       result: z.looseObject({ id: z.string() }),

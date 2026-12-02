@@ -55,6 +55,24 @@ describe('http transport', () => {
     ])
   })
 
+  it('extra server fields on push and pull responses still read as ok', async () => {
+    const push = fakeFetch(200, {
+      receipts: [{ id: 'm1', appliedSeq: 7, result: { id: 'x' }, serverNote: 1 }],
+      serverVersion: '2',
+    })
+    expect(await transport(push.fetch).push(batch)).toEqual({
+      kind: 'ok',
+      receipts: [{ id: 'm1', appliedSeq: 7 }],
+    })
+    const pull = fakeFetch(200, { cursor: 3, hasMore: false, changes: [], historyId: 'h1' })
+    expect(await transport(pull.fetch).pull(2, 250)).toEqual({
+      kind: 'ok',
+      cursor: 3,
+      hasMore: false,
+      changes: [],
+    })
+  })
+
   it('maps 401 to unauthorized', async () => {
     const f = fakeFetch(401, { error: 'unauthorized' })
     expect(await transport(f.fetch).push(batch)).toEqual({ kind: 'unauthorized' })

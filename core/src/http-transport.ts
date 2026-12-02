@@ -122,7 +122,10 @@ export function createHttpTransport(opts: {
         { method: 'GET', headers: { authorization: `Bearer ${token}` } },
         pullResponseSchema,
       )
-      if (res.kind === 'ok') return { kind: 'ok', ...res.data }
+      if (res.kind === 'ok') {
+        const { cursor: next, hasMore, changes } = res.data // drop unknown envelope fields
+        return { kind: 'ok', cursor: next, hasMore, changes }
+      }
       if (res.kind !== 'failed') return res
       // The cursor belongs to a different server history (reset or restore).
       if (res.status === 400 && res.code === 'invalid_cursor') return { kind: 'reset' }
