@@ -23,6 +23,10 @@ export interface FakeServer {
   receipt(mutationId: string): { name: string; args: unknown; appliedSeq: number } | undefined
   /** Push one mutation against a throwaway copy; the code the server would reject it with, or null. */
   dryRun(mutation: Mutation): string | null
+  /** `dryRun` frozen at the server state of this moment; later pushes do not affect it. */
+  checkpoint(): (mutation: Mutation) => string | null
+  /** The code of the last single-entry rejection of this mutation id that reached the client. */
+  rejection(mutationId: string): string | undefined
 }
 
 /** Seeded PRNG (mulberry32): deterministic floats in [0, 1). */
@@ -48,14 +52,19 @@ const rejected = (status: number, code: string): Rejected => ({ kind: 'rejected'
 export function createFakeServer(): FakeServer {
   let store: MemoryStore = createMemoryStore()
   let receipts = new Map<string, Receipt>()
+  const rejections = new Map<string, string>()
   let pushes = 0
   // A deterministic server clock, one tick per push request (soft-delete timestamps only).
   const nowIso = () => new Date(Date.UTC(2026, 11, 1) + pushes * 1000).toISOString()
 
-  function apply(batch: readonly Mutation[], commit: boolean): PushResult {
+  // A commit replaces `store` and `receipts` with the drafts and never mutates them in place, so
+  // holding the current pair is a snapshot.
+  type State = { store: MemoryStore; receipts: Map<string, Receipt> }
+
+  function apply(batch: readonly Mutation[], base: State, commit: boolean): PushResult {
     pushes += 1
-    const draft = store.clone()
-    const draftReceipts = new Map(receipts)
+    const draft = base.store.clone()
+    const draftReceipts = new Map(base.receipts)
     const tx = createTrainingTx(draft, nowIso())
     const out: { id: string; appliedSeq: number }[] = []
     for (const { id, name, args } of batch) {
@@ -101,6 +110,13 @@ export function createFakeServer(): FakeServer {
     return { kind: 'ok', receipts: out }
   }
 
+  function dryRunAt(state: State, mutation: Mutation): string | null {
+    const saved = pushes
+    const result = apply([copy(mutation)], state, false)
+    pushes = saved
+    return result.kind === 'rejected' ? result.code : null
+  }
+
   function currentChange(table: TrainingTable, id: string): Change {
     const state = store.get(table, id)
     if (!state) throw new Error('Change refers to a missing row')
@@ -133,7 +149,15 @@ export function createFakeServer(): FakeServer {
         return random() < faults.dropResponse ? { kind: 'unavailable' } : result
       }
       return {
-        push: (batch) => faulty(() => apply(copy(batch), true)),
+        async push(batch) {
+          if (random() < faults.unavailable) return { kind: 'unavailable' }
+          const result = apply(copy(batch), { store, receipts }, true)
+          if (random() < faults.dropResponse) return { kind: 'unavailable' }
+          const [only] = batch
+          if (result.kind === 'rejected' && batch.length === 1 && only)
+            rejections.set(only.id, result.code)
+          return result
+        },
         pull: (cursor, limit) => faulty(() => pull(cursor, limit)),
       }
     },
@@ -152,11 +176,11 @@ export function createFakeServer(): FakeServer {
         }
       )
     },
-    dryRun(mutation) {
-      const saved = pushes
-      const result = apply([copy(mutation)], false)
-      pushes = saved
-      return result.kind === 'rejected' ? result.code : null
+    dryRun: (mutation) => dryRunAt({ store, receipts }, mutation),
+    checkpoint() {
+      const frozen = { store, receipts }
+      return (mutation) => dryRunAt(frozen, mutation)
     },
+    rejection: (mutationId) => rejections.get(mutationId),
   }
 }

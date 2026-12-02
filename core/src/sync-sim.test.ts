@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { uuidv7 } from './ids.ts'
 import { createMemoryReplicaStorage } from './replica.ts'
-import { createSyncEngine, type SyncEngine, type SyncTransport } from './sync-engine.ts'
+import {
+  createSyncEngine,
+  type SyncEngine,
+  type SyncReport,
+  type SyncTransport,
+} from './sync-engine.ts'
 import type { TrainingMutationName } from './sync-wire.ts'
 import { createFakeServer, type FakeServer, mulberry32 } from './testing/fake-server.ts'
 import type { TrainingTable } from './training-mutations.ts'
@@ -34,6 +39,14 @@ interface Client {
   inFlight: Promise<unknown>[]
   /** Every mutation id this client ever sent in a push. */
   pushed: Set<string>
+  /**
+   * For each id a sync reported quarantined: the code the server gave for it at that time. That is
+   * a dry run against the state of the sync's completed pull (what the sweep replayed against), or,
+   * without a completed pull, the server's delivered single-entry rejection.
+   */
+  quarantineEvidence: Map<string, string | null>
+  /** engine.sync() plus the evidence capture above; shares the in-flight sync like the engine. */
+  sync: () => Promise<SyncReport>
   faultFree: () => void
 }
 
@@ -70,9 +83,20 @@ function createClient(
       // the row it targets: the queued entry then fails the post-pull sweep (local quarantine).
       if (live === faulty && scenario.tapDuringPull > 0 && rng() < scenario.tapDuringPull)
         randomOp(client, rng, clock())
-      return live.pull(cursor, limit)
+      // The fake computes the page synchronously inside this call, so the checkpoint is the
+      // exact server state the page reflects.
+      const frozen = server.checkpoint()
+      const page = live.pull(cursor, limit)
+      // Returned as is (not awaited here) so the pull resolves on the same microtask turn as
+      // before this capture existed; the side handler runs before the engine sees the page.
+      page.then((result) => {
+        if (result.kind === 'ok' && !result.hasMore) pulledState = frozen
+      })
+      return page
     },
   }
+  let pulledState: ReturnType<FakeServer['checkpoint']> | null = null
+  let current: Promise<SyncReport> | null = null
   const engine = createSyncEngine({
     storage: createMemoryReplicaStorage(),
     transport,
@@ -84,6 +108,29 @@ function createClient(
     enqueued: [],
     inFlight: [],
     pushed: new Set(),
+    quarantineEvidence: new Map(),
+    sync() {
+      // Return the engine's own promise and capture evidence in a side handler: wrapping it in a
+      // new promise would add a microtask turn and change every seed's interleaving.
+      const sync = engine.sync()
+      if (sync === current) return sync // joined the in-flight sync
+      current = sync
+      pulledState = null // no pull can complete before engine.sync() returns
+      sync.then(
+        (report) => {
+          for (const id of report.quarantined) {
+            const m = client.enqueued.find((e) => e.mutationId === id)
+            const evidence =
+              m && pulledState
+                ? pulledState({ id, name: m.name, args: m.args })
+                : (server.rejection(id) ?? 'no_server_evidence')
+            client.quarantineEvidence.set(id, evidence)
+          }
+        },
+        () => {},
+      )
+      return sync
+    },
     faultFree: () => {
       live = clean
     },
@@ -162,7 +209,7 @@ async function simulate(seed: number, scenario: Scenario = DEFAULT) {
     nowMs += 1000
     randomOp(client, rng, nowMs)
     if (rng() < 0.25) {
-      const sync = client.engine.sync()
+      const sync = client.sync()
       if (rng() < 0.5) await sync
       else client.inFlight.push(sync)
     }
@@ -174,7 +221,7 @@ async function simulate(seed: number, scenario: Scenario = DEFAULT) {
   // Fault-free: two round-robin passes, so each client pulls what the other pushed in pass one.
   for (const client of clients) client.faultFree()
   for (let pass = 0; pass < 2; pass++)
-    for (const client of clients) expect((await client.engine.sync()).outcome).toBe('synced')
+    for (const client of clients) expect((await client.sync()).outcome).toBe('synced')
 
   return { server, clients }
 }
@@ -201,10 +248,14 @@ function assertConverged(server: FakeServer, clients: Client[]) {
     for (const { mutationId, name, args } of client.enqueued) {
       const left = pending.get(mutationId)
       if (left) {
-        // Quarantined: the server never applied it, and would reject it with the recorded code.
+        // Quarantined: the server never applied it, and rejected it with this code at the time it
+        // was quarantined (not merely now: deletes are monotone, so a later check would excuse a
+        // valid entry quarantined early).
         expect(server.receipt(mutationId), mutationId).toBeUndefined()
         expect(SERVER_CODES.has(String(left.error)), String(left.error)).toBe(true)
-        expect(server.dryRun({ id: mutationId, name, args })).toBe(left.error)
+        expect(client.quarantineEvidence.get(mutationId), mutationId).toBe(left.error)
+        const rejectedWith = server.rejection(mutationId)
+        if (rejectedWith !== undefined) expect(rejectedWith, mutationId).toBe(left.error)
         continue
       }
       // Acked and dropped: applied exactly once with these args, and its row exists server-side.
