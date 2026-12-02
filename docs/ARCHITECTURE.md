@@ -124,10 +124,13 @@ and `training-rows.ts` plan a session from a routine and fill forward first-set 
 `plausibility.ts` flags implausible sets before logging. `core/src/testing/` holds a store
 conformance suite, a fake server and a seeded simulator.
 
-Known limitation: server restore detection relies only on `invalid_cursor` (client cursor ahead
-of the server). A server restored to an older point that then advances past a client's cursor
-is not detected; closing this needs a server history id on pull and receipts (a future contract
-change).
+Known limitation: server restore detection relies on `invalid_cursor` (client cursor ahead of
+the server). A server restored to an older point that then advances past a client's cursor is
+not detected as a reset, but acked creates are protected: before dropping an acked create the
+engine checks that its row reached the base (live or tombstoned) and re-queues it if not, and
+the restored server, having no receipt, applies it again. Rows that a client had already pulled
+before the restore are not re-sent, so a server history id on pull and receipts (a future
+contract change) is still the full fix.
 
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
 app, the API and the agents cannot drift apart.
