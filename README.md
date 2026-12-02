@@ -3,7 +3,7 @@
 gym-next is a private, iPhone-first strength-training project. The training model and HTTP
 server are implemented. The server stores training rows in SQLite, authenticates people with
 password sessions or configured passkeys, and serves the exercise catalogue, writes and offline
-sync over HTTP. The next phase adds scoped agent tokens and MCP. The iPhone app follows in P5.
+sync over HTTP. The iPhone app (mvpGym) is next, in P3; scoped agent tokens and MCP follow in P4.
 See [the architecture and phase plan](docs/ARCHITECTURE.md).
 
 ## Requirements

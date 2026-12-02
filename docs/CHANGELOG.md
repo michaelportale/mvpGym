@@ -5,7 +5,7 @@ Newest first. Facts only; see git history for detail.
 ## 2026-12-01 — Client kernel and app-first phase order
 
 - Added the pure client kernel in `core/`: shared store rules, in-memory store, replica overlay, sync engine (ordered chunked push with quarantine and safety brake, paged pull, server-reset recovery), HTTP transport, session planning with fill-forward loads, and a set plausibility check; plus a conformance suite, fake server, seeded simulator and `scripts/gym.ts smoke`.
-- Decided (owner-approved spec): the iPhone app (mvpGym) comes before agent tokens and MCP; friends become optional; public deployment and demo are dropped; `app/` will be a standalone Expo package, not a root workspace. v1 non-goals are unchanged.
+- Phases renumbered: P3 iPhone app, P4 scoped tokens and MCP, P5 friends (optional). Decided (owner-approved spec): the iPhone app (mvpGym) comes before agent tokens and MCP; friends become optional; public deployment and demo are dropped; `app/` will be a standalone Expo package, not a root workspace. v1 non-goals are unchanged.
 - Recorded a known limitation: server restore detection relies on `invalid_cursor` only.
 
 ## 2026-12-01 — P2 server implemented

@@ -11,7 +11,7 @@ friends), with a public API and MCP server that AI agents use the same way the a
 2. **One way to change data.** The app, the HTTP API and AI agents (including MCP write tools)
    all go through the same validated mutations. There is no second write path to keep in sync.
 3. **Private by construction.** A friend can only ever read a precomputed card, never your rows.
-4. **Boring to run.** One process, one SQLite file, continuous backups, automatic HTTPS.
+4. **Boring to run.** One process, one SQLite file, private host behind Tailscale Serve, nightly snapshot backups.
 
 Non-goals for v1: web client, nutrition, body measurements, WHOOP/HealthKit, advanced
 progression schemes, horizontal scaling.
@@ -28,7 +28,7 @@ progression schemes, horizontal scaling.
  └───────────────────┘  by cursor  │  ├ authz: one can() check    │        └─────────────┘
                                    │  ├ projections (friend card) │
                                    │  └ core/ (same code)         │
-                                   │ SQLite (WAL) ─► Litestream ─► off-site backup
+                                   │ SQLite (WAL) ─► nightly VACUUM INTO snapshot
                                    └──────────────────────────────┘
                                      Private testing: Tailscale Serve → loopback on a Mac
 ```
@@ -115,7 +115,7 @@ base rows plus a pending queue (queued, acked, quarantined); the view is the bas
 a replay of queued and not-yet-pulled acked mutations. `createSyncEngine` (`sync-engine.ts`)
 exposes mutate, view, sync, retry and discard: it pushes in order in chunks of up to 100,
 bisecting a rejected chunk to quarantine single rejected mutations, and pulls pages of up to
-250. If a whole chunk is rejected a safety brake stops further pushes but still pulls. Acked
+250. If every entry of a multi-entry chunk is rejected a safety brake stops further pushes but still pulls. Acked
 entries are dropped only after a pull in the same sync reaches their `appliedSeq`. A
 `400 invalid_cursor` marks a server reset: the base is cleared and acked entries are re-queued
 and re-pushed. `http-transport.ts` maps the HTTP API onto the engine; only known per-mutation
@@ -157,8 +157,8 @@ During personal testing, the Node server runs on the owner's MacBook, with the M
 next host. Bind Node to loopback and use Tailscale Serve for private HTTPS. Give this service
 its own SQLite database. Sync and agent requests require the host to be awake and reachable.
 
-The planned public deployment uses a Docker image and Caddy. Litestream will back up SQLite to
-S3-compatible storage. GitHub Actions runs typecheck, lint and tests on PRs. A future release
+Backups: a nightly `VACUUM INTO` snapshot is copied to iCloud Drive and checked by a restore
+test; Litestream is a possible later upgrade. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
 workflow will build the iOS app and upload it to TestFlight.
 
 ## Independent app and data import
