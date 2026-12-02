@@ -36,7 +36,11 @@ export interface ReplicaStorage extends RowBackend {
   drop(ids: readonly string[]): void
   cursor(): number
   setCursor(cursor: number): void
-  /** put = upsert body, clear deletedAt; delete = mark deleted (archivedRow becomes the body). */
+  /**
+   * put = upsert body, clear deletedAt; delete = mark deleted (archivedRow becomes the body). A
+   * delete of a row the base never had leaves a tombstone (body `{ id }`), so `get` still knows
+   * the server has that id: the engine tells a lost ack from a created-then-deleted row by it.
+   */
   applyChange(change: Change): void
   /** Forget all base rows (live and deleted) and set the cursor to 0; the queue is kept. */
   resetBase(): void
@@ -203,7 +207,8 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
       }
       if ('archivedRow' in change)
         base.insert(table, copy({ ...change.archivedRow, id: change.id }))
-      if (base.get(change.table, change.id)) base.softDelete(table, change.id, change.deletedAt)
+      else if (!base.get(change.table, change.id)) base.insert(table, { id: change.id })
+      base.softDelete(table, change.id, change.deletedAt)
     },
     resetBase() {
       base = createMemoryStore()

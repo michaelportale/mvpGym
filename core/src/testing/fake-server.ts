@@ -15,9 +15,20 @@ type Mutation = { id: string; name: string; args: unknown }
 type Receipt = { name: string; argsJson: string; appliedSeq: number }
 type Rejected = Extract<PushResult, { kind: 'rejected' }>
 
+/** Opaque server state captured by `FakeServer.snapshot`. */
+export interface ServerSnapshot {
+  readonly brand: 'ServerSnapshot'
+}
+
 export interface FakeServer {
   transportFor(clientSeed: number, faults: Faults): SyncTransport
   liveRows(table: TrainingTable): TrainingRow[]
+  /** Ids of every row in the table, live or soft-deleted. */
+  rowIds(table: TrainingTable): string[]
+  /** The whole server state now: rows, seq change log and receipts. */
+  snapshot(): ServerSnapshot
+  /** Roll back to `snapshot` like a restore from backup: later rows, seqs and receipts are gone. */
+  restore(snapshot: ServerSnapshot): void
   /** Includes soft-deleted rows. */
   rowState(table: TrainingTable, id: string): RowState | undefined
   receipt(mutationId: string): { name: string; args: unknown; appliedSeq: number } | undefined
@@ -162,6 +173,19 @@ export function createFakeServer(): FakeServer {
       }
     },
     liveRows: (table) => copy(store.list(table)),
+    // Every row is created through a logged put, so the change log names every row ever made.
+    rowIds: (table) => [
+      ...new Set(
+        store
+          .changes()
+          .filter((change) => change.table === table)
+          .map((change) => change.id),
+      ),
+    ],
+    snapshot: () => ({ store, receipts }) as unknown as ServerSnapshot,
+    restore(snapshot) {
+      ;({ store, receipts } = snapshot as unknown as State)
+    },
     rowState(table, id) {
       const state = store.get(table, id)
       return state && copy(state)

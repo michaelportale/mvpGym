@@ -14,7 +14,7 @@ import {
   MAX_PUSH_BATCH,
   type TrainingMutationName,
 } from './sync-wire.ts'
-import { type TrainingTx, trainingMutations } from './training-mutations.ts'
+import { type TrainingTable, type TrainingTx, trainingMutations } from './training-mutations.ts'
 
 export type PushResult =
   | { kind: 'ok'; receipts: { id: string; appliedSeq: number }[] }
@@ -54,6 +54,27 @@ export interface SyncEngine {
 }
 
 type Outcome = SyncReport['outcome']
+
+/** Mutations that create the row `args.id` in this table. */
+const CREATES: Partial<Record<TrainingMutationName, TrainingTable>> = {
+  createExercise: 'exercises',
+  createRoutine: 'routines',
+  addRoutineItem: 'routine_items',
+  startWorkout: 'workouts',
+  logSet: 'sets',
+}
+
+/**
+ * True when `m` created a row that the base lacks even though a completed pull reached its
+ * appliedSeq. A server that applied it would have sent that row (live or tombstoned), so the
+ * server lost it, e.g. a restore from a backup older than the ack that then advanced past our
+ * cursor without an invalid_cursor.
+ */
+function createdRowMissing(storage: ReplicaStorage, m: PendingMutation): boolean {
+  const table = CREATES[m.name]
+  const rowId = (m.args as { id?: unknown } | null)?.id
+  return table !== undefined && typeof rowId === 'string' && storage.get(table, rowId) === undefined
+}
 
 export function createSyncEngine(deps: {
   storage: ReplicaStorage
@@ -184,6 +205,7 @@ export function createSyncEngine(deps: {
     }
 
     let resets = 0
+    let requeued = false
     for (;;) {
       const pushStop = await pushQueued()
       if (pushStop === 'unauthorized') return { ...report, outcome: pushStop }
@@ -218,8 +240,22 @@ export function createSyncEngine(deps: {
       const done = storage
         .pending()
         .filter((m) => m.state === 'acked' && m.appliedSeq !== null && m.appliedSeq <= pulled)
-      // These no longer replay (appliedSeq <= cursor), so dropping them leaves the view as is.
-      if (done.length > 0) storage.drop(done.map((m) => m.id))
+      // An ack whose created row never arrived was lost by the server: re-queue it instead of
+      // dropping it. The server has no receipt for it any more, so it applies it again.
+      const lost = done.filter((m) => createdRowMissing(storage, m))
+      storage.transaction(() => {
+        storage.drop(done.filter((m) => !lost.includes(m)).map((m) => m.id))
+        for (const m of lost) storage.setPending({ ...m, state: 'queued', appliedSeq: null })
+      })
+      // Dropped entries no longer replayed (appliedSeq <= cursor), so only a re-queue changes
+      // the view.
+      if (lost.length > 0) {
+        invalidate()
+        if (!requeued) {
+          requeued = true
+          continue // push them again and pull them back in this sync
+        }
+      }
       break
     }
 

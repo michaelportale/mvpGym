@@ -264,6 +264,18 @@ function assertConverged(server: FakeServer, clients: Client[]) {
       if (created) expect(server.rowState(created, args.id), args.id).toBeDefined()
     }
   }
+
+  // No set lost or duplicated: every set row the server ever held (live or tombstoned) is exactly
+  // one acked logSet, and every acked logSet made one.
+  const ackedSetIds = new Set(
+    clients.flatMap((client) => {
+      const left = new Set(client.engine.pending().map((m) => m.id))
+      return client.enqueued
+        .filter((e) => e.name === 'logSet' && !left.has(e.mutationId))
+        .map((e) => e.args.id)
+    }),
+  )
+  expect(server.rowIds('sets').sort()).toEqual([...ackedSetIds].sort())
 }
 
 const SEEDS = Array.from({ length: 50 }, (_, i) => i + 1)
@@ -300,5 +312,80 @@ describe('deterministic sync simulator', () => {
     const { server, clients } = await simulate(38, { tapDuringPull: 0.25 })
     assertConverged(server, clients)
     expect(locallyQuarantined(clients)).not.toHaveLength(0)
+  })
+
+  it('an acked set lost to a server restore is re-pushed after the server moves past the cursor', async () => {
+    const server = createFakeServer()
+    const clean = { dropResponse: 0, unavailable: 0 }
+    let pullDown = false
+    const aReal = server.transportFor(1, clean)
+    const engineOn = (transport: SyncTransport, seed: number) => {
+      const rng = mulberry32(seed)
+      return createSyncEngine({
+        storage: createMemoryReplicaStorage(),
+        transport,
+        now: () => T0,
+        random: () => Uint8Array.from({ length: 10 }, () => Math.floor(rng() * 256)),
+      })
+    }
+    const a = engineOn(
+      {
+        push: (batch) => aReal.push(batch),
+        pull: async (cursor, limit) =>
+          pullDown ? { kind: 'unavailable' } : aReal.pull(cursor, limit),
+      },
+      1,
+    )
+    const b = engineOn(server.transportFor(2, clean), 2)
+    const n = (k: number) => `019adc00-0000-7000-8000-${String(k).padStart(12, '0')}`
+    const set = (k: number, position: number) => ({
+      id: n(k),
+      workoutId: n(1),
+      position,
+      exerciseId: BENCH,
+      kind: 'working',
+      load: { value: 100, unit: 'kg' },
+      reps: 5,
+      rir: null,
+      completedAt: new Date(T0).toISOString(),
+    })
+
+    a.mutate('startWorkout', {
+      id: n(1),
+      routineId: null,
+      startedAt: new Date(T0).toISOString(),
+      endedAt: null,
+      name: null,
+      note: null,
+    })
+    expect((await a.sync()).outcome).toBe('synced')
+    expect((await b.sync()).outcome).toBe('synced')
+    const backup = server.snapshot() // seq 1: the workout only
+
+    pullDown = true
+    const lost = a.mutate('logSet', set(2, 0)).mutationId
+    expect(await a.sync()).toMatchObject({ outcome: 'offline', pushed: 1 })
+    expect(a.pending()).toEqual([expect.objectContaining({ id: lost, state: 'acked' })])
+
+    server.restore(backup) // the receipt and the set are gone; seq is back to 1
+    b.mutate('logSet', set(3, 1))
+    b.mutate('logSet', set(4, 2))
+    expect((await b.sync()).outcome).toBe('synced') // seq 3: past the acked appliedSeq 2
+
+    pullDown = false
+    expect((await a.sync()).outcome).toBe('synced')
+    expect(a.pending()).toEqual([])
+    expect(server.receipt(lost)).toBeDefined()
+    expect(server.rowState('sets', n(2))?.deletedAt).toBeNull()
+    expect((await b.sync()).outcome).toBe('synced')
+    const ids = (engine: SyncEngine) =>
+      engine
+        .view()
+        .list('sets')
+        .map((row) => row.id)
+        .sort()
+    expect(ids(a)).toEqual([n(2), n(3), n(4)])
+    expect(ids(b)).toEqual(ids(a))
+    expect(server.rowIds('sets').sort()).toEqual(ids(a))
   })
 })

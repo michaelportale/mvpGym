@@ -71,7 +71,7 @@ export function replicaConformance(name: string, makeStorage: () => ReplicaStora
       expect(storage.cursor()).toBe(17)
     })
 
-    it('applies put, delete, archived delete, revive and an absent delete', () => {
+    it('applies put, delete, archived delete, revive and a tombstone for an unseen delete', () => {
       const storage = makeStorage()
       storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutRow })
       expect(stateOf(storage, 'workouts', id(1))).toEqual({ row: workoutRow, deletedAt: null })
@@ -93,8 +93,10 @@ export function replicaConformance(name: string, makeStorage: () => ReplicaStora
       storage.applyChange({ id: id(7), op: 'put', table: 'exercises', row: ex })
       expect(stateOf(storage, 'exercises', id(7))).toEqual({ row: ex, deletedAt: null })
 
+      // The server deleted a row this replica never saw: it leaves a tombstone, not a live row.
       storage.applyChange({ id: id(8), op: 'delete', table: 'sets', deletedAt: T })
-      expect(storage.get('sets', id(8))).toBeUndefined()
+      expect(stateOf(storage, 'sets', id(8))).toEqual({ row: { id: id(8) }, deletedAt: T })
+      expect(storage.list('sets')).toEqual([])
     })
 
     it('resetBase clears live and soft-deleted rows and the cursor but keeps the queue', () => {

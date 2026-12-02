@@ -693,4 +693,89 @@ describe('sync engine', () => {
     expect(await engine.sync()).toMatchObject({ outcome: 'offline' })
     expect(engine.view().read('workouts', id(1))).toBeUndefined()
   })
+
+  it('an ack whose created row a restored server lost is re-pushed instead of dropped', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
+    storage.setCursor(1)
+    // Acked at seq 2, then the server was restored to seq 1 and another client wrote seqs 2-3.
+    storage.enqueue({
+      id: 'lost',
+      name: 'logSet',
+      args: setArgs(2),
+      state: 'acked',
+      appliedSeq: 2,
+      error: null,
+    })
+    const other = (n: number): Change => ({
+      id: id(n),
+      op: 'put',
+      table: 'sets',
+      row: setArgs(n),
+    })
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 4 })) }),
+      pull: (cursor) =>
+        cursor === 1
+          ? { kind: 'ok', cursor: 3, hasMore: false, changes: [other(5), other(6)] }
+          : { kind: 'ok', cursor: 4, hasMore: false, changes: [other(2)] },
+    })
+    const { engine } = engineWith(t.transport, storage)
+    const report = await engine.sync()
+    expect(t.pushes).toEqual([['lost']])
+    expect(t.pulls).toEqual([
+      [1, 250],
+      [3, 250],
+    ])
+    expect(report).toMatchObject({ outcome: 'synced', pushed: 1, pulled: 3 })
+    expect(engine.pending()).toEqual([])
+    expect(storage.get('sets', id(2))?.row).toEqual(setArgs(2))
+  })
+
+  it('an ack whose created row arrived only as a tombstone is dropped, not re-pushed', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.enqueue({
+      id: 'gone',
+      name: 'logSet',
+      args: setArgs(2),
+      state: 'acked',
+      appliedSeq: 2,
+      error: null,
+    })
+    const t = fakeTransport({
+      pull: () => ({
+        kind: 'ok',
+        cursor: 3,
+        hasMore: false,
+        changes: [{ id: id(2), op: 'delete', table: 'sets', deletedAt: NOW }],
+      }),
+    })
+    const { engine } = engineWith(t.transport, storage)
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced' })
+    expect(t.pushes).toEqual([])
+    expect(engine.pending()).toEqual([])
+  })
+
+  it('a lost ack still missing after its re-push stays queued, never dropped', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.enqueue({
+      id: 'lost',
+      name: 'startWorkout',
+      args: workoutArgs,
+      state: 'acked',
+      appliedSeq: 1,
+      error: null,
+    })
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })) }),
+      pull: () => ({ kind: 'ok', cursor: 2, hasMore: false, changes: [] }),
+    })
+    const { engine } = engineWith(t.transport, storage)
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced' })
+    expect(t.pushes).toEqual([['lost']])
+    expect(engine.pending()).toEqual([
+      expect.objectContaining({ id: 'lost', state: 'queued', appliedSeq: null }),
+    ])
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+  })
 })
