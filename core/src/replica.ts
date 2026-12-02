@@ -28,7 +28,7 @@ export interface PendingMutation {
 
 /** Base rows are server truth; the queue holds local mutations not yet reflected in the base. */
 export interface ReplicaStorage extends RowBackend {
-  /** Enqueue order. */
+  /** Enqueue order. Entries are copies: changing them, or what was enqueued, changes nothing. */
   pending(): PendingMutation[]
   enqueue(m: PendingMutation): void
   /** Replace by id. */
@@ -181,12 +181,12 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
     softDelete: (table, id, deletedAt) => base.softDelete(table, id, deletedAt),
     liveChildIds: (table, parentId) => base.liveChildIds(table, parentId),
     recordChange: () => {}, // the base mirrors the server; local change logs are not kept
-    pending: () => queue.map((m) => ({ ...m })),
+    pending: () => queue.map((m) => copy(m)),
     enqueue: (m) => {
-      queue.push({ ...m })
+      queue.push(copy(m))
     },
     setPending: (m) => {
-      queue = queue.map((q) => (q.id === m.id ? { ...m } : q))
+      queue = queue.map((q) => (q.id === m.id ? copy(m) : q))
     },
     drop: (ids) => {
       queue = queue.filter((m) => !ids.includes(m.id))
@@ -210,7 +210,7 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
       cursor = 0
     },
     transaction(fn) {
-      const saved = { base: base.clone(), queue: queue.map((m) => ({ ...m })), cursor }
+      const saved = { base: base.clone(), queue: [...queue], cursor } // entries are never mutated
       try {
         return fn()
       } catch (error) {

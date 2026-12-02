@@ -7,6 +7,7 @@ import {
   type PendingMutation,
 } from './replica.ts'
 import { createTrainingTx } from './store-rules.ts'
+import { replicaConformance } from './testing/replica-conformance.ts'
 import { storeConformance } from './testing/store-conformance.ts'
 
 const NOW = '2026-11-30T12:00:00Z'
@@ -56,6 +57,8 @@ storeConformance('memory replica storage', () => {
   })
   return { tx: createTrainingTx(storage, NOW), list: (table) => storage.list(table) }
 })
+
+replicaConformance('memory replica storage', createMemoryReplicaStorage)
 
 describe('replica', () => {
   it('queued logSet is visible in view, not in base', () => {
@@ -115,73 +118,6 @@ describe('replica', () => {
     const { view, failed } = buildView(storage, NOW)
     expect(failed).toEqual([{ id: 'bad', code: 'replay_error' }])
     expect(view.list('sets')).toHaveLength(1)
-  })
-
-  it('applyChange: delete with archivedRow keeps the archived body; plain delete of absent row is ignored; put revives', () => {
-    const storage = createMemoryReplicaStorage()
-    const ex = { id: id(7), name: 'Old lift' }
-    storage.applyChange({
-      id: id(7),
-      op: 'delete',
-      table: 'exercises',
-      deletedAt: NOW,
-      archivedRow: ex,
-    })
-    expect(storage.get('exercises', id(7))).toMatchObject({ row: ex, deletedAt: NOW })
-    expect(storage.list('exercises')).toEqual([])
-    storage.applyChange({ id: id(8), op: 'delete', table: 'sets', deletedAt: NOW })
-    expect(storage.get('sets', id(8))).toBeUndefined()
-    storage.applyChange({ id: id(7), op: 'put', table: 'exercises', row: ex })
-    expect(storage.get('exercises', id(7))).toMatchObject({ row: ex, deletedAt: null })
-  })
-
-  it('setPending replaces by id, drop removes, order is preserved', () => {
-    const storage = createMemoryReplicaStorage()
-    storage.enqueue(logSet({ id: 'a' }))
-    storage.enqueue(logSet({ id: 'b' }))
-    storage.setPending(logSet({ id: 'a', state: 'quarantined', error: 'x' }))
-    expect(storage.pending().map((m) => [m.id, m.state])).toEqual([
-      ['a', 'quarantined'],
-      ['b', 'queued'],
-    ])
-    storage.drop(['a'])
-    expect(storage.pending().map((m) => m.id)).toEqual(['b'])
-  })
-
-  it('resetBase clears live and deleted base rows and the cursor but keeps the queue', () => {
-    const storage = seeded()
-    storage.applyChange({
-      id: id(7),
-      op: 'delete',
-      table: 'exercises',
-      deletedAt: NOW,
-      archivedRow: { id: id(7), name: 'Old' },
-    })
-    storage.setCursor(12)
-    storage.enqueue(logSet())
-    storage.resetBase()
-    expect(storage.get('workouts', id(1))).toBeUndefined()
-    expect(storage.get('exercises', id(7))).toBeUndefined()
-    expect(storage.cursor()).toBe(0)
-    expect(storage.pending().map((m) => m.id)).toEqual(['m1'])
-  })
-
-  it('transaction restores base, queue and cursor when fn throws', () => {
-    const storage = seeded()
-    storage.enqueue(logSet())
-    expect(() =>
-      storage.transaction(() => {
-        storage.applyChange({ id: id(1), op: 'delete', table: 'workouts', deletedAt: NOW })
-        storage.enqueue(logSet({ id: 'm9' }))
-        storage.drop(['m1'])
-        storage.setCursor(42)
-        throw new Error('boom')
-      }),
-    ).toThrow('boom')
-    expect(storage.list('workouts')).toHaveLength(1)
-    expect(storage.pending().map((m) => m.id)).toEqual(['m1'])
-    expect(storage.cursor()).toBe(0)
-    expect(storage.transaction(() => 7)).toBe(7)
   })
 
   it('a failing replay mid-queue leaves no partial writes and later entries still apply', () => {

@@ -144,6 +144,50 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(codeOf('deleteWorkout', { id: id(1) })).toBe('row_not_found')
     })
 
+    it('rejects updates of missing or deleted rows in every entity table', () => {
+      const { run, codeOf } = setup()
+      const updates = [
+        ['updateExercise', { name: 'x' }],
+        ['updateRoutine', { name: 'x' }],
+        ['updateRoutineItem', { targetSets: 4 }],
+        ['updateSet', { reps: 9 }],
+      ] as const
+      for (const [mutation, patch] of updates)
+        expect(codeOf(mutation, { id: id(50), patch }), mutation).toBe('row_not_found')
+      run('createExercise', exercise(1))
+      run('createRoutine', routine(2))
+      run('addRoutineItem', item(3, 2))
+      run('startWorkout', workout(4))
+      run('logSet', setLog(5, 4))
+      run('deleteExercise', { id: id(1) })
+      run('deleteRoutineItem', { id: id(3) })
+      run('deleteRoutine', { id: id(2) })
+      run('deleteSet', { id: id(5) })
+      const deleted = [
+        ['updateExercise', id(1), { name: 'x' }],
+        ['updateRoutine', id(2), { name: 'x' }],
+        ['updateRoutineItem', id(3), { targetSets: 4 }],
+        ['updateSet', id(5), { reps: 9 }],
+      ] as const
+      for (const [mutation, rowId, patch] of deleted)
+        expect(codeOf(mutation, { id: rowId, patch }), mutation).toBe('row_not_found')
+    })
+
+    it('validates a changed exercise link on a routine item update', () => {
+      const { run, codeOf, list } = setup()
+      run('createExercise', exercise(1))
+      run('createRoutine', routine(2))
+      run('addRoutineItem', item(3, 2, id(1)))
+      run('deleteExercise', { id: id(1) })
+      expect(codeOf('updateRoutineItem', { id: id(3), patch: { targetSets: 4 } })).toBe('ok')
+      expect(codeOf('updateRoutineItem', { id: id(3), patch: { exerciseId: id(98) } })).toBe(
+        'row_not_found',
+      )
+      expect(list('routine_items')[0]?.exerciseId).toBe(id(1))
+      run('updateRoutineItem', { id: id(3), patch: { exerciseId: BENCH } })
+      expect(list('routine_items')[0]?.exerciseId).toBe(BENCH)
+    })
+
     it('rejects links to missing parents or exercises', () => {
       const { codeOf, run } = setup()
       expect(codeOf('logSet', setLog(2, 1))).toBe('row_not_found')
@@ -230,6 +274,13 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(ids('routines')).toEqual([id(2)])
       expect(ids('routine_items')).toEqual([id(5)])
       expect(codeOf('deleteRoutineItem', { id: id(3) })).toBe('row_not_found')
+    })
+
+    it('rejects a settings update for a missing id', () => {
+      const { codeOf, list } = setup()
+      const before = list('settings')
+      expect(codeOf('updateSettings', { id: id(77), patch: { unit: 'lb' } })).toBe('row_not_found')
+      expect(list('settings')).toEqual(before)
     })
 
     it('updates settings', () => {
