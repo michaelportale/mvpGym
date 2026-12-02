@@ -378,17 +378,57 @@ describe('sync engine', () => {
     expect(engine.view().read('workouts', id(9))).toEqual(remote)
   })
 
-  it('rejecting every entry of a multi-entry chunk quarantines nothing and reports offline', async () => {
+  it('a server rejecting every entry of a multi-entry chunk quarantines nothing and reports offline', async () => {
     const server = okServer(() => true)
     const { engine } = engineWith(server.transport)
     engine.mutate('startWorkout', workoutArgs)
     engine.mutate('logSet', setArgs(2))
     engine.mutate('logSet', setArgs(3))
     const report = await engine.sync()
+    // The brake still pulls, but every entry replays against the pulled state, so none is blamed.
     expect(report).toEqual({ outcome: 'offline', pushed: 0, pulled: 0, quarantined: [] })
-    expect(server.pulls).toEqual([])
+    expect(server.pulls).toEqual([[0, 250]])
     expect(engine.pending().map((m) => m.state)).toEqual(['queued', 'queued', 'queued'])
     expect(engine.view().list('sets')).toHaveLength(2)
+  })
+
+  it('a brake trip still pulls, and the sweep quarantines entries the pulled state rejects', async () => {
+    const t = fakeTransport({
+      push: () => ({ kind: 'rejected', status: 404, code: 'row_not_found' }),
+      pull: (cursor) =>
+        cursor === 1
+          ? {
+              kind: 'ok',
+              cursor: 2,
+              hasMore: false,
+              changes: [{ id: id(1), op: 'delete', table: 'workouts', deletedAt: NOW }],
+            }
+          : { kind: 'ok', cursor: 2, hasMore: false, changes: [] },
+    })
+    const storage = createMemoryReplicaStorage()
+    storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
+    storage.setCursor(1)
+    const { engine } = engineWith(t.transport, storage)
+    const a = engine.mutate('logSet', setArgs(2)).mutationId
+    const b = engine.mutate('logSet', setArgs(3)).mutationId
+
+    const report = await engine.sync()
+    expect(t.pushes).toEqual([[a, b], [a], [b]])
+    expect(t.pulls).toEqual([[1, 250]])
+    expect(report).toEqual({ outcome: 'synced', pushed: 0, pulled: 1, quarantined: [a, b] })
+    expect(engine.pending()).toEqual([
+      expect.objectContaining({ id: a, state: 'quarantined', error: 'row_not_found' }),
+      expect.objectContaining({ id: b, state: 'quarantined', error: 'row_not_found' }),
+    ])
+    expect(engine.view().list('sets')).toEqual([])
+
+    expect(await engine.sync()).toEqual({
+      outcome: 'synced',
+      pushed: 0,
+      pulled: 0,
+      quarantined: [],
+    })
+    expect(t.pushes).toHaveLength(3) // quarantined entries are not pushed again
   })
 
   it('a rejected single-entry chunk is still quarantined', async () => {

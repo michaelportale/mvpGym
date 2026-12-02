@@ -120,15 +120,24 @@ export function createSyncEngine(deps: {
       }
     }
 
+    /** Ids left unpushed by a safety-brake trip in this sync, or null if it did not trip. */
+    const brake: { unpushed: string[] | null } = { unpushed: null }
+
     async function pushQueued(): Promise<Outcome | null> {
+      brake.unpushed = null
       const queued = storage.pending().filter((m) => m.state === 'queued')
       for (let i = 0; i < queued.length; i += MAX_PUSH_BATCH) {
         const chunk = queued.slice(i, i + MAX_PUSH_BATCH)
         const poison: { m: PendingMutation; code: string }[] = []
         const stop = await push(chunk, poison)
         // Safety brake: a server rejecting every entry of a multi-entry chunk is far more likely
-        // broken (or misrouted) than every mutation being bad. Quarantine nothing; retry later.
-        if (chunk.length > 1 && poison.length === chunk.length) return 'offline'
+        // broken (or misrouted) than every mutation being bad, so the server's word alone
+        // quarantines nothing. Stop pushing but still pull: the post-pull replay sweep then
+        // quarantines only entries that really fail against the pulled server state.
+        if (chunk.length > 1 && poison.length === chunk.length) {
+          brake.unpushed = queued.slice(i).map((m) => m.id)
+          return null
+        }
         for (const { m, code } of poison) {
           quarantine(m, code)
           report.quarantined.push(m.id)
@@ -216,6 +225,8 @@ export function createSyncEngine(deps: {
         report.quarantined.push(id)
       }
     })
+    // After a brake trip, entries the sweep did not quarantine are still unpushed.
+    if (brake.unpushed?.some((id) => !report.quarantined.includes(id))) report.outcome = 'offline'
     return report
   }
 
