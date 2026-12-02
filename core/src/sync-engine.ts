@@ -39,6 +39,11 @@ export interface SyncReport {
   pushed: number
   pulled: number
   quarantined: string[]
+  /**
+   * Mutation ids a safety-brake trip left unpushed and the sweep did not quarantine (they will be
+   * pushed again next sync); empty when the brake did not trip. Non-empty implies not 'synced'.
+   */
+  blocked: string[]
 }
 
 export interface SyncEngine {
@@ -106,7 +111,13 @@ export function createSyncEngine(deps: {
   }
 
   async function runSync(): Promise<SyncReport> {
-    const report: SyncReport = { outcome: 'synced', pushed: 0, pulled: 0, quarantined: [] }
+    const report: SyncReport = {
+      outcome: 'synced',
+      pushed: 0,
+      pulled: 0,
+      quarantined: [],
+      blocked: [],
+    }
 
     /**
      * Push in enqueue order; each request resolves before the next is sent. Rejections bisect
@@ -204,17 +215,22 @@ export function createSyncEngine(deps: {
       }
     }
 
+    const finish = (outcome: Outcome = report.outcome): SyncReport => {
+      const blocked = (brake.unpushed ?? []).filter((id) => !report.quarantined.includes(id))
+      return { ...report, outcome, blocked }
+    }
+
     let resets = 0
     let requeued = false
     for (;;) {
       const pushStop = await pushQueued()
-      if (pushStop === 'unauthorized') return { ...report, outcome: pushStop }
+      if (pushStop === 'unauthorized') return finish(pushStop)
       if (pushStop === 'offline') {
         report.outcome = 'offline'
         break
       }
       const pulled = await pullAll()
-      if (pulled === 'unauthorized') return { ...report, outcome: pulled }
+      if (pulled === 'unauthorized') return finish(pulled)
       if (pulled === 'reset') {
         if (resets > 0) {
           report.outcome = 'offline'
@@ -261,7 +277,7 @@ export function createSyncEngine(deps: {
 
     // Only a completed pull makes the base trustworthy (after a reset it may even be empty), so
     // a local replay failure only means something when this sync's pull finished.
-    if (report.outcome !== 'synced') return report
+    if (report.outcome !== 'synced') return finish()
 
     // Queued entries that no longer replay become discardable. Acked ones are already on the
     // server, so they are left to be dropped by the cursor.
@@ -278,9 +294,9 @@ export function createSyncEngine(deps: {
     // Failed replays left no writes in the overlay, so quarantining them does not change it: the
     // sweep's view becomes the cache instead of being rebuilt on the next read.
     cache = { overlay: built.overlay, reader: built.view }
-    // After a brake trip, entries the sweep did not quarantine are still unpushed.
-    if (brake.unpushed?.some((id) => !report.quarantined.includes(id))) report.outcome = 'offline'
-    return report
+    // After a brake trip, entries the sweep did not quarantine are still unpushed: say so.
+    const done = finish()
+    return done.blocked.length > 0 ? { ...done, outcome: 'offline' } : done
   }
 
   return {

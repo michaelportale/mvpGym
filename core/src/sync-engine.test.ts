@@ -116,7 +116,13 @@ describe('sync engine', () => {
     expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
 
     const report = await engine.sync()
-    expect(report).toEqual({ outcome: 'synced', pushed: 1, pulled: 1, quarantined: [] })
+    expect(report).toEqual({
+      outcome: 'synced',
+      pushed: 1,
+      pulled: 1,
+      quarantined: [],
+      blocked: [],
+    })
     expect(server.pushes).toEqual([[mutationId]])
     expect(server.pulls).toEqual([[0, 250]])
     expect(engine.pending()).toEqual([])
@@ -132,7 +138,13 @@ describe('sync engine', () => {
     engine.mutate('logSet', setArgs(2))
     const before = engine.pending()
     const report = await engine.sync()
-    expect(report).toEqual({ outcome: 'unauthorized', pushed: 0, pulled: 0, quarantined: [] })
+    expect(report).toEqual({
+      outcome: 'unauthorized',
+      pushed: 0,
+      pulled: 0,
+      quarantined: [],
+      blocked: [],
+    })
     expect(t.pulls).toEqual([])
     expect(engine.pending()).toEqual(before)
     expect(before.every((m) => m.state === 'queued')).toBe(true)
@@ -149,7 +161,13 @@ describe('sync engine', () => {
 
     const report = await engine.sync()
     expect(server.pushes).toEqual([[a, b, c], [a], [b, c], [b], [c]])
-    expect(report).toEqual({ outcome: 'synced', pushed: 2, pulled: 2, quarantined: [b] })
+    expect(report).toEqual({
+      outcome: 'synced',
+      pushed: 2,
+      pulled: 2,
+      quarantined: [b],
+      blocked: [],
+    })
     expect(engine.pending()).toEqual([
       expect.objectContaining({ id: b, state: 'quarantined', error: 'invalid_input' }),
     ])
@@ -176,7 +194,13 @@ describe('sync engine', () => {
     engine.mutate('startWorkout', workoutArgs)
     engine.mutate('logSet', setArgs(2))
     const report = await engine.sync()
-    expect(report).toEqual({ outcome: 'offline', pushed: 2, pulled: 0, quarantined: [] })
+    expect(report).toEqual({
+      outcome: 'offline',
+      pushed: 2,
+      pulled: 0,
+      quarantined: [],
+      blocked: [],
+    })
     expect(engine.pending().map((m) => [m.state, m.appliedSeq])).toEqual([
       ['acked', 1],
       ['acked', 2],
@@ -233,7 +257,13 @@ describe('sync engine', () => {
       [0, 250],
       [1, 250],
     ])
-    expect(report).toEqual({ outcome: 'synced', pushed: 1, pulled: 1, quarantined: [] })
+    expect(report).toEqual({
+      outcome: 'synced',
+      pushed: 1,
+      pulled: 1,
+      quarantined: [],
+      blocked: [],
+    })
     expect(storage.cursor()).toBe(2)
     expect(engine.pending()).toEqual([])
   })
@@ -273,7 +303,13 @@ describe('sync engine', () => {
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     const m = engine.mutate('logSet', setArgs(2)).mutationId
     const report = await engine.sync()
-    expect(report).toEqual({ outcome: 'synced', pushed: 0, pulled: 1, quarantined: [m] })
+    expect(report).toEqual({
+      outcome: 'synced',
+      pushed: 0,
+      pulled: 1,
+      quarantined: [m],
+      blocked: [],
+    })
     expect(engine.pending()).toEqual([
       expect.objectContaining({ id: m, state: 'quarantined', error: 'row_not_found' }),
     ])
@@ -292,6 +328,7 @@ describe('sync engine', () => {
       pushed: 0,
       pulled: 0,
       quarantined: [],
+      blocked: [],
     })
     expect(engine.pending()).toEqual([expect.objectContaining({ id: m, state: 'queued' })])
   })
@@ -381,12 +418,21 @@ describe('sync engine', () => {
   it('a server rejecting every entry of a multi-entry chunk quarantines nothing and reports offline', async () => {
     const server = okServer(() => true)
     const { engine } = engineWith(server.transport)
-    engine.mutate('startWorkout', workoutArgs)
-    engine.mutate('logSet', setArgs(2))
-    engine.mutate('logSet', setArgs(3))
+    const ids = [
+      engine.mutate('startWorkout', workoutArgs).mutationId,
+      engine.mutate('logSet', setArgs(2)).mutationId,
+      engine.mutate('logSet', setArgs(3)).mutationId,
+    ]
     const report = await engine.sync()
-    // The brake still pulls, but every entry replays against the pulled state, so none is blamed.
-    expect(report).toEqual({ outcome: 'offline', pushed: 0, pulled: 0, quarantined: [] })
+    // The brake still pulls, but every entry replays against the pulled state, so none is blamed;
+    // the report names them as blocked rather than passing the sync off as a plain outage.
+    expect(report).toEqual({
+      outcome: 'offline',
+      pushed: 0,
+      pulled: 0,
+      quarantined: [],
+      blocked: ids,
+    })
     expect(server.pulls).toEqual([[0, 250]])
     expect(engine.pending().map((m) => m.state)).toEqual(['queued', 'queued', 'queued'])
     expect(engine.view().list('sets')).toHaveLength(2)
@@ -415,7 +461,13 @@ describe('sync engine', () => {
     const report = await engine.sync()
     expect(t.pushes).toEqual([[a, b], [a], [b]])
     expect(t.pulls).toEqual([[1, 250]])
-    expect(report).toEqual({ outcome: 'synced', pushed: 0, pulled: 1, quarantined: [a, b] })
+    expect(report).toEqual({
+      outcome: 'synced',
+      pushed: 0,
+      pulled: 1,
+      quarantined: [a, b],
+      blocked: [],
+    })
     expect(engine.pending()).toEqual([
       expect.objectContaining({ id: a, state: 'quarantined', error: 'row_not_found' }),
       expect.objectContaining({ id: b, state: 'quarantined', error: 'row_not_found' }),
@@ -427,6 +479,7 @@ describe('sync engine', () => {
       pushed: 0,
       pulled: 0,
       quarantined: [],
+      blocked: [],
     })
     expect(t.pushes).toHaveLength(3) // quarantined entries are not pushed again
   })
@@ -777,5 +830,29 @@ describe('sync engine', () => {
       expect.objectContaining({ id: 'lost', state: 'queued', appliedSeq: null }),
     ])
     expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+  })
+
+  it('a brake trip followed by a failed pull still reports the blocked ids', async () => {
+    const t = fakeTransport({
+      push: () => ({ kind: 'rejected', status: 400, code: 'invalid_input' }),
+      pull: () => ({ kind: 'unavailable' }),
+    })
+    const { engine } = engineWith(t.transport)
+    const a = engine.mutate('startWorkout', workoutArgs).mutationId
+    const b = engine.mutate('logSet', setArgs(2)).mutationId
+    expect(await engine.sync()).toEqual({
+      outcome: 'offline',
+      pushed: 0,
+      pulled: 0,
+      quarantined: [],
+      blocked: [a, b],
+    })
+  })
+
+  it('a plain outage reports nothing blocked', async () => {
+    const t = fakeTransport({ push: () => ({ kind: 'unavailable' }) })
+    const { engine } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline', blocked: [] })
   })
 })
