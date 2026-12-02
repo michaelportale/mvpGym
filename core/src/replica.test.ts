@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildView, createMemoryReplicaStorage, type PendingMutation } from './replica.ts'
+import { createMemoryStore } from './memory-store.ts'
+import {
+  applyUndoable,
+  buildView,
+  createMemoryReplicaStorage,
+  type PendingMutation,
+} from './replica.ts'
 import { createTrainingTx } from './store-rules.ts'
 import { storeConformance } from './testing/store-conformance.ts'
 
@@ -176,5 +182,80 @@ describe('replica', () => {
     expect(storage.pending().map((m) => m.id)).toEqual(['m1'])
     expect(storage.cursor()).toBe(0)
     expect(storage.transaction(() => 7)).toBe(7)
+  })
+
+  it('a failing replay mid-queue leaves no partial writes and later entries still apply', () => {
+    const storage = seeded()
+    storage.enqueue(logSet({ id: 'a' }))
+    // Fails at validation after nothing was written, then a duplicate id, then bad args.
+    storage.enqueue(logSet({ id: 'dup' }))
+    storage.enqueue(logSet({ id: 'bad', args: { ...setArgs, id: id(3), workoutId: id(99) } }))
+    storage.enqueue(logSet({ id: 'b', args: { ...setArgs, id: id(4), position: 1 } }))
+    storage.enqueue({
+      id: 'del',
+      name: 'deleteWorkout',
+      args: { id: id(1) },
+      state: 'queued',
+      appliedSeq: null,
+      error: null,
+    })
+    storage.enqueue(logSet({ id: 'late', args: { ...setArgs, id: id(5), position: 2 } }))
+    const { view, failed, overlay } = buildView(storage, NOW)
+    expect(failed).toEqual([
+      { id: 'dup', code: 'id_taken' },
+      { id: 'bad', code: 'row_not_found' },
+      { id: 'late', code: 'row_not_found' },
+    ])
+    expect(view.read('sets', id(3))).toBeUndefined()
+    expect(overlay.get('sets', id(3))).toBeUndefined()
+    expect(view.list('workouts')).toEqual([])
+    expect(overlay.get('sets', id(2))?.deletedAt).toBe(NOW)
+    expect(overlay.get('sets', id(4))?.deletedAt).toBe(NOW)
+    // Only the successful replays logged changes: a, b, and the cascade of del (2 sets + workout).
+    expect(overlay.changes()).toHaveLength(5)
+  })
+
+  it('applyUndoable restores exactly the touched keys and the change log on a throw', () => {
+    const store = createMemoryStore()
+    store.insert('workouts', workoutRow)
+    store.insert('sets', { ...setArgs })
+    store.recordChange('sets', id(2), 'put')
+    const before = JSON.stringify([store.get('workouts', id(1)), store.get('sets', id(2))])
+    expect(() =>
+      applyUndoable(store, (backend) => {
+        backend.insert('sets', { ...setArgs, id: id(3) })
+        backend.recordChange('sets', id(3), 'put')
+        backend.write('sets', { ...setArgs, reps: 9 })
+        backend.softDelete('workouts', id(1), NOW)
+        backend.recordChange('workouts', id(1), 'delete')
+        throw new Error('boom')
+      }),
+    ).toThrow('boom')
+    expect(store.get('sets', id(3))).toBeUndefined()
+    expect(JSON.stringify([store.get('workouts', id(1)), store.get('sets', id(2))])).toBe(before)
+    expect(store.changes()).toEqual([{ table: 'sets', id: id(2), op: 'put' }])
+    expect(applyUndoable(store, (backend) => backend.list('sets').length)).toBe(1)
+  })
+
+  it('buildView stays fast with a long history and a full queue', () => {
+    const storage = seeded()
+    for (let n = 0; n < 5000; n++)
+      storage.applyChange({
+        id: id(1000 + n),
+        op: 'put',
+        table: 'sets',
+        row: { ...setArgs, id: id(1000 + n), position: n },
+      })
+    for (let q = 0; q < 30; q++)
+      storage.enqueue(logSet({ id: `q${q}`, args: { ...setArgs, id: id(100 + q), position: q } }))
+    // core has no ambient DOM or Node types; the test runner provides a high-resolution clock.
+    const clock = (globalThis as unknown as { performance: { now(): number } }).performance
+    const start = clock.now()
+    const { view, failed } = buildView(storage, NOW)
+    const elapsed = clock.now() - start
+    expect(failed).toEqual([])
+    expect(view.list('sets')).toHaveLength(5030)
+    // Was ~170 ms when each replay cloned the overlay; now a few ms. Generous for slow CI.
+    expect(elapsed).toBeLessThan(500)
   })
 })

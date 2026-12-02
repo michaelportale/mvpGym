@@ -1,6 +1,11 @@
 import { ZodError } from 'zod'
 import { createMemoryStore, type MemoryStore } from './memory-store.ts'
-import { createTrainingTx, type RowBackend, TrainingStoreError } from './store-rules.ts'
+import {
+  createTrainingTx,
+  type RowBackend,
+  type RowState,
+  TrainingStoreError,
+} from './store-rules.ts'
 import type { Change, TrainingMutationName } from './sync-wire.ts'
 import {
   type TrainingEntityTable,
@@ -63,6 +68,49 @@ function failureCode(error: unknown): string {
   return typeof code === 'string' ? code : 'replay_error'
 }
 
+/**
+ * Run `fn` against `store` through an undo journal: each key's state before its first write, and
+ * the number of change-log entries added. If `fn` throws, only those keys and entries are put
+ * back, so a failed mutation costs what it touched rather than a copy of the whole store.
+ */
+export function applyUndoable<T>(store: MemoryStore, fn: (backend: RowBackend) => T): T {
+  const prior = new Map<string, { table: TrainingTable; id: string; state: RowState | undefined }>()
+  let recorded = 0
+  const remember = (table: TrainingTable, id: string) => {
+    const k = `${table}\0${id}`
+    if (!prior.has(k)) prior.set(k, { table, id, state: store.get(table, id) })
+  }
+  const backend: RowBackend = {
+    get: (table, id) => store.get(table, id),
+    list: (table) => store.list(table),
+    exerciseVisible: (id) => store.exerciseVisible(id),
+    liveChildIds: (table, parentId) => store.liveChildIds(table, parentId),
+    insert(table, row) {
+      remember(table, row.id)
+      store.insert(table, row)
+    },
+    write(table, row) {
+      remember(table, row.id)
+      store.write(table, row)
+    },
+    softDelete(table, id, deletedAt) {
+      remember(table, id)
+      store.softDelete(table, id, deletedAt)
+    },
+    recordChange(table, id, op) {
+      recorded += 1
+      store.recordChange(table, id, op)
+    },
+  }
+  try {
+    return fn(backend)
+  } catch (error) {
+    for (const { table, id, state } of prior.values()) store.restore(table, id, state)
+    store.dropChanges(recorded)
+    throw error
+  }
+}
+
 /** The user-visible state: base overlaid with a replay of the queue. Never touches the base. */
 export function buildView(
   storage: ReplicaStorage,
@@ -74,11 +122,12 @@ export function buildView(
   overlay: MemoryStore
   failed: { id: string; code: string }[]
 } {
-  // Soft-deleted base rows are not visible through RowBackend.list, so they are not copied.
-  let overlay: MemoryStore = createMemoryStore()
+  // The base is copied once per build (one JSON round trip per table). Soft-deleted base rows are
+  // not visible through RowBackend.list, so they are not copied.
+  const overlay: MemoryStore = createMemoryStore()
   // MemoryStore.insert accepts every table at runtime; its type only excludes settings.
   for (const table of TABLES)
-    for (const row of storage.list(table)) overlay.insert(table as TrainingEntityTable, copy(row))
+    for (const row of copy(storage.list(table))) overlay.insert(table as TrainingEntityTable, row)
 
   const cursor = storage.cursor()
   const failed: { id: string; code: string }[] = []
@@ -90,15 +139,16 @@ export function buildView(
       failed.push({ id: m.id, code: 'unknown_mutation' })
       continue
     }
-    const snapshot = overlay.clone()
     try {
-      ;(definition.run as (tx: TrainingTx, input: unknown, ctx: undefined) => unknown)(
-        createTrainingTx(overlay, now),
-        copy(m.args),
-        undefined,
+      // A throw undoes the failed mutation's partial writes and nothing else.
+      applyUndoable(overlay, (backend) =>
+        (definition.run as (tx: TrainingTx, input: unknown, ctx: undefined) => unknown)(
+          createTrainingTx(backend, now),
+          copy(m.args),
+          undefined,
+        ),
       )
     } catch (error) {
-      overlay = snapshot // discard partial writes of the failed mutation
       failed.push({ id: m.id, code: failureCode(error) })
     }
   }

@@ -6,8 +6,12 @@ export type MemoryChange = { table: TrainingTable; id: string; op: 'put' | 'dele
 
 export interface MemoryStore extends RowBackend {
   changes(): readonly MemoryChange[]
-  /** Deep copy, used by the overlay and the fake server. */
+  /** Deep copy, used by the fake server. */
   clone(): MemoryStore
+  /** Put back a state captured with `get` (`undefined` removes the key). Undo support only. */
+  restore(table: TrainingTable, id: string, state: RowState | undefined): void
+  /** Remove the newest `count` entries of the change log. Undo support only. */
+  dropChanges(count: number): void
 }
 
 /** Rows are JSON-compatible wire data, so a JSON round trip is a faithful deep copy. */
@@ -48,6 +52,13 @@ function build(states: Map<string, RowState & { table: TrainingTable }>, log: Me
       log.push({ table, id, op })
     },
     changes: () => log.map((change) => ({ ...change })),
+    restore: (table, id, state) => {
+      if (state) states.set(key(table, id), { table, row: state.row, deletedAt: state.deletedAt })
+      else states.delete(key(table, id))
+    },
+    dropChanges: (count) => {
+      log.length = Math.max(0, log.length - count)
+    },
     clone: () =>
       build(
         new Map(copy([...states])),

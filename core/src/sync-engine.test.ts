@@ -634,4 +634,63 @@ describe('sync engine', () => {
     await third
     expect(t.pushes).toHaveLength(2)
   })
+
+  it('acking without a completed pull keeps the cached view', async () => {
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 5 })) }),
+      pull: () => ({ kind: 'unavailable' }),
+    })
+    const { engine } = engineWith(t.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    const before = engine.view()
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline', pushed: 1 })
+    expect(engine.view()).toBe(before) // queued -> acked: still replayed, identical view
+  })
+
+  it('a sync builds the view once and an empty pull page does not force another build', async () => {
+    const pages: PullResult[] = [
+      { kind: 'ok', cursor: 3, hasMore: true, changes: [] },
+      { kind: 'ok', cursor: 4, hasMore: false, changes: [] },
+    ]
+    const t = fakeTransport({
+      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 9 })) }),
+      pull: () => pages.shift() ?? { kind: 'unavailable' },
+    })
+    const real = createMemoryReplicaStorage()
+    let builds = 0
+    const storage: ReplicaStorage = {
+      ...real,
+      list(table) {
+        if (table === 'exercises') builds += 1 // buildView lists exercises first, once per build
+        return real.list(table)
+      },
+    }
+    const { engine } = engineWith(t.transport, storage)
+    engine.mutate('startWorkout', workoutArgs)
+    expect(builds).toBe(1)
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced', pulled: 0 })
+    expect(builds).toBe(2) // the sweep's build only
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs) // acked at 9 > cursor 4
+    expect(builds).toBe(2) // the sweep's view became the cache
+  })
+
+  it('an empty page that moves the cursor past an acked entry rebuilds the view', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.enqueue({
+      id: 'acked',
+      name: 'startWorkout',
+      args: workoutArgs,
+      state: 'acked',
+      appliedSeq: 1,
+      error: null,
+    })
+    // A (misbehaving) server reports seq 1 consumed but sends nothing: the row is no longer
+    // replayed and not in the base, so the view must not keep showing a stale cache.
+    const pages: PullResult[] = [{ kind: 'ok', cursor: 1, hasMore: true, changes: [] }]
+    const t = fakeTransport({ pull: () => pages.shift() ?? { kind: 'unavailable' } })
+    const { engine } = engineWith(t.transport, storage)
+    expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline' })
+    expect(engine.view().read('workouts', id(1))).toBeUndefined()
+  })
 })

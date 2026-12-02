@@ -1,6 +1,12 @@
 import { uuidv7 } from './ids.ts'
 import type { MemoryStore } from './memory-store.ts'
-import { buildView, type PendingMutation, type ReplicaStorage, type RowReader } from './replica.ts'
+import {
+  applyUndoable,
+  buildView,
+  type PendingMutation,
+  type ReplicaStorage,
+  type RowReader,
+} from './replica.ts'
 import { createTrainingTx } from './store-rules.ts'
 import {
   type Change,
@@ -60,7 +66,8 @@ export function createSyncEngine(deps: {
   let inFlight: Promise<SyncReport> | null = null
 
   // The view is cached so a gym tap applies one mutation instead of replaying the queue.
-  // Any storage write by sync or discard invalidates it; the next read rebuilds lazily.
+  // A storage write that can change the view (base rows, or which entries replay) invalidates
+  // it; the next read rebuilds lazily. Writes that leave the view identical keep it.
   let cache: { overlay: MemoryStore; reader: RowReader } | null = null
   const invalidate = () => {
     cache = null
@@ -97,10 +104,12 @@ export function createSyncEngine(deps: {
             // No receipt: it stays queued and is pushed again (idempotently) next sync.
             return appliedSeq === undefined ? [] : [{ ...m, state: 'acked' as const, appliedSeq }]
           })
+          // queued -> acked keeps the view identical while the entry still replays.
+          const cursor = storage.cursor()
           storage.transaction(() => {
             for (const m of acked) storage.setPending(m)
           })
-          invalidate()
+          if (acked.some((m) => m.appliedSeq <= cursor)) invalidate()
           report.pushed += acked.length
           return null
         }
@@ -161,7 +170,14 @@ export function createSyncEngine(deps: {
           for (const change of page.changes) storage.applyChange(change)
           storage.setCursor(page.cursor)
         })
-        invalidate()
+        // An empty page leaves the base alone; the view changes only if the cursor move stops
+        // an acked entry from replaying.
+        const stopsReplay = (m: PendingMutation) =>
+          m.state === 'acked' &&
+          m.appliedSeq !== null &&
+          m.appliedSeq > cursor &&
+          m.appliedSeq <= page.cursor
+        if (page.changes.length > 0 || storage.pending().some(stopsReplay)) invalidate()
         report.pulled += page.changes.length
         if (!page.hasMore) return page.cursor
       }
@@ -202,10 +218,8 @@ export function createSyncEngine(deps: {
       const done = storage
         .pending()
         .filter((m) => m.state === 'acked' && m.appliedSeq !== null && m.appliedSeq <= pulled)
-      if (done.length > 0) {
-        storage.drop(done.map((m) => m.id))
-        invalidate()
-      }
+      // These no longer replay (appliedSeq <= cursor), so dropping them leaves the view as is.
+      if (done.length > 0) storage.drop(done.map((m) => m.id))
       break
     }
 
@@ -215,16 +229,19 @@ export function createSyncEngine(deps: {
 
     // Queued entries that no longer replay become discardable. Acked ones are already on the
     // server, so they are left to be dropped by the cursor.
-    const { failed } = buildView(storage, nowIso())
+    const built = buildView(storage, nowIso())
     const byId = new Map(storage.pending().map((m) => [m.id, m]))
     storage.transaction(() => {
-      for (const { id, code } of failed) {
+      for (const { id, code } of built.failed) {
         const m = byId.get(id)
         if (m?.state !== 'queued') continue
         quarantine(m, code)
         report.quarantined.push(id)
       }
     })
+    // Failed replays left no writes in the overlay, so quarantining them does not change it: the
+    // sweep's view becomes the cache instead of being rebuilt on the next read.
+    cache = { overlay: built.overlay, reader: built.view }
     // After a brake trip, entries the sweep did not quarantine are still unpushed.
     if (brake.unpushed?.some((id) => !report.quarantined.includes(id))) report.outcome = 'offline'
     return report
@@ -234,16 +251,18 @@ export function createSyncEngine(deps: {
     mutate(name, args) {
       const definition = trainingMutations.find((d) => d.name === name)
       if (!definition) throw new RangeError(`unknown mutation ${name}`)
-      // Validate and apply onto the cached view first; a throw enqueues nothing. A failed apply
-      // may have written partially, so the cache is dropped and rebuilt from storage on the next
-      // read (identical rows, since storage never saw the mutation). Cloning the overlay as a
-      // snapshot instead would copy the whole history on every tap.
+      // Validate and apply onto the cached view first; a throw enqueues nothing and the undo
+      // journal removes any partial writes, so the cached view is left as it was.
       const view = cached()
+      const result = applyUndoable(view.overlay, (backend) =>
+        (definition.run as (tx: TrainingTx, input: unknown, ctx: undefined) => { id: string })(
+          createTrainingTx(backend, nowIso()),
+          args,
+          undefined,
+        ),
+      )
+      const mutationId = uuidv7(deps.now(), deps.random())
       try {
-        const result = (
-          definition.run as (tx: TrainingTx, input: unknown, ctx: undefined) => { id: string }
-        )(createTrainingTx(view.overlay, nowIso()), args, undefined)
-        const mutationId = uuidv7(deps.now(), deps.random())
         storage.enqueue({
           id: mutationId,
           name,
@@ -252,11 +271,11 @@ export function createSyncEngine(deps: {
           appliedSeq: null,
           error: null,
         })
-        return { mutationId, result }
       } catch (error) {
-        invalidate()
+        invalidate() // the overlay holds a mutation storage never saw
         throw error
       }
+      return { mutationId, result }
     },
     view: () => cached().reader,
     pending: () => storage.pending(),
