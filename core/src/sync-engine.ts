@@ -35,7 +35,8 @@ export interface SyncTransport {
 }
 
 export interface SyncReport {
-  outcome: 'synced' | 'offline' | 'unauthorized'
+  /** 'unbound': no account is bound (see `bindUser`), so nothing was pushed or pulled. */
+  outcome: 'synced' | 'offline' | 'unauthorized' | 'unbound'
   pushed: number
   pulled: number
   quarantined: string[]
@@ -54,6 +55,12 @@ export interface SyncEngine {
   discard(mutationId: string): void
   /** Move a quarantined mutation back to queued; anything else throws RangeError. */
   retry(mutationId: string): void
+  /**
+   * Bind this engine to the logged-in account. The first bind records it in storage; later ones
+   * must match it. On 'mismatch' storage is left alone and sync refuses (outcome 'unbound') until
+   * a matching bind, so one account's queue is never pushed with another account's session.
+   */
+  bindUser(userId: string): 'ok' | 'mismatch'
   /** Concurrent calls share the in-flight sync. */
   sync(): Promise<SyncReport>
 }
@@ -90,6 +97,8 @@ export function createSyncEngine(deps: {
   const { storage, transport } = deps
   const nowIso = () => new Date(deps.now()).toISOString()
   let inFlight: Promise<SyncReport> | null = null
+  /** The account of the current session, once bindUser confirmed it owns this replica. */
+  let bound: string | null = null
 
   // The view is cached so a gym tap applies one mutation instead of replaying the queue.
   // A storage write that can change the view (base rows, or which entries replay) invalidates
@@ -118,6 +127,9 @@ export function createSyncEngine(deps: {
       quarantined: [],
       blocked: [],
     }
+    const owner = storage.userId()
+    if (bound === null || owner === null || owner !== bound)
+      return { ...report, outcome: 'unbound' }
 
     /**
      * Push in enqueue order; each request resolves before the next is sent. Rejections bisect
@@ -344,6 +356,16 @@ export function createSyncEngine(deps: {
         throw new RangeError(`mutation ${mutationId} is not quarantined`)
       storage.setPending({ ...m, state: 'queued', error: null })
       invalidate()
+    },
+    bindUser(userId) {
+      const owner = storage.userId()
+      if (owner !== null && owner !== userId) {
+        bound = null
+        return 'mismatch'
+      }
+      if (owner === null) storage.setUserId(userId)
+      bound = userId
+      return 'ok'
     },
     sync() {
       if (!inFlight) {

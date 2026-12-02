@@ -44,8 +44,11 @@ export interface ReplicaStorage extends RowBackend {
   applyChange(change: Change): void
   /** Forget all base rows (live and deleted) and set the cursor to 0; the queue is kept. */
   resetBase(): void
-  /** If `fn` throws, base, queue and cursor are left unchanged. */
+  /** If `fn` throws, base, queue, cursor and user id are left unchanged. */
   transaction<T>(fn: () => T): T
+  /** The account this replica's base and queue belong to, or null before the first login. */
+  userId(): string | null
+  setUserId(id: string): void
 }
 
 export interface RowReader {
@@ -175,6 +178,7 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
   let base = createMemoryStore()
   let queue: PendingMutation[] = []
   let cursor = 0
+  let userId: string | null = null
 
   return {
     get: (table, id) => base.get(table, id),
@@ -210,18 +214,23 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
       else if (!base.get(change.table, change.id)) base.insert(table, { id: change.id })
       base.softDelete(table, change.id, change.deletedAt)
     },
+    userId: () => userId,
+    setUserId: (id) => {
+      userId = id
+    },
     resetBase() {
       base = createMemoryStore()
       cursor = 0
     },
     transaction(fn) {
-      const saved = { base: base.clone(), queue: [...queue], cursor } // entries are never mutated
+      const saved = { base: base.clone(), queue: [...queue], cursor, userId } // entries are never mutated
       try {
         return fn()
       } catch (error) {
         base = saved.base
         queue = saved.queue
         cursor = saved.cursor
+        userId = saved.userId
         throw error
       }
     },

@@ -27,13 +27,15 @@ async function readPassword(): Promise<string> {
 
 const newId = () => uuidv7(Date.now(), randomBytes(10))
 
-function newEngine(baseUrl: string, token: string): SyncEngine {
-  return createSyncEngine({
+function newEngine(baseUrl: string, session: { token: string; userId: string }): SyncEngine {
+  const engine = createSyncEngine({
     storage: createMemoryReplicaStorage(),
-    transport: createHttpTransport({ baseUrl, token: () => token, fetch }),
+    transport: createHttpTransport({ baseUrl, token: () => session.token, fetch }),
     now: () => Date.now(),
     random: () => randomBytes(10),
   })
+  check(engine.bindUser(session.userId) === 'ok', 'bind')
+  return engine
 }
 
 class StepError extends Error {}
@@ -45,7 +47,8 @@ async function smoke(baseUrl: string, user: string, password: string): Promise<v
   let step = 'login'
   try {
     const session = await login({ baseUrl, fetch, login: user, password, device: 'gym-smoke' })
-    const engine = newEngine(baseUrl, session.token)
+    step = 'bind'
+    const engine = newEngine(baseUrl, session)
     step = 'mutate'
     const workoutId = newId()
     const startedAt = new Date().toISOString()
@@ -78,7 +81,7 @@ async function smoke(baseUrl: string, user: string, password: string): Promise<v
     check(report.outcome === 'synced' && report.quarantined.length === 0, 'sync')
     check(engine.pending().length === 0, 'sync')
     step = 'verify'
-    const fresh = newEngine(baseUrl, session.token)
+    const fresh = newEngine(baseUrl, session)
     check((await fresh.sync()).outcome === 'synced', 'verify')
     check(
       !fresh

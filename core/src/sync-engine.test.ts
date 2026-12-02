@@ -12,6 +12,7 @@ import type { Change } from './sync-wire.ts'
 
 const NOW = '2026-11-30T12:00:00Z'
 const NOW_MS = Date.parse(NOW)
+const USER = '019adc00-0000-7000-8000-000000000201'
 const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
 const workoutArgs = {
   id: id(1),
@@ -100,6 +101,7 @@ function engineWith(
       return bytes
     },
   })
+  expect(engine.bindUser(USER)).toBe('ok')
   return { engine, storage }
 }
 
@@ -854,5 +856,63 @@ describe('sync engine', () => {
     const { engine } = engineWith(t.transport)
     engine.mutate('startWorkout', workoutArgs)
     expect(await engine.sync()).toMatchObject({ outcome: 'offline', blocked: [] })
+  })
+
+  it('an engine with no bound account syncs nothing and reports unbound', async () => {
+    const t = fakeTransport({})
+    const engine = createSyncEngine({
+      storage: createMemoryReplicaStorage(),
+      transport: t.transport,
+      now: () => NOW_MS,
+      random: () => new Uint8Array(10),
+    })
+    engine.mutate('startWorkout', workoutArgs) // logging never waits for a login
+    expect(await engine.sync()).toEqual({
+      outcome: 'unbound',
+      pushed: 0,
+      pulled: 0,
+      quarantined: [],
+      blocked: [],
+    })
+    expect(t.pushes).toEqual([])
+    expect(t.pulls).toEqual([])
+    expect(engine.pending()).toEqual([expect.objectContaining({ state: 'queued' })])
+  })
+
+  it('bindUser records the first account and accepts it again', () => {
+    const storage = createMemoryReplicaStorage()
+    const { engine } = engineWith(fakeTransport({}).transport, storage)
+    expect(storage.userId()).toBe(USER)
+    expect(engine.bindUser(USER)).toBe('ok')
+    expect(storage.userId()).toBe(USER)
+  })
+
+  it('a different account is refused: storage is unchanged and sync stays unbound', async () => {
+    const server = okServer()
+    const { engine, storage } = engineWith(server.transport)
+    engine.mutate('startWorkout', workoutArgs)
+    const before = engine.pending()
+    expect(engine.bindUser('019adc00-0000-7000-8000-000000000202')).toBe('mismatch')
+    expect(storage.userId()).toBe(USER)
+    expect(engine.pending()).toEqual(before)
+    expect(await engine.sync()).toMatchObject({ outcome: 'unbound', pushed: 0 })
+    expect(server.pushes).toEqual([])
+    expect(server.pulls).toEqual([])
+    expect(engine.bindUser(USER)).toBe('ok')
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced', pushed: 1 })
+  })
+
+  it('a replica bound by an earlier engine must be re-bound before it syncs', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId(USER)
+    const t = fakeTransport({})
+    const engine = createSyncEngine({
+      storage,
+      transport: t.transport,
+      now: () => NOW_MS,
+      random: () => new Uint8Array(10),
+    })
+    expect(await engine.sync()).toMatchObject({ outcome: 'unbound' })
+    expect(t.pulls).toEqual([])
   })
 })

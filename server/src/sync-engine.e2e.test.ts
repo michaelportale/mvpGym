@@ -42,6 +42,7 @@ async function replica(wrap?: (real: SyncTransport) => SyncTransport) {
     now: () => Date.now(),
     random: () => randomBytes(10),
   })
+  expect(engine.bindUser(session.userId)).toBe('ok')
   return { engine, session }
 }
 

@@ -29,6 +29,7 @@ const FAULTS = { dropResponse: 0.2, unavailable: 0.2 }
 const OPS_PER_CLIENT = 30
 const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
 const T0 = Date.UTC(2026, 11, 1, 8)
+const USER = 'sim-user'
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
@@ -103,6 +104,7 @@ function createClient(
     now: clock,
     random: () => Uint8Array.from({ length: 10 }, () => Math.floor(rng() * 256)),
   })
+  engine.bindUser(USER)
   const client: Client = {
     engine,
     enqueued: [],
@@ -321,12 +323,14 @@ describe('deterministic sync simulator', () => {
     const aReal = server.transportFor(1, clean)
     const engineOn = (transport: SyncTransport, seed: number) => {
       const rng = mulberry32(seed)
-      return createSyncEngine({
+      const engine = createSyncEngine({
         storage: createMemoryReplicaStorage(),
         transport,
         now: () => T0,
         random: () => Uint8Array.from({ length: 10 }, () => Math.floor(rng() * 256)),
       })
+      engine.bindUser(USER)
+      return engine
     }
     const a = engineOn(
       {

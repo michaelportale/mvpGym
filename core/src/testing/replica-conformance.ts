@@ -132,6 +132,7 @@ export function replicaConformance(name: string, makeStorage: () => ReplicaStora
           storage.setPending(entry({ state: 'acked', appliedSeq: 4 }))
           storage.drop(['m1'])
           storage.setCursor(42)
+          storage.setUserId('someone-else')
           throw new Error('boom')
         }),
       ).toThrow('boom')
@@ -139,9 +140,20 @@ export function replicaConformance(name: string, makeStorage: () => ReplicaStora
       expect(storage.get('sets', id(9))).toBeUndefined()
       expect(storage.pending()).toEqual([entry()])
       expect(storage.cursor()).toBe(3)
+      expect(storage.userId()).toBeNull()
       expect(storage.transaction(() => 7)).toBe(7)
       storage.transaction(() => storage.setCursor(5))
       expect(storage.cursor()).toBe(5)
+    })
+
+    it('starts unbound, keeps the user id it is given, and keeps it through resetBase', () => {
+      const storage = makeStorage()
+      expect(storage.userId()).toBeNull()
+      storage.setUserId('user-a')
+      expect(storage.userId()).toBe('user-a')
+      storage.setCursor(4)
+      storage.resetBase()
+      expect(storage.userId()).toBe('user-a')
     })
   })
 }
