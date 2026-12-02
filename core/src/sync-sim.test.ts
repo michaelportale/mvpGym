@@ -32,10 +32,25 @@ interface Client {
   enqueued: { mutationId: string; name: TrainingMutationName; args: { id: string } }[]
   /** Syncs started but not awaited, so later ops interleave with them. */
   inFlight: Promise<unknown>[]
+  /** Every mutation id this client ever sent in a push. */
+  pushed: Set<string>
   faultFree: () => void
 }
 
-function createClient(server: FakeServer, seed: number, clock: () => number, rng: () => number) {
+/** Opt-in faults on top of the default run. Off by default, so existing seeds replay unchanged. */
+interface Scenario {
+  /** Probability that a tap lands while a pull is in flight, after the push snapshot was taken. */
+  tapDuringPull: number
+}
+const DEFAULT: Scenario = { tapDuringPull: 0 }
+
+function createClient(
+  server: FakeServer,
+  seed: number,
+  clock: () => number,
+  rng: () => number,
+  scenario: Scenario,
+) {
   const faulty = server.transportFor(seed, FAULTS)
   const clean = server.transportFor(seed, { dropResponse: 0, unavailable: 0 })
   let live = faulty
@@ -46,10 +61,15 @@ function createClient(server: FakeServer, seed: number, clock: () => number, rng
   const transport: SyncTransport = {
     push: async (batch) => {
       await latency()
+      for (const m of batch) client.pushed.add(m.id)
       return live.push(batch)
     },
     pull: async (cursor, limit) => {
       await latency()
+      // The tap is generated against the pre-pull view, so the page may carry a tombstone for
+      // the row it targets: the queued entry then fails the post-pull sweep (local quarantine).
+      if (live === faulty && scenario.tapDuringPull > 0 && rng() < scenario.tapDuringPull)
+        randomOp(client, rng, clock())
       return live.pull(cursor, limit)
     },
   }
@@ -63,6 +83,7 @@ function createClient(server: FakeServer, seed: number, clock: () => number, rng
     engine,
     enqueued: [],
     inFlight: [],
+    pushed: new Set(),
     faultFree: () => {
       live = clean
     },
@@ -129,12 +150,12 @@ function randomOp(client: Client, rng: () => number, nowMs: number) {
   }
 }
 
-async function simulate(seed: number) {
+async function simulate(seed: number, scenario: Scenario = DEFAULT) {
   const rng = mulberry32(seed)
   const server = createFakeServer()
   let nowMs = T0
   const clock = () => nowMs
-  const clients = [1, 2].map((n) => createClient(server, seed * 1000 + n, clock, rng))
+  const clients = [1, 2].map((n) => createClient(server, seed * 1000 + n, clock, rng, scenario))
 
   for (let step = 0; step < OPS_PER_CLIENT * clients.length; step++) {
     const client = clients[step % clients.length] as Client
@@ -194,11 +215,21 @@ function assertConverged(server: FakeServer, clients: Client[]) {
   }
 }
 
+const SEEDS = Array.from({ length: 50 }, (_, i) => i + 1)
+const BRAKE_WEDGE = 'push brake left a poison-only queue offline forever'
+
 /** Seeds that once failed. Each stays here, named, as a regression case. */
-const REGRESSIONS: { seed: number; why: string }[] = []
+const REGRESSIONS: { seed: number; why: string }[] = [
+  181, 590, 632, 689, 1020, 1173, 1351, 1400, 1519, 1541, 1762, 2033, 2070, 2268, 2269, 2522, 2608,
+  2876, 2972,
+].map((seed) => ({ seed, why: BRAKE_WEDGE }))
+
+/** Entries quarantined by the client's own post-pull sweep: the server never saw them. */
+const locallyQuarantined = (clients: Client[]) =>
+  clients.flatMap((c) => c.engine.pending().filter((m) => !c.pushed.has(m.id)))
 
 describe('deterministic sync simulator', () => {
-  it.each(Array.from({ length: 50 }, (_, i) => i + 1))('seed %i converges', async (seed) => {
+  it.each(SEEDS)('seed %i converges', async (seed) => {
     const { server, clients } = await simulate(seed)
     assertConverged(server, clients)
   })
@@ -208,4 +239,15 @@ describe('deterministic sync simulator', () => {
       const { server, clients } = await simulate(seed)
       assertConverged(server, clients)
     })
+
+  it.each(SEEDS)('seed %i converges with taps landing during pulls', async (seed) => {
+    const { server, clients } = await simulate(seed, { tapDuringPull: 0.25 })
+    assertConverged(server, clients)
+  })
+
+  it('a tap during a pull that carries its tombstone ends locally quarantined (seed 38)', async () => {
+    const { server, clients } = await simulate(38, { tapDuringPull: 0.25 })
+    assertConverged(server, clients)
+    expect(locallyQuarantined(clients)).not.toHaveLength(0)
+  })
 })
