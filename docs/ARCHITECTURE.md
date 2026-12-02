@@ -1,6 +1,6 @@
 # Architecture
 
-Status: v1 (2026-12-01). Codename `gym-next`; the product name is undecided.
+Status: v1 (2026-12-01). Codename `gym-next`; the product is named mvpGym.
 
 An iPhone-first strength-training app for a small circle of people (the owner, a partner,
 friends), with a public API and MCP server that AI agents use the same way the app does.
@@ -38,12 +38,12 @@ progression schemes, horizontal scaling.
 npm workspaces, TypeScript everywhere, strict mode. The application source is
 private and proprietary. The exercise catalogue has its own Unlicense notice in `NOTICE.md`.
 
-| Package   | What it is                                                                             | Runs on                                      |
-| --------- | -------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `core/`   | Pure domain logic: units, exercises, sets, workouts, routines, e1RM, progression, PRs. | phone + server + tests                       |
-| `server/` | HTTP API, auth, mutations, sync, projections, SQLite.                                  | Node 24, `.ts` run directly (type stripping) |
-| `mcp/`    | MCP server exposing read + scoped write tools over the HTTP API.                       | Node 24                                      |
-| `app/`    | Independent Expo iPhone app built on `core/` and `server/` sync in P5.                 | iOS                                          |
+| Package   | What it is                                                                              | Runs on                                      |
+| --------- | --------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `core/`   | Pure domain logic: units, exercises, sets, workouts, routines, e1RM, progression, PRs.  | phone + server + tests                       |
+| `server/` | HTTP API, auth, mutations, sync, projections, SQLite.                                   | Node 24, `.ts` run directly (type stripping) |
+| `mcp/`    | MCP server exposing read + scoped write tools over the HTTP API.                        | Node 24                                      |
+| `app/`    | Standalone Expo iPhone app (own package, not a root workspace) on `core/` and sync, P3. | iOS                                          |
 
 TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parameter
 properties, so Node can strip types without a build), relative imports carry `.ts`.
@@ -108,6 +108,27 @@ returns current rows or tombstones. The bundled catalogue is available separatel
 workout or routine emits tombstones for its child rows. Existing references to archived custom
 exercises or routines preserve training history.
 
+**Client kernel (`core/`).** The offline client logic is pure and shared by every store.
+`createTrainingTx` (`store-rules.ts`) holds the mutation rules used by both the server SQLite
+store and client stores; `memory-store.ts` is the in-memory implementation. `replica.ts` keeps
+base rows plus a pending queue (queued, acked, quarantined); the view is the base overlaid with
+a replay of queued and not-yet-pulled acked mutations. `createSyncEngine` (`sync-engine.ts`)
+exposes mutate, view, sync, retry and discard: it pushes in order in chunks of up to 100,
+bisecting a rejected chunk to quarantine single rejected mutations, and pulls pages of up to
+250. If a whole chunk is rejected a safety brake stops further pushes but still pulls. Acked
+entries are dropped only after a pull in the same sync reaches their `appliedSeq`. A
+`400 invalid_cursor` marks a server reset: the base is cleared and acked entries are re-queued
+and re-pushed. `http-transport.ts` maps the HTTP API onto the engine; only known per-mutation
+server codes count as rejected, everything else is treated as unavailable. `session-plan.ts`
+and `training-rows.ts` plan a session from a routine and fill forward first-set loads;
+`plausibility.ts` flags implausible sets before logging. `core/src/testing/` holds a store
+conformance suite, a fake server and a seeded simulator.
+
+Known limitation: server restore detection relies only on `invalid_cursor` (client cursor ahead
+of the server). A server restored to an older point that then advances past a client's cursor
+is not detected; closing this needs a server history id on pull and receipts (a future contract
+change).
+
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
 app, the API and the agents cannot drift apart.
 
@@ -147,8 +168,9 @@ workflow will build the iOS app and upload it to TestFlight.
   are never copied, and `core/` does not imitate `openGym`'s legacy `training.js` API.
 - The catalogue starts from `yuhonas/free-exercise-db` (Unlicense, filtered to 678 strength
   exercises; see `NOTICE.md`).
-- In P5, build a new Expo iPhone app in `app/` with its own bundle ID and TestFlight listing.
-  Its data layer uses `core/`, local `expo-sqlite`, and push/pull sync.
+- In P3, build a new Expo iPhone app named mvpGym in `app/`, a standalone package (not a root
+  npm workspace), with its own bundle ID and TestFlight listing. Its data layer uses `core/`,
+  local `expo-sqlite`, and push/pull sync.
 - Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases
@@ -158,9 +180,9 @@ workflow will build the iOS app and upload it to TestFlight.
 | P0    | Repo, TypeScript setup, CI, this document, `core/` and `server/` skeletons                                       |
 | P1    | `core/`: units, ids, exercises + catalogue, sets/workouts, e1RM, routines, linear & double progression, PRs/card |
 | P2    | `server/`: schema + migrations, auth, validated mutations, push/pull sync, OpenAPI                               |
-| P3    | Scoped API tokens, `mcp/` with read + scoped write tools generated from mutation schemas                         |
-| P4    | Friends: invite codes, precomputed cards, revoke                                                                 |
-| P5    | Independent Expo iPhone app on `core/` + sync, optional personal history import, public deployment and demo      |
+| P3    | Independent Expo iPhone app (mvpGym) on `core/` + sync, optional personal history import                         |
+| P4    | Scoped API tokens, `mcp/` with read + scoped write tools generated from mutation schemas                         |
+| P5    | Friends (optional): invite codes, precomputed cards, revoke                                                      |
 
 ## Build, test, run
 
