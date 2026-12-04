@@ -269,8 +269,13 @@ export function createSyncEngine(deps: {
         .pending()
         .filter((m) => m.state === 'acked' && m.appliedSeq !== null && m.appliedSeq <= pulled)
       // An ack whose created row never arrived was lost by the server: re-queue it instead of
-      // dropping it. The server has no receipt for it any more, so it applies it again.
-      const lost = done.filter((m) => createdRowMissing(storage, m))
+      // dropping it. The server has no receipt for it any more, so it applies it again. The
+      // restore also lost every later ack (a delete or edit of that row would otherwise be
+      // undone), so re-queue those too; receipts make re-pushing a surviving one a no-op.
+      const lostFrom = Math.min(
+        ...done.filter((m) => createdRowMissing(storage, m)).map((m) => m.appliedSeq as number),
+      )
+      const lost = done.filter((m) => (m.appliedSeq as number) >= lostFrom)
       storage.transaction(() => {
         storage.drop(done.filter((m) => !lost.includes(m)).map((m) => m.id))
         for (const m of lost) storage.setPending({ ...m, state: 'queued', appliedSeq: null })

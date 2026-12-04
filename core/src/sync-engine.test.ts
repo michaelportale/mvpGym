@@ -787,6 +787,88 @@ describe('sync engine', () => {
     expect(storage.get('sets', id(2))?.row).toEqual(setArgs(2))
   })
 
+  // A restore that lost an acked create also lost every later write; re-pushing only the
+  // create would resurrect a deleted row or revert a later edit.
+  const restoredWithLaterAck = (later: {
+    name: 'deleteSet' | 'updateSet'
+    args: unknown
+    served: Change
+  }): {
+    storage: ReturnType<typeof createMemoryReplicaStorage>
+    t: ReturnType<typeof fakeTransport>
+  } => {
+    const storage = createMemoryReplicaStorage()
+    storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
+    storage.setCursor(1)
+    storage.enqueue({
+      id: 'log',
+      name: 'logSet',
+      args: setArgs(2),
+      state: 'acked',
+      appliedSeq: 2,
+      error: null,
+    })
+    storage.enqueue({
+      id: 'later',
+      name: later.name,
+      args: later.args,
+      state: 'acked',
+      appliedSeq: 3,
+      error: null,
+    })
+    let repushed = false
+    const t = fakeTransport({
+      push: (batch) => {
+        repushed = true
+        return { kind: 'ok', receipts: batch.map((m, i) => ({ id: m.id, appliedSeq: 5 + i })) }
+      },
+      pull: (cursor) =>
+        cursor === 1
+          ? {
+              kind: 'ok',
+              cursor: 4,
+              hasMore: false,
+              changes: [
+                { id: id(9), op: 'put', table: 'workouts', row: { ...workoutArgs, id: id(9) } },
+              ],
+            }
+          : {
+              kind: 'ok',
+              cursor: 6,
+              hasMore: false,
+              changes: repushed ? [later.served] : [],
+            },
+    })
+    return { storage, t }
+  }
+
+  it('a lost create re-pushes the later delete of the same row too', async () => {
+    const { storage, t } = restoredWithLaterAck({
+      name: 'deleteSet',
+      args: { id: id(2) },
+      served: { id: id(2), op: 'delete', table: 'sets', deletedAt: NOW },
+    })
+    const { engine } = engineWith(t.transport, storage)
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced' })
+    expect(t.pushes).toEqual([['log', 'later']])
+    expect(engine.pending()).toEqual([])
+    expect(engine.view().read('sets', id(2))).toBeUndefined()
+  })
+
+  it('a lost create re-pushes the later update of the same row too', async () => {
+    const edited = { ...setArgs(2), reps: 8 }
+    const { storage, t } = restoredWithLaterAck({
+      name: 'updateSet',
+      args: { id: id(2), patch: { reps: 8 } },
+      served: { id: id(2), op: 'put', table: 'sets', row: edited },
+    })
+    const { engine } = engineWith(t.transport, storage)
+    expect(await engine.sync()).toMatchObject({ outcome: 'synced' })
+    expect(t.pushes).toEqual([['log', 'later']])
+    expect(engine.pending()).toEqual([])
+    expect(engine.view().read('sets', id(2))).toEqual(edited)
+  })
+
   it('an ack whose created row arrived only as a tombstone is dropped, not re-pushed', async () => {
     const storage = createMemoryReplicaStorage()
     storage.enqueue({

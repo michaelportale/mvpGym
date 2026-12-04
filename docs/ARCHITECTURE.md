@@ -128,8 +128,10 @@ Known limitation: server restore detection relies on `invalid_cursor` (client cu
 the server). A server restored to an older point that then advances past a client's cursor is
 not detected as a reset, but acked creates are protected: before dropping an acked create the
 engine checks that its row reached the base (live or tombstoned) and re-queues it if not, and
-the restored server, having no receipt, applies it again. Rows that a client had already pulled
-before the restore are not re-sent, so a server history id on pull and receipts (a future
+the restored server, having no receipt, applies it again. Every later acked write is re-queued
+with it, so a delete or edit of that row is not undone. Detection hinges on a lost create: lost
+edits or deletes of rows created before the backup, and rows that a client had already pulled
+before the restore, are not re-sent, so a server history id on pull and receipts (a future
 contract change) is still the full fix.
 
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
