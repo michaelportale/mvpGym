@@ -5,6 +5,7 @@ export const RULE_IDS = [
   'warmup-accounting',
   'warmup-injury',
   'rep-ranges',
+  'item-defaults',
   'double-progression',
   'triple-progression',
   'greyskull-progression',
@@ -127,6 +128,14 @@ export const REGISTER: Register = {
     readingDepth: 'not applicable',
     population: null,
     values: {},
+  },
+  'item-defaults': {
+    claim:
+      'An exercise added to a routine starts at 3 sets of 8 to 12 reps with double progression; you can change any of it.',
+    reason: 'A moderate starting point you can adjust to your program.',
+    ...convention,
+    inference: 'These are starting values for a new item, never a fill-in for a missing range.',
+    values: { sets: 3, minReps: 8, maxReps: 12 },
   },
   'double-progression': {
     claim:
