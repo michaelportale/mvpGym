@@ -40,6 +40,14 @@ storeConformance('sqlite replica', () => {
 replicaConformance('sqlite replica', () => createSqliteReplica(nodeSqlDb(':memory:')))
 
 describe('sqlite replica', () => {
+  it('reopening a database from an older app creates tables synced since', () => {
+    const db = nodeSqlDb(':memory:')
+    createSqliteReplica(db)
+    db.exec('DROP TABLE row_supplements') // as if written before supplements synced
+    const replica = createSqliteReplica(db)
+    expect(replica.list('supplements')).toEqual([])
+  })
+
   it('sees a catalogue exercise with no exercises row, and only live own exercises', () => {
     const storage = createSqliteReplica(nodeSqlDb(':memory:'))
     expect(storage.exerciseVisible(BENCH)).toBe(true)

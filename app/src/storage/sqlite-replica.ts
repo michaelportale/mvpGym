@@ -20,12 +20,14 @@ const rowTable = (table: TrainingTable): string => {
 
 function migrate(db: SqlDb): void {
   db.transaction(() => {
-    const version = db.get<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0
-    if (version >= SCHEMA_VERSION) return
+    // Every synced table gets its row table on each open, so a table core syncs later appears
+    // without a version bump.
     for (const table of SYNCED_TABLES)
       db.exec(
         `CREATE TABLE IF NOT EXISTS ${rowTable(table)} (id TEXT PRIMARY KEY, body TEXT NOT NULL, deleted_at TEXT)`,
       )
+    const version = db.get<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0
+    if (version >= SCHEMA_VERSION) return
     db.exec(`CREATE TABLE IF NOT EXISTS pending (
       seq INTEGER PRIMARY KEY,
       id TEXT NOT NULL UNIQUE,

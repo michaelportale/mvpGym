@@ -22,14 +22,15 @@ export function savepointTransactions(exec: (sql: string) => void): SqlDb['trans
     depth += 1
     try {
       const result = fn()
-      depth -= 1
       exec(`RELEASE ${name}`)
       return result
     } catch (error) {
-      depth -= 1
+      // Also reached when the RELEASE (the commit, at depth 0) fails: the savepoint is still open.
       exec(`ROLLBACK TO ${name}`)
       exec(`RELEASE ${name}`)
       throw error
+    } finally {
+      depth -= 1
     }
   }
 }
