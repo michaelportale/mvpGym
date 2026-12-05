@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from './app.ts'
-import { openDatabase, schemaVersion } from './db.ts'
+import { openDatabase, SCHEMA_VERSION, schemaVersion } from './db.ts'
 
 describe('server', () => {
   let dir: string
@@ -31,7 +31,7 @@ describe('server', () => {
   it('opens the database in WAL mode', () => {
     const row = db.prepare('PRAGMA journal_mode').get()
     expect(row?.journal_mode).toBe('wal')
-    expect(schemaVersion(db)).toBe(1)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
   })
 
   it('serves /health', async () => {

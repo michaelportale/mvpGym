@@ -1,6 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { type Change, type TrainingTable, trainingMutations } from '@gym-next/core'
+import {
+  type Change,
+  isArchiveTable,
+  rejectionOf,
+  SYNCED_TABLES,
+  type TrainingTable,
+  trainingMutations,
+} from '@gym-next/core'
 import { type Actor, can } from './auth.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
@@ -10,7 +17,7 @@ import { maxPage, pushBody } from './wire.ts'
 interface Receipt {
   id: string
   appliedSeq: number
-  result: { id: string }
+  result: { id: string | null }
 }
 export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown): Receipt[] {
   const { mutations } = pushBody.parse({ mutations: incoming })
@@ -41,7 +48,14 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
           result: JSON.parse(String(previous.result)),
         }
       }
-      const result = definition.run(store, args, undefined)
+      let result: unknown
+      try {
+        result = definition.run(store, args, undefined)
+      } catch (error) {
+        const rejection = rejectionOf(error)
+        if (rejection) throw new HttpError(rejection.status, rejection.code)
+        throw error
+      }
       const appliedSeq = Number(
         db.prepare('SELECT MAX(seq) AS seq FROM changes WHERE user_id=?').get(actor.userId)?.seq,
       )
@@ -52,14 +66,7 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
 }
 
 const maxChangeBytes = 1024 * 1024
-const allTables = new Set<TrainingTable>([
-  'exercises',
-  'routines',
-  'routine_items',
-  'workouts',
-  'sets',
-  'settings',
-])
+const allTables = new Set<TrainingTable>(SYNCED_TABLES)
 
 function currentChange(db: DatabaseSync, userId: string, table: TrainingTable, id: string): Change {
   const current = db
@@ -71,10 +78,12 @@ function currentChange(db: DatabaseSync, userId: string, table: TrainingTable, i
   }
 
   const deletedAt = String(current.deleted_at)
-  if (table === 'exercises' || table === 'routines') {
-    return { table, id, op: 'delete', deletedAt, archivedRow: JSON.parse(String(current.body)) }
-  }
-  return { table, id, op: 'delete', deletedAt }
+  const archivedRow = JSON.parse(String(current.body))
+  return (
+    isArchiveTable(table)
+      ? { table, id, op: 'delete', deletedAt, archivedRow }
+      : { table, id, op: 'delete', deletedAt }
+  ) as Change
 }
 
 export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limit: number) {

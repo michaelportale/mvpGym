@@ -1,11 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite'
-import {
-  createTrainingTx,
-  type RowBackend,
-  TrainingStoreError,
-  type TrainingTx,
-} from '@gym-next/core'
-import { HttpError } from './http.ts'
+import { createTrainingTx, type RowBackend, type TrainingTx } from '@gym-next/core'
+
+/** Fields of a singleton row kept in the `users` JSON column rather than its own columns. */
+function jsonFields(row: Record<string, unknown>, own: readonly string[]): string {
+  return JSON.stringify(
+    Object.fromEntries(Object.entries(row).filter(([key]) => !own.includes(key))),
+  )
+}
 
 function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
   const changed = db.prepare('INSERT INTO changes(user_id,table_name,row_id,op) VALUES(?,?,?,?)')
@@ -42,11 +43,14 @@ function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
     },
     write(table, row) {
       if (table === 'settings') {
-        db.prepare('UPDATE users SET display_name=?, unit=? WHERE id=?').run(
+        db.prepare('UPDATE users SET display_name=?, unit=?, preferences=? WHERE id=?').run(
           String(row.displayName),
           String(row.unit),
+          jsonFields(row, ['id', 'displayName', 'unit']),
           userId,
         )
+      } else if (table === 'plan') {
+        db.prepare('UPDATE users SET plan_body=? WHERE id=?').run(jsonFields(row, ['id']), userId)
       } else {
         db.prepare(`UPDATE ${table} SET body=? WHERE owner_id=? AND id=?`).run(
           JSON.stringify(row),
@@ -77,26 +81,6 @@ function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
   }
 }
 
-function mapped<Args extends unknown[], Result>(fn: (...args: Args) => Result) {
-  return (...args: Args): Result => {
-    try {
-      return fn(...args)
-    } catch (error) {
-      if (error instanceof TrainingStoreError)
-        throw error.code === 'id_taken'
-          ? new HttpError(409, 'id_taken')
-          : new HttpError(404, 'row_not_found')
-      throw error
-    }
-  }
-}
-
 export function trainingStore(db: DatabaseSync, userId: string, now: string): TrainingTx {
-  const tx = createTrainingTx(sqliteBackend(db, userId), now)
-  return {
-    read: mapped(tx.read),
-    create: mapped(tx.create),
-    update: mapped(tx.update),
-    remove: mapped(tx.remove),
-  }
+  return createTrainingTx(sqliteBackend(db, userId), now)
 }

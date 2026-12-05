@@ -16,6 +16,8 @@ const exercise = {
   mechanic: 'compound',
   loadKind: 'external',
   perSide: true,
+  loadMeans: 'total',
+  role: null,
   instructions: ['Lift the dumbbell beside you.'],
   images: [],
 }
@@ -35,6 +37,9 @@ const routineItem = {
   restSeconds: 90,
   progression: { kind: 'double', step: { value: 5, unit: 'lb' }, deload: null },
   note: null,
+  group: null,
+  intensifier: null,
+  stationId: null,
 }
 const workout = {
   id: '018f693a-db81-7f20-b82c-000000000004',
@@ -54,10 +59,21 @@ const set = {
   reps: 6,
   rir: 1,
   completedAt: '2026-12-01T14:04:00Z',
+  parentId: null,
+  side: null,
+  group: null,
+  stationId: null,
 }
 
 class MemoryTrainingTx implements TrainingTx {
   readonly rows = new Map<string, TrainingRow>()
+  readonly now = '2026-12-01T12:00:00Z'
+
+  list(table: TrainingTable): TrainingRow[] {
+    return [...this.rows.entries()]
+      .filter(([key]) => key.startsWith(`${table}:`))
+      .map(([, row]) => row)
+  }
 
   read(table: TrainingTable, id: string): TrainingRow {
     const row = this.rows.get(`${table}:${id}`)
@@ -145,10 +161,31 @@ describe('training mutations', () => {
   ] as const
 
   it('exports exactly the scoped descriptors with strict input schemas', () => {
+    const contractV2 = {
+      updatePlan: 'routines:write',
+      createStation: 'routines:write',
+      updateStation: 'routines:write',
+      deleteStation: 'routines:write',
+      setWeighIn: 'body:write',
+      removeWeighIn: 'body:write',
+      setMeasurement: 'body:write',
+      removeMeasurement: 'body:write',
+      setNutritionDay: 'nutrition:write',
+      clearNutritionDay: 'nutrition:write',
+      setSupplementTick: 'nutrition:write',
+      createSupplement: 'nutrition:write',
+      deleteSupplement: 'nutrition:write',
+      setNutritionTarget: 'nutrition:write',
+    }
     const names = [
       ...entities.flatMap(({ create, update, remove }) => [create, update, remove]),
       'updateSettings',
+      ...Object.keys(contractV2),
     ]
+    for (const [name, scope] of Object.entries(contractV2)) {
+      expect(mutation(name).scope).toBe(scope)
+      expect(mutation(name).inputSchema()).toMatchObject({ additionalProperties: false })
+    }
     expect(trainingMutations.map(({ name }) => name)).toHaveLength(names.length)
     expect(trainingMutations.map(({ name }) => name)).toEqual(expect.arrayContaining(names))
 
@@ -212,9 +249,22 @@ describe('training mutations', () => {
     expect(run(tx, 'updateSettings', { id, patch: { displayName: '  Alicia 💪  ' } })).toEqual({
       id,
     })
-    expect(tx.read('settings', id)).toEqual({ id, displayName: 'Alicia 💪', unit: 'kg' })
+    expect(tx.read('settings', id)).toMatchObject({ id, displayName: 'Alicia 💪', unit: 'kg' })
     expect(run(tx, 'updateSettings', { id, patch: { unit: 'lb' } })).toEqual({ id })
-    expect(tx.read('settings', id)).toEqual({ id, displayName: 'Alicia 💪', unit: 'lb' })
+    expect(tx.read('settings', id)).toEqual({
+      id,
+      displayName: 'Alicia 💪',
+      unit: 'lb',
+      weekStart: 'monday',
+      restSeconds: null,
+      burstRestSeconds: null,
+      bar: null,
+      plates: null,
+      nutritionTargets: {
+        training: { kcal: null, proteinG: null, fiberG: null },
+        rest: { kcal: null, proteinG: null, fiberG: null },
+      },
+    })
   })
 
   it.each([
@@ -303,6 +353,111 @@ describe('training mutations', () => {
     const before = JSON.stringify([...tx.rows])
 
     expect(() => run(tx, name, { id, patch })).toThrow(z.ZodError)
+    expect(JSON.stringify([...tx.rows])).toBe(before)
+  })
+
+  it('leaves fields a patch omits as stored, even ones with defaults', () => {
+    const tx = new MemoryTrainingTx()
+    for (const { create, input } of entities) run(tx, create, input)
+    run(tx, 'updateRoutineItem', { id: routineItem.id, patch: { group: 'g1' } })
+    run(tx, 'updateRoutineItem', { id: routineItem.id, patch: { targetSets: 4 } })
+    expect(tx.read('routine_items', routineItem.id)).toMatchObject({ group: 'g1', targetSets: 4 })
+    run(tx, 'updateExercise', { id: exercise.id, patch: { loadMeans: 'each' } })
+    run(tx, 'updateExercise', { id: exercise.id, patch: { name: 'Carry' } })
+    expect(tx.read('exercises', exercise.id)).toMatchObject({ loadMeans: 'each', name: 'Carry' })
+  })
+
+  it('parses rows stored before contract v2 on update and fills the new defaults', () => {
+    const tx = new MemoryTrainingTx()
+    const {
+      group: _g,
+      intensifier: _i,
+      stationId: _s,
+      ...oldItem
+    } = { ...routineItem, routineId: routine.id }
+    tx.create('routines', routine)
+    tx.create('routine_items', oldItem)
+    run(tx, 'updateRoutineItem', { id: routineItem.id, patch: { targetSets: 5 } })
+    expect(tx.read('routine_items', routineItem.id)).toEqual({ ...routineItem, targetSets: 5 })
+  })
+
+  it.each([
+    {
+      name: 'addRoutineItem',
+      input: { ...routineItem, intensifier: { kind: 'drop', count: 0, percent: 20 } },
+    },
+    {
+      name: 'addRoutineItem',
+      input: { ...routineItem, intensifier: { kind: 'drop', count: 2, percent: 60 } },
+    },
+    { name: 'addRoutineItem', input: { ...routineItem, group: '' } },
+    { name: 'logSet', input: { ...set, side: 'middle' } },
+    { name: 'logSet', input: { ...set, kind: 'cluster' } },
+    { name: 'createExercise', input: { ...exercise, name: 'x'.repeat(81) } },
+    { name: 'createExercise', input: { ...exercise, role: 'jumping' } },
+    {
+      name: 'setWeighIn',
+      input: {
+        id: set.id,
+        day: '2026-12-01',
+        load: { value: 1001, unit: 'lb' },
+        measuredAt: set.completedAt,
+        source: 'manual',
+      },
+    },
+    {
+      name: 'setWeighIn',
+      input: {
+        id: set.id,
+        day: '2026-12-01',
+        load: { value: 0, unit: 'kg' },
+        measuredAt: set.completedAt,
+        source: 'manual',
+      },
+    },
+    {
+      name: 'setWeighIn',
+      input: {
+        id: set.id,
+        day: '2026-13-01',
+        load: { value: 80, unit: 'kg' },
+        measuredAt: set.completedAt,
+        source: 'manual',
+      },
+    },
+    {
+      name: 'setMeasurement',
+      input: { id: set.id, day: '2026-12-01', unit: 'in', values: { waist: 121 } },
+    },
+    {
+      name: 'setMeasurement',
+      input: { id: set.id, day: '2026-12-01', unit: 'in', values: { waist: 0 } },
+    },
+    {
+      name: 'setMeasurement',
+      input: { id: set.id, day: '2026-12-01', unit: 'in', values: {}, bodyFatPercent: 101 },
+    },
+    { name: 'setMeasurement', input: { id: set.id, day: '2026-12-01', unit: 'in', values: {} } },
+    {
+      name: 'setNutritionDay',
+      input: {
+        id: set.id,
+        day: '2026-12-01',
+        totals: { kcal: 20001, proteinG: 0, carbsG: 0, fatG: 0, fiberG: 0 },
+        dayType: null,
+        note: null,
+      },
+    },
+    {
+      name: 'setNutritionDay',
+      input: { id: set.id, day: '2026-12-01', totals: null, dayType: null, note: 'x'.repeat(501) },
+    },
+  ])('rejects invalid contract v2 input for $name', ({ name, input }) => {
+    const tx = new MemoryTrainingTx()
+    tx.create('routines', routine)
+    tx.create('workouts', workout)
+    const before = JSON.stringify([...tx.rows])
+    expect(() => run(tx, name, input)).toThrow(z.ZodError)
     expect(JSON.stringify([...tx.rows])).toBe(before)
   })
 })

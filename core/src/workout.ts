@@ -5,7 +5,9 @@ export interface Load {
   unit: Unit
 }
 
-export type SetKind = 'warmup' | 'working'
+/** `drop` and `burst` rows hang off a working set through `parentId` (S13, S14). */
+export type SetKind = 'warmup' | 'working' | 'drop' | 'burst'
+export type Side = 'left' | 'right'
 
 export interface SetLog {
   id: string
@@ -15,6 +17,13 @@ export interface SetLog {
   reps: number | null
   rir: number | null
   completedAt: string | null
+  // Contract v2 fields. Absent on rows written before it; the row schema defaults them to null.
+  /** The main set of a drop or burst, or the left row of a per-side pair. */
+  parentId?: string | null
+  side?: Side | null
+  /** Superset group shared by adjacent exercises. */
+  group?: string | null
+  stationId?: string | null
 }
 
 export interface Workout {

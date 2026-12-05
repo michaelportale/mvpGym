@@ -25,6 +25,8 @@ const OWNER_ACTIONS = new Set([
   'routines:write',
   'exercises:write',
   'settings:write',
+  'body:write',
+  'nutrition:write',
   'session:manage',
   'passkeys:manage',
 ])

@@ -1,4 +1,4 @@
-import { trainingMutations } from '@gym-next/core'
+import { ARCHIVE_TABLES, SYNCED_TABLES, TABLE_ROWS, trainingMutations } from '@gym-next/core'
 import { z } from 'zod'
 import {
   defaultPage,
@@ -118,19 +118,36 @@ export function openApi(passkeysEnabled: boolean) {
   const exerciseProperties = schemas.createExerciseArgs?.properties
   if (!exerciseProperties) throw new Error('Exercise argument schema must describe an object')
 
-  schemas.ExerciseRow = object({ ...exerciseProperties, source: stringLiteral('custom') })
+  const rowNames: Record<(typeof SYNCED_TABLES)[number], string> = {
+    exercises: 'ExerciseRow',
+    routines: 'RoutineRow',
+    routine_items: 'RoutineItemRow',
+    workouts: 'WorkoutRow',
+    sets: 'SetRow',
+    settings: 'SettingsRow',
+    plan: 'PlanRow',
+    stations: 'StationRow',
+    weigh_ins: 'WeighInRow',
+    measurements: 'MeasurementRow',
+    nutrition_days: 'NutritionDayRow',
+    supplements: 'SupplementRow',
+  }
+  // Input shape: a stored row may predate a field that has a default, and so omit it.
+  for (const table of SYNCED_TABLES)
+    schemas[rowNames[table]] = embeddedInputSchema(TABLE_ROWS[table])
   schemas.CatalogueExercise = object({
     ...exerciseProperties,
     id: { type: 'string', description: 'Shipped exercise ID' },
     source: stringLiteral('catalogue'),
   })
-  schemas.SettingsRow = object({ id, displayName: string, unit })
   schemas.Error = object({ error: string })
   schemas.Session = object({ token: string, expiresAt: dateTime, userId: id })
   schemas.MutationReceipt = object({
     id,
     appliedSeq: { ...cursor, minimum: 1 },
-    result: object({ id }),
+    result: object({
+      id: { anyOf: [id, { type: 'null' }], description: 'Null when there was nothing to change' },
+    }),
   })
 
   const directBody = inputSchema(mutationBody)
@@ -140,25 +157,27 @@ export function openApi(passkeysEnabled: boolean) {
     properties: { ...envelope.properties, name: stringLiteral(name), args: ref(`${name}Args`) },
   }))
   const push = inputSchema(pushBody)
-  const pullRows = {
-    exercises: 'ExerciseRow',
-    routines: 'createRoutineArgs',
-    routine_items: 'addRoutineItemArgs',
-    workouts: 'startWorkoutArgs',
-    sets: 'logSetArgs',
-    settings: 'SettingsRow',
-  }
-  const putChanges = Object.entries(pullRows).map(([table, row]) =>
-    object({ table: stringLiteral(table), id, op: stringLiteral('put'), row: ref(row) }),
+  const putChanges = SYNCED_TABLES.map((table) =>
+    object({
+      table: stringLiteral(table),
+      id,
+      op: stringLiteral('put'),
+      row: ref(rowNames[table]),
+    }),
   )
   const tombstone = { id, op: stringLiteral('delete'), deletedAt: dateTime }
+  const singletons: readonly string[] = ['settings', 'plan']
+  const archives: readonly string[] = ARCHIVE_TABLES
   const deleteChanges = [
     object({
-      table: { type: 'string', enum: ['routine_items', 'workouts', 'sets'] },
+      table: {
+        type: 'string',
+        enum: SYNCED_TABLES.filter((t) => !archives.includes(t) && !singletons.includes(t)),
+      },
       ...tombstone,
     }),
-    ...(['exercises', 'routines'] as const).map((table) =>
-      object({ table: stringLiteral(table), ...tombstone, archivedRow: ref(pullRows[table]) }),
+    ...ARCHIVE_TABLES.map((table) =>
+      object({ table: stringLiteral(table), ...tombstone, archivedRow: ref(rowNames[table]) }),
     ),
   ]
 

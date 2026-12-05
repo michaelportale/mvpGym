@@ -1,4 +1,4 @@
-import { trainingMutations } from '@gym-next/core'
+import { SYNCED_TABLES, trainingMutations } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { openApi } from './openapi.ts'
@@ -128,7 +128,7 @@ describe('OpenAPI', () => {
       properties: {
         id: idProperty,
         appliedSeq: { type: 'integer', minimum: 1 },
-        result: { required: ['id'], properties: { id: idProperty } },
+        result: { required: ['id'], properties: { id: { anyOf: [idProperty, { type: 'null' }] } } },
       },
     })
   })
@@ -157,7 +157,7 @@ describe('OpenAPI', () => {
                 properties: expect.objectContaining({
                   table: { type: 'string', const: 'sets' },
                   op: { type: 'string', const: 'put' },
-                  row: { $ref: '#/components/schemas/logSetArgs' },
+                  row: { $ref: '#/components/schemas/SetRow' },
                 }),
               }),
               expect.objectContaining({
@@ -170,7 +170,9 @@ describe('OpenAPI', () => {
               }),
               ...[
                 ['exercises', 'ExerciseRow'],
-                ['routines', 'createRoutineArgs'],
+                ['routines', 'RoutineRow'],
+                ['stations', 'StationRow'],
+                ['supplements', 'SupplementRow'],
               ].map(([table, schema]) =>
                 expect.objectContaining({
                   required: expect.arrayContaining([
@@ -205,6 +207,27 @@ describe('OpenAPI', () => {
     expect(doc.components.schemas.ExerciseRow).toMatchObject({
       required: expect.arrayContaining(['source']),
       properties: { source: { type: 'string', const: 'custom' } },
+    })
+  })
+
+  it('describes a put change for every synced table and never deletes per-user rows', () => {
+    const doc = openApi(false)
+    const items = (
+      doc.paths['/v1/sync/pull']?.get?.responses[200]?.content?.[json].schema as {
+        properties: { changes: { items: { oneOf: { properties: Record<string, unknown> }[] } } }
+      }
+    ).properties.changes.items.oneOf
+    const puts = items
+      .filter(({ properties }) => (properties.op as { const?: string }).const === 'put')
+      .map(({ properties }) => (properties.table as { const: string }).const)
+    expect(puts.sort()).toEqual([...SYNCED_TABLES].sort())
+    const plain = items.find(({ properties }) => 'enum' in (properties.table as object))
+    expect((plain?.properties.table as { enum: string[] }).enum.sort()).toEqual(
+      ['measurements', 'nutrition_days', 'routine_items', 'sets', 'weigh_ins', 'workouts'].sort(),
+    )
+    // Rows stored before a defaulted field existed may omit it, so it is not required.
+    expect(doc.components.schemas.SetRow).toMatchObject({
+      required: expect.not.arrayContaining(['parentId', 'side', 'group', 'stationId']),
     })
   })
 

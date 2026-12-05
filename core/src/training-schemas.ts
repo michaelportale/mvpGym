@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { CATALOGUE } from './catalogue.ts'
-import { EQUIPMENT, type Exercise, MUSCLES } from './exercise.ts'
+import { EQUIPMENT, type Exercise, MOVEMENT_ROLES, MUSCLES } from './exercise.ts'
 import type { Routine, RoutineItem } from './routine.ts'
 import type { SetLog, Workout } from './workout.ts'
 
@@ -12,6 +12,18 @@ const name = z.string().regex(/\S/)
 const note = z.string().nullable()
 const timestamp = z.iso.datetime({ offset: true })
 const unit = z.enum(['kg', 'lb'])
+const loadSchema = z.strictObject({ value: z.number().nonnegative(), unit })
+/** A local calendar date chosen by the client. */
+export const daySchema = z.iso.date()
+const label = (max: number) => z.string().trim().min(1).max(max)
+const optionalLabel = (max: number) => label(max).nullable().default(null)
+/** A superset group id shared by adjacent exercises. */
+const group = z.string().min(1).max(64).nullable().default(null)
+const stationId = rowId.nullable().default(null)
+
+function maxKeys(max: number) {
+  return (record: object) => Object.keys(record).length <= max
+}
 
 const MAX_DISPLAY_NAME_BYTES = 256
 
@@ -33,17 +45,46 @@ export const displayNameSchema = z
   )
   .trim()
 
-export const settingsRow = z.strictObject({ id: rowId, displayName: displayNameSchema, unit })
+const target = (max: number) => z.number().min(0).max(max).nullable().default(null)
+const dayTargets = z
+  .strictObject({ kcal: target(20_000), proteinG: target(2_000), fiberG: target(2_000) })
+  .default({ kcal: null, proteinG: null, fiberG: null })
+export const NUTRITION_TARGET_FIELDS = ['kcal', 'proteinG', 'fiberG'] as const
+export const DAY_TYPES = ['training', 'rest'] as const
+
+/**
+ * Every v2 field defaults, so a settings row from before v2 still parses and an older client's
+ * patch still applies. `null` means "use the register default" (science.ts).
+ */
+export const settingsRow = z.strictObject({
+  id: rowId,
+  displayName: displayNameSchema,
+  unit,
+  weekStart: z.enum(['monday', 'sunday']).default('monday'),
+  restSeconds: z.int().min(1).max(3600).nullable().default(null),
+  burstRestSeconds: z.int().min(1).max(600).nullable().default(null),
+  bar: loadSchema.nullable().default(null),
+  plates: z
+    .strictObject({ unit, sizes: z.array(z.number().positive().max(100)).min(1).max(20) })
+    .nullable()
+    .default(null),
+  nutritionTargets: z.strictObject({ training: dayTargets, rest: dayTargets }).default({
+    training: { kcal: null, proteinG: null, fiberG: null },
+    rest: { kcal: null, proteinG: null, fiberG: null },
+  }),
+})
 
 export const exerciseInput = z.strictObject({
   id: rowId,
-  name,
+  name: name.max(80),
   equipment: z.enum(EQUIPMENT),
   primary: z.array(z.enum(MUSCLES)),
   secondary: z.array(z.enum(MUSCLES)),
   mechanic: z.enum(['compound', 'isolation']).nullable(),
   loadKind: z.enum(['external', 'bodyweight', 'assisted']),
   perSide: z.boolean(),
+  loadMeans: z.enum(['total', 'each']).default('total'),
+  role: z.enum(MOVEMENT_ROLES).nullable().default(null),
   instructions: z.array(z.string()),
   images: z.array(z.string()),
 })
@@ -51,9 +92,12 @@ export const exerciseRow = exerciseInput.extend({
   source: z.literal('custom'),
 }) satisfies z.ZodType<Exercise>
 
-export const routineRow = z.strictObject({ id: rowId, name, note }) satisfies z.ZodType<
-  Omit<Routine, 'items'>
->
+export const routineRow = z.strictObject({
+  id: rowId,
+  name,
+  note,
+  position: nonnegativeInteger.optional(),
+}) satisfies z.ZodType<Omit<Routine, 'items'>>
 
 const repRange = z
   .strictObject({ min: positiveInteger, max: positiveInteger })
@@ -73,6 +117,22 @@ const progression = z.discriminatedUnion('kind', [
   }),
 ])
 
+const intensifier = z
+  .discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('drop'),
+      count: z.int().min(1).max(5),
+      percent: z.number().gt(0).max(50),
+    }),
+    z.strictObject({
+      kind: z.literal('restPause'),
+      totalReps: z.int().min(2).max(100),
+      restSeconds: z.int().min(1).max(300),
+    }),
+  ])
+  .nullable()
+  .default(null)
+
 export const routineItemRow = z.strictObject({
   id: rowId,
   routineId: rowId,
@@ -84,6 +144,9 @@ export const routineItemRow = z.strictObject({
   restSeconds: nonnegativeInteger.nullable(),
   progression,
   note,
+  group,
+  intensifier,
+  stationId,
 }) satisfies z.ZodType<RoutineItem & { routineId: string; position: number }>
 
 export const workoutInput = z.strictObject({
@@ -117,9 +180,147 @@ export const setRow = z.strictObject({
   workoutId: rowId,
   position: nonnegativeInteger,
   exerciseId,
-  kind: z.enum(['warmup', 'working']),
-  load: z.strictObject({ value: z.number().nonnegative(), unit }).nullable(),
+  kind: z.enum(['warmup', 'working', 'drop', 'burst']),
+  load: loadSchema.nullable(),
   reps: nonnegativeInteger.nullable(),
   rir: nonnegativeInteger.nullable(),
   completedAt: timestamp.nullable(),
+  parentId: rowId.nullable().default(null),
+  side: z.enum(['left', 'right']).nullable().default(null),
+  group,
+  stationId,
 }) satisfies z.ZodType<SetLog & { workoutId: string; position: number }>
+
+export const stationRow = z.strictObject({
+  id: rowId,
+  name: label(80),
+  maker: optionalLabel(80),
+  model: optionalLabel(80),
+  equipment: z.enum(EQUIPMENT),
+  exerciseIds: z.array(exerciseId).max(100),
+  loadConvention: z.enum(['total', 'perHand', 'perSide', 'machineSetting']),
+})
+
+const routineOrRest = z.union([rowId, z.literal('rest')])
+const weekday = rowId.nullable().default(null)
+const muscleAim = z.strictObject({
+  days: z.int().min(0).max(7).optional(),
+  sets: z.int().min(0).max(100).optional(),
+})
+
+/**
+ * One row per user (id = user id), like settings. Routine ids are not foreign keys: a deleted
+ * routine is skipped when the plan is read. Owner decision D11: one routine per weekday.
+ */
+export const planRow = z.strictObject({
+  id: rowId,
+  mode: z.enum(['week', 'rotation', 'none']).default('none'),
+  week: z
+    .strictObject({
+      mon: weekday,
+      tue: weekday,
+      wed: weekday,
+      thu: weekday,
+      fri: weekday,
+      sat: weekday,
+      sun: weekday,
+    })
+    .default({ mon: null, tue: null, wed: null, thu: null, fri: null, sat: null, sun: null }),
+  loop: z
+    .strictObject({
+      routineIds: z.array(rowId).max(50),
+      passStartedAt: timestamp.nullable(),
+    })
+    .default({ routineIds: [], passStartedAt: null }),
+  overrides: z.record(daySchema, routineOrRest).refine(maxKeys(60)).default({}),
+  aims: z.partialRecord(z.enum(MUSCLES), muscleAim).default({}),
+  dayMarks: z
+    .record(daySchema, z.enum(['missed', 'rest', 'unlogged']))
+    .refine(maxKeys(400))
+    .default({}),
+  adjustment: z
+    .strictObject({
+      acceptedAt: timestamp,
+      replacedOverrides: z.record(daySchema, routineOrRest.nullable()).refine(maxKeys(60)),
+    })
+    .nullable()
+    .default(null),
+})
+
+const MAX_BODY_KG = 453.6 // 1000 lb
+
+export const weighInRow = z.strictObject({
+  id: rowId,
+  day: daySchema,
+  load: z
+    .strictObject({ value: z.number().positive(), unit })
+    .refine(({ value, unit }) => (unit === 'kg' ? value : value * 0.45359237) <= MAX_BODY_KG, {
+      message: 'Must be at most 1000 lb',
+    }),
+  measuredAt: timestamp,
+  source: z.enum(['manual', 'health']),
+  healthSampleId: z.string().min(1).max(200).nullable().default(null),
+})
+
+export const MEASUREMENT_FIELDS = [
+  'waist',
+  'chest',
+  'hips',
+  'neck',
+  'shoulders',
+  'leftArm',
+  'rightArm',
+  'leftThigh',
+  'rightThigh',
+  'leftCalf',
+  'rightCalf',
+] as const
+export type MeasurementField = (typeof MEASUREMENT_FIELDS)[number]
+const MAX_LENGTH = { in: 120, cm: 304.8 } as const
+const length = z.number().positive().max(MAX_LENGTH.cm).nullable()
+export const bodyFatPercent = z.number().positive().max(100).nullable()
+export const measurementValues = z.strictObject(
+  Object.fromEntries(MEASUREMENT_FIELDS.map((field) => [field, length.default(null)])) as Record<
+    MeasurementField,
+    z.ZodDefault<typeof length>
+  >,
+)
+
+export const measurementRow = z
+  .strictObject({
+    id: rowId,
+    day: daySchema,
+    unit: z.enum(['in', 'cm']),
+    values: measurementValues,
+    bodyFatPercent: bodyFatPercent.default(null),
+  })
+  .refine(
+    ({ unit, values }) =>
+      Object.values(values).every((value) => value === null || value <= MAX_LENGTH[unit]),
+    { path: ['values'], message: 'Lengths must be at most 120 in (304.8 cm)' },
+  )
+  .refine(
+    ({ values, bodyFatPercent }) =>
+      bodyFatPercent !== null || Object.values(values).some((value) => value !== null),
+    { message: 'Supply at least one value' },
+  )
+
+const grams = z.number().min(0).max(2_000)
+export const nutritionTotals = z.strictObject({
+  kcal: z.int().min(0).max(20_000),
+  proteinG: grams,
+  carbsG: grams,
+  fatG: grams,
+  fiberG: grams,
+})
+
+export const nutritionDayRow = z.strictObject({
+  id: rowId,
+  day: daySchema,
+  totals: nutritionTotals.nullable(),
+  dayType: z.enum(DAY_TYPES).nullable(),
+  note: z.string().trim().max(500).nullable(),
+  supplementIds: z.array(rowId).max(100),
+})
+
+export const supplementRow = z.strictObject({ id: rowId, name: label(80) })

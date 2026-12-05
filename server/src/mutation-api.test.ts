@@ -19,6 +19,8 @@ const exercise = {
   mechanic: 'compound',
   loadKind: 'external',
   perSide: true,
+  loadMeans: 'total',
+  role: null,
   instructions: ['Lift the dumbbell beside you.'],
   images: [],
 }
@@ -35,6 +37,9 @@ const routineItem = {
   restSeconds: 90,
   progression: { kind: 'none' },
   note: null,
+  group: null,
+  intensifier: null,
+  stationId: null,
 }
 const workout = {
   id: id(6),
@@ -54,6 +59,61 @@ const set = {
   reps: 6,
   rir: 1,
   completedAt: '2026-12-01T14:01:00Z',
+  parentId: null,
+  side: null,
+  group: null,
+  stationId: null,
+}
+const settingsDefaults = {
+  weekStart: 'monday',
+  restSeconds: null,
+  burstRestSeconds: null,
+  bar: null,
+  plates: null,
+  nutritionTargets: {
+    training: { kcal: null, proteinG: null, fiberG: null },
+    rest: { kcal: null, proteinG: null, fiberG: null },
+  },
+}
+const planDefaults = {
+  mode: 'none',
+  week: { mon: null, tue: null, wed: null, thu: null, fri: null, sat: null, sun: null },
+  loop: { routineIds: [], passStartedAt: null },
+  overrides: {},
+  aims: {},
+  dayMarks: {},
+  adjustment: null,
+}
+const station = {
+  id: id(8),
+  name: 'Rack 1',
+  maker: null,
+  model: null,
+  equipment: 'barbell',
+  exerciseIds: [catalogueId],
+  loadConvention: 'total',
+}
+const day = '2026-12-01'
+const weighIn = {
+  id: id(9),
+  day,
+  load: { value: 80, unit: 'kg' },
+  measuredAt: '2026-12-01T07:00:00Z',
+  source: 'manual',
+  healthSampleId: null,
+}
+const measurementValues = {
+  waist: 32,
+  chest: null,
+  hips: null,
+  neck: null,
+  shoulders: null,
+  leftArm: null,
+  rightArm: null,
+  leftThigh: null,
+  rightThigh: null,
+  leftCalf: null,
+  rightCalf: null,
 }
 
 let db: DatabaseSync
@@ -88,7 +148,7 @@ const mutationPath = '/v1/mutations/'
 const receiptSchema = z.object({
   id: z.string(),
   appliedSeq: z.int().positive(),
-  result: z.object({ id: z.string() }),
+  result: z.object({ id: z.string().nullable() }),
 })
 
 function post(path: string, body: unknown, token = alice) {
@@ -122,9 +182,14 @@ async function pull(cursor = 0, token = alice) {
 it('executes every advertised mutation and publishes its row or tombstone', async () => {
   const names: string[] = []
   let cursor = (await pull()).cursor
-  async function verify(name: string, args: { id: string }, expectedChange: unknown) {
+  async function verify(
+    name: string,
+    args: object,
+    expectedChange: unknown,
+    resultId = (args as { id: string }).id,
+  ) {
     const receipt = await accepted(await mutate(name, args))
-    expect(receipt.result).toEqual({ id: args.id })
+    expect(receipt.result).toEqual({ id: resultId })
     expect(receipt.appliedSeq).toBeGreaterThan(cursor)
     const changes = await pull(cursor)
     expect(changes).toEqual({
@@ -194,8 +259,104 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
     table: 'settings',
     id: aliceId,
     op: 'put',
-    row: { id: aliceId, displayName: 'Alice', unit: 'lb' },
+    row: { id: aliceId, ...settingsDefaults, displayName: 'Alice', unit: 'lb' },
   })
+  await verify(
+    'setNutritionTarget',
+    { id: aliceId, dayType: 'rest', field: 'kcal', value: 2000 },
+    {
+      table: 'settings',
+      id: aliceId,
+      op: 'put',
+      row: {
+        id: aliceId,
+        ...settingsDefaults,
+        displayName: 'Alice',
+        unit: 'lb',
+        nutritionTargets: {
+          ...settingsDefaults.nutritionTargets,
+          rest: { kcal: 2000, proteinG: null, fiberG: null },
+        },
+      },
+    },
+  )
+  await verify(
+    'updatePlan',
+    { id: aliceId, patch: { mode: 'rotation' } },
+    {
+      table: 'plan',
+      id: aliceId,
+      op: 'put',
+      row: { id: aliceId, ...planDefaults, mode: 'rotation' },
+    },
+  )
+  const put = (table: string, row: { id: string }) => ({ table, id: row.id, op: 'put', row })
+  const tombstone = (table: string, rowId: string, archivedRow?: object) => ({
+    table,
+    id: rowId,
+    op: 'delete',
+    deletedAt: expect.any(String),
+    ...(archivedRow && { archivedRow }),
+  })
+  await verify('createStation', station, put('stations', station))
+  await verify(
+    'updateStation',
+    { id: station.id, patch: { model: 'X1' } },
+    put('stations', { ...station, model: 'X1' }),
+  )
+  await verify(
+    'deleteStation',
+    { id: station.id },
+    tombstone('stations', station.id, { ...station, model: 'X1' }),
+  )
+  await verify('setWeighIn', weighIn, put('weigh_ins', weighIn))
+  await verify('removeWeighIn', { day }, tombstone('weigh_ins', weighIn.id), weighIn.id)
+  const measurement = {
+    id: id(10),
+    day,
+    unit: 'in',
+    values: measurementValues,
+    bodyFatPercent: null,
+  }
+  await verify(
+    'setMeasurement',
+    { id: id(10), day, unit: 'in', values: { waist: 32 } },
+    put('measurements', measurement),
+  )
+  await verify('removeMeasurement', { day }, tombstone('measurements', id(10)), id(10))
+  const supplement = { id: id(11), name: 'Creatine' }
+  await verify('createSupplement', supplement, put('supplements', supplement))
+  const ticked = {
+    id: id(12),
+    day,
+    totals: null,
+    dayType: null,
+    note: null,
+    supplementIds: [supplement.id],
+  }
+  await verify(
+    'setSupplementTick',
+    { id: id(12), day, supplementId: supplement.id, taken: true },
+    put('nutrition_days', ticked),
+  )
+  const totals = { kcal: 2000, proteinG: 150, carbsG: 200, fatG: 70, fiberG: 30 }
+  await verify(
+    'setNutritionDay',
+    { id: id(13), day, totals, dayType: 'rest', note: null },
+    put('nutrition_days', { ...ticked, totals, dayType: 'rest' }),
+    id(12),
+  )
+  await verify(
+    'clearNutritionDay',
+    { day },
+    put('nutrition_days', { ...ticked, dayType: 'rest' }),
+    id(12),
+  )
+  await verify(
+    'deleteSupplement',
+    { id: supplement.id },
+    tombstone('supplements', supplement.id, supplement),
+  )
   for (const { table, input, row, patch, remove } of entities.reverse()) {
     await verify(
       remove,
@@ -253,8 +414,9 @@ it('normalizes UUIDs in rows, foreign keys, updates and settings while preservin
       table: 'settings',
       id: aliceId,
       op: 'put',
-      row: { id: aliceId, displayName: 'Alicia', unit: 'kg' },
+      row: { id: aliceId, ...settingsDefaults, displayName: 'Alicia', unit: 'kg' },
     },
+    { table: 'plan', id: aliceId, op: 'put', row: { id: aliceId } },
     { table: 'exercises', id: exercise.id, op: 'put', row: { ...exercise, source: 'custom' } },
     { table: 'routines', id: routine.id, op: 'put', row: routine },
     { table: 'routine_items', id: routineItem.id, op: 'put', row: routineItem },
@@ -310,6 +472,8 @@ it('blocks another owner from editing, deleting or linking to guessed private ro
     ['deleteRoutine', { id: routine.id }],
     ['startWorkout', workout],
     ['updateSettings', { id: aliceId, patch: { displayName: 'Hijacked' } }],
+    ['updatePlan', { id: aliceId, patch: { mode: 'week' } }],
+    ['setNutritionTarget', { id: aliceId, dayType: 'rest', field: 'kcal', value: 1 }],
   ] as const
   for (const [name, args] of attempts) {
     const response = await mutate(name, args, bob)
@@ -326,6 +490,56 @@ it('blocks another owner from editing, deleting or linking to guessed private ro
   expect(await borrowedExercise.json()).toEqual({ error: 'row_not_found' })
   expect((await pull(0, bob)).changes).toEqual([
     { table: 'settings', id: bobId, op: 'put', row: { id: bobId, displayName: 'Bob', unit: 'kg' } },
+    { table: 'plan', id: bobId, op: 'put', row: { id: bobId } },
     { table: 'routines', id: routine.id, op: 'put', row: routine },
   ])
+})
+
+it('keeps body and nutrition rows owner-scoped for writes, removals and pull', async () => {
+  const weighIn = {
+    id: id(40),
+    day: '2026-12-01',
+    load: { value: 80, unit: 'kg' },
+    measuredAt: '2026-12-01T07:00:00Z',
+    source: 'manual',
+  }
+  await accepted(await mutate('setWeighIn', weighIn))
+  await accepted(await mutate('createSupplement', { id: id(41), name: 'Creatine' }))
+  // Bob's removal of the same day finds nothing of his, and Alice's row stays.
+  const removal = await accepted(await mutate('removeWeighIn', { day: '2026-12-01' }, bob))
+  expect(removal.result).toEqual({ id: null })
+  const tick = await mutate(
+    'setSupplementTick',
+    { id: id(42), day: '2026-12-01', supplementId: id(41), taken: true },
+    bob,
+  )
+  expect(tick.status).toBe(404)
+  expect((await pull(0, bob)).changes).toEqual([
+    { table: 'settings', id: bobId, op: 'put', row: { id: bobId, displayName: 'Bob', unit: 'kg' } },
+    { table: 'plan', id: bobId, op: 'put', row: { id: bobId } },
+  ])
+  expect(
+    (await pull(0)).changes.filter((change) => (change as { table: string }).table === 'weigh_ins'),
+  ).toHaveLength(1)
+})
+
+it('rejects a day more than one day past the server date as invalid input', async () => {
+  const response = await mutate('setWeighIn', {
+    id: id(50),
+    day: '2099-01-01',
+    load: { value: 80, unit: 'kg' },
+    measuredAt: '2026-12-01T07:00:00Z',
+    source: 'manual',
+  })
+  expect(response.status).toBe(400)
+  expect(await response.json()).toEqual({ error: 'invalid_input' })
+})
+
+it('refuses to delete an exercise a routine still uses with in_use', async () => {
+  await accepted(await mutate('createExercise', exercise))
+  await accepted(await mutate('createRoutine', routine))
+  await accepted(await mutate('addRoutineItem', { ...routineItem, exerciseId: exercise.id }))
+  const response = await mutate('deleteExercise', { id: exercise.id })
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: 'in_use' })
 })

@@ -32,6 +32,10 @@ const setArgs = (n: number, position = n) => ({
   reps: 5,
   rir: null,
   completedAt: NOW,
+  parentId: null,
+  side: null,
+  group: null,
+  stationId: null,
 })
 
 type Batch = readonly { id: string; name: string; args: unknown }[]

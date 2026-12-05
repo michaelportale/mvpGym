@@ -15,6 +15,10 @@ export type ProgressionRule =
   | { kind: 'linear'; step: Load; deload: DeloadRule | null }
   | { kind: 'double'; step: Load; deload: DeloadRule | null }
 
+export type Intensifier =
+  | { kind: 'drop'; count: number; percent: number }
+  | { kind: 'restPause'; totalReps: number; restSeconds: number }
+
 export interface RoutineItem {
   id: string
   exerciseId: string
@@ -24,12 +28,18 @@ export interface RoutineItem {
   restSeconds: number | null
   progression: ProgressionRule
   note: string | null
+  // Contract v2 fields. Absent on rows written before it; the row schema defaults them to null.
+  group?: string | null
+  intensifier?: Intensifier | null
+  stationId?: string | null
 }
 
 export interface Routine {
   id: string
   name: string
   note: string | null
+  /** List order on the Plan tab; unpositioned routines sort after positioned ones, by id. */
+  position?: number
   items: RoutineItem[]
 }
 

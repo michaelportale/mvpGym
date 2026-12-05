@@ -55,6 +55,7 @@ storeConformance('memory replica storage', () => {
     table: 'settings',
     row: { id: id(999), displayName: 'Tester', unit: 'kg' },
   })
+  storage.applyChange({ id: id(999), op: 'put', table: 'plan', row: { id: id(999) } })
   return { tx: createTrainingTx(storage, NOW), list: (table) => storage.list(table) }
 })
 

@@ -17,6 +17,26 @@ export * from './sync-engine.ts'
 export * from './sync-wire.ts'
 export * from './training-mutations.ts'
 export * from './training-rows.ts'
-export { displayNameSchema, rowId as uuidv7Schema } from './training-schemas.ts'
+export {
+  DAY_TYPES,
+  daySchema,
+  displayNameSchema,
+  exerciseRow,
+  MEASUREMENT_FIELDS,
+  type MeasurementField,
+  measurementRow,
+  NUTRITION_TARGET_FIELDS,
+  nutritionDayRow,
+  planRow,
+  routineItemRow,
+  routineRow,
+  rowId as uuidv7Schema,
+  setRow,
+  settingsRow,
+  stationRow,
+  supplementRow,
+  weighInRow,
+  workoutRow,
+} from './training-schemas.ts'
 export * from './units.ts'
 export * from './workout.ts'
