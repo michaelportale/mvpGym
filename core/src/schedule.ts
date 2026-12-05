@@ -260,15 +260,12 @@ export function saveLoop(
   if (plan.loop.passStartedAt === null) {
     return { loop: { routineIds: ids, passStartedAt: startOfDayIso(ctx.today, ctx.nowIso) } }
   }
+  // Pin the current pass's start first: replaying older history under the new loop would close
+  // earlier passes differently and drop credit for this one.
   const before = currentPass(plan, ctx.routines, ctx.workouts, ctx.nowIso).passStartedAt
-  const edited = { ...plan, loop: { ...plan.loop, routineIds: ids } }
+  const edited = { ...plan, loop: { routineIds: ids, passStartedAt: before } }
   const after = currentPass(edited, ctx.routines, ctx.workouts, ctx.nowIso).passStartedAt
-  return {
-    loop: {
-      routineIds: ids,
-      passStartedAt: after === before ? plan.loop.passStartedAt : ctx.nowIso,
-    },
-  }
+  return { loop: { routineIds: ids, passStartedAt: after === before ? before : ctx.nowIso } }
 }
 
 /** Starts a new pass now: nothing earlier counts. Refused while a workout is open. */

@@ -168,6 +168,27 @@ describe('loop edits', () => {
     expect(reorder.loop?.passStartedAt).toBe('2026-12-01T00:00:00-05:00')
   })
 
+  it('adding or removing a routine keeps credit for the current pass', () => {
+    const ws = [
+      done(A, '2026-12-02T10:00:00-05:00', '2026-12-02T11:00:00-05:00'),
+      done(B, '2026-12-03T10:00:00-05:00', '2026-12-03T11:00:00-05:00'),
+      done(A, '2026-12-04T10:00:00-05:00', '2026-12-04T11:00:00-05:00'),
+    ]
+    const edit = { routines, workouts: ws, nowIso: NOW, today: TODAY }
+    // [A, B]: the first pass closed with B; the current pass has A done, B next.
+    const added = apply(loopPlan([A, B]), saveLoop(loopPlan([A, B]), [A, B, C], edit))
+    expect(currentPass(added, routines, ws, NOW)).toMatchObject({ done: new Set([A]), next: B })
+
+    const four = [
+      ...ws.slice(0, 2),
+      done(C, '2026-12-04T10:00:00-05:00', '2026-12-04T11:00:00-05:00'),
+    ]
+    four.push(done(A, '2026-12-05T10:00:00-05:00', '2026-12-05T11:00:00-05:00'))
+    const base = loopPlan([A, B, C])
+    const removed = apply(base, saveLoop(base, [A, B], { ...edit, workouts: four }))
+    expect(currentPass(removed, routines, four, NOW)).toMatchObject({ done: new Set([A]), next: B })
+  })
+
   it('setWeekday stores one routine id or null per day', () => {
     const patch = setWeekday(plan(), 'tue', A)
     expect(apply(plan(), patch).week.tue).toBe(A)

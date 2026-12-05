@@ -190,11 +190,19 @@ export function proposeAdjustment(input: {
 export function acceptAdjustment(
   proposal: Proposal,
   plan: Plan,
-  ctx: { workouts: readonly ScheduleWorkout[]; activeWorkoutId: string | null; nowIso: string },
+  ctx: {
+    workouts: readonly ScheduleWorkout[]
+    activeWorkoutId: string | null
+    nowIso: string
+    today: string
+  },
 ): PlanEdit<'open_workout' | 'stale'> {
   if (ctx.activeWorkoutId !== null) return { ok: false, reason: 'open_workout' }
   if (latestFinishedId(ctx.workouts) !== proposal.fingerprint) return { ok: false, reason: 'stale' }
-  const overrides = { ...plan.overrides }
+  // Past overrides are spent; pruning them keeps repeated accepts under the plan's key cap.
+  const overrides = Object.fromEntries(
+    Object.entries(plan.overrides).filter(([day]) => day >= ctx.today),
+  )
   const replacedOverrides: Record<string, string | null> = {}
   for (const { date, routineId } of proposal.assignments) {
     replacedOverrides[date] = plan.overrides[date] ?? null
@@ -217,6 +225,8 @@ export function undoAdjustment(plan: Plan): PlanEdit<'nothing_to_undo'> {
   return { ok: true, patch: { overrides, adjustment: null } }
 }
 
+const MAX_DAY_MARKS = 400
+
 /** Marks a past day missed, rest or trained but not logged; null clears it. Only the user marks. */
 export function markDay(
   plan: Plan,
@@ -231,5 +241,8 @@ export function markDay(
   const dayMarks = { ...plan.dayMarks }
   if (mark === null) delete dayMarks[date]
   else dayMarks[date] = mark
+  // The plan holds at most MAX_DAY_MARKS: the oldest marks go first.
+  const days = Object.keys(dayMarks).sort()
+  for (const old of days.slice(0, Math.max(0, days.length - MAX_DAY_MARKS))) delete dayMarks[old]
   return { ok: true, patch: { dayMarks } }
 }

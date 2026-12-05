@@ -8,6 +8,7 @@ import {
   undoAdjustment,
 } from './adjust.ts'
 import type { Plan, PlanPatch, ScheduleWorkout } from './schedule.ts'
+import { addDays } from './schedule.ts'
 import { stubRegister } from './testing/register.ts'
 import { planRow } from './training-schemas.ts'
 
@@ -207,7 +208,7 @@ describe('proposeAdjustment', () => {
 })
 
 describe('accept and undo', () => {
-  const ctx = { workouts: [], activeWorkoutId: null, nowIso: NOW }
+  const ctx = { workouts: [], activeWorkoutId: null, nowIso: NOW, today: TODAY }
 
   it('accept writes overrides and undo restores only replaced ones', () => {
     const base = plan({ overrides: { '2026-12-08': C, '2026-12-20': 'rest' } })
@@ -262,6 +263,29 @@ describe('accept and undo', () => {
     if (!accepted.ok) throw new Error(accepted.reason)
     expect(Object.keys(accepted.patch).sort()).toEqual(['adjustment', 'overrides'])
     expect(apply(base, accepted.patch).dayMarks).toEqual({})
+  })
+
+  it('accept prunes past overrides so repeated accepts stay under the key cap', () => {
+    const past = Object.fromEntries(
+      Array.from({ length: 59 }, (_, i) => [addDays('2026-10-01', i), 'rest' as const]),
+    )
+    const base = plan({ overrides: past })
+    const accepted = acceptAdjustment(propose({ plan: base }), base, ctx)
+    if (!accepted.ok) throw new Error(accepted.reason)
+    const next = planRow.parse({ ...base, ...accepted.patch })
+    expect(Object.keys(next.overrides).every((day) => day >= TODAY)).toBe(true)
+  })
+
+  it('day marks keep the newest 400 so the plan stays valid', () => {
+    const dayMarks = Object.fromEntries(
+      Array.from({ length: 400 }, (_, i) => [addDays('2025-01-01', i), 'rest' as const]),
+    )
+    const marked = markDay(plan({ dayMarks }), '2026-12-06', 'missed', TODAY)
+    if (!marked.ok) throw new Error(marked.reason)
+    const next = planRow.parse({ ...plan({ dayMarks }), ...marked.patch })
+    expect(Object.keys(next.dayMarks)).toHaveLength(400)
+    expect(next.dayMarks['2026-12-06']).toBe('missed')
+    expect(next.dayMarks['2025-01-01']).toBeUndefined()
   })
 
   it('day marks are explicit, past only, and clear on null', () => {
