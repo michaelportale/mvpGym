@@ -194,6 +194,8 @@ export interface RestAlerts {
   reconcile(snapshot: AlertSnapshot): Promise<void>
   /** A rest just started from the user's log: ask permission the first time, then reconcile. */
   restStarted(snapshot: AlertSnapshot): Promise<AlertPermission>
+  /** The current permission (bounded wait), e.g. on return from Settings. Never asks. */
+  permission(): Promise<AlertPermission>
 }
 
 export function createRestAlerts(deps: {
@@ -221,27 +223,37 @@ export function createRestAlerts(deps: {
     })
   }
 
-  /** The prompt's answer, or 'undetermined' after the bounded wait. Asked once per app run. */
-  const ask = (): Promise<OsPermission> => {
-    asking ??= deps.port.requestPermission().catch(() => 'undetermined' as const)
-    const wait = new Promise<OsPermission>((resolve) =>
-      deps.setTimer(() => resolve('undetermined'), deps.permissionWaitMs ?? 3_000),
+  /** `call`'s answer, or 'unknown' after the bounded wait or on an error. */
+  const bounded = (call: Promise<OsPermission>): Promise<OsPermission | 'unknown'> => {
+    const wait = new Promise<'unknown'>((resolve) =>
+      deps.setTimer(() => resolve('unknown'), deps.permissionWaitMs ?? 3_000),
     )
-    return Promise.race([asking, wait])
+    return Promise.race([call.catch(() => 'unknown' as const), wait])
+  }
+  const current = (): Promise<OsPermission | 'unknown'> => {
+    try {
+      return bounded(deps.port.permission())
+    } catch {
+      return Promise.resolve('unknown')
+    }
+  }
+  const stateOf = (os: OsPermission | 'unknown'): AlertPermission =>
+    os === 'unknown' ? 'ask' : permissionState(os)
+  /** The prompt's answer, or 'unknown' after the bounded wait. Asked once per app run. */
+  const ask = (): Promise<OsPermission | 'unknown'> => {
+    asking ??= deps.port.requestPermission().catch(() => 'undetermined' as const)
+    return bounded(asking)
   }
 
   return {
     reconcile,
     async restStarted(snapshot) {
-      let os: OsPermission
-      try {
-        os = await deps.port.permission()
-        if (os === 'undetermined') os = await ask()
-      } catch {
-        os = 'undetermined'
-      }
+      let os = await current()
+      // Only a known "undetermined" asks; a check that timed out never shows the prompt.
+      if (os === 'undetermined') os = await ask()
       await reconcile(snapshot)
-      return permissionState(os)
+      return stateOf(os)
     },
+    permission: async () => stateOf(await current()),
   }
 }

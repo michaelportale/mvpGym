@@ -180,7 +180,7 @@ export interface SessionSet {
   side: 'left' | 'right' | null
   done: boolean
   /** S1: typed values not logged; shown in draft style, never counted or synced. */
-  draft: { load: Load | null; reps: number | null; notSaved: boolean } | null
+  draft: { load: Load | null; reps: number | null; rir: number | null; notSaved: boolean } | null
 }
 
 export interface ExerciseGroup {
@@ -273,7 +273,7 @@ export function sessionView(
           draft:
             draft === undefined
               ? null
-              : { load: draft.load, reps: draft.reps, notSaved: draft.notSaved },
+              : { load: draft.load, reps: draft.reps, rir: draft.rir, notSaved: draft.notSaved },
         }
       }),
     }
@@ -411,19 +411,23 @@ export interface EditorValues {
   setId: string
   load: Load | null
   reps: number | null
+  /** A picked RIR chip; left out or null when none. */
+  rir?: number | null
 }
 
 /** Keep typed values as a draft (Save without logging): shown, never logged or synced. */
 export function keepDraft(
   store: SessionStore,
   set: { id: string; workoutId: string },
-  values: { load: Load | null; reps: number | null },
+  values: { load: Load | null; reps: number | null; rir?: number | null },
   nowMs: number,
 ): void {
   store.saveDraft({
     setId: set.id,
     workoutId: set.workoutId,
-    ...values,
+    load: values.load,
+    reps: values.reps,
+    rir: values.rir ?? null,
     notSaved: false,
     updatedAtMs: nowMs,
   })
@@ -727,10 +731,11 @@ export function completeSet(
         : draft !== null
           ? { load: draft.load, reps: draft.reps }
           : { load: set.load, reps: set.reps }
-    const rir =
-      entry !== 'as_prescribed' && entry.rir !== undefined && rirApplies(set)
-        ? entry.rir
-        : undefined
+    // RIR is observed effort only (S9, S10): written when picked (or held in the draft), never
+    // inferred from the routine's target.
+    const picked =
+      entry !== 'as_prescribed' ? entry.rir : draft?.rir != null ? draft.rir : undefined
+    const rir = picked !== undefined && rirApplies(set) ? picked : undefined
     const exercise = lookupOf(view)(set.exerciseId)
     const missing = completeBlocker(values, { loadKind: exercise?.loadKind ?? 'external' })
     if (missing !== null) return { status: 'blocked', missing }
@@ -769,6 +774,7 @@ export function completeSet(
             setId,
             workoutId: set.workoutId,
             ...values,
+            rir: rir ?? null,
             notSaved: true,
             updatedAtMs: Date.parse(opts.now),
           })
@@ -1018,7 +1024,7 @@ function plannedRows(
       kind: 'working',
       load: set.load,
       reps: set.reps,
-      rir: set.rir,
+      rir: null,
       completedAt: null,
       parentId: set.parentIndex === null ? null : (ids[set.parentIndex] ?? null),
       side: set.side,

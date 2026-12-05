@@ -7,6 +7,7 @@ const draft = (setId: string, workoutId = 'w1') => ({
   workoutId,
   load: { value: 62.5, unit: 'kg' as const },
   reps: 8,
+  rir: null,
   notSaved: false,
   updatedAtMs: 1000,
 })
@@ -46,6 +47,33 @@ describe('session store (device-local, never synced)', () => {
     expect(store.ui('w1').resumedAtMs).toBeNull()
     expect(store.draftsFor('w1')).toEqual([])
     expect(store.draftsFor('w2')).toHaveLength(1)
+  })
+
+  it('a draft keeps a picked RIR', () => {
+    const store = createSessionStore(nodeSqlDb(':memory:'))
+    store.saveDraft({ ...draft('s1'), rir: 0 })
+    expect(store.draft('s1')?.rir).toBe(0)
+  })
+
+  it('an older drafts table without RIR is upgraded in place and keeps its drafts', () => {
+    const db = nodeSqlDb(':memory:')
+    db.exec(`CREATE TABLE local_drafts (
+      set_id TEXT PRIMARY KEY, workout_id TEXT NOT NULL, load_value REAL, load_unit TEXT,
+      reps INTEGER, not_saved INTEGER NOT NULL, updated_at INTEGER NOT NULL)`)
+    db.run(
+      'INSERT INTO local_drafts VALUES (?, ?, ?, ?, ?, ?, ?)',
+      's1',
+      'w1',
+      62.5,
+      'kg',
+      8,
+      0,
+      1000,
+    )
+    const store = createSessionStore(db)
+    expect(store.draft('s1')).toEqual(draft('s1'))
+    store.saveDraft({ ...draft('s1'), rir: 3 })
+    expect(createSessionStore(db).draft('s1')?.rir).toBe(3)
   })
 
   it('a second store over the same database sees the same state', () => {

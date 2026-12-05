@@ -9,6 +9,8 @@ export interface Draft {
   workoutId: string
   load: Load | null
   reps: number | null
+  /** A picked RIR chip (S9); null when none was picked. */
+  rir: number | null
   /** A log of these values failed: the row shows "Not saved" with Retry. */
   notSaved: boolean
   updatedAtMs: number
@@ -59,6 +61,7 @@ type DraftRecord = {
   load_value: number | null
   load_unit: string | null
   reps: number | null
+  rir: number | null
   not_saved: number
   updated_at: number
 }
@@ -77,11 +80,20 @@ const fromRecord = (r: DraftRecord): Draft => ({
       ? null
       : { value: r.load_value, unit: r.load_unit as Unit },
   reps: r.reps,
+  rir: r.rir ?? null,
   notSaved: r.not_saved === 1,
   updatedAtMs: r.updated_at,
 })
 
-export function createSessionStore(db: SqlDb): SessionStore {
+/**
+ * The store's own schema version, kept in its own table (the replica owns PRAGMA user_version).
+ * 1: drafts, UI state, rest, flags. 2: drafts gain `rir`.
+ */
+const STORE_VERSION = 2
+
+function migrate(db: SqlDb): void {
+  db.exec('CREATE TABLE IF NOT EXISTS local_store_version (version INTEGER NOT NULL)')
+  const version = db.get<{ version: number }>('SELECT version FROM local_store_version')?.version
   db.exec(`CREATE TABLE IF NOT EXISTS local_drafts (
     set_id TEXT PRIMARY KEY,
     workout_id TEXT NOT NULL,
@@ -91,6 +103,19 @@ export function createSessionStore(db: SqlDb): SessionStore {
     not_saved INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`)
+  if (version === STORE_VERSION) return
+  db.transaction(() => {
+    // A store from before versioning (or v1) lacks the rir column; a fresh table too.
+    const columns = db.all<{ name: string }>('PRAGMA table_info(local_drafts)')
+    if (!columns.some((c) => c.name === 'rir'))
+      db.exec('ALTER TABLE local_drafts ADD COLUMN rir INTEGER')
+    db.exec('DELETE FROM local_store_version')
+    db.run('INSERT INTO local_store_version (version) VALUES (?)', STORE_VERSION)
+  })
+}
+
+export function createSessionStore(db: SqlDb): SessionStore {
+  migrate(db)
   db.exec(`CREATE TABLE IF NOT EXISTS local_session_ui (
     workout_id TEXT PRIMARY KEY,
     last_seen INTEGER,
@@ -111,16 +136,17 @@ export function createSessionStore(db: SqlDb): SessionStore {
   return {
     saveDraft(d) {
       db.run(
-        `INSERT INTO local_drafts (set_id, workout_id, load_value, load_unit, reps, not_saved, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO local_drafts (set_id, workout_id, load_value, load_unit, reps, rir, not_saved, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(set_id) DO UPDATE SET workout_id = excluded.workout_id,
            load_value = excluded.load_value, load_unit = excluded.load_unit, reps = excluded.reps,
-           not_saved = excluded.not_saved, updated_at = excluded.updated_at`,
+           rir = excluded.rir, not_saved = excluded.not_saved, updated_at = excluded.updated_at`,
         d.setId,
         d.workoutId,
         d.load?.value ?? null,
         d.load?.unit ?? null,
         d.reps,
+        d.rir,
         d.notSaved ? 1 : 0,
         d.updatedAtMs,
       )

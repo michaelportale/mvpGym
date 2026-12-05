@@ -85,4 +85,15 @@ describe('next-time suggestions (S10)', () => {
     expect(bench).toMatchObject({ load: line?.load, reps: line?.reps })
     expect(bench?.load).toEqual({ value: 102.5, unit: 'kg' })
   })
+
+  it('the effort-unknown text never states a reps-in-reserve value', () => {
+    const text = nextTimeReason({
+      decision: 'increase_load',
+      effort: 'unknown',
+      reviewSuggested: false,
+    })
+    expect(text).toMatch(/Effort unknown/)
+    expect(text).not.toMatch(/\d/)
+    expect(text).not.toMatch(/no reps in reserve\b(?! were)/)
+  })
 })

@@ -159,6 +159,30 @@ describe('rest alert controller (S5)', () => {
     expect(port.prompts).toBe(1)
   })
 
+  it('a hung permission check is bounded too, on a rest start and on return', async () => {
+    const port = createFakeNotifications('granted')
+    port.permission = () => new Promise(() => {})
+    const clock = timers()
+    const alerts = createRestAlerts({ port, setTimer: clock.setTimer, permissionWaitMs: 3_000 })
+    const started = alerts.restStarted(snapshot)
+    const checked = alerts.permission()
+    await flush()
+    clock.advance(3_000)
+    expect(await checked).toBe('ask')
+    // The reconcile after it hits the same hung call and is abandoned at the job timeout.
+    await flush()
+    clock.advance(5_000)
+    expect(await started).toBe('ask')
+  })
+
+  it('permission() reports the current state, so a change in Settings is picked up', async () => {
+    const port = createFakeNotifications('denied')
+    const alerts = createRestAlerts({ port, setTimer: timers().setTimer })
+    expect(await alerts.permission()).toBe('off')
+    port.os = 'granted'
+    expect(await alerts.permission()).toBe('granted')
+  })
+
   it('a timed-out job can never change the schedule afterwards', async () => {
     const clock = timers()
     const queue = createJobQueue({ timeoutMs: 1_000, setTimer: clock.setTimer })

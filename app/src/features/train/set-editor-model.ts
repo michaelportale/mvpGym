@@ -21,7 +21,9 @@ export interface EditorSet {
   load: Load | null
   reps: number | null
   rir: number | null
-  draft: { load: Load | null; reps: number | null } | null
+  draft: { load: Load | null; reps: number | null; rir?: number | null } | null
+  /** The routine item's target RIR: shown as a hint, never as the selected chip. */
+  targetRir?: number | null
 }
 
 export interface EditorState {
@@ -37,6 +39,8 @@ export interface EditorState {
   rirTouched: boolean
   rirChip: RirChip | null
   rirShown: boolean
+  /** The routine's target RIR, for the "target 2" hint; null when none. */
+  rirTarget: number | null
   /** S9 effort note: "This looks far from failure". */
   farFromFailure: boolean
   /** The register entry whose Why? is open over the editor, or null. */
@@ -76,10 +80,15 @@ export function initialEditor(set: EditorSet, unit: 'kg' | 'lb'): EditorState {
     rirTouched: false,
     rirChip: null,
     rirShown: rirApplies(set),
+    rirTarget: rirApplies(set) ? (set.targetRir ?? null) : null,
     farFromFailure: false,
     why: null,
   }
-  return withRir(base, set.kind, base.rirShown ? set.rir : null)
+  if (!base.rirShown) return base
+  // A RIR picked before (kept in the draft) is a touched value: Done writes it.
+  const drafted = set.draft?.rir
+  if (drafted != null) return { ...withRir(base, set.kind, drafted), rirTouched: true }
+  return withRir(base, set.kind, set.rir)
 }
 
 function parseTyped(text: string): number | null {

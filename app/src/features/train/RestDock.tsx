@@ -69,7 +69,6 @@ export function RestDock({
               variant="secondary"
               title={`−${step} s`}
               accessibilityLabel={`${step} seconds less rest`}
-              disabled={dock.phase === 'running' && dock.remainingMs <= 0}
               onPress={() => onControl('minus')}
             />
             <Button

@@ -729,7 +729,7 @@ describe('session model: drafts (S1)', () => {
     const queued = engine.pending().length
     keepDraft(store, { id: ids[0] as string, workoutId }, typed, T)
     const v = sessionView(engine.view(), workoutId, store.draftsFor(workoutId))
-    expect(v?.groups[0]?.sets[0]?.draft).toEqual({ ...typed, notSaved: false })
+    expect(v?.groups[0]?.sets[0]?.draft).toEqual({ ...typed, rir: null, notSaved: false })
     expect(v?.groups[0]?.sets[0]?.load).toEqual({ value: 100, unit: 'kg' })
     expect(v?.volume).toEqual({ kg: 0, partial: false })
     expect(v?.doneCount).toBe(0)
@@ -743,7 +743,7 @@ describe('session model: drafts (S1)', () => {
     keepDraft(store, { id: ids[1] as string, workoutId }, typed, T)
     const again = onDb(db)
     const v = sessionView(again.engine.view(), workoutId, again.store.draftsFor(workoutId))
-    expect(v?.groups[0]?.sets[1]?.draft).toEqual({ ...typed, notSaved: false })
+    expect(v?.groups[0]?.sets[1]?.draft).toEqual({ ...typed, rir: null, notSaved: false })
   })
 
   it('completing a set clears its draft and logs the draft values', () => {
@@ -805,7 +805,7 @@ describe('session model: drafts (S1)', () => {
     const { store, workoutId, ids } = dbSession()
     backgroundSession(store, workoutId, { setId: ids[2] as string, ...typed }, T)
     expect(store.draftsFor(workoutId)).toEqual([
-      { setId: ids[2], workoutId, ...typed, notSaved: false, updatedAtMs: T },
+      { setId: ids[2], workoutId, ...typed, rir: null, notSaved: false, updatedAtMs: T },
     ])
     expect(store.ui(workoutId)).toMatchObject({ lastSeenMs: T, keypadSetId: ids[2] })
     backgroundSession(store, workoutId, null, T + 1)

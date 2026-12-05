@@ -87,7 +87,7 @@ export function nextTimeReason(
   if (line.effort === 'held_low_rir') return 'Load held: the last set was close to failure.'
   if (line.decision === 'increase_load') {
     if (line.effort === 'unknown')
-      return 'Every set reached the top. Effort unknown: the last set has no reps in reserve.'
+      return 'Every set reached the top. Effort unknown: no reps in reserve were recorded for the last set.'
     if (line.effort === 'passed') return 'Every set reached the top with reps to spare.'
     return 'Every set reached the target.'
   }

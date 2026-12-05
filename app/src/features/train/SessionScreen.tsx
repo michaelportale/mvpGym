@@ -97,6 +97,17 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   useEffect(() => {
     void alerts.reconcile(snapshot)
   }, [alertKey, alerts, snapshot])
+  // A change made in Settings is picked up on return: the alerts-off line goes once allowed.
+  useEffect(() => {
+    if (!alertsOff) return
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return
+      void alerts.permission().then((permission) => {
+        if (permission !== 'off') setAlertsOff(false)
+      })
+    })
+    return () => sub.remove()
+  }, [alertsOff, alerts])
   const restEnded = useCallback(() => {
     haptics.play('rest-ended')
     announcer.say('Rest over')
@@ -439,6 +450,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           <SetEditor
             key={editingSet.set.id}
             set={editingSet.set}
+            targetRir={editingSet.group.item?.targetRir ?? null}
             exercise={editingSet.group.exercise}
             unit={unit}
             onChange={(entry) => {
@@ -446,6 +458,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
               const { set } = editingSet
               const base = set.draft ?? set
               const changed =
+                entry.rir !== undefined ||
                 JSON.stringify([entry.load, entry.reps]) !== JSON.stringify([base.load, base.reps])
               editorValues.current =
                 set.done || (!changed && set.draft === null) ? null : { setId: set.id, ...entry }
@@ -458,7 +471,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
                 keepDraft(
                   store,
                   { id: editingSet.set.id, workoutId },
-                  { load: entry.load, reps: entry.reps },
+                  { load: entry.load, reps: entry.reps, rir: entry.rir ?? null },
                   Date.now(),
                 )
                 announcer.success(`${editingSet.group.name}, ${setName(editingSet.set)} kept`)

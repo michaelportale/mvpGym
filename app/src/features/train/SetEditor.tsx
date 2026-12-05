@@ -23,6 +23,7 @@ export interface EditorEntry {
  */
 export function SetEditor({
   set,
+  targetRir,
   exercise,
   unit,
   onChange,
@@ -32,6 +33,8 @@ export function SetEditor({
   onDelete,
 }: {
   set: SessionSet
+  /** The routine item's target RIR, shown as a hint only (never as the selected chip). */
+  targetRir: number | null
   exercise: Exercise | null
   unit: 'kg' | 'lb'
   /** Every change, so leaving the app can keep the typed values as a draft (S1). */
@@ -41,7 +44,9 @@ export function SetEditor({
   onSave: (edit: SetEdit, label: string) => void
   onDelete: () => void
 }) {
-  const [state, dispatch] = useReducer(editorReducer, set, (s) => initialEditor(s, unit))
+  const [state, dispatch] = useReducer(editorReducer, set, (s) =>
+    initialEditor({ ...s, targetRir }, unit),
+  )
   const step = defaultStep(exercise ?? { primary: [] }, unit).value
   const loadMeans = exercise?.loadMeans ?? null
   const entry = (): EditorEntry => editorEntry(state, set, unit)
@@ -88,6 +93,7 @@ export function SetEditor({
         <View style={styles.rir}>
           <Text variant="secondary" tone="secondary">
             Reps in reserve (optional)
+            {state.rirTarget === null ? '' : `, target ${state.rirTarget}`}
           </Text>
           <View style={styles.chips} accessibilityRole="radiogroup">
             {RIR_CHIPS.map((chip) => (

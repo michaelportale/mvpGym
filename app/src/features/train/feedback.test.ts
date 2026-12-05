@@ -3,9 +3,9 @@ import { hapticFor, LIVE_TICK_GAP_MS, restEndedNow } from './feedback.ts'
 
 describe('haptics for writes and rest (S6, F5)', () => {
   it('success for a user-tapped saved set, including a warm-up', () => {
+    // The haptic reads the result only, never the set kind, so a logged warm-up buzzes the same.
     expect(hapticFor({ status: 'logged' }, 'tap')).toBe('saved')
-    // The haptic does not depend on the set kind: a logged warm-up buzzes the same.
-    expect(hapticFor({ status: 'logged' }, 'tap')).toBe('saved')
+    expect(hapticFor.length).toBe(2)
   })
 
   it('error for any failed write', () => {
