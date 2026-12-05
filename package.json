@@ -5,13 +5,14 @@
   "type": "module",
   "workspaces": [
     "core",
-    "server"
+    "server",
+    "mcp"
   ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "typecheck": "tsc -p core && tsc -p server && tsc -p scripts",
+    "typecheck": "tsc -p core && tsc -p server && tsc -p scripts && tsc -p mcp",
     "catalogue": "node scripts/build-catalogue.ts",
     "lint": "biome check .",
     "format": "biome check --write .",
