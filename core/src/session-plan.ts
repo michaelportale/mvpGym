@@ -1,4 +1,6 @@
 import type { Exercise } from './exercise.ts'
+import { defaultStep } from './increments.ts'
+import { planDrops, splitTotalReps } from './intensifiers.ts'
 import type { ExerciseLookup } from './prs.ts'
 import type { PyramidSet, Routine, RoutineItem } from './routine.ts'
 import { type NextTimeRecommendation, recommendNextTime } from './suggestions.ts'
@@ -14,7 +16,8 @@ import {
 
 export interface PlannedSet {
   exerciseId: string
-  kind: 'working'
+  /** A drop (S13) or burst (S14) hangs off the working set at `parentIndex`. */
+  kind: 'working' | 'drop' | 'burst'
   load: Load | null
   /** Null for an AMRAP set: the reps are left for the lifter to fill in. */
   reps: number | null
@@ -23,7 +26,10 @@ export interface PlannedSet {
   /** The item's superset group. */
   group: string | null
   side: Side | null
-  /** Index in the same exercise's `sets` of the row this one hangs off (a pair's left row). */
+  /**
+   * Index in the same exercise's `sets` of the row this one hangs off: a pair's left row, or the
+   * main set of a drop or burst.
+   */
   parentIndex: number | null
 }
 
@@ -35,10 +41,11 @@ interface PlannedTarget {
 
 function plannedRows(
   item: RoutineItem,
-  perSide: boolean,
+  exercise: Exercise,
   targets: readonly PlannedTarget[],
 ): PlannedSet[] {
   const rows: PlannedSet[] = []
+  const intensifier = item.intensifier ?? null
   for (const { load, reps } of targets) {
     const row = {
       exerciseId: item.exerciseId,
@@ -50,13 +57,34 @@ function plannedRows(
     }
     // No RIR on planned rows: a set's rir is observed effort only (S9, S10). The item's
     // targetRir stays on the routine item, for display.
-    if (!perSide) {
-      rows.push({ ...row, side: null, parentIndex: null })
+    if (exercise.perSide) {
+      // A per-side set is a left and a right row; drops and bursts are not planned on pairs.
+      const left = rows.length
+      rows.push({ ...row, side: 'left', parentIndex: null })
+      rows.push({ ...row, side: 'right', parentIndex: left })
       continue
     }
-    const left = rows.length
-    rows.push({ ...row, side: 'left', parentIndex: null })
-    rows.push({ ...row, side: 'right', parentIndex: left })
+    const main = rows.length
+    rows.push({ ...row, side: null, parentIndex: null })
+    if (intensifier?.kind === 'drop') {
+      const step =
+        'step' in item.progression
+          ? item.progression.step
+          : defaultStep(exercise, load?.unit ?? 'kg')
+      for (const drop of planDrops({ load, reps }, intensifier, step)) {
+        rows.push({ ...row, ...drop, kind: 'drop', amrap: false, side: null, parentIndex: main })
+      }
+    }
+  }
+  if (intensifier?.kind === 'restPause' && !exercise.perSide) {
+    // S14: one activation set, then bursts of the rest of the split total, at the same load.
+    const [activation, ...bursts] = splitTotalReps(intensifier.totalReps)
+    const head = rows[0]
+    if (head === undefined) return rows
+    const out: PlannedSet[] = [{ ...head, reps: activation ?? null, amrap: false }]
+    for (const reps of bursts)
+      out.push({ ...head, kind: 'burst', reps, amrap: false, parentIndex: 0 })
+    return out
   }
   return rows
 }
@@ -114,7 +142,7 @@ export function planItem(
   const targets = item.pyramid
     ? pyramidTargets(item.pyramid, last)
     : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
-  return { item, recommendation, sets: plannedRows(item, exercise.perSide, targets) }
+  return { item, recommendation, sets: plannedRows(item, exercise, targets) }
 }
 
 export function planSession(
@@ -166,7 +194,7 @@ export function startSessionMutations(
           workoutId: opts.workoutId,
           position: position++,
           exerciseId: set.exerciseId,
-          kind: 'working',
+          kind: set.kind,
           load: set.load,
           reps: set.reps,
           rir: null,

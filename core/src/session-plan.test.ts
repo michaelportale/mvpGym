@@ -125,6 +125,72 @@ describe('planSession', () => {
     ])
   })
 
+  it('planned drops follow each working set, percent lighter, with its reps', () => {
+    const history = [finished([doneSet(100, 5), doneSet(100, 5)])]
+    const item = mkItem({
+      targetSets: 2,
+      progression: { kind: 'none' },
+      intensifier: { kind: 'drop', count: 2, percent: 20 },
+    })
+    const [planned] = planSession(mkRoutine([item]), lookup, history)
+    expect(
+      planned?.sets.map((s) => [s.kind, s.load?.value ?? null, s.reps, s.parentIndex]),
+    ).toEqual([
+      ['working', 100, 5, null],
+      ['drop', 80, 5, 0],
+      ['drop', 60, 5, 0],
+      ['working', 100, 5, null],
+      ['drop', 80, 5, 3],
+      ['drop', 60, 5, 3],
+    ])
+  })
+
+  it('rest-pause plans one activation set and bursts from the split total', () => {
+    const item = mkItem({
+      targetSets: 3,
+      progression: { kind: 'none' },
+      intensifier: { kind: 'restPause', totalReps: 12, restSeconds: 15 },
+    })
+    const [planned] = planSession(mkRoutine([item]), lookup, [])
+    expect(planned?.sets.map((s) => [s.kind, s.reps, s.parentIndex])).toEqual([
+      ['working', 6, null],
+      ['burst', 3, 0],
+      ['burst', 2, 0],
+      ['burst', 1, 0],
+    ])
+  })
+
+  it('startSessionMutations writes drops as drop rows pointing at their main set', () => {
+    const item = mkItem({
+      targetSets: 1,
+      progression: { kind: 'none' },
+      intensifier: { kind: 'drop', count: 1, percent: 20 },
+    })
+    const routine = mkRoutine([item])
+    const writes = startSessionMutations(routine, planSession(routine, lookup, []), {
+      workoutId: 'w',
+      startedAt: '2026-12-05T10:00:00Z',
+      newId,
+    })
+    const [main, drop] = writes.slice(1).map((w) => w.args)
+    expect(main?.kind).toBe('working')
+    expect(drop?.kind).toBe('drop')
+    expect(drop?.parentId).toBe(main?.id)
+  })
+
+  it('a per-side item gets no drops or bursts: one pair per set', () => {
+    const perSide = (id: string) => (id === SQUAT ? { ...squat, perSide: true } : undefined)
+    const item = mkItem({
+      targetSets: 1,
+      intensifier: { kind: 'drop', count: 2, percent: 20 },
+    })
+    const [planned] = planSession(mkRoutine([item]), perSide, [])
+    expect(planned?.sets.map((s) => [s.kind, s.side])).toEqual([
+      ['working', 'left'],
+      ['working', 'right'],
+    ])
+  })
+
   it('planSession carries the item group onto sets', () => {
     const plan = planSession(
       mkRoutine([mkItem({ group: 'a' }), mkItem({ group: 'a' }), mkItem()]),
