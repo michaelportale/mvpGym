@@ -49,23 +49,28 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (v1)
+## Data model (schema v3)
 
-All ids are client-generated (UUIDv7) so the phone can create rows offline.
+All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
+migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
+agent, audit and vault tables below to the v2 training, body and nutrition tables.
 
 | Table                        | Key columns                                                                                     |
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `users`                      | id, display_name, unit (`kg`/`lb`), created_at                                                  |
+| `users`                      | id, display_name, unit (`kg`/`lb`), created_at, disabled_at (v3)                                |
 | `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                   |
-| `sessions`                   | token hash, user_id, device name, expires_at                                                    |
-| `api_tokens`                 | token hash, user_id, name, scopes (JSON), expires_at, revoked_at                                |
+| `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                 |
+| `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at               |
 | `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                     |
 | `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                        |
 | `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.) |
 | `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                                       |
 | `friend_cards`               | user_id, card JSON, computed_at                                                                 |
-| `mutations`                  | id, user_id, name, args, applied_seq, result                                                    |
+| `mutations`                  | id, user_id, name, args, applied_seq, result; actor_kind, token_id, applied_at, reverted_at     |
+| `mutation_effects`           | user_id, mutation_id, ord, table, row_id, before body (NULL = created), before deleted_at       |
 | `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                        |
+| `audit_events`               | seq (AUTOINCREMENT, never reused), at, user_id, kind, detail JSON                               |
+| `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at (empty vault; no behaviour yet) |
 
 ## Mutations and sync
 
@@ -146,11 +151,50 @@ app, the API and the agents cannot drift apart.
   sessions. Passkeys can be enrolled after login when the operator supplies a relying-party ID
   and exact HTTPS origin. Native iOS passkeys also require Associated Domains. The server stores
   only a digest of each session token. The planned iPhone client will keep the token in the keychain.
-- **Agents:** scoped API tokens a person creates in the app (a recognisable prefix, 256 random
-  bits, stored as SHA-256, expiry, revocable). Scopes are per category: `workouts`, `routines`,
-  `bodyweight`, each `read` or `write`. Both the HTTP API and MCP enforce the same token scopes.
-- **One permission check.** Every route and mutation calls `can(actor, action, resource)`. It
-  is the only authorization code and has its own test table.
+- **Session renewal:** authenticating a session with under 15 days left extends it to 30 days
+  from now with one guarded `UPDATE` (an expired or revoked session is never extended) and
+  records one `session.renewed` audit event. `last_used_at` is written at most once a minute.
+- **Agents:** a signed-in person creates named tokens (`POST /v1/tokens`; secret `gnt_` plus 256
+  random bits, shown once, stored as SHA-256). Every token expires: 1 to 365 days, default 90.
+  Tokens are listed (`GET /v1/tokens`) and revoked (`DELETE /v1/tokens/{id}`) at once; at most
+  20 live tokens per account. Both the HTTP API and MCP enforce the same token scopes.
+- **Scopes (final list, `TOKEN_SCOPES` in `server/src/auth.ts`):** `training:read` (catalogue
+  and the whole sync pull, including body and nutrition rows), `exercises:write`,
+  `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
+  `settings:write`, `body:write`, `nutrition:write`. `deleteWorkout` and `deleteSet` need
+  `workouts:write` and `workouts:delete`; grant the delete scope deliberately. A coach preset
+  is `training:read` + `routines:write`. No scope grants WHOOP data, and none ever will without
+  the owner asking.
+- **Session-only actions:** `session:manage` (logout, `GET /v1/sessions`,
+  `DELETE /v1/sessions/{id}`), `passkeys:manage`, `tokens:manage`, `agents:review` and
+  `audit:read`. A token can never hold these, whatever its stored scopes say.
+- **One permission check.** Every route and mutation calls `can(actor, action, ownerId)`. The
+  actor is a session (every owner action) or a token (only its scopes); neither reaches another
+  owner. A refusal is `403 {"error":"forbidden","scope":"<missing>"}`. `can()` has a test table.
+- **Disabled accounts** (`users.disabled_at`, set by the operator CLI) cannot log in by password
+  or passkey, and their sessions and tokens fail authentication.
+
+### Agent review and revert
+
+Agent writes apply directly and are attributed: each `mutations` row records `actor_kind` and
+`token_id`. For token mutations the server also stores, per touched row, its state before the
+mutation's first write (`mutation_effects`). The owner lists them (`GET /v1/agent-mutations`)
+and reverts one (`POST /v1/agent-mutations/{id}/revert`): updated or archived rows get their
+before-values back, created rows are archived through the store rules, and every restored row is
+appended to `changes`, so clients pull the revert like any other write. A revert is refused with
+`409 revert_conflict` (naming `table` and `rowId`) if a later change touched one of those rows or
+undoing would reach a row the mutation did not touch, and with `409 already_reverted` after the
+first. Revert is the one write that is not a registered mutation: it restores server-captured
+rows rather than accepting new input, and only an owner session can call it.
+
+### Audit log
+
+`audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
+else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.revoked`,
+`mutation.reverted`, `account.disabled`, `account.enabled` and `pruned`. No passwords, login
+names, IPs, user agents or device labels. Retention: 90 days or the newest 10,000 events,
+checked every 256 events; pruning records a `pruned` event and `seq` never reuses a number.
+People read only their own events (`GET /v1/audit`).
 
 ## Friends
 
@@ -164,6 +208,12 @@ read cards and nothing else; `can()` has no path from a friendship to `workouts`
 During personal testing, the Node server runs on the owner's MacBook, with the Mac mini as the
 next host. Bind Node to loopback and use Tailscale Serve for private HTTPS. Give this service
 its own SQLite database. Sync and agent requests require the host to be awake and reachable.
+
+Operator CLI (no admin screen): `DATABASE_PATH=<file> node scripts/gym-admin.ts` with `users`,
+`disable <login>` (signs out everywhere and blocks login), `enable <login>`,
+`revoke-tokens <login>`, `audit [count]` and `audit-prune`. It refuses a missing database file
+and prints login names and counts only, never display names, hashes or tokens. Accounts are
+still provisioned with `server/src/provision.ts`.
 
 Backups: a nightly `VACUUM INTO` snapshot is copied to iCloud Drive and checked by a restore
 test; Litestream is a possible later upgrade. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release

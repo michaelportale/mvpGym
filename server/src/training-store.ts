@@ -8,7 +8,7 @@ function jsonFields(row: Record<string, unknown>, own: readonly string[]): strin
   )
 }
 
-function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
+export function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
   const changed = db.prepare('INSERT INTO changes(user_id,table_name,row_id,op) VALUES(?,?,?,?)')
   return {
     get(table, id) {

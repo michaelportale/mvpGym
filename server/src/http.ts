@@ -6,11 +6,14 @@ const maxJsonBytes = 256 * 1024
 export class HttpError extends Error {
   readonly status: number
   readonly code: string
+  /** Extra response fields, such as the scope a 403 is missing. Never secrets. */
+  readonly detail: Readonly<Record<string, string>>
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, detail: Record<string, string> = {}) {
     super(code)
     this.status = status
     this.code = code
+    this.detail = detail
   }
 }
 

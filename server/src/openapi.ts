@@ -1,6 +1,9 @@
 import { ARCHIVE_TABLES, SYNCED_TABLES, TABLE_ROWS, trainingMutations } from '@gym-next/core'
 import { z } from 'zod'
+import { TOKEN_SCOPES } from './auth.ts'
 import {
+  auditPageLimit,
+  createTokenBody,
   defaultPage,
   loginBody,
   maxPage,
@@ -23,7 +26,7 @@ type Operation = {
   security: { bearerAuth: string[] }[]
   responses: Record<number, Response>
   requestBody?: { required: true; content: ReturnType<typeof json> }
-  parameters?: { name: string; in: 'query'; schema: Schema }[]
+  parameters?: { name: string; in: 'query' | 'path'; required?: boolean; schema: Schema }[]
 }
 
 const errorDescriptions = {
@@ -88,7 +91,7 @@ function operation(
   success: Response,
   opts: {
     public?: boolean
-    status?: 200 | 204
+    status?: 200 | 201 | 204
     request?: Schema
     errors?: readonly ErrorStatus[]
   } = {},
@@ -140,7 +143,62 @@ export function openApi(passkeysEnabled: boolean) {
     id: { type: 'string', description: 'Shipped exercise ID' },
     source: stringLiteral('catalogue'),
   })
-  schemas.Error = object({ error: string })
+  schemas.Error = {
+    type: 'object',
+    properties: {
+      error: string,
+      scope: { ...string, description: 'On 403: the scope or action the credential lacks' },
+      table: { ...string, description: 'On 409 revert_conflict: the table of the blocking row' },
+      rowId: { ...string, description: 'On 409 revert_conflict: the ID of the blocking row' },
+    },
+    required: ['error'],
+    additionalProperties: false,
+  }
+  const nullable = (schema: Schema): Schema => ({ anyOf: [schema, { type: 'null' }] })
+  const scopes: Schema = { type: 'array', items: { type: 'string', enum: [...TOKEN_SCOPES] } }
+  schemas.Token = object({
+    id,
+    name: string,
+    scopes,
+    createdAt: dateTime,
+    expiresAt: dateTime,
+    lastUsedAt: nullable(dateTime),
+    revokedAt: nullable(dateTime),
+  })
+  schemas.CreatedToken = {
+    ...object({
+      ...(schemas.Token.properties ?? {}),
+      token: { ...string, description: 'The secret, shown only in this response' },
+    }),
+  }
+  schemas.DeviceSession = object({
+    id: string,
+    device: string,
+    createdAt: dateTime,
+    expiresAt: dateTime,
+    lastUsedAt: nullable(dateTime),
+    current: { type: 'boolean' },
+  })
+  schemas.AgentMutation = object({
+    id,
+    name: { type: 'string', enum: trainingMutations.map((m) => m.name) },
+    args: { type: 'object', description: 'The validated arguments the agent sent' },
+    tokenId: id,
+    tokenName: nullable(string),
+    appliedAt: nullable(dateTime),
+    appliedSeq: cursor,
+    revertedAt: nullable(dateTime),
+    rows: {
+      type: 'array',
+      items: object({ table: { type: 'string', enum: [...SYNCED_TABLES] }, id: string }),
+    },
+  })
+  schemas.AuditEvent = object({
+    seq: { type: 'integer', minimum: 1 },
+    at: dateTime,
+    kind: string,
+    detail: { type: 'object', description: 'Event fields; never secrets, IPs or user agents' },
+  })
   schemas.Session = object({ token: string, expiresAt: dateTime, userId: id })
   schemas.MutationReceipt = object({
     id,
@@ -218,7 +276,19 @@ export function openApi(passkeysEnabled: boolean) {
     ],
   })
 
-  const paths: Record<string, { get?: Operation; post?: Operation }> = {
+  const pathId = (description: string) => [
+    { name: 'id', in: 'path' as const, required: true, schema: { ...string, description } },
+  ]
+  const limit = (fallback: number) => [
+    {
+      name: 'limit',
+      in: 'query' as const,
+      schema: { type: 'integer', minimum: 1, maximum: auditPageLimit, default: fallback } as Schema,
+    },
+  ]
+  const ownerOnly = [401, 403] as const
+
+  const paths: Record<string, { get?: Operation; post?: Operation; delete?: Operation }> = {
     '/health': { get: health },
     '/openapi.json': {
       get: operation(
@@ -287,6 +357,89 @@ export function openApi(passkeysEnabled: boolean) {
           },
         ],
       },
+    },
+  }
+
+  paths['/v1/tokens'] = {
+    post: operation('createToken', response('Token created', ref('CreatedToken')), {
+      status: 201,
+      request: inputSchema(createTokenBody),
+      errors: [...jsonErrors, ...ownerOnly, 409],
+    }),
+    get: operation(
+      'listTokens',
+      response(
+        'Your agent tokens, newest first, without secrets',
+        object({ tokens: { type: 'array', items: ref('Token') } }),
+      ),
+      { errors: ownerOnly },
+    ),
+  }
+  paths['/v1/tokens/{id}'] = {
+    delete: {
+      ...operation('revokeToken', response('Token revoked'), {
+        status: 204,
+        errors: [...ownerOnly, 404],
+      }),
+      parameters: pathId('Token ID'),
+    },
+  }
+  paths['/v1/sessions'] = {
+    get: operation(
+      'listSessions',
+      response(
+        'Your live sessions',
+        object({ sessions: { type: 'array', items: ref('DeviceSession') } }),
+      ),
+      { errors: ownerOnly },
+    ),
+  }
+  paths['/v1/sessions/{id}'] = {
+    delete: {
+      ...operation('revokeSession', response('Session signed out'), {
+        status: 204,
+        errors: [...ownerOnly, 404],
+      }),
+      parameters: pathId('Session ID from listSessions'),
+    },
+  }
+  paths['/v1/agent-mutations'] = {
+    get: {
+      ...operation(
+        'listAgentMutations',
+        response(
+          'Mutations made with your agent tokens, newest first',
+          object({ mutations: { type: 'array', items: ref('AgentMutation') } }),
+        ),
+        { errors: [400, ...ownerOnly] },
+      ),
+      parameters: limit(50),
+    },
+  }
+  paths['/v1/agent-mutations/{id}/revert'] = {
+    post: {
+      ...operation(
+        'revertAgentMutation',
+        response(
+          'Prior values restored and appended to the change feed',
+          object({ id, revertedAt: dateTime, appliedSeq: cursor }),
+        ),
+        { errors: [...ownerOnly, 404, 409] },
+      ),
+      parameters: pathId('Mutation ID'),
+    },
+  }
+  paths['/v1/audit'] = {
+    get: {
+      ...operation(
+        'listAuditEvents',
+        response(
+          'Your own security events, newest first',
+          object({ events: { type: 'array', items: ref('AuditEvent') } }),
+        ),
+        { errors: [400, ...ownerOnly] },
+      ),
+      parameters: limit(50),
     },
   }
 

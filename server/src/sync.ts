@@ -2,16 +2,18 @@ import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import {
   type Change,
+  createTrainingTx,
   isArchiveTable,
+  type RowBackend,
   rejectionOf,
   SYNCED_TABLES,
   type TrainingTable,
   trainingMutations,
 } from '@gym-next/core'
-import { type Actor, can } from './auth.ts'
+import { type Actor, mutationActions, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
-import { trainingStore } from './training-store.ts'
+import { sqliteBackend } from './training-store.ts'
 import { maxPage, pushBody } from './wire.ts'
 
 interface Receipt {
@@ -19,20 +21,69 @@ interface Receipt {
   appliedSeq: number
   result: { id: string | null }
 }
+/** A row's state before the first write a mutation made to it; `before` null means it was new. */
+interface Effect {
+  table: string
+  id: string
+  before: string | null
+  deletedAt: string | null
+}
+
+/** Records each touched row's prior state once, so the owner can revert an agent's mutation. */
+function capturing(backend: RowBackend, effects: () => Map<string, Effect> | null): RowBackend {
+  const capture = (table: string, id: string) => {
+    const current = effects()
+    const key = `${table}:${id}`
+    if (!current || current.has(key)) return
+    const found = backend.get(table as TrainingTable, id)
+    current.set(key, {
+      table,
+      id,
+      before: found ? JSON.stringify(found.row) : null,
+      deletedAt: found?.deletedAt ?? null,
+    })
+  }
+  return {
+    ...backend,
+    insert(table, row) {
+      capture(table, row.id)
+      backend.insert(table, row)
+    },
+    write(table, row) {
+      capture(table, row.id)
+      backend.write(table, row)
+    },
+    softDelete(table, id, deletedAt) {
+      capture(table, id)
+      backend.softDelete(table, id, deletedAt)
+    },
+  }
+}
+
 export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown): Receipt[] {
   const { mutations } = pushBody.parse({ mutations: incoming })
   return transaction(db, () => {
-    const store = trainingStore(db, actor.userId, new Date().toISOString())
+    const now = new Date().toISOString()
+    const tokenId = actor.kind === 'token' ? actor.tokenId : null
+    // Agent writes keep before-values; the owner's own writes need none.
+    let effects: Map<string, Effect> | null = null
+    const backend = sqliteBackend(db, actor.userId)
+    const store = createTrainingTx(tokenId ? capturing(backend, () => effects) : backend, now)
     const lookup = db.prepare(
       'SELECT name,args,result,applied_seq FROM mutations WHERE user_id=? AND id=?',
     )
-    const save = db.prepare(
-      'INSERT INTO mutations(user_id,id,name,args,result,applied_seq) VALUES(?,?,?,?,?,?)',
-    )
+    const save = db.prepare(`
+      INSERT INTO mutations(user_id,id,name,args,result,applied_seq,actor_kind,token_id,applied_at)
+      VALUES(?,?,?,?,?,?,?,?,?)
+    `)
+    const saveEffect = db.prepare(`
+      INSERT INTO mutation_effects(user_id,mutation_id,ord,table_name,row_id,before_body,before_deleted_at)
+      VALUES(?,?,?,?,?,?,?)
+    `)
     return mutations.map(({ id, name, args }) => {
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
-      if (!can(actor, definition.scope, actor.userId)) throw new HttpError(403, 'forbidden')
+      for (const action of mutationActions(name, definition.scope)) requireAction(actor, action)
       const previous = lookup.get(actor.userId, id)
       if (previous && previous.name !== name) throw new HttpError(409, 'mutation_conflict')
       const argsJson = JSON.stringify(definition.args.parse(args))
@@ -49,6 +100,7 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
         }
       }
       let result: unknown
+      effects = tokenId ? new Map() : null
       try {
         result = definition.run(store, args, undefined)
       } catch (error) {
@@ -59,7 +111,28 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
       const appliedSeq = Number(
         db.prepare('SELECT MAX(seq) AS seq FROM changes WHERE user_id=?').get(actor.userId)?.seq,
       )
-      save.run(actor.userId, id, name, argsJson, JSON.stringify(result), appliedSeq)
+      save.run(
+        actor.userId,
+        id,
+        name,
+        argsJson,
+        JSON.stringify(result),
+        appliedSeq,
+        actor.kind,
+        tokenId,
+        now,
+      )
+      let ord = 0
+      for (const effect of effects?.values() ?? [])
+        saveEffect.run(
+          actor.userId,
+          id,
+          ord++,
+          effect.table,
+          effect.id,
+          effect.before,
+          effect.deletedAt,
+        )
       return { id, appliedSeq, result }
     })
   })
@@ -87,7 +160,7 @@ function currentChange(db: DatabaseSync, userId: string, table: TrainingTable, i
 }
 
 export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limit: number) {
-  if (!can(actor, 'training:read', actor.userId)) throw new HttpError(403, 'forbidden')
+  requireAction(actor, 'training:read')
   if (
     !Number.isSafeInteger(cursor) ||
     cursor < 0 ||

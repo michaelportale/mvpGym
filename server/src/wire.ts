@@ -1,5 +1,6 @@
 import { MAX_PULL_PAGE, MAX_PUSH_BATCH, uuidv7Schema } from '@gym-next/core'
 import { z } from 'zod'
+import { TOKEN_SCOPES } from './auth.ts'
 
 export const mutationId = uuidv7Schema
 export const maxBatch = MAX_PUSH_BATCH
@@ -23,3 +24,12 @@ export const verifyRegistrationBody = z.strictObject({
   response: z.record(z.string(), z.unknown()),
 })
 export const verifyLoginBody = verifyRegistrationBody.extend({ device: loginBody.shape.device })
+export const maxTokenDays = 365
+export const defaultTokenDays = 90
+export const createTokenBody = z.strictObject({
+  name: z.string().min(1).max(64),
+  scopes: z.array(z.enum(TOKEN_SCOPES)).min(1).max(TOKEN_SCOPES.length),
+  // Every token expires: null or a missing bound is invalid, an omitted value means the default.
+  expiresInDays: z.int().min(1).max(maxTokenDays).default(defaultTokenDays),
+})
+export const auditPageLimit = 200

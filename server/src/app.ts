@@ -3,12 +3,17 @@ import http, { type IncomingMessage } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import { CATALOGUE, trainingMutations, type Unit } from '@gym-next/core'
 import { z } from 'zod'
-import { can, createAuth } from './auth.ts'
+import { createAgentReview } from './agent-review.ts'
+import { listAudit } from './audit.ts'
+import { createAuth, requireAction } from './auth.ts'
 import { HttpError, readJson, sendJson } from './http.ts'
 import { openApi } from './openapi.ts'
 import { createPasskeys } from './passkeys.ts'
 import { pullChanges, pushMutations } from './sync.ts'
+import { createTokens } from './tokens.ts'
 import {
+  auditPageLimit,
+  createTokenBody,
   defaultPage,
   loginBody,
   mutationBody,
@@ -24,6 +29,22 @@ export interface AppOptions {
   passkeys?: { rpId: string; origin: string }
 }
 
+/** The one ID segment of `/v1/<collection>/<id>[/<action>]`, or null when the path differs. */
+function pathId(pathname: string, collection: string, action = ''): string | null {
+  const match = new RegExp(`^/v1/${collection}/([A-Za-z0-9_-]{1,64})${action}$`).exec(pathname)
+  return match?.[1] ?? null
+}
+
+function pageLimit(params: URLSearchParams, fallback: number, max: number): number {
+  const values = params.getAll('limit')
+  if ([...params.keys()].some((key) => key !== 'limit') || values.length > 1)
+    throw new HttpError(400, 'invalid_input')
+  if (values.length === 0) return fallback
+  const limit = /^[1-9]\d{0,3}$/.test(values[0] ?? '') ? Number(values[0]) : 0
+  if (limit < 1 || limit > max) throw new HttpError(400, 'invalid_input')
+  return limit
+}
+
 function pageNumber(params: URLSearchParams, name: string, fallback: number): number {
   const values = params.getAll(name)
   if (values.length === 0) return fallback
@@ -35,13 +56,15 @@ function pageNumber(params: URLSearchParams, name: string, fallback: number): nu
 export function createApp({ db, version, passkeys: config }: AppOptions): http.Server {
   const historyId = randomUUID()
   const auth = createAuth(db)
+  const tokens = createTokens(db)
+  const review = createAgentReview(db)
   const passkeys = config && createPasskeys(db, auth, config)
   const spec = openApi(Boolean(passkeys))
   const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
   function actorFor(req: IncomingMessage, action?: string) {
     const bearer = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? null
     const actor = auth.authenticate(bearer)
-    if (action && !can(actor, action, actor.userId)) throw new HttpError(403, 'forbidden')
+    if (action) requireAction(actor, action)
     return actor
   }
 
@@ -100,6 +123,51 @@ export function createApp({ db, version, passkeys: config }: AppOptions): http.S
       const [receipt] = pushMutations(db, actorFor(req), [{ ...body, name }])
       return sendJson(res, 200, receipt)
     }
+    switch (path) {
+      case 'POST /v1/tokens': {
+        actorFor(req, 'tokens:manage')
+        const body = createTokenBody.parse(await readJson(req))
+        return sendJson(res, 201, tokens.create(actorFor(req, 'tokens:manage'), body))
+      }
+      case 'GET /v1/tokens':
+        return sendJson(res, 200, { tokens: tokens.list(actorFor(req, 'tokens:manage')) })
+      case 'GET /v1/sessions':
+        return sendJson(res, 200, { sessions: auth.listSessions(actorFor(req, 'session:manage')) })
+      case 'GET /v1/agent-mutations': {
+        const actor = actorFor(req, 'agents:review')
+        const limit = pageLimit(searchParams, 50, auditPageLimit)
+        return sendJson(res, 200, { mutations: review.list(actor, limit) })
+      }
+      case 'GET /v1/audit': {
+        const actor = actorFor(req, 'audit:read')
+        const limit = pageLimit(searchParams, 50, auditPageLimit)
+        const events = listAudit(db, actor.userId, limit).map(({ seq, at, kind, detail }) => ({
+          seq,
+          at,
+          kind,
+          detail,
+        }))
+        return sendJson(res, 200, { events })
+      }
+    }
+    if (req.method === 'DELETE' && pathname.startsWith('/v1/tokens/')) {
+      const actor = actorFor(req, 'tokens:manage')
+      tokens.revoke(actor, pathId(pathname, 'tokens') ?? '')
+      res.writeHead(204).end()
+      return
+    }
+    if (req.method === 'DELETE' && pathname.startsWith('/v1/sessions/')) {
+      const actor = actorFor(req, 'session:manage')
+      auth.revokeSession(actor, pathId(pathname, 'sessions') ?? '')
+      res.writeHead(204).end()
+      return
+    }
+    if (req.method === 'POST' && pathname.startsWith('/v1/agent-mutations/')) {
+      const actor = actorFor(req, 'agents:review')
+      const id = pathId(pathname, 'agent-mutations', '/revert')
+      if (id === null) throw new HttpError(404, 'not_found')
+      return sendJson(res, 200, review.revert(actor, id))
+    }
     if (passkeys) {
       switch (path) {
         case 'POST /v1/auth/passkeys/register/options':
@@ -133,7 +201,9 @@ export function createApp({ db, version, passkeys: config }: AppOptions): http.S
     void route(req, res).catch((error: unknown) => {
       if (error instanceof HttpError) {
         const body =
-          error.code === 'invalid_cursor' ? { error: error.code, historyId } : { error: error.code }
+          error.code === 'invalid_cursor'
+            ? { error: error.code, historyId }
+            : { error: error.code, ...error.detail }
         return sendJson(res, error.status, body)
       }
       if (error instanceof z.ZodError) return sendJson(res, 400, { error: 'invalid_input' })
