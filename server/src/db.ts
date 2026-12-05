@@ -8,6 +8,8 @@ export function transaction<T>(
   run: () => T,
   mode: 'read' | 'write' = 'write',
 ): T {
+  // Join an enclosing transaction (for example a passkey login that issues a session).
+  if (db.isTransaction) return run()
   db.exec(mode === 'write' ? 'BEGIN IMMEDIATE' : 'BEGIN')
   try {
     const result = run()

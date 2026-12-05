@@ -8,8 +8,8 @@ import { pullChanges, pushMutations } from './sync.ts'
 let db: DatabaseSync
 const time = '2026-11-30T12:00:00Z'
 const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
-const alice = { userId: id(201), sessionHash: 'a' }
-const bob = { userId: id(202), sessionHash: 'b' }
+const alice = { kind: 'session' as const, userId: id(201), sessionHash: 'a' }
+const bob = { kind: 'session' as const, userId: id(202), sessionHash: 'b' }
 const settings = (userId: string, displayName: string, unit = 'kg') => ({
   table: 'settings',
   id: userId,

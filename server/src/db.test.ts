@@ -138,7 +138,7 @@ it('migration v1 to v2 keeps every existing row and adds the v2 tables', () => {
       expect(bodies(table)).toEqual([])
 
     // Both existing users get their plan row in the change feed, after their settings.
-    const actor = { userId: uid(2), sessionHash: 'test' }
+    const actor = { kind: 'session' as const, userId: uid(2), sessionHash: 'test' }
     const page = pullChanges(db, actor, 0, 250)
     expect(page.changes.map(({ table }) => table)).toEqual(['settings', 'plan'])
   } finally {
@@ -151,7 +151,7 @@ it('stores v2 settings fields in preferences and keeps the v1 columns in step', 
   seedV1(file)
   const db = openDatabase(file)
   try {
-    const actor = { userId: uid(1), sessionHash: 'test' }
+    const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
     pushMutations(db, actor, [
       {
         id: uid(30),
