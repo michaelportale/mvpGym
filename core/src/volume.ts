@@ -1,4 +1,5 @@
 import type { LoadKind, Muscle } from './exercise.ts'
+import type { WeekStart } from './local-day.ts'
 import { type Load, loadKg, type SetKind } from './workout.ts'
 
 /** Set kinds volume understands; `drop` and `burst` arrive with drop-sets and rest-pause. */
@@ -65,8 +66,6 @@ export function sessionVolumeKg(
 ): number {
   return workoutVolumeKg(workout.sets, lookup).kg
 }
-
-export type WeekStart = 'monday' | 'sunday'
 
 const DAY_MS = 86_400_000
 

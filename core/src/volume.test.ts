@@ -5,7 +5,7 @@ import { checkSet } from './plausibility.ts'
 import { recommendProgression } from './progression.ts'
 import { exercisePRs } from './prs.ts'
 import type { RoutineItem } from './routine.ts'
-import { KG_PER_LB } from './units.ts'
+import { KG_PER_LB, toKg } from './units.ts'
 import {
   sessionVolumeKg,
   type VolumeExercise,
@@ -211,5 +211,32 @@ describe('weeklyMuscleSets', () => {
         utcOffsetMinutes: -300,
       }),
     ).toEqual({})
+  })
+})
+
+describe('volumeLoadKg load meaning', () => {
+  const lb = (value: number) => ({ value, unit: 'lb' as const })
+  const set = (load: { value: number; unit: 'lb' | 'kg' } | null) => ({
+    exerciseId: 'x',
+    kind: 'working' as const,
+    load,
+    reps: 1,
+    completedAt: '2026-12-01T12:00:00Z',
+  })
+  const ex = (loadMeans: 'each' | 'total', perSide: boolean) => ({
+    loadKind: 'external' as const,
+    perSide,
+    loadMeans,
+  })
+
+  it('each doubles volume on a bilateral lift and not on a one-arm lift', () => {
+    expect(volumeLoadKg(set(lb(20)), ex('each', false))).toBe(2 * toKg(20, 'lb'))
+    expect(volumeLoadKg(set(lb(20)), ex('each', true))).toBe(toKg(20, 'lb'))
+    expect(volumeLoadKg(set(lb(20)), ex('total', false))).toBe(toKg(20, 'lb'))
+  })
+
+  it('is null for an unknown load and 0 for a zero load', () => {
+    expect(volumeLoadKg(set(null), ex('each', false))).toBeNull()
+    expect(volumeLoadKg(set({ value: 0, unit: 'kg' }), ex('each', false))).toBe(0)
   })
 })

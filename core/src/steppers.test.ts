@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   carryForwardPatches,
-  completeBlocker,
   type KeypadKey,
   keypadValue,
   openKeypad,
@@ -64,15 +63,6 @@ describe('keypad', () => {
     expect(keypadValue(type(null, ['4', '.']))).toBe(4)
     expect(keypadValue(openKeypad(null))).toBeNull()
     expect(keypadValue(openKeypad(62.5))).toBe(62.5)
-  })
-
-  it('Complete is blocked until load then reps', () => {
-    const external = { loadKind: 'external' as const }
-    expect(completeBlocker({ load: null, reps: null }, external)).toBe('load')
-    expect(completeBlocker({ load: kg(100), reps: null }, external)).toBe('reps')
-    expect(completeBlocker({ load: kg(100), reps: 5 }, external)).toBeNull()
-    expect(completeBlocker({ load: null, reps: 5 }, { loadKind: 'bodyweight' })).toBeNull()
-    expect(completeBlocker({ load: null, reps: null }, { loadKind: 'bodyweight' })).toBe('reps')
   })
 })
 

@@ -1,13 +1,21 @@
+export * from './bodyweight-trend.ts'
 export * from './catalogue.ts'
 export * from './e1rm.ts'
 export * from './effort.ts'
 export * from './exercise.ts'
+export * from './exercise-search.ts'
 export * from './friend-card.ts'
 export * from './http-transport.ts'
 export * from './ids.ts'
 export * from './increments.ts'
+export * from './lift-history.ts'
+export * from './load-meaning.ts'
+export * from './local-day.ts'
+export * from './measurements.ts'
 export * from './memory-store.ts'
 export * from './mutation.ts'
+export * from './nutrition.ts'
+export * from './per-side.ts'
 export * from './plates.ts'
 export * from './plausibility.ts'
 export * from './progression.ts'
@@ -16,9 +24,11 @@ export * from './replica.ts'
 export * from './rest-timer.ts'
 export * from './routine.ts'
 export * from './science.ts'
+export * from './session-clock.ts'
 export * from './session-plan.ts'
 export * from './steppers.ts'
 export * from './store-rules.ts'
+export * from './strength-trend.ts'
 export * from './suggestions.ts'
 export * from './sync-engine.ts'
 export * from './sync-wire.ts'
@@ -29,8 +39,6 @@ export {
   daySchema,
   displayNameSchema,
   exerciseRow,
-  MEASUREMENT_FIELDS,
-  type MeasurementField,
   measurementRow,
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,
@@ -48,4 +56,5 @@ export {
 export * from './units.ts'
 export * from './volume.ts'
 export * from './warmup.ts'
+export * from './weigh-in.ts'
 export * from './workout.ts'

@@ -13,19 +13,9 @@ import {
   type Workout,
 } from './workout.ts'
 
-/** Routine item fields this module reads ahead of the contract batch (intensifiers). */
-export interface SuggestionItem extends RoutineItem {
-  intensifier?: 'drop' | 'rest-pause' | null
-}
-
-/** Set fields this module reads ahead of the contract batch (per-side rows). */
-export interface SuggestionSet extends SetLog {
-  side?: 'left' | 'right' | null
-}
-
-export interface SuggestionWorkout extends Omit<Workout, 'sets'> {
-  sets: SuggestionSet[]
-}
+export type SuggestionItem = RoutineItem
+export type SuggestionSet = SetLog
+export type SuggestionWorkout = Workout
 
 /** How the final-set RIR gate decided; null when the gate was not reached. */
 export type EffortOutcome = 'passed' | 'held_low_rir' | 'unknown' | null

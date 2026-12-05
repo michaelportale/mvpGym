@@ -3,10 +3,10 @@ import { copyFileSync, mkdtempSync, rmSync, statSync, truncateSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { changeSchema } from '@gym-next/core'
+import { SYNCED_TABLES } from '@gym-next/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createAuth } from '../server/src/auth.ts'
-import { openDatabase } from '../server/src/db.ts'
+import { openDatabase, SCHEMA_VERSION } from '../server/src/db.ts'
 import { backupDatabase } from './backup.ts'
 import { SNAPSHOT_TABLES, verifySnapshot } from './restore-check.ts'
 
@@ -43,16 +43,17 @@ function restoreCheck(args: string[]) {
   })
 }
 
-it('counts every synced table, with users standing in for the settings view', () => {
-  const synced = changeSchema.options[0].shape.table.options
-  expect(SNAPSHOT_TABLES).toEqual(synced.map((t) => (t === 'settings' ? 'users' : t)))
+it('counts every synced table, with users standing in for the settings and plan views', () => {
+  const tables = SYNCED_TABLES.filter((t) => t !== 'settings' && t !== 'plan')
+  expect([...SNAPSHOT_TABLES].sort()).toEqual([...tables, 'users'].sort())
   expect(SNAPSHOT_TABLES).toEqual(
     expect.arrayContaining(['exercises', 'routines', 'routine_items', 'workouts', 'sets', 'users']),
   )
   expect(SNAPSHOT_TABLES).not.toContain('settings')
+  expect(SNAPSHOT_TABLES).not.toContain('plan')
   const snap = verifySnapshot(snapshot())
   expect(Object.keys(snap.counts)).toEqual(SNAPSHOT_TABLES)
-  expect(snap.schemaVersion).toBe(1)
+  expect(snap.schemaVersion).toBe(SCHEMA_VERSION)
   expect(snap.counts.users).toBe(1)
   expect(snap.counts.exercises).toBeGreaterThan(0)
 })
@@ -82,7 +83,7 @@ it('CLI prints JSON and exits 0 when --compare counts match', () => {
   const r = restoreCheck([snapshot(), '--compare', dbPath])
   expect(r.stderr).toBe('')
   expect(r.status).toBe(0)
-  expect(JSON.parse(r.stdout)).toMatchObject({ integrity: 'ok', schemaVersion: 1 })
+  expect(JSON.parse(r.stdout)).toMatchObject({ integrity: 'ok', schemaVersion: SCHEMA_VERSION })
 })
 
 it('CLI exits 1 when --compare counts differ', () => {

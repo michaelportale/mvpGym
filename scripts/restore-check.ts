@@ -1,12 +1,14 @@
 import { DatabaseSync } from 'node:sqlite'
-import { changeSchema } from '@gym-next/core'
+import { SYNCED_TABLES } from '@gym-next/core'
 import { schemaVersion } from '../server/src/db.ts'
 
-// Every table the sync contract can put, so a table added there is counted here automatically.
-// `settings` is a view over `users`, so the base table is counted instead.
-export const SNAPSHOT_TABLES: readonly string[] = changeSchema.options[0].shape.table.options.map(
-  (table) => (table === 'settings' ? 'users' : table),
-)
+// Every table the sync contract carries, so a table added there is counted here automatically.
+// `settings` and `plan` are views over `users`, so the base table is counted instead.
+export const SNAPSHOT_TABLES: readonly string[] = [
+  ...new Set(
+    SYNCED_TABLES.map((table) => (table === 'settings' || table === 'plan' ? 'users' : table)),
+  ),
+]
 
 export interface SnapshotReport {
   integrity: 'ok'

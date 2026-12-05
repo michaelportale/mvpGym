@@ -195,7 +195,10 @@ describe('recommendNextTime', () => {
   })
 
   it('an item with an intensifier gets no suggestion and opens at last load', () => {
-    for (const intensifier of ['drop', 'rest-pause'] as const) {
+    for (const intensifier of [
+      { kind: 'drop', count: 2, percent: 20 },
+      { kind: 'restPause', totalReps: 12, restSeconds: 15 },
+    ] as const) {
       expect(recommendNextTime(doubleItem({ intensifier }), press, [atTop(3)])).toMatchObject({
         decision: 'hold',
         load: kg(50),
@@ -238,7 +241,11 @@ describe('recommendNextTime', () => {
       recommendNextTime(doubleItem(), press, [atTop(2)]),
       recommendNextTime(doubleItem(), press, [atTop(1)]),
       recommendNextTime(linearItem(), press, [atTop(null)]),
-      recommendNextTime(doubleItem({ intensifier: 'drop' }), press, [atTop(2)]),
+      recommendNextTime(
+        doubleItem({ intensifier: { kind: 'drop', count: 2, percent: 20 } }),
+        press,
+        [atTop(2)],
+      ),
     ]
     for (const next of cases) {
       expect(next.ruleIds.length).toBeGreaterThan(0)

@@ -1,4 +1,3 @@
-import type { LoadKind } from './exercise.ts'
 import { cleanNumber } from './increments.ts'
 import { isDone, type Load, type SetLog } from './workout.ts'
 
@@ -56,16 +55,6 @@ export function keypadValue(state: KeypadState): number | null {
   if (state.text === '') return null
   const value = Number.parseFloat(state.text)
   return Number.isFinite(value) ? value : null
-}
-
-/** What Complete still waits for: a load (unless not externally loaded), then reps. */
-export function completeBlocker(
-  set: { load: Load | null; reps: number | null },
-  exercise: { loadKind: LoadKind },
-): 'load' | 'reps' | null {
-  if (set.load === null && exercise.loadKind === 'external') return 'load'
-  if (set.reps === null) return 'reps'
-  return null
 }
 
 function sameLoad(a: Load | null, b: Load | null): boolean {
