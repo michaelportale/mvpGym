@@ -147,4 +147,21 @@ describe('rest-pause', () => {
     const burst = { id: 'b1', kind: 'burst' }
     expect(startRest({ workoutId: 'w1', set: burst, restSeconds: 15, nowMs: 0 })).toBeNull()
   })
+
+  it('the drop or burst that closes the round starts the rest before the next exercise', () => {
+    const sets = [
+      row('a', 'working', kg(20), 6),
+      row('b1', 'burst', kg(20), 3, 'a'),
+      { ...row('b2', 'burst', kg(20), 2, 'a'), completedAt: null },
+    ]
+    expect(restsAfterSet(sets, 'b2')).toBe(true)
+    const closing = { id: 'b2', kind: 'burst' }
+    expect(
+      startRest({ workoutId: 'w1', set: closing, restSeconds: 90, nowMs: 0, closesRound: true }),
+    ).toMatchObject({ setId: 'b2', deadlineMs: 90_000 })
+    const warmup = { id: 'w', kind: 'warmup' }
+    expect(
+      startRest({ workoutId: 'w1', set: warmup, restSeconds: 90, nowMs: 0, closesRound: true }),
+    ).toBeNull()
+  })
 })

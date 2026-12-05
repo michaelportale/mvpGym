@@ -22,14 +22,16 @@ export function restSecondsFor(
 }
 
 /**
- * Whether completing `completedId` starts rest: it must be a working set and the last undone row
- * of its round. In a superset that is the round's last member; for a per-side pair, the second
- * side. Pending drops or bursts hold the rest, since they follow with no countdown.
+ * Whether completing `completedId` starts rest: it must be the last undone row of a round that
+ * holds a working set. In a superset that is the round's last member; for a per-side pair, the
+ * second side. Pending drops or bursts hold the rest (they follow with no countdown); the drop or
+ * burst that closes the round starts it, so the next exercise is not left without one.
  */
 export function restsAfterSet(sets: readonly SupersetSet[], completedId: string): boolean {
   const round = rounds(sets).find((r) => r.some((set) => set.id === completedId))
   const completed = round?.find((set) => set.id === completedId)
-  if (!round || completed?.kind !== 'working') return false
+  if (!round || completed === undefined || completed.kind === 'warmup') return false
+  if (!round.some((set) => set.kind === 'working')) return false
   return round.every((set) => set.id === completedId || set.completedAt !== null)
 }
 
@@ -38,17 +40,24 @@ export function restAdjustMs(register: Register = REGISTER): number {
   return ruleValue('rest-defaults', 'adjustSeconds', register) * 1000
 }
 
-/** Starts rest after a completed set; only working sets rest. */
+/**
+ * Starts rest after a completed set. Working sets rest; a drop or burst rests only when it closes
+ * its round (`restsAfterSet`); a warm-up never does.
+ */
 export function startRest(args: {
   workoutId: string
   set: { id: string; kind: string }
   restSeconds: number
   nowMs: number
+  closesRound?: boolean
 }): Rest | null {
   if (!Number.isInteger(args.restSeconds) || args.restSeconds < 0) {
     throw new RangeError(`restSeconds must be an integer >= 0, got ${args.restSeconds}`)
   }
-  if (args.set.kind !== 'working') return null
+  const rests =
+    args.set.kind === 'working' ||
+    (args.closesRound === true && (args.set.kind === 'drop' || args.set.kind === 'burst'))
+  if (!rests) return null
   return {
     workoutId: args.workoutId,
     setId: args.set.id,
