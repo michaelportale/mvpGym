@@ -1,5 +1,6 @@
 export * from './catalogue.ts'
 export * from './e1rm.ts'
+export * from './effort.ts'
 export * from './exercise.ts'
 export * from './friend-card.ts'
 export * from './http-transport.ts'
