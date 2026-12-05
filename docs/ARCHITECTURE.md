@@ -273,7 +273,13 @@ workflow will build the iOS app and upload it to TestFlight.
   exercises; see `NOTICE.md`).
 - In P3, build a new Expo iPhone app named mvpGym in `app/`, a standalone package (not a root
   npm workspace), with its own bundle ID and TestFlight listing. Its data layer uses `core/`,
-  local `expo-sqlite`, and push/pull sync.
+  local `expo-sqlite`, and push/pull sync. Built so far (Expo SDK 58, bundle ID
+  `com.mvpgym.app`): the scaffold, a SQLite `ReplicaStorage` behind a `SqlDb` port (expo-sqlite
+  on the phone, `node:sqlite` in Vitest; nestable savepoint transactions) that passes the core
+  conformance suites, and an engine host (login, token in the keychain via expo-secure-store,
+  debounced sync, sync status). Run `npm install` at the root first (Metro resolves `core`'s
+  dependencies there), then `cd app && npm ci && npm run check`; `npx expo run:ios` needs
+  `LANG=en_US.UTF-8` for CocoaPods.
 - Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases

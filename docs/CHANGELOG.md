@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — mvpGym app scaffold
+
+- New standalone `app/` (Expo SDK 58, exact pins, own lockfile): core runs on Hermes, a SQLite replica passes the core store and replica conformance suites, and an engine host handles login, keychain token and sync status. Login and offline flows are not yet verified on a simulator or device.
+
 ## 2026-12-05 — MCP server
 
 - New `mcp/` workspace (`@modelcontextprotocol/sdk` 1.32.2, stdio): read tools over an in-memory replica pulled with the agent token, and one write tool per registered mutation, offered only when the token holds its scopes. Writes post to `POST /v1/mutations/:name`; `_meta.mutationId` makes a retry idempotent.
