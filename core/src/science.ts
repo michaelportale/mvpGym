@@ -15,6 +15,9 @@ export const RULE_IDS = [
   'load-increments',
   'plausibility-thresholds',
   'drop-defaults',
+  'coverage-counting',
+  'coverage-aims',
+  'session-duration',
 ] as const
 
 export type RuleId = (typeof RULE_IDS)[number]
@@ -236,6 +239,46 @@ export const REGISTER: Register = {
     ...convention,
     inference: 'The percentage is a convention you can change.',
     values: { dropPercent: 20 },
+  },
+  'coverage-counting': {
+    claim:
+      'Coverage counts each done working set as 1 direct set for its main muscles and 0.5 for its other muscles; warm-ups never count.',
+    reason: 'Other muscles help in a lift but do less of the work than the main ones.',
+    source: null,
+    label: 'Our inference',
+    strength: 'inference',
+    inference: 'The half-set weight is our own simplification, shown as an estimate.',
+    readingDepth: 'not applicable',
+    population: null,
+    values: { secondaryShare: 0.5 },
+  },
+  'coverage-aims': {
+    claim:
+      'The default aim is 2 days of direct work per muscle in the last 7 days; there is no default weekly set aim.',
+    reason: 'Working each muscle on more than one day a week is a common way to spread training.',
+    ...convention,
+    inference: 'You can change or remove the aim for any muscle; it is compared, never judged.',
+    values: { defaultDays: 2, windowDays: 7 },
+  },
+  'session-duration': {
+    claim:
+      'A session estimate allows 45 seconds per working set, rest of 150 seconds for compound and 90 for isolation lifts when the routine sets none, and 120 seconds per change of exercise or station. The default time budget is 75 minutes; 60 to 90 is the usual band.',
+    reason: 'A rough length helps fit sessions to the time you have.',
+    source: null,
+    label: 'Our inference',
+    strength: 'inference',
+    inference: 'These are planning estimates you can edit, not measurements.',
+    readingDepth: 'not applicable',
+    population: null,
+    values: {
+      secondsPerSet: 45,
+      compoundRestSeconds: 150,
+      isolationRestSeconds: 90,
+      transitionSeconds: 120,
+      budgetMinutes: 75,
+      bandLowMinutes: 60,
+      bandHighMinutes: 90,
+    },
   },
 }
 
