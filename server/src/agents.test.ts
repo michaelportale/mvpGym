@@ -377,6 +377,37 @@ describe('F10 agent review and revert', () => {
     expect(bodyOf('routine_items', itemId)).toMatchObject({ targetSets: 4 })
   })
 
+  it('revert refuses to restore a routine item whose exercise was deleted since', async () => {
+    const exerciseId = newId()
+    await mutate(alice, 'createExercise', {
+      id: exerciseId,
+      name: 'Custom row',
+      equipment: 'cable',
+      primary: ['lats'],
+      secondary: [],
+      mechanic: 'compound',
+      loadKind: 'external',
+      perSide: false,
+      instructions: [],
+      images: [],
+    })
+    const routineId = newId()
+    const itemId = newId()
+    await mutate(alice, 'createRoutine', { id: routineId, name: 'Pull', note: null })
+    await mutate(alice, 'addRoutineItem', { ...routineItemArgs(itemId, routineId), exerciseId })
+    const coach = await mintToken(alice, ['routines:write'])
+    const removal = newId()
+    await mutate(coach.token, 'deleteRoutineItem', { id: itemId }, removal)
+    expect((await mutate(alice, 'deleteExercise', { id: exerciseId })).status).toBe(200)
+    expect(await call('POST', `/v1/agent-mutations/${removal}/revert`, alice)).toEqual({
+      status: 409,
+      body: { error: 'revert_conflict', table: 'exercises', rowId: exerciseId },
+    })
+    expect(
+      db.prepare('SELECT deleted_at FROM routine_items WHERE id = ?').get(itemId)?.deleted_at,
+    ).not.toBeNull()
+  })
+
   it('reverts an agent create by archiving the row, and an agent delete by restoring it', async () => {
     const agent = await mintToken(alice, ['workouts:write', 'workouts:delete'])
     const workoutId = newId()

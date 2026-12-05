@@ -81,6 +81,28 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
     }))
   }
 
+  /**
+   * A row coming back live must not point at a row deleted since: a routine item needs a live
+   * exercise and station, a drop or burst a live parent set (history keeps archived links).
+   */
+  function assertLinksLive(
+    backend: RowBackend,
+    table: TrainingTable,
+    row: Record<string, unknown>,
+  ) {
+    const live = (linked: TrainingTable, id: unknown) => {
+      if (typeof id !== 'string') return
+      const state = backend.get(linked, id)
+      if (!state || state.deletedAt !== null) throw conflict(linked, id)
+    }
+    if (table === 'routine_items') {
+      if (!backend.exerciseVisible(String(row.exerciseId)))
+        throw conflict('exercises', String(row.exerciseId))
+      live('stations', row.stationId)
+    }
+    if (table === 'sets') live('sets', row.parentId)
+  }
+
   function restore(backend: RowBackend, userId: string, effect: Record<string, unknown>) {
     const table = String(effect.table_name) as TrainingTable
     const id = String(effect.row_id)
@@ -97,6 +119,7 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       const state = backend.get(parentTable as TrainingTable, String(row[field]))
       if (!state || state.deletedAt !== null) throw conflict(parentTable, String(row[field]))
     }
+    if (deletedAt === null) assertLinksLive(backend, table, row)
     db.prepare(`UPDATE ${table} SET body = ?, deleted_at = ? WHERE owner_id = ? AND id = ?`).run(
       JSON.stringify(row),
       deletedAt,
