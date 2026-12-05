@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { openApi } from './openapi.ts'
 import {
+  createTokenBody,
   defaultPage,
   loginBody,
   maxBatch,
@@ -252,7 +253,12 @@ describe('OpenAPI', () => {
     })
     expect(doc.components.schemas.Error).toEqual({
       type: 'object',
-      properties: { error: { type: 'string' } },
+      properties: {
+        error: { type: 'string' },
+        scope: { type: 'string', description: expect.any(String) },
+        table: { type: 'string', description: expect.any(String) },
+        rowId: { type: 'string', description: expect.any(String) },
+      },
       required: ['error'],
       additionalProperties: false,
     })
@@ -290,6 +296,84 @@ describe('OpenAPI', () => {
     )
     expect(login?.responses[200]?.content?.[json].schema).toEqual({
       $ref: '#/components/schemas/Session',
+    })
+  })
+
+  it('documents every route the server serves, and nothing else', () => {
+    const paths = Object.keys(openApi(false).paths).filter((p) => !p.startsWith('/v1/mutations/'))
+    expect(paths.sort()).toEqual(
+      [
+        '/health',
+        '/openapi.json',
+        '/v1/catalogue',
+        '/v1/auth/login',
+        '/v1/auth/logout',
+        '/v1/sync/push',
+        '/v1/sync/pull',
+        '/v1/tokens',
+        '/v1/tokens/{id}',
+        '/v1/sessions',
+        '/v1/sessions/{id}',
+        '/v1/agent-mutations',
+        '/v1/agent-mutations/{id}/revert',
+        '/v1/audit',
+      ].sort(),
+    )
+  })
+
+  it('documents agent tokens, review, sessions and audit as protected operations', () => {
+    const doc = openApi(false)
+    const op = (path: string, method: 'get' | 'post' | 'delete') => {
+      const found = (doc.paths[path] as Record<string, unknown> | undefined)?.[method] as
+        | {
+            security: unknown
+            responses: Record<number, { content?: Record<string, { schema: unknown }> }>
+            requestBody?: { content: Record<string, { schema: unknown }> }
+            parameters?: { name: string; in: string }[]
+          }
+        | undefined
+      if (!found) throw new Error(`${method} ${path} is not documented`)
+      expect(found.security).toEqual(secure)
+      for (const status of [401, 403]) expect(found.responses[status]).toBeDefined()
+      return found
+    }
+    const create = op('/v1/tokens', 'post')
+    expect(create.requestBody?.content[json]?.schema).toEqual(
+      z.toJSONSchema(createTokenBody, { io: 'input' }),
+    )
+    expect(create.responses[201]?.content?.[json]?.schema).toEqual({
+      $ref: '#/components/schemas/CreatedToken',
+    })
+    expect(doc.components.schemas.CreatedToken).toMatchObject({
+      required: expect.arrayContaining(['token', 'expiresAt', 'scopes']),
+    })
+    expect(op('/v1/tokens', 'get').responses[200]?.content?.[json]?.schema).toMatchObject({
+      properties: { tokens: { items: { $ref: '#/components/schemas/Token' } } },
+    })
+    expect(doc.components.schemas.Token?.properties).not.toHaveProperty('token')
+    for (const [path, method] of [
+      ['/v1/tokens/{id}', 'delete'],
+      ['/v1/sessions/{id}', 'delete'],
+      ['/v1/agent-mutations/{id}/revert', 'post'],
+    ] as const) {
+      expect(op(path, method).parameters).toEqual([
+        expect.objectContaining({ name: 'id', in: 'path', required: true }),
+      ])
+    }
+    expect(op('/v1/tokens/{id}', 'delete').responses[204]).toBeDefined()
+    expect(op('/v1/sessions', 'get').responses[200]?.content?.[json]?.schema).toMatchObject({
+      properties: { sessions: { items: { $ref: '#/components/schemas/DeviceSession' } } },
+    })
+    expect(op('/v1/agent-mutations', 'get').responses[200]?.content?.[json]?.schema).toMatchObject({
+      properties: { mutations: { items: { $ref: '#/components/schemas/AgentMutation' } } },
+    })
+    const revert = op('/v1/agent-mutations/{id}/revert', 'post')
+    expect(revert.responses[409]).toBeDefined()
+    expect(revert.responses[200]?.content?.[json]?.schema).toMatchObject({
+      required: ['id', 'revertedAt', 'appliedSeq'],
+    })
+    expect(op('/v1/audit', 'get').responses[200]?.content?.[json]?.schema).toMatchObject({
+      properties: { events: { items: { $ref: '#/components/schemas/AuditEvent' } } },
     })
   })
 })
