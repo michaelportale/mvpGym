@@ -1,7 +1,15 @@
 import type { ExerciseLookup } from './prs.ts'
-import type { Routine, RoutineItem } from './routine.ts'
+import type { PyramidSet, Routine, RoutineItem } from './routine.ts'
 import { type NextTimeRecommendation, recommendNextTime } from './suggestions.ts'
-import type { Load, SetLog, Side, Workout } from './workout.ts'
+import {
+  compareWorkouts,
+  isDone,
+  isFinished,
+  type Load,
+  type SetLog,
+  type Side,
+  type Workout,
+} from './workout.ts'
 
 export interface PlannedSet {
   exerciseId: string
@@ -58,6 +66,33 @@ export interface PlannedExercise {
   sets: PlannedSet[]
 }
 
+/** This exercise's working sets (left rows only) in the last finished workout of the routine. */
+function lastRoutineSets(
+  routineId: string,
+  exerciseId: string,
+  workouts: readonly Workout[],
+): SetLog[] {
+  const ordered = workouts
+    .filter((workout) => isFinished(workout) && workout.routineId === routineId)
+    .sort(compareWorkouts)
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const sets = (ordered[i]?.sets ?? []).filter(
+      (set) => set.exerciseId === exerciseId && set.kind === 'working' && set.side !== 'right',
+    )
+    if (sets.some(isDone)) return sets
+  }
+  return []
+}
+
+/** Pyramids are never progressed: each set takes its load from the same set last time. */
+function pyramidTargets(pyramid: readonly PyramidSet[], last: readonly SetLog[]): PlannedTarget[] {
+  return pyramid.map((set, i) => {
+    const previous = last[i]
+    const load = previous && isDone(previous) && previous.load !== null ? previous.load : set.load
+    return { load, reps: set.reps }
+  })
+}
+
 export function planSession(
   routine: Routine,
   exercises: ExerciseLookup,
@@ -68,7 +103,9 @@ export function planSession(
     const exercise = exercises(item.exerciseId)
     if (exercise === undefined) continue
     const recommendation = recommendNextTime(item, exercise, workouts)
-    const targets = recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
+    const targets = item.pyramid
+      ? pyramidTargets(item.pyramid, lastRoutineSets(routine.id, item.exerciseId, workouts))
+      : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
     plan.push({ item, recommendation, sets: plannedRows(item, exercise.perSide, targets) })
   }
   return plan
