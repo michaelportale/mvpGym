@@ -30,6 +30,7 @@ import {
   listRoutines,
   listWorkouts,
   muscleBalanceRead,
+  nowIso,
   previewNextSession,
   ReadError,
   scheduleNext7,
@@ -315,18 +316,17 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
   const clock = (): Clock => ({ now: now(), utcOffsetMinutes: offset() })
 
   async function runRead(tool: ReadTool, args: unknown): Promise<CallToolResult> {
-    const view = await freshView()
     const input = tool.input.safeParse(args ?? {})
     if (!input.success)
       return failure({ error: 'invalid_input', issues: z.prettifyError(input.error) })
-    return json(tool.run(view, input.data, clock()))
+    return json(tool.run(await freshView(), input.data, clock()))
   }
 
   async function runNewIds(args: unknown): Promise<CallToolResult> {
-    await getMe()
     const input = newIdsInput.safeParse(args ?? {})
     if (!input.success)
       return failure({ error: 'invalid_input', issues: z.prettifyError(input.error) })
+    await getMe()
     return json({ ids: Array.from({ length: input.data.count }, () => uuidv7(now(), random())) })
   }
 
@@ -368,9 +368,14 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
       .safeParse(body)
     if (!receipt.success) return failure({ ...UNAVAILABLE, mutationId })
     if (canRead) {
-      // Pull the write so the next read sees it; a failed pull is retried by the next read.
-      const report = await engine.sync()
-      if (report.outcome !== 'synced') log(`sync after ${mutation.name}: ${report.outcome}`)
+      // Pull the write so the next read sees it; a failed pull is retried by the next read. The
+      // write has applied either way, so its receipt is returned even if the pull throws.
+      try {
+        const report = await engine.sync()
+        if (report.outcome !== 'synced') log(`sync after ${mutation.name}: ${report.outcome}`)
+      } catch (error) {
+        log(`sync after ${mutation.name} failed: ${error instanceof Error ? error.message : error}`)
+      }
     }
     return json({
       mutationId,
@@ -386,7 +391,9 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
       instructions:
         'gym-next strength training data for one account. Before advising on a session, call ' +
         'preview_next_session: stored routines omit progression and history. Writes apply ' +
-        'directly and are attributed to this agent.',
+        "directly and are attributed to this agent. Write timestamps with the lifter's local " +
+        `UTC offset, as in ${nowIso(clock())}, not Z: a workout's day is the date written ` +
+        'in its startedAt.',
     },
   )
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))

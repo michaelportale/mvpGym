@@ -86,9 +86,10 @@ async function ownerMutate(name: string, args: object) {
   return res.body
 }
 
-async function connect(scopes: readonly string[]) {
+async function connect(scopes: readonly string[], options: { fetch?: typeof fetch } = {}) {
   const minted = await mintToken(scopes)
   const gym = await createGymMcp({
+    ...options,
     baseUrl,
     token: minted.token,
     now: () => NOW,
@@ -261,6 +262,29 @@ describe('write tools', () => {
     const body = payload(result)
     expect(body).toMatchObject({ error: 'invalid_input', status: 400 })
     expect(String(body.issues)).toContain('workoutId')
+  })
+
+  it('tells agents to write timestamps with the local offset', async () => {
+    const { client } = await connect(['training:read'])
+    expect(client.getInstructions()).toContain(new Date(NOW).toISOString().slice(0, 19) + '+00:00')
+  })
+
+  it('reports invalid arguments as such even while the server is unreachable', async () => {
+    let down = false
+    const flaky: typeof fetch = (input, init) =>
+      down ? Promise.reject(new TypeError('fetch failed')) : fetch(input, init)
+    const { client } = await connect(['training:read'], { fetch: flaky })
+    down = true
+    for (const [name, args] of [
+      ['get_routine', { routineId: 7 }],
+      ['new_ids', { count: 0 }],
+    ] as const) {
+      const result = await client.callTool({ name, arguments: args })
+      expect(result.isError, name).toBe(true)
+      expect(payload(result), name).toMatchObject({ error: 'invalid_input' })
+    }
+    const valid = await client.callTool({ name: 'new_ids', arguments: { count: 1 } })
+    expect(payload(valid)).toMatchObject({ error: 'unavailable' })
   })
 
   it('revoked token makes every tool fail with an auth error, not a crash', async () => {

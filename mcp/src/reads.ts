@@ -61,7 +61,7 @@ function today(clock: Clock): string {
 }
 
 /** Now as an ISO timestamp carrying the local offset, as the schedule rules expect. */
-function nowIso(clock: Clock): string {
+export function nowIso(clock: Clock): string {
   const offset = clock.utcOffsetMinutes
   const local = new Date(clock.now + offset * 60_000).toISOString().slice(0, 19)
   const sign = offset < 0 ? '-' : '+'
