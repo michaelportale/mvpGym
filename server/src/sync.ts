@@ -7,10 +7,11 @@ import {
   type RowBackend,
   rejectionOf,
   SYNCED_TABLES,
+  settingsRow,
   type TrainingTable,
   trainingMutations,
 } from '@gym-next/core'
-import { type Actor, mutationActions, requireAction } from './auth.ts'
+import { type Actor, can, mutationActions, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
 import { sqliteBackend } from './training-store.ts'
@@ -159,6 +160,28 @@ function currentChange(db: DatabaseSync, userId: string, table: TrainingTable, i
   ) as Change
 }
 
+/** Tables beyond `training:read` need their own read scope; the cursor still passes them. */
+const READ_SCOPE: Partial<Record<TrainingTable, string>> = {
+  weigh_ins: 'body:read',
+  measurements: 'body:read',
+  nutrition_days: 'nutrition:read',
+  supplements: 'nutrition:read',
+}
+const DEFAULT_NUTRITION_TARGETS = settingsRow.shape.nutritionTargets.parse(undefined)
+
+/** The change as this actor may see it, or null when its table is out of scope. */
+function visibleChange(actor: Actor, change: Change): Change | null {
+  const scope = READ_SCOPE[change.table]
+  if (scope !== undefined && !can(actor, scope, actor.userId)) return null
+  if (
+    change.table === 'settings' &&
+    change.op === 'put' &&
+    !can(actor, 'nutrition:read', actor.userId)
+  )
+    return { ...change, row: { ...change.row, nutritionTargets: DEFAULT_NUTRITION_TARGETS } }
+  return change
+}
+
 export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limit: number) {
   requireAction(actor, 'training:read')
   if (
@@ -192,7 +215,11 @@ export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limi
         const id = String(event.row_id)
         const key = `${table}:${id}`
         if (!touched.has(key)) {
-          const change = currentChange(db, actor.userId, table, id)
+          const change = visibleChange(actor, currentChange(db, actor.userId, table, id))
+          if (change === null) {
+            nextCursor = Number(event.seq)
+            continue
+          }
           const nextBytes =
             bytes + Buffer.byteLength(JSON.stringify(change)) + (touched.size ? 1 : 0)
           // Leave the first unreturned event beyond the cursor. A large first event can stand alone.

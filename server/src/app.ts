@@ -5,7 +5,7 @@ import { CATALOGUE, trainingMutations, type Unit } from '@gym-next/core'
 import { z } from 'zod'
 import { createAgentReview } from './agent-review.ts'
 import { listAudit } from './audit.ts'
-import { createAuth, requireAction } from './auth.ts'
+import { createAuth, OWNER_ACTIONS, requireAction } from './auth.ts'
 import { HttpError, readJson, sendJson } from './http.ts'
 import { openApi } from './openapi.ts'
 import { createPasskeys } from './passkeys.ts'
@@ -124,6 +124,16 @@ export function createApp({ db, version, passkeys: config }: AppOptions): http.S
       return sendJson(res, 200, receipt)
     }
     switch (path) {
+      case 'GET /v1/me': {
+        const actor = actorFor(req)
+        return sendJson(
+          res,
+          200,
+          actor.kind === 'token'
+            ? { userId: actor.userId, kind: 'token', tokenId: actor.tokenId, scopes: actor.scopes }
+            : { userId: actor.userId, kind: 'session', scopes: [...OWNER_ACTIONS] },
+        )
+      }
       case 'POST /v1/tokens': {
         actorFor(req, 'tokens:manage')
         const body = createTokenBody.parse(await readJson(req))

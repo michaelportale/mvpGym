@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — Separate body and nutrition read scopes
+
+- Agent tokens need `body:read` or `nutrition:read` to pull those rows; without `nutrition:read` the settings row carries default nutrition targets. `GET /v1/me` reports the bearer's scopes.
+
 ## 2026-12-05 — Contract v2, session and planning rules
 
 - Schema v2: synced `settings` and `plan` rows (views over `users`), `stations`, per-day `weigh_ins`, `measurements` and `nutrition_days`, and `supplements`; sets gain drop/burst kinds, `parentId`, `side`, `group` and `stationId`; routine items gain `group`, `intensifier`, `stationId` and `pyramid`; progression adds Triple and Greyskull. Old rows still parse.

@@ -230,6 +230,67 @@ describe('F8 scoped agent tokens', () => {
     expect(pulled.body.changes.every((c: { id: string }) => c.id !== bobId)).toBe(true)
   })
 
+  it('a training:read token gets no body or nutrition rows and default nutrition targets', async () => {
+    const day = new Date().toISOString().slice(0, 10)
+    expect(
+      (
+        await mutate(alice, 'setWeighIn', {
+          id: newId(),
+          day,
+          load: { value: 80, unit: 'kg' },
+          measuredAt: new Date().toISOString(),
+          source: 'manual',
+          healthSampleId: null,
+        })
+      ).status,
+    ).toBe(200)
+    const supplementId = newId()
+    await mutate(alice, 'createSupplement', { id: supplementId, name: 'Creatine' })
+    await mutate(alice, 'setNutritionTarget', {
+      id: aliceId,
+      dayType: 'training',
+      field: 'kcal',
+      value: 2900,
+    })
+    const pull = async (scopes: string[]) => {
+      const { id, token } = await mintToken(alice, scopes)
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      expect(res.status).toBe(200)
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+      return res.body.changes as { table: string; row?: Record<string, unknown> }[]
+    }
+    const tables = (changes: { table: string }[]) => new Set(changes.map((c) => c.table))
+    const plain = await pull(['training:read'])
+    expect(tables(plain)).not.toContain('weigh_ins')
+    expect(tables(plain)).not.toContain('supplements')
+    expect(JSON.stringify(plain)).not.toContain('2900')
+    expect(plain.find((c) => c.table === 'settings')?.row).toMatchObject({ displayName: 'Alice' })
+
+    const body = await pull(['training:read', 'body:read'])
+    expect(tables(body)).toContain('weigh_ins')
+    expect(tables(body)).not.toContain('supplements')
+    const food = await pull(['training:read', 'nutrition:read'])
+    expect(tables(food)).toContain('supplements')
+    expect(tables(food)).not.toContain('weigh_ins')
+    expect(JSON.stringify(food)).toContain('2900')
+    // The owner's own session still sees everything.
+    const own = await call('GET', '/v1/sync/pull?limit=250', alice)
+    expect(tables(own.body.changes)).toContain('weigh_ins')
+  })
+
+  it('GET /v1/me names the caller and what it may do', async () => {
+    const { id, token } = await mintToken(alice, ['training:read', 'body:read'])
+    expect(await call('GET', '/v1/me', token)).toEqual({
+      status: 200,
+      body: { userId: aliceId, kind: 'token', tokenId: id, scopes: ['training:read', 'body:read'] },
+    })
+    const own = await call('GET', '/v1/me', alice)
+    expect(own.body).toMatchObject({ userId: aliceId, kind: 'session' })
+    expect(own.body.scopes).toEqual(expect.arrayContaining(['body:read', 'workouts:delete']))
+    expect((await call('GET', '/v1/me', null)).status).toBe(401)
+    expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('mutation receipts record token id for token actors', async () => {
     const coach = await mintToken(alice, ['routines:write'])
     const viaToken = newId()

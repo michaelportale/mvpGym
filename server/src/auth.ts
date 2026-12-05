@@ -29,6 +29,8 @@ const DUMMY_PASSWORD_HASH = `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(64)}`
 /** Scopes an agent token can hold. No scope grants WHOOP data, credentials or the audit log. */
 export const TOKEN_SCOPES = [
   'training:read',
+  'body:read',
+  'nutrition:read',
   'exercises:write',
   'routines:write',
   'workouts:write',

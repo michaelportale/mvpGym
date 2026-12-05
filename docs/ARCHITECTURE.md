@@ -176,12 +176,16 @@ app, the API and the agents cannot drift apart.
   Tokens are listed (`GET /v1/tokens`) and revoked (`DELETE /v1/tokens/{id}`) at once; at most
   20 live tokens per account. Both the HTTP API and MCP enforce the same token scopes.
 - **Scopes (final list, `TOKEN_SCOPES` in `server/src/auth.ts`):** `training:read` (catalogue
-  and the whole sync pull, including body and nutrition rows), `exercises:write`,
+  and the sync pull of training rows), `body:read` (weigh-ins, measurements), `nutrition:read`
+  (nutrition days, supplements and the nutrition targets in settings; without it they pull as
+  defaults), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
   `settings:write`, `body:write`, `nutrition:write`. `deleteWorkout` and `deleteSet` need
   `workouts:write` and `workouts:delete`; grant the delete scope deliberately. A coach preset
   is `training:read` + `routines:write`. No scope grants WHOOP data, and none ever will without
   the owner asking.
+- **`GET /v1/me`** tells any bearer who it is and which scopes it holds (MCP uses it to offer
+  only the tools its token may call).
 - **Session-only actions:** `session:manage` (logout, `GET /v1/sessions`,
   `DELETE /v1/sessions/{id}`), `passkeys:manage`, `tokens:manage`, `agents:review` and
   `audit:read`. A token can never hold these, whatever its stored scopes say.

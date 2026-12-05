@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { SYNCED_TABLES, trainingMutations } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -18,6 +19,17 @@ const secure = [{ bearerAuth: [] }]
 const id = z.toJSONSchema(mutationId, { io: 'input' })
 
 describe('OpenAPI', () => {
+  it('documents every fixed route the app serves', () => {
+    const source = readFileSync(new URL('./app.ts', import.meta.url), 'utf8')
+    const routes = [...source.matchAll(/case '(GET|POST|DELETE) (\/[^']*)'/g)]
+    expect(routes.length).toBeGreaterThan(10)
+    const doc = openApi(true)
+    for (const [, method, path] of routes) {
+      const operations = doc.paths[path as string] as Record<string, unknown> | undefined
+      expect(operations?.[(method as string).toLowerCase()], `${method} ${path}`).toBeDefined()
+    }
+  })
+
   it('describes protected and public operations with unique operation IDs', () => {
     const doc = openApi(false)
     expect(doc.openapi).toMatch(/^3\.1\./)
@@ -317,6 +329,7 @@ describe('OpenAPI', () => {
         '/v1/agent-mutations',
         '/v1/agent-mutations/{id}/revert',
         '/v1/audit',
+        '/v1/me',
       ].sort(),
     )
   })

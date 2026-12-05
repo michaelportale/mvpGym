@@ -429,6 +429,23 @@ export function openApi(passkeysEnabled: boolean) {
       parameters: pathId('Mutation ID'),
     },
   }
+  paths['/v1/me'] = {
+    get: operation(
+      'getMe',
+      response('Who the bearer is and what it may do', {
+        type: 'object',
+        properties: {
+          userId: { type: 'string', format: 'uuid' },
+          kind: { type: 'string', enum: ['session', 'token'] },
+          tokenId: { type: 'string', description: 'Present for agent tokens only' },
+          scopes: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['userId', 'kind', 'scopes'],
+        additionalProperties: false,
+      }),
+      { errors: [401] },
+    ),
+  }
   paths['/v1/audit'] = {
     get: {
       ...operation(
