@@ -1,5 +1,5 @@
 import { StyleSheet, View } from 'react-native'
-import { colors, spacing } from '../theme/tokens.ts'
+import { colors, MIN_TARGET, spacing } from '../theme/tokens.ts'
 import { CheckIcon, ChevronRightIcon } from './icons.tsx'
 import { Tap } from './Tap.tsx'
 import { Text } from './Text.tsx'
@@ -69,7 +69,7 @@ export function ListRow({
 
 const styles = StyleSheet.create({
   row: {
-    minHeight: 44,
+    minHeight: MIN_TARGET,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
@@ -77,6 +77,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.separator,
   },
-  text: { flex: 1, gap: 2 },
+  text: { flex: 1, gap: spacing.xxs },
   value: { flexShrink: 1, textAlign: 'right' },
 })

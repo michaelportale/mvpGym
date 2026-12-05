@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { hitSlopFor, MIN_TARGET } from './hit-slop.ts'
+import { MIN_TARGET } from '../theme/tokens.ts'
+import { hitSlopFor } from './hit-slop.ts'
 
 describe('hitSlopFor', () => {
   it('pads a small target out to 44 pt on each axis', () => {

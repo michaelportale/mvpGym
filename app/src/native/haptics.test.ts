@@ -26,14 +26,22 @@ describe('haptics', () => {
       throw new Error('haptics off')
     })
     expect(() => sync.play('saved')).not.toThrow()
-    let unhandled = false
-    const onUnhandled = () => {
-      unhandled = true
-    }
-    const async = createHaptics(() => Promise.reject(new Error('no engine')))
-    globalThis.addEventListener?.('unhandledrejection', onUnhandled)
-    async.play('rest-ended')
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(unhandled).toBe(false)
+    // A rejection must be handled: the play attaches a rejection handler to the returned promise.
+    let handled = false
+    const rejected = Promise.reject(new Error('no engine'))
+    const watched = {
+      // biome-ignore lint/suspicious/noThenProperty: a thenable spy standing in for the promise
+      then: (ok?: (v: never) => unknown, fail?: (e: unknown) => unknown) => {
+        if (fail) handled = true
+        return rejected.then(ok, fail)
+      },
+      catch: (fail: (e: unknown) => unknown) => {
+        handled = true
+        return rejected.catch(fail)
+      },
+    } as unknown as Promise<void>
+    createHaptics(() => watched).play('rest-ended')
+    await rejected.catch(() => {})
+    expect(handled).toBe(true)
   })
 })

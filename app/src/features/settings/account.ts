@@ -13,7 +13,7 @@ export function accountFrom(rows: readonly TrainingRow[]): Account | null {
   if (row === undefined) return null
   return {
     id: row.id,
-    displayName: String(row.displayName),
+    displayName: typeof row.displayName === 'string' ? row.displayName : '',
     unit: row.unit === 'lb' ? 'lb' : 'kg',
   }
 }

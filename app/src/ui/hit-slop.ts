@@ -1,5 +1,4 @@
-/** Smallest tap target in points (F4.6). */
-export const MIN_TARGET = 44
+import { MIN_TARGET } from '../theme/tokens.ts'
 
 export interface Insets {
   top: number

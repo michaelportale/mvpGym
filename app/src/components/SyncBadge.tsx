@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native'
 import { useHost, useNow } from '../app-context.tsx'
 import { syncLabel } from '../sync/sync-status.ts'
 import { useSyncStatus } from '../sync/use-sync-status.ts'
-import { colors, radii, spacing } from '../theme/tokens.ts'
+import { colors, radii, sizes, spacing } from '../theme/tokens.ts'
 import { Button, confirm, ListRow, Sheet, Tap, Text } from '../ui/index.ts'
 
 /** Sync state, pending count and time since the last sync; tap to see and discard held writes. */
@@ -64,7 +64,7 @@ export function SyncBadge() {
 
 const styles = StyleSheet.create({
   badge: {
-    maxWidth: 220,
+    maxWidth: sizes.syncBadgeMaxWidth,
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.md,
     borderRadius: radii.pill,

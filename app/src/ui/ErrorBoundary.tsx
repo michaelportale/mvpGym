@@ -6,6 +6,9 @@ import { Text } from './Text.tsx'
 
 interface Props {
   children: ReactNode
+  /** Given below a stack's root: the fallback also offers Back, a way out of a screen that
+   * crashes on every render. */
+  onBack?: () => void
 }
 
 interface State {
@@ -13,7 +16,7 @@ interface State {
   attempt: number
 }
 
-/** A render crash shows a plain message and Retry, which remounts the children (F2). */
+/** A render crash shows a plain message, Retry (remounts the children) and Back when given (F2). */
 export class ErrorBoundary extends Component<Props, State> {
   override state: State = { failed: false, attempt: 0 }
 
@@ -42,9 +45,12 @@ export class ErrorBoundary extends Component<Props, State> {
           This screen hit a problem
         </Text>
         <Text variant="secondary" tone="secondary">
-          Try again, or switch to another tab.
+          Try again, or go back.
         </Text>
         <Button title="Retry" onPress={this.retry} />
+        {this.props.onBack !== undefined && (
+          <Button variant="secondary" title="Back" onPress={this.props.onBack} />
+        )}
       </View>
     )
   }

@@ -26,8 +26,26 @@ export const colors = {
 
 export type ColorToken = keyof typeof colors
 
-export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const
+export const spacing = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const
 export const radii = { sm: 8, md: 12, lg: 16, pill: 999 } as const
+
+/** Smallest tap target in points (F4.6); ui/Tap pads every control's hit area to it. */
+export const MIN_TARGET = 44
+
+/** Fixed component sizes in points. */
+export const sizes = {
+  /** Keypad and stepper keys (F4.6). */
+  key: 56,
+  button: 50,
+  field: 48,
+  tabBar: 49,
+  icon: 24,
+  iconSmall: 20,
+  border: 1,
+  syncBadgeMaxWidth: 220,
+} as const
+
+export const opacity = { pressed: 0.6, disabled: 0.4 } as const
 
 /** Roughly iOS's largest accessibility text size (AX5) as React Native reports it. */
 export const MAX_FONT_SCALE = 3.12

@@ -25,13 +25,22 @@ describe('colour tokens', () => {
   const surfaces = [colors.background, colors.surface, colors.surfaceRaised]
 
   it('accent contrast against surface meets 4.5:1 for text and 3:1 for marks', () => {
+    // Text: accent-coloured labels on every surface, and labels on an accent fill.
     for (const accent of accents)
       for (const surface of surfaces) {
         expect(contrastRatio(accent, surface)).toBeGreaterThanOrEqual(4.5)
       }
-    // Marks (done ticks, progress) sit on the same surfaces; text on an accent fill reads too.
     expect(contrastRatio(colors.onAccent, colors.accent)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(colors.accentRest, colors.surfaceRaised)).toBeGreaterThanOrEqual(3)
+    // Marks (WCAG 1.4.11): a progress or rest fill against its track (the separator colour),
+    // and a tick drawn on a done fill.
+    const marks: [mark: string, against: string][] = [
+      [colors.accent, colors.separator],
+      [colors.accentRest, colors.separator],
+      [colors.accentDone, colors.separator],
+      [colors.onAccent, colors.accentDone],
+    ]
+    for (const [mark, against] of marks)
+      expect(contrastRatio(mark, against)).toBeGreaterThanOrEqual(3)
   })
 
   it('text levels and danger read on every surface', () => {

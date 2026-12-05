@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { SyncBadge } from '../components/SyncBadge.tsx'
 import { useNav } from '../nav/nav-context.ts'
-import { colors, spacing } from '../theme/tokens.ts'
+import { colors, MIN_TARGET, spacing } from '../theme/tokens.ts'
 import { ChevronLeftIcon, GearIcon } from './icons.tsx'
 import { Tap } from './Tap.tsx'
 import { Text } from './Text.tsx'
@@ -64,13 +64,18 @@ export function Screen({ title, sync = false, scroll = true, children }: ScreenP
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   bar: {
-    minHeight: 44,
+    minHeight: MIN_TARGET,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.sm,
     gap: spacing.sm,
   },
-  barButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  barButton: {
+    minWidth: MIN_TARGET,
+    minHeight: MIN_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   title: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
   content: { paddingHorizontal: spacing.lg, gap: spacing.lg },
 })

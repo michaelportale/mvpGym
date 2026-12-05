@@ -9,6 +9,10 @@ describe('account', () => {
     ).toEqual({ id: 'u1', displayName: 'Lifter', unit: 'lb' })
   })
 
+  it('a row without a display name reads as empty, not "undefined"', () => {
+    expect(accountFrom([{ id: 'u1', unit: 'kg' }])?.displayName).toBe('')
+  })
+
   it('refuses a blank display name before it reaches the mutation', () => {
     expect(displayNameError('  ')).toBe('Enter a display name.')
     expect(displayNameError('Lifter')).toBeNull()

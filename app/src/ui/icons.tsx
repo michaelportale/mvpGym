@@ -1,4 +1,5 @@
 import Svg, { Circle, Path } from 'react-native-svg'
+import { sizes } from '../theme/tokens.ts'
 
 /** Decorative line icons; the control around them carries the label. */
 interface IconProps {
@@ -8,7 +9,7 @@ interface IconProps {
 
 const stroke = { strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
-export function GearIcon({ color, size = 24 }: IconProps) {
+export function GearIcon({ color, size = sizes.icon }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
       <Circle cx={12} cy={12} r={3} stroke={color} {...stroke} />
@@ -22,7 +23,7 @@ export function GearIcon({ color, size = 24 }: IconProps) {
   )
 }
 
-export function ChevronLeftIcon({ color, size = 24 }: IconProps) {
+export function ChevronLeftIcon({ color, size = sizes.icon }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
       <Path d="M15 5l-7 7 7 7" stroke={color} {...stroke} />
@@ -30,7 +31,7 @@ export function ChevronLeftIcon({ color, size = 24 }: IconProps) {
   )
 }
 
-export function ChevronRightIcon({ color, size = 20 }: IconProps) {
+export function ChevronRightIcon({ color, size = sizes.iconSmall }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
       <Path d="M9 5l7 7-7 7" stroke={color} {...stroke} />
@@ -38,7 +39,7 @@ export function ChevronRightIcon({ color, size = 20 }: IconProps) {
   )
 }
 
-export function CheckIcon({ color, size = 20 }: IconProps) {
+export function CheckIcon({ color, size = sizes.iconSmall }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
       <Path d="M5 12.5l4.5 4.5L19 7" stroke={color} {...stroke} />

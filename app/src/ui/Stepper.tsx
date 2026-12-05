@@ -1,5 +1,5 @@
 import { type AccessibilityActionEvent, StyleSheet, View } from 'react-native'
-import { colors, radii, spacing } from '../theme/tokens.ts'
+import { colors, radii, sizes, spacing } from '../theme/tokens.ts'
 import { Tap } from './Tap.tsx'
 import { Text } from './Text.tsx'
 
@@ -52,8 +52,8 @@ export function Stepper({ label, valueText, display, onIncrement, onDecrement }:
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   key: {
-    width: 56,
-    height: 56,
+    width: sizes.key,
+    height: sizes.key,
     borderRadius: radii.md,
     backgroundColor: colors.surfaceRaised,
     alignItems: 'center',

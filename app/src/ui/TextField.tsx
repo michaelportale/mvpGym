@@ -1,5 +1,5 @@
 import { StyleSheet, TextInput, type TextInputProps, View } from 'react-native'
-import { colors, radii, spacing, textStyles } from '../theme/tokens.ts'
+import { colors, radii, sizes, spacing, textStyles } from '../theme/tokens.ts'
 import { Text } from './Text.tsx'
 
 export interface TextFieldProps extends Omit<TextInputProps, 'style' | 'placeholderTextColor'> {
@@ -13,7 +13,12 @@ export function TextField({ label, error, ...props }: TextFieldProps) {
   const { maxScale, ...type } = textStyles.body
   return (
     <View style={styles.field}>
-      <Text variant="caption" tone="secondary" importantForAccessibility="no">
+      <Text
+        variant="caption"
+        tone="secondary"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
         {label}
       </Text>
       <TextInput
@@ -37,13 +42,13 @@ export function TextField({ label, error, ...props }: TextFieldProps) {
 const styles = StyleSheet.create({
   field: { gap: spacing.xs },
   input: {
-    minHeight: 48,
+    minHeight: sizes.field,
     color: colors.text,
     backgroundColor: colors.surfaceRaised,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
-    borderWidth: 1,
+    borderWidth: sizes.border,
     borderColor: colors.separator,
   },
   invalid: { borderColor: colors.danger },

@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native'
-import { colors, radii, spacing } from '../theme/tokens.ts'
+import { colors, radii, sizes, spacing } from '../theme/tokens.ts'
 import { Tap } from './Tap.tsx'
 import { Text } from './Text.tsx'
 
@@ -42,7 +42,7 @@ export function Button({
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 50,
+    minHeight: sizes.button,
     borderRadius: radii.md,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,

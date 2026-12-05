@@ -1,11 +1,20 @@
 import type { RowReader } from '@gym-next/core'
-import { createContext, type ReactNode, use, useEffect, useMemo, useReducer, useState } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { AccessibilityInfo } from 'react-native'
 import { type Announcer, createAnnouncer } from './a11y/announce.ts'
 import { readPreference } from './a11y/preferences.ts'
 import { createExpoHaptics } from './native/expo-haptics.ts'
 import type { Haptics } from './native/haptics.ts'
 import type { EngineHost } from './sync/engine-host.ts'
+import { createViewVersion, type ViewVersion } from './view-version.ts'
 
 export interface A11yPrefs {
   reduceMotion: boolean
@@ -17,6 +26,7 @@ interface AppContextValue {
   prefs: A11yPrefs
   announcer: Announcer
   haptics: Haptics
+  viewVersion: ViewVersion
 }
 
 const AppContext = createContext<AppContextValue | null>(null)
@@ -59,9 +69,11 @@ export function AppProvider({ host, children }: { host: EngineHost; children: Re
     createAnnouncer((text) => AccessibilityInfo.announceForAccessibility(text)),
   )
   const [haptics] = useState(createExpoHaptics)
+  // App.tsx keeps one host for the app's life, so this subscription lives as long as it does.
+  const [viewVersion] = useState(() => createViewVersion(host))
   const value = useMemo(
-    () => ({ host, prefs, announcer, haptics }),
-    [host, prefs, announcer, haptics],
+    () => ({ host, prefs, announcer, haptics, viewVersion }),
+    [host, prefs, announcer, haptics, viewVersion],
   )
   return <AppContext value={value}>{children}</AppContext>
 }
@@ -82,9 +94,8 @@ export const useHaptics = (): Haptics => useApp().haptics
  * The engine caches the view, so reading it per render is cheap.
  */
 export function useView(): RowReader {
-  const host = useHost()
-  const [, bump] = useReducer((n: number) => n + 1, 0)
-  useEffect(() => host.subscribe(bump), [host])
+  const { host, viewVersion } = useApp()
+  useSyncExternalStore(viewVersion.subscribe, viewVersion.get)
   return host.engine.view()
 }
 

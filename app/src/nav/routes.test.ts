@@ -61,15 +61,16 @@ describe('routes', () => {
     ).toBeNull()
   })
 
-  it('active workout is the latest started one still open', () => {
+  it('active workout comes from core openWorkoutId over the synced rows', () => {
     expect(activeWorkoutId([])).toBeNull()
+    // 06:30-05:00 is 11:30Z: later than 11:00Z although it sorts earlier as a string.
     expect(
       activeWorkoutId([
-        workout('a', '2026-12-01T10:00:00Z'),
-        workout('b', '2026-12-02T10:00:00Z', '2026-12-02T11:00:00Z'),
-        workout('c', '2026-12-01T12:00:00Z'),
+        workout('a', '2026-12-01T11:00:00Z'),
+        workout('b', '2026-12-01T06:30:00-05:00'),
+        workout('c', '2026-12-02T10:00:00Z', '2026-12-02T11:00:00Z'),
       ]),
-    ).toBe('c')
+    ).toBe('b')
   })
 
   it('stacks push, pop and never pop their root', () => {

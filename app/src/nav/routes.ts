@@ -1,6 +1,6 @@
 // Pure navigation model (N0): fixed tab order, built tabs only, the initial tab (D22), notification
 // routing and stack operations. Navigator.tsx renders it.
-import type { TrainingRow } from '@gym-next/core'
+import { openWorkoutId, type TrainingRow } from '@gym-next/core'
 
 export const TAB_ORDER = ['today', 'plan', 'train', 'progress', 'exercises'] as const
 export type TabId = (typeof TAB_ORDER)[number]
@@ -17,14 +17,15 @@ export function initialTab(built: readonly TabId[], openWorkoutId: string | null
   return visibleTabs(built)[0] ?? null
 }
 
-/** The open workout: the latest started one without an end. */
-export function activeWorkoutId(workouts: readonly TrainingRow[]): string | null {
-  let best: { id: string; startedAt: string } | null = null
-  for (const w of workouts) {
-    if (w.endedAt !== null || typeof w.startedAt !== 'string') continue
-    if (best === null || w.startedAt > best.startedAt) best = { id: w.id, startedAt: w.startedAt }
-  }
-  return best?.id ?? null
+/** The open workout among the synced workout rows (core's rule: openWorkoutId). */
+export function activeWorkoutId(rows: readonly TrainingRow[]): string | null {
+  return openWorkoutId(
+    rows.map((row) => ({
+      id: row.id,
+      startedAt: String(row.startedAt),
+      endedAt: typeof row.endedAt === 'string' ? row.endedAt : null,
+    })),
+  )
 }
 
 export type NotificationRoute =

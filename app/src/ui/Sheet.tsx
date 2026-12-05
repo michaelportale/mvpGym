@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Modal, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { usePrefs } from '../app-context.tsx'
-import { colors, radii, spacing } from '../theme/tokens.ts'
+import { colors, MIN_TARGET, radii, spacing } from '../theme/tokens.ts'
 import { Tap } from './Tap.tsx'
 import { Text } from './Text.tsx'
 
@@ -72,5 +72,5 @@ const styles = StyleSheet.create({
   },
   header: { flexDirection: 'row', alignItems: 'center' },
   title: { flex: 1 },
-  done: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm },
+  done: { minHeight: MIN_TARGET, justifyContent: 'center', paddingHorizontal: spacing.sm },
 })

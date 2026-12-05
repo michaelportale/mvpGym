@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useHost } from '../app-context.tsx'
 import { SettingsScreen } from '../features/settings/SettingsScreen.tsx'
 import { TABS, type TabDef } from '../features/tabs.tsx'
-import { colors, spacing } from '../theme/tokens.ts'
+import { colors, sizes, spacing } from '../theme/tokens.ts'
 import { ErrorBoundary, Tap, Text } from '../ui/index.ts'
 import { type Nav, NavContext } from './nav-context.ts'
 import {
@@ -69,15 +69,25 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
     [built, current, rootOf, update],
   )
 
-  const push = useCallback(
-    (element: ReactElement) => {
-      const key = nextKey.current++
-      update(current, (stack) => pushStack(stack, { key, element }))
+  // Each entry's push and pop act on its own stack, even if called after a tab switch.
+  const navFor = useCallback(
+    (id: StackId, index: number): Nav => {
+      const push = (element: ReactElement) => {
+        const key = nextKey.current++
+        update(id, (stack) => pushStack(stack, { key, element }))
+      }
+      const hasTabBar = built.length > 0
+      return {
+        push,
+        pop: () => update(id, popStack),
+        canGoBack: index > 0,
+        openSettings: index === 0 && hasTabBar ? () => push(<SettingsScreen />) : null,
+        switchTab,
+        hasTabBar,
+      }
     },
-    [current, update],
+    [built, switchTab, update],
   )
-  const pop = useCallback(() => update(current, popStack), [current, update])
-  const openSettings = useCallback(() => push(<SettingsScreen />), [push])
   const hasTabBar = built.length > 0
 
   return (
@@ -85,29 +95,19 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
       <View style={styles.fill}>
         {(Object.keys(stacks) as StackId[]).map((id) => (
           <View key={id} style={[styles.fill, id !== current && styles.hidden]}>
-            <ErrorBoundary>
-              {(stacks[id] ?? []).map((entry, index, stack) => (
+            {(stacks[id] ?? []).map((entry, index, stack) => {
+              const nav = navFor(id, index)
+              return (
                 <View
                   key={entry.key}
                   style={[StyleSheet.absoluteFill, index !== stack.length - 1 && styles.hidden]}
                 >
-                  <NavContext
-                    value={
-                      {
-                        push,
-                        pop,
-                        canGoBack: index > 0,
-                        openSettings: index === 0 && hasTabBar ? openSettings : null,
-                        switchTab,
-                        hasTabBar,
-                      } satisfies Nav
-                    }
-                  >
-                    {entry.element}
-                  </NavContext>
+                  <ErrorBoundary onBack={nav.canGoBack ? nav.pop : undefined}>
+                    <NavContext value={nav}>{entry.element}</NavContext>
+                  </ErrorBoundary>
                 </View>
-              ))}
-            </ErrorBoundary>
+              )
+            })}
           </View>
         ))}
       </View>
@@ -145,7 +145,7 @@ function TabBar({
             onPress={() => onSelect(id)}
             style={styles.tab}
           >
-            <Icon color={selected ? colors.accent : colors.textSecondary} size={24} />
+            <Icon color={selected ? colors.accent : colors.textSecondary} size={sizes.icon} />
             <Text
               variant="caption"
               tone={selected ? 'accent' : 'secondary'}
@@ -171,6 +171,12 @@ const styles = StyleSheet.create({
     borderTopColor: colors.separator,
     paddingTop: spacing.xs,
   },
-  tab: { flex: 1, minHeight: 49, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  tab: {
+    flex: 1,
+    minHeight: sizes.tabBar,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xxs,
+  },
   selectedLabel: { fontWeight: '600' },
 })
