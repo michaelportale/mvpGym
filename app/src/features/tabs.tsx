@@ -1,0 +1,18 @@
+import type { ComponentType } from 'react'
+import type { TabId } from '../nav/routes.ts'
+
+export interface TabDef {
+  id: TabId
+  /** Tab bar label and VoiceOver name. */
+  title: string
+  /** Decorative tab bar icon, drawn in the colour it is given (accent when selected). */
+  Icon: ComponentType<{ color: string; size: number }>
+  /** The tab's root screen; it renders its own <Screen>. */
+  Root: ComponentType
+}
+
+/**
+ * Built tabs. Each feature task appends its entry; the navigator orders them by TAB_ORDER and
+ * leaves out any tab not listed here. With none, Settings is the root and there is no tab bar.
+ */
+export const TABS: readonly TabDef[] = []

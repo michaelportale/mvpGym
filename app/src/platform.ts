@@ -31,10 +31,15 @@ function secureTokenStore(): TokenStore {
 
 const fetchLike: FetchLike = (url, init) => fetch(url, init)
 
+/** The server base URL this build talks to (app.json `expo.extra.serverUrl`). */
+export function appServerUrl(): string {
+  return serverUrlFrom(Constants.expoConfig?.extra)
+}
+
 export function createAppHost(): EngineHost {
   return createEngineHost({
     storage: createSqliteReplica(openExpoSqlDb('mvpgym.db')),
-    baseUrl: serverUrlFrom(Constants.expoConfig?.extra),
+    baseUrl: appServerUrl(),
     tokenStore: secureTokenStore(),
     fetch: fetchLike,
     now: () => Date.now(),
