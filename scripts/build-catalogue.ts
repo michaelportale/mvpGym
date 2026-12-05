@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
-import type { Equipment, Exercise, Muscle } from '../core/src/exercise.ts'
+import type { Equipment, Exercise, LoadMeans, Muscle } from '../core/src/exercise.ts'
 
 const SOURCE_COMMIT = 'f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5'
 const SOURCE_URL = `https://raw.githubusercontent.com/yuhonas/free-exercise-db/${SOURCE_COMMIT}/dist/exercises.json`
@@ -45,6 +45,35 @@ const MUSCLES: Record<string, Muscle> = {
   triceps: 'triceps',
 }
 
+/**
+ * Dumbbell lifts done with ONE dumbbell (held in both hands, or one arm at a time) whose
+ * name does not say so. Checked against each entry's instructions.
+ */
+const SINGLE_DUMBBELL = new Set([
+  'Bent-Arm_Dumbbell_Pullover',
+  'Calf_Raise_On_A_Dumbbell',
+  'Close-Grip_Dumbbell_Press',
+  'Concentration_Curls',
+  'Dumbbell_Lying_Pronation',
+  'Dumbbell_Lying_Supination',
+  'Dumbbell_Seated_One-Leg_Calf_Raise',
+  'Dumbbell_Side_Bend',
+  'External_Rotation',
+  'Plie_Dumbbell_Squat',
+  'Seated_Triceps_Press',
+  'Standing_Concentration_Curl',
+  'Standing_Dumbbell_Triceps_Extension',
+  'Straight-Arm_Dumbbell_Pullover',
+])
+
+/** Whether the entered load is one implement of a pair (`each`) or the whole load. */
+function loadMeansFor(id: string, name: string, equipment: Equipment): LoadMeans {
+  if (equipment === 'dumbbell')
+    return /One[- ]Arm|Single/i.test(name) || SINGLE_DUMBBELL.has(id) ? 'total' : 'each'
+  if (equipment === 'kettlebell') return /Double|Two Kettlebells/i.test(name) ? 'each' : 'total'
+  return 'total'
+}
+
 interface RawExercise {
   id: string
   name: string
@@ -81,6 +110,7 @@ function mapExercise(raw: RawExercise): Exercise {
     mechanic: raw.mechanic,
     loadKind: equipment === 'bodyweight' ? 'bodyweight' : 'external',
     perSide: false,
+    loadMeans: loadMeansFor(raw.id, raw.name, equipment),
     instructions: raw.instructions,
     images: raw.images,
     source: 'catalogue',
