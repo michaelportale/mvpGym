@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — Contract v3: agent tokens, revert, audit, session renewal
+
+- Schema v3: `api_tokens`, mutation attribution (`actor_kind`, `token_id`, `applied_at`, `reverted_at`), `mutation_effects` before-values, `audit_events`, `users.disabled_at`, `sessions.last_used_at`, and an empty `whoop_tokens` vault.
+- Scoped agent tokens with a fixed scope list; deleting workouts and sets needs `workouts:delete` (D26). Tokens never manage tokens, sessions or passkeys and get no WHOOP scope (D21).
+- Owner review and revert of agent mutations through the change feed (D25); sessions list and revoke routes; self-only audit route.
+- Sessions in use renew to 30 days when under 15 remain. Operator CLI `scripts/gym-admin.ts` replaces an admin screen (D27). Passkeys stay off (D28).
+
 ## 2026-12-04 — Account switching and backup recovery
 
 - Bound each sync run to one login and rejected stale responses after an account switch.
