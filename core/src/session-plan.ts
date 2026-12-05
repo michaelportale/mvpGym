@@ -187,3 +187,28 @@ export function fillForwardPatches(
   }
   return patches
 }
+
+/**
+ * Positions for `count` new rows inserted after `afterId` (null: at the start), with the existing
+ * rows renumbered 0..n in their current order (position, then id). Only changed rows are patched.
+ */
+export function insertPositions(
+  sets: readonly { id: string; position: number }[],
+  afterId: string | null,
+  count: number,
+): { positions: number[]; patches: { id: string; position: number }[] } {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new RangeError(`count must be an integer >= 1, got ${count}`)
+  }
+  const ordered = [...sets].sort(
+    (a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )
+  const at = afterId === null ? 0 : ordered.findIndex((set) => set.id === afterId) + 1
+  if (at === 0 && afterId !== null) throw new RangeError(`no set ${afterId}`)
+  const patches: { id: string; position: number }[] = []
+  ordered.forEach((set, index) => {
+    const position = index < at ? index : index + count
+    if (position !== set.position) patches.push({ id: set.id, position })
+  })
+  return { positions: Array.from({ length: count }, (_, i) => at + i), patches }
+}

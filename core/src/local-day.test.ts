@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayFromIndex, dayIndex, localDate, offsetMinutesOf } from './local-day.ts'
+import { dayFromIndex, dayIndex, isoAtOffset, localDate, offsetMinutesOf } from './local-day.ts'
 
 describe('offsetMinutesOf', () => {
   it.each([
@@ -60,5 +60,32 @@ describe('dayIndex', () => {
 
   it('dayFromIndex throws RangeError on a non-integer', () => {
     expect(() => dayFromIndex(1.5)).toThrow(RangeError)
+  })
+})
+
+describe('isoAtOffset', () => {
+  const ms = Date.parse('2026-12-05T22:30:15.250Z')
+
+  it.each([
+    [0, '2026-12-05T22:30:15.250+00:00'],
+    [60, '2026-12-05T23:30:15.250+01:00'],
+    [120, '2026-12-06T00:30:15.250+02:00'],
+    [-300, '2026-12-05T17:30:15.250-05:00'],
+    [345, '2026-12-06T04:15:15.250+05:45'],
+    [-570, '2026-12-05T13:00:15.250-09:30'],
+  ])('writes the instant at offset %i as %s', (offset, iso) => {
+    expect(isoAtOffset(ms, offset)).toBe(iso)
+  })
+
+  it('round-trips: same instant, the offset it was written at, never Z', () => {
+    const iso = isoAtOffset(ms, -300)
+    expect(Date.parse(iso)).toBe(ms)
+    expect(offsetMinutesOf(iso)).toBe(-300)
+    expect(iso.endsWith('Z')).toBe(false)
+  })
+
+  it('throws RangeError on a non-finite time or offset', () => {
+    expect(() => isoAtOffset(Number.NaN, 0)).toThrow(RangeError)
+    expect(() => isoAtOffset(ms, Number.POSITIVE_INFINITY)).toThrow(RangeError)
   })
 })

@@ -4,6 +4,7 @@ import { uuidv7 } from './ids.ts'
 import type { Routine, RoutineItem } from './routine.ts'
 import {
   fillForwardPatches,
+  insertPositions,
   type PlannedExercise,
   planSession,
   startSessionMutations,
@@ -239,5 +240,45 @@ describe('fillForwardPatches', () => {
   it('returns [] when nothing to patch', () => {
     const first = mk('a', 0, { completedAt: 'x' })
     expect(fillForwardPatches([first, mk('b', 1)], first)).toEqual([])
+  })
+})
+
+describe('insertPositions', () => {
+  const rows = (...pairs: [string, number][]) => pairs.map(([id, position]) => ({ id, position }))
+
+  it('insertPositions keeps positions contiguous and order stable', () => {
+    // Gapped and tied positions: order is position, then id.
+    const sets = rows(['c', 4], ['a', 0], ['b', 0], ['d', 9])
+    const out = insertPositions(sets, 'b', 2)
+    expect(out.positions).toEqual([2, 3])
+    expect(out.patches).toEqual([
+      { id: 'b', position: 1 },
+      { id: 'd', position: 5 },
+    ])
+    const after = new Map(sets.map((s) => [s.id, s.position]))
+    for (const p of out.patches) after.set(p.id, p.position)
+    const all = [...after.values(), ...out.positions].sort((x, y) => x - y)
+    expect(all).toEqual([0, 1, 2, 3, 4, 5])
+    expect([...after].sort((x, y) => x[1] - y[1]).map(([id]) => id)).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('inserts at the start with afterId null and at the end after the last row', () => {
+    expect(insertPositions(rows(['a', 0], ['b', 1]), null, 1)).toEqual({
+      positions: [0],
+      patches: [
+        { id: 'a', position: 1 },
+        { id: 'b', position: 2 },
+      ],
+    })
+    expect(insertPositions(rows(['a', 0], ['b', 1]), 'b', 1)).toEqual({
+      positions: [2],
+      patches: [],
+    })
+    expect(insertPositions([], null, 2)).toEqual({ positions: [0, 1], patches: [] })
+  })
+
+  it('throws RangeError for an unknown afterId or a count below 1', () => {
+    expect(() => insertPositions(rows(['a', 0]), 'zz', 1)).toThrow(RangeError)
+    expect(() => insertPositions(rows(['a', 0]), 'a', 0)).toThrow(RangeError)
   })
 })

@@ -25,6 +25,20 @@ export function localDate(isoOrMs: string | number, offsetMinutes: number): stri
   return new Date(ms + offsetMinutes * MS_PER_MINUTE).toISOString().slice(0, 10)
 }
 
+/**
+ * An instant written as an ISO timestamp at a fixed UTC offset, e.g. `2026-12-05T21:00:00.000+01:00`.
+ * The app writes session times this way, never with `Z`, so the session's zone travels with it.
+ */
+export function isoAtOffset(ms: number, offsetMinutes: number): string {
+  if (!Number.isFinite(ms)) throw new RangeError(`invalid time: ${ms}`)
+  if (!Number.isFinite(offsetMinutes)) throw new RangeError(`invalid offset: ${offsetMinutes}`)
+  const local = new Date(ms + offsetMinutes * MS_PER_MINUTE).toISOString().slice(0, 23)
+  const abs = Math.abs(offsetMinutes)
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0')
+  const mm = String(abs % 60).padStart(2, '0')
+  return `${local}${offsetMinutes < 0 ? '-' : '+'}${hh}:${mm}`
+}
+
 /** Days since 1970-01-01 for a valid 'YYYY-MM-DD' day, or null. */
 export function dayIndex(day: string): number | null {
   const match = DAY_RE.exec(day)

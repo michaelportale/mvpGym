@@ -1,6 +1,9 @@
+import { exerciseById } from './catalogue.ts'
+import type { Exercise } from './exercise.ts'
+import type { ExerciseLookup } from './prs.ts'
 import type { Routine, RoutineItem } from './routine.ts'
 import type { TrainingRow } from './training-mutations.ts'
-import { routineItemRow, routineRow, setRow, workoutRow } from './training-schemas.ts'
+import { exerciseRow, routineItemRow, routineRow, setRow, workoutRow } from './training-schemas.ts'
 import type { SetLog, Workout } from './workout.ts'
 
 const byPositionThenId = (
@@ -45,4 +48,15 @@ export function assembleRoutine(routine: TrainingRow, items: readonly TrainingRo
     .sort(byPositionThenId)
     .map(({ routineId: _routineId, position: _position, ...item }) => item)
   return { ...parsed, items: nested }
+}
+
+/** Exercises by id: the live custom rows first, then the catalogue. */
+export function exerciseLookup(customRows: readonly TrainingRow[]): ExerciseLookup {
+  const custom = new Map<string, Exercise>(
+    customRows.map((row) => {
+      const exercise = exerciseRow.parse(row)
+      return [exercise.id, exercise]
+    }),
+  )
+  return (id) => custom.get(id) ?? exerciseById(id)
 }
