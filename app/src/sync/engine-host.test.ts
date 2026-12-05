@@ -290,7 +290,7 @@ describe('engine host', () => {
     const storage = createMemoryReplicaStorage()
     storage.setUserId('someone-else')
     const { host, tokenStore } = setup({ signedIn: false, storage })
-    expect(await host.signIn('lifter', 'right')).toBe('bad_credentials')
+    expect(await host.signIn('lifter', 'right')).toBe('other_account')
     expect(tokenStore.get()).toBeNull()
     expect(storage.userId()).toBe('someone-else')
   })

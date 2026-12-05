@@ -5,6 +5,7 @@ import type { EngineHost } from '../sync/engine-host.ts'
 const ERRORS = {
   bad_credentials: 'Wrong login or password.',
   offline: 'Cannot reach the server. Check Tailscale and try again.',
+  other_account: 'This phone holds another account’s training. Sign in as that account.',
 } as const
 
 export function LoginScreen({ host }: { host: EngineHost }) {

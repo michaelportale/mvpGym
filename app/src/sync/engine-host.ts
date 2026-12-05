@@ -24,7 +24,11 @@ export interface EngineHost {
   subscribe(listener: () => void): () => void
   /** Debounced 2 s, never awaited by UI. A no-op while signed out. */
   requestSync(): void
-  signIn(login: string, password: string): Promise<'ok' | 'bad_credentials' | 'offline'>
+  /** `other_account`: this phone's data belongs to another login; it is never pushed under this one. */
+  signIn(
+    login: string,
+    password: string,
+  ): Promise<'ok' | 'bad_credentials' | 'offline' | 'other_account'>
   /** Clears the token only, keeps the replica and queue. */
   signOut(): void
 }
@@ -172,7 +176,7 @@ export function createEngineHost(deps: {
         // This replica's queue belongs to another account; never push it under this login.
         tokenStore.set(null)
         notify()
-        return 'bad_credentials'
+        return 'other_account'
       }
       lastOutcome = null
       notify()
