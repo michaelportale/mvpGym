@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { CATALOGUE } from './catalogue.ts'
 import { EQUIPMENT, type Exercise, MOVEMENT_ROLES, MUSCLES } from './exercise.ts'
-import type { Routine, RoutineItem } from './routine.ts'
+import { MAX_ITEM_SETS, type Routine, type RoutineItem } from './routine.ts'
 import type { SetLog, Workout } from './workout.ts'
 
 export const rowId = z.uuidv7().toLowerCase()
@@ -108,12 +108,21 @@ const deload = z
     factor: z.number().gt(0).lt(1),
   })
   .nullable()
+const step = z.strictObject({ value: z.number().positive(), unit })
 const progression = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('none') }),
+  z.strictObject({ kind: z.enum(['linear', 'double']), step, deload }),
   z.strictObject({
-    kind: z.enum(['linear', 'double']),
-    step: z.strictObject({ value: z.number().positive(), unit }),
+    kind: z.literal('triple'),
+    step,
     deload,
+    /** Set ceiling above `targetSets`; null when there is no room (Triple acts like double). */
+    maxSets: z.int().min(2).max(MAX_ITEM_SETS).nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal('greyskull'),
+    step,
+    deload: deload.default({ afterMisses: 1, factor: 0.9 }),
   }),
 ])
 
@@ -133,7 +142,22 @@ const intensifier = z
   .nullable()
   .default(null)
 
-export const routineItemRow = z.strictObject({
+/** Per-set targets for a pyramid item; reps null means max (AMRAP). */
+const pyramid = z
+  .array(
+    z.strictObject({
+      reps: positiveInteger.nullable(),
+      load: loadSchema.nullable(),
+      restSeconds: nonnegativeInteger.nullable(),
+    }),
+  )
+  .min(1)
+  .max(MAX_ITEM_SETS)
+  .nullable()
+  .default(null)
+
+/** The item fields without cross-field rules, for building patch schemas. */
+export const routineItemFields = z.strictObject({
   id: rowId,
   routineId: rowId,
   position: nonnegativeInteger,
@@ -147,7 +171,23 @@ export const routineItemRow = z.strictObject({
   group,
   intensifier,
   stationId,
-}) satisfies z.ZodType<RoutineItem & { routineId: string; position: number }>
+  pyramid,
+})
+
+export const routineItemRow = routineItemFields
+  .refine(
+    ({ targetSets, progression: rule }) =>
+      rule.kind !== 'triple' || rule.maxSets === null || rule.maxSets > targetSets,
+    { path: ['progression', 'maxSets'], message: 'Must be above targetSets' },
+  )
+  .refine(({ targetSets, pyramid }) => pyramid === null || pyramid.length === targetSets, {
+    path: ['targetSets'],
+    message: 'Must equal the pyramid length',
+  })
+  .refine(({ progression: rule, pyramid }) => pyramid === null || rule.kind === 'none', {
+    path: ['progression'],
+    message: 'A pyramid item is never progressed',
+  }) satisfies z.ZodType<RoutineItem & { routineId: string; position: number }>
 
 export const workoutInput = z.strictObject({
   id: rowId,
