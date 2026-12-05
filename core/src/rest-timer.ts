@@ -1,0 +1,80 @@
+import { REGISTER, type Register, ruleValue } from './science.ts'
+
+/** A rest between sets. Exactly one of `deadlineMs` (running) or `pausedRemainingMs` is set. */
+export interface Rest {
+  workoutId: string
+  setId: string
+  deadlineMs: number | null
+  pausedRemainingMs: number | null
+}
+
+/** Rest length for an item, using the longest rest among superset members; 0 or null is default. */
+export function restSecondsFor(
+  item: { restSeconds: number | null } | null,
+  groupItems: readonly { restSeconds: number | null }[] = [],
+  register: Register = REGISTER,
+): number {
+  const fallback = ruleValue('rest-defaults', 'restSeconds', register)
+  const own = (it: { restSeconds: number | null } | null) =>
+    it === null || it.restSeconds === null || it.restSeconds === 0 ? fallback : it.restSeconds
+  return Math.max(own(item), ...groupItems.map(own))
+}
+
+/** The ±adjust step for the rest controls, in ms. */
+export function restAdjustMs(register: Register = REGISTER): number {
+  return ruleValue('rest-defaults', 'adjustSeconds', register) * 1000
+}
+
+/** Starts rest after a completed set; only working sets rest. */
+export function startRest(args: {
+  workoutId: string
+  set: { id: string; kind: string }
+  restSeconds: number
+  nowMs: number
+}): Rest | null {
+  if (!Number.isInteger(args.restSeconds) || args.restSeconds < 0) {
+    throw new RangeError(`restSeconds must be an integer >= 0, got ${args.restSeconds}`)
+  }
+  if (args.set.kind !== 'working') return null
+  return {
+    workoutId: args.workoutId,
+    setId: args.set.id,
+    deadlineMs: args.nowMs + args.restSeconds * 1000,
+    pausedRemainingMs: null,
+  }
+}
+
+export function remainingMs(rest: Rest, nowMs: number): number {
+  if (rest.pausedRemainingMs !== null) return Math.max(0, rest.pausedRemainingMs)
+  return rest.deadlineMs === null ? 0 : Math.max(0, rest.deadlineMs - nowMs)
+}
+
+export function isOver(rest: Rest, nowMs: number): boolean {
+  return rest.pausedRemainingMs === null && remainingMs(rest, nowMs) === 0
+}
+
+export function pauseRest(rest: Rest, nowMs: number): Rest {
+  if (rest.pausedRemainingMs !== null || isOver(rest, nowMs)) return rest
+  return { ...rest, deadlineMs: null, pausedRemainingMs: remainingMs(rest, nowMs) }
+}
+
+export function resumeRest(rest: Rest, nowMs: number): Rest {
+  if (rest.pausedRemainingMs === null) return rest
+  return { ...rest, deadlineMs: nowMs + rest.pausedRemainingMs, pausedRemainingMs: null }
+}
+
+/** Moves the deadline by `deltaMs`; null when that changes nothing or the rest is over. */
+export function extendRest(rest: Rest, deltaMs: number, nowMs: number): Rest | null {
+  const paused = rest.pausedRemainingMs !== null
+  const remaining = remainingMs(rest, nowMs)
+  if (!paused && remaining === 0) return null
+  const next = Math.max(0, remaining + deltaMs)
+  if (next === remaining) return null
+  return paused
+    ? { ...rest, pausedRemainingMs: next }
+    : { ...rest, deadlineMs: nowMs + next, pausedRemainingMs: null }
+}
+
+export function skipRest(_rest: Rest): null {
+  return null
+}

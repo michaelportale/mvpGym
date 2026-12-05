@@ -1,0 +1,270 @@
+import { describe, expect, it } from 'vitest'
+import type { Exercise } from './exercise.ts'
+import type { RoutineItem } from './routine.ts'
+import { RULE_IDS } from './science.ts'
+import { planSession } from './session-plan.ts'
+import {
+  defaultProgression,
+  recommendNextTime,
+  type SuggestionItem,
+  type SuggestionSet,
+  type SuggestionWorkout,
+} from './suggestions.ts'
+import { stubRegister } from './testing/register.ts'
+import type { Load } from './workout.ts'
+
+const kg = (value: number): Load => ({ value, unit: 'kg' })
+
+const press: Exercise = {
+  id: 'press',
+  name: 'Press',
+  equipment: 'barbell',
+  primary: ['shoulders'],
+  secondary: [],
+  mechanic: 'compound',
+  loadKind: 'external',
+  perSide: false,
+  instructions: [],
+  images: [],
+  source: 'custom',
+}
+
+const doubleItem = (over: Partial<SuggestionItem> = {}): SuggestionItem => ({
+  id: 'ri',
+  exerciseId: 'press',
+  targetSets: 3,
+  reps: { min: 8, max: 12 },
+  targetRir: null,
+  restSeconds: null,
+  progression: { kind: 'double', step: kg(2.5), deload: null },
+  note: null,
+  ...over,
+})
+
+const linearItem = (over: Partial<RoutineItem> = {}): SuggestionItem =>
+  doubleItem({
+    reps: { min: 5, max: 5 },
+    progression: { kind: 'linear', step: kg(2.5), deload: null },
+    ...over,
+  })
+
+let n = 0
+const set = (
+  load: Load | null,
+  reps: number,
+  rir: number | null = null,
+  over: Partial<SuggestionSet> = {},
+): SuggestionSet => ({
+  id: `s${n++}`,
+  exerciseId: 'press',
+  kind: 'working',
+  load,
+  reps,
+  rir,
+  completedAt: '2026-12-01T10:30:00Z',
+  ...over,
+})
+
+const session = (day: number, sets: SuggestionSet[]): SuggestionWorkout => {
+  const d = String(day).padStart(2, '0')
+  return {
+    id: `w${day}`,
+    routineId: 'r',
+    startedAt: `2026-12-${d}T10:00:00Z`,
+    endedAt: `2026-12-${d}T11:00:00Z`,
+    name: null,
+    note: null,
+    sets,
+  }
+}
+
+const atTop = (finalRir: number | null, load = kg(50)) =>
+  session(1, [set(load, 12), set(load, 12), set(load, 12, finalRir)])
+
+describe('recommendNextTime', () => {
+  it('all sets at top with final RIR 2 increases one step and returns to the bottom', () => {
+    const next = recommendNextTime(doubleItem(), press, [atTop(2)])
+    expect(next).toMatchObject({
+      decision: 'increase_load',
+      load: kg(52.5),
+      targetReps: 8,
+      effort: 'passed',
+      reviewSuggested: false,
+      showLine: true,
+    })
+    expect(next.ruleIds).toContain('effort-gate')
+    expect(next.ruleIds).toContain('double-progression')
+  })
+
+  it('final RIR 1 at the top holds the load and says why', () => {
+    for (const rir of [0, 1]) {
+      expect(recommendNextTime(doubleItem(), press, [atTop(rir)])).toMatchObject({
+        decision: 'hold',
+        load: kg(50),
+        targetReps: 12,
+        effort: 'held_low_rir',
+        showLine: true,
+      })
+    }
+  })
+
+  it('applies the RIR gate to linear progression too', () => {
+    const sets = (finalRir: number | null) =>
+      session(1, [set(kg(60), 5), set(kg(60), 5), set(kg(60), 5, finalRir)])
+    expect(recommendNextTime(linearItem(), press, [sets(1)])).toMatchObject({
+      decision: 'hold',
+      load: kg(60),
+      targetReps: 5,
+      effort: 'held_low_rir',
+    })
+    expect(recommendNextTime(linearItem(), press, [sets(3)])).toMatchObject({
+      decision: 'increase_load',
+      load: kg(62.5),
+      effort: 'passed',
+    })
+  })
+
+  it('final RIR missing at the top suggests the increase marked effort unknown', () => {
+    expect(recommendNextTime(doubleItem(), press, [atTop(null)])).toMatchObject({
+      decision: 'increase_load',
+      load: kg(52.5),
+      effort: 'unknown',
+    })
+  })
+
+  it('RIR on earlier sets is never used for the gate', () => {
+    const w = session(1, [set(kg(50), 12, 0), set(kg(50), 12, 0), set(kg(50), 12, null)])
+    expect(recommendNextTime(doubleItem(), press, [w]).effort).toBe('unknown')
+    const w2 = session(1, [set(kg(50), 12, 4), set(kg(50), 12, 4), set(kg(50), 12, 1)])
+    expect(recommendNextTime(doubleItem(), press, [w2]).effort).toBe('held_low_rir')
+  })
+
+  it('fewer done working sets than prescribed never increases the load', () => {
+    const w = session(1, [
+      set(kg(50), 12, 3),
+      set(kg(50), 12, 3),
+      set(kg(50), 12, 3, { completedAt: null }),
+    ])
+    const next = recommendNextTime(doubleItem(), press, [w])
+    expect(next.decision).not.toBe('increase_load')
+    expect(next.load).toEqual(kg(50))
+  })
+
+  it('mixed loads across working sets never increase the load', () => {
+    const w = session(1, [set(kg(50), 12), set(kg(50), 12), set(kg(50), 12), set(kg(40), 12, 3)])
+    expect(recommendNextTime(doubleItem(), press, [w])).toMatchObject({
+      decision: 'hold',
+      load: kg(50),
+      targetReps: 12,
+      effort: null,
+    })
+  })
+
+  it('a heavy warm-up does not count as reaching the top', () => {
+    const w = session(1, [
+      set(kg(80), 12, 3, { kind: 'warmup' }),
+      set(kg(50), 9),
+      set(kg(50), 9),
+      set(kg(50), 9, 3),
+    ])
+    expect(recommendNextTime(doubleItem(), press, [w])).toMatchObject({
+      decision: 'increase_reps',
+      load: kg(50),
+      targetReps: 10,
+    })
+  })
+
+  it('two sessions below the minimum without a deload rule suggest a review and keep the load', () => {
+    const miss = (day: number) => session(day, [set(kg(50), 6), set(kg(50), 6), set(kg(50), 6, 0)])
+    const one = recommendNextTime(doubleItem(), press, [miss(1)])
+    expect(one).toMatchObject({ decision: 'hold', reviewSuggested: false })
+    const two = recommendNextTime(doubleItem(), press, [miss(1), miss(2)])
+    expect(two).toMatchObject({ decision: 'hold', load: kg(50), reviewSuggested: true })
+    expect(two.ruleIds).toContain('deload-after-misses')
+    const register = stubRegister('deload-after-misses', 'reviewAfterMisses', 3)
+    expect(
+      recommendNextTime(doubleItem(), press, [miss(1), miss(2)], register).reviewSuggested,
+    ).toBe(false)
+    const withDeload = doubleItem({
+      progression: { kind: 'double', step: kg(2.5), deload: { afterMisses: 2, factor: 0.9 } },
+    })
+    expect(recommendNextTime(withDeload, press, [miss(1), miss(2)])).toMatchObject({
+      decision: 'deload',
+      reviewSuggested: false,
+    })
+  })
+
+  it('an item with an intensifier gets no suggestion and opens at last load', () => {
+    for (const intensifier of ['drop', 'rest-pause'] as const) {
+      expect(recommendNextTime(doubleItem({ intensifier }), press, [atTop(3)])).toMatchObject({
+        decision: 'hold',
+        load: kg(50),
+        effort: null,
+        showLine: false,
+      })
+    }
+  })
+
+  it('progression none and a first session show no line', () => {
+    expect(
+      recommendNextTime(doubleItem({ progression: { kind: 'none' } }), press, [atTop(3)]),
+    ).toMatchObject({ decision: 'hold', load: kg(50), showLine: false })
+    expect(recommendNextTime(doubleItem(), press, [])).toMatchObject({
+      decision: 'no_history',
+      showLine: false,
+    })
+  })
+
+  it('per-side sets need both sides at the top', () => {
+    const pair = (leftReps: number, rightReps: number, rir: number | null = null) => [
+      set(kg(20), leftReps, null, { side: 'left' }),
+      set(kg(20), rightReps, rir, { side: 'right' }),
+    ]
+    const item = doubleItem({ targetSets: 2 })
+    const short = session(1, [...pair(12, 12), ...pair(12, 10, 3)])
+    expect(recommendNextTime(item, press, [short]).decision).not.toBe('increase_load')
+    const halfDone = session(1, [...pair(12, 12), ...pair(12, 12, 3).slice(0, 1)])
+    expect(recommendNextTime(item, press, [halfDone]).decision).not.toBe('increase_load')
+    const both = session(1, [...pair(12, 12), ...pair(12, 12, 3)])
+    expect(recommendNextTime(item, press, [both])).toMatchObject({
+      decision: 'increase_load',
+      effort: 'passed',
+    })
+  })
+
+  it('every recommendation names its rule ids', () => {
+    const cases = [
+      recommendNextTime(doubleItem(), press, []),
+      recommendNextTime(doubleItem(), press, [atTop(2)]),
+      recommendNextTime(doubleItem(), press, [atTop(1)]),
+      recommendNextTime(linearItem(), press, [atTop(null)]),
+      recommendNextTime(doubleItem({ intensifier: 'drop' }), press, [atTop(2)]),
+    ]
+    for (const next of cases) {
+      expect(next.ruleIds.length).toBeGreaterThan(0)
+      for (const id of next.ruleIds) expect(RULE_IDS).toContain(id)
+    }
+  })
+})
+
+describe('planSession with next-time suggestions', () => {
+  it('opens the next session at the gated load', () => {
+    const routine = { id: 'r', name: 'R', note: null, items: [doubleItem()] }
+    const lookup = (id: string) => (id === 'press' ? press : undefined)
+    const [held] = planSession(routine, lookup, [atTop(1)])
+    expect(held?.recommendation.effort).toBe('held_low_rir')
+    expect(held?.sets.map((s) => s.load)).toEqual([kg(50), kg(50), kg(50)])
+    const [raised] = planSession(routine, lookup, [atTop(2)])
+    expect(raised?.sets.map((s) => s.load)).toEqual([kg(52.5), kg(52.5), kg(52.5)])
+  })
+})
+
+describe('defaultProgression', () => {
+  it('is double progression with the default step', () => {
+    expect(defaultProgression(press, 'kg')).toEqual({
+      kind: 'double',
+      step: kg(2.5),
+      deload: null,
+    })
+  })
+})
