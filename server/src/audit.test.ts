@@ -44,6 +44,16 @@ it('prune keeps seq monotonic and records the prune', () => {
   expect(seqs()).toEqual([12])
 })
 
+it('a flood of failed logins with no account cannot push an account’s events out', () => {
+  recordAudit(db, iso(NOW), uid(1), 'token.created')
+  recordAudit(db, iso(NOW), uid(1), 'login.ok')
+  for (let i = 0; i < 20; i++) recordAudit(db, iso(NOW + i), null, 'login.failed')
+  pruneAudit(db, iso(NOW + DAY), { maxAgeDays: 90, maxEvents: 5 })
+  expect(listAudit(db, uid(1), 10).map(({ kind }) => kind)).toEqual(['login.ok', 'token.created'])
+  const failed = listAudit(db, null, 100).filter(({ kind }) => kind === 'login.failed')
+  expect(failed).toHaveLength(5)
+})
+
 it('applies retention on its own as events accumulate', () => {
   for (let i = 0; i < 255; i++) recordAudit(db, iso(NOW - 200 * DAY), null, 'login.failed')
   expect(seqs()).toHaveLength(255)

@@ -41,15 +41,20 @@ export function recordAudit(
 }
 
 /**
- * Drops events older than `maxAgeDays` or beyond the newest `maxEvents`, then records how many
- * went. `seq` is AUTOINCREMENT, so numbers are never reused and the gap stays visible.
+ * Drops events older than `maxAgeDays` or beyond the newest `maxEvents` of their account, then
+ * records how many went. The cap is per account (events with no account share one), so failed
+ * logins for unknown names cannot push anyone's history out. `seq` is AUTOINCREMENT, so numbers
+ * are never reused and the gap stays visible.
  */
 export function pruneAudit(db: DatabaseSync, at: string, retention = AUDIT_RETENTION): number {
   const cutoff = new Date(Date.parse(at) - retention.maxAgeDays * DAY_MS).toISOString()
   const { changes } = db
     .prepare(`
-      DELETE FROM audit_events WHERE at < ? OR seq <= (
-        SELECT seq FROM audit_events ORDER BY seq DESC LIMIT 1 OFFSET ?
+      DELETE FROM audit_events WHERE at < ? OR seq IN (
+        SELECT seq FROM (
+          SELECT seq, row_number() OVER (PARTITION BY user_id ORDER BY seq DESC) AS n
+          FROM audit_events
+        ) WHERE n > ?
       )`)
     .run(cutoff, retention.maxEvents)
   const count = Number(changes)
