@@ -278,6 +278,35 @@ describe('F8 scoped agent tokens', () => {
     expect(tables(own.body.changes)).toContain('weigh_ins')
   })
 
+  it('a write-only body or nutrition token cannot learn which days already hold rows', async () => {
+    const day = '2026-11-20'
+    const weighIn = (id: string, source: 'manual' | 'health') => ({
+      id,
+      day,
+      load: { value: 81, unit: 'kg' },
+      measuredAt: '2026-11-20T07:00:00.000Z',
+      source,
+      healthSampleId: source === 'health' ? 'sample-1' : null,
+    })
+    const existing = newId()
+    const owned = await mutate(alice, 'setWeighIn', weighIn(existing, 'manual'))
+    expect(owned.body.result).toEqual({ id: existing })
+    const writer = await mintToken(alice, ['body:write', 'nutrition:write'])
+    const probe = newId()
+    const args = weighIn(newId(), 'health')
+    const blind = await mutate(writer.token, 'setWeighIn', args, probe)
+    expect(blind.status).toBe(200)
+    expect(blind.body.result).toEqual({ id: null })
+    // A replay of the same mutation is redacted too.
+    const replay = await mutate(writer.token, 'setWeighIn', args, probe)
+    expect(replay).toMatchObject({ status: 200, body: { result: { id: null } } })
+    const reader = await mintToken(alice, ['body:write', 'body:read'])
+    const seen = await mutate(reader.token, 'setWeighIn', weighIn(newId(), 'health'))
+    expect(seen.body.result).toEqual({ id: existing })
+    for (const { id } of [writer, reader])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('GET /v1/me names the caller and what it may do', async () => {
     const { id, token } = await mintToken(alice, ['training:read', 'body:read'])
     expect(await call('GET', '/v1/me', token)).toEqual({

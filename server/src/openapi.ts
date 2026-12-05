@@ -204,7 +204,12 @@ export function openApi(passkeysEnabled: boolean) {
     id,
     appliedSeq: { ...cursor, minimum: 1 },
     result: object({
-      id: { anyOf: [id, { type: 'null' }], description: 'Null when there was nothing to change' },
+      id: {
+        anyOf: [id, { type: 'null' }],
+        description:
+          'Null when there was nothing to change, or when a body or nutrition write comes from ' +
+          'a token without the matching read scope',
+      },
     }),
   })
 
