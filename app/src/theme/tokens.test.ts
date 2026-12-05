@@ -4,6 +4,7 @@ import {
   contrastRatio,
   durations,
   MAX_FONT_SCALE,
+  motionDuration,
   scaledFontSize,
   textStyles,
 } from './tokens.ts'
@@ -82,5 +83,15 @@ describe('motion', () => {
     expect(Object.keys(reduced)).toEqual(Object.keys(full))
     for (const ms of Object.values(full)) expect(ms).toBeGreaterThan(0)
     for (const ms of Object.values(reduced)) expect(ms).toBe(0)
+  })
+
+  it('reduced motion maps every duration to 0', () => {
+    expect(motionDuration('standard', false)).toBeGreaterThan(0)
+    for (const name of ['quick', 'standard', 'slow']) expect(motionDuration(name, true)).toBe(0)
+  })
+
+  it('unknown motion name throws', () => {
+    expect(() => motionDuration('wobble', false)).toThrow(RangeError)
+    expect(() => motionDuration('wobble', true)).toThrow(RangeError)
   })
 })

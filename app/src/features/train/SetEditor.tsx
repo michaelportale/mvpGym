@@ -1,21 +1,25 @@
-import { defaultStep, type Exercise, type Load, stepLoad, stepReps } from '@gym-next/core'
-import { useEffect, useState } from 'react'
+import { defaultStep, type Exercise, type Load, RIR_CHIPS, type RirChip } from '@gym-next/core'
+import { useEffect, useReducer } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { loadWords, repsWords } from '../../a11y/labels.ts'
-import { spacing } from '../../theme/tokens.ts'
-import { Button, Stepper, Text, TextField } from '../../ui/index.ts'
-import { displayLoad, editedLoad } from './format.ts'
+import { loadWords, repsWords, rirChipLabel } from '../../a11y/labels.ts'
+import { WhyLink, WhyThisInline } from '../../components/WhyThis.tsx'
+import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
+import { Button, CheckIcon, Stepper, Tap, Text, TextField } from '../../ui/index.ts'
 import type { SessionSet, SetEdit } from './session-model.ts'
+import { editorEntry, editorReducer, initialEditor } from './set-editor-model.ts'
 
 export interface EditorEntry {
   load: Load | null
   reps: number | null
+  /** Present only when a RIR chip was touched (S9). */
+  rir?: number | null
 }
 
 /**
- * Load and reps for one set, in the settings unit: steppers to nudge, a field to type the weight.
- * It starts from the set's draft when it has one. An undone set can be logged or kept as a draft
- * (never synced); a done set can be corrected or marked not done.
+ * Load, reps and (on working sets) RIR for one set, in the settings unit: steppers to nudge, a
+ * field to type the weight, RIR chips. It starts from the set's draft when it has one. An undone
+ * set can be logged or kept as a draft (never synced); a done set can be corrected or marked not
+ * done. Why? opens inside the editor, so typed values are kept (S11).
  */
 export function SetEditor({
   set,
@@ -37,24 +41,17 @@ export function SetEditor({
   onSave: (edit: SetEdit, label: string) => void
   onDelete: () => void
 }) {
-  const start = set.draft ?? set
-  const [load, setLoad] = useState<number | null>(displayLoad(start.load, unit)?.value ?? null)
-  const [typed, setTyped] = useState(load === null ? '' : String(load))
-  const [reps, setReps] = useState<number | null>(start.reps)
+  const [state, dispatch] = useReducer(editorReducer, set, (s) => initialEditor(s, unit))
   const step = defaultStep(exercise ?? { primary: [] }, unit).value
   const loadMeans = exercise?.loadMeans ?? null
-  // The base for "unchanged": the draft's load when editing a draft, else the row's.
-  const entry = (): EditorEntry => ({ load: editedLoad(start.load, load, unit), reps })
+  const entry = (): EditorEntry => editorEntry(state, set, unit)
+  const invalid = state.typedError !== null
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: report the values whenever they change
-  useEffect(() => onChange(entry()), [load, reps])
+  useEffect(() => onChange(entry()), [state.load, state.reps, state.rir])
 
-  const changeLoad = (value: number | null) => {
-    setLoad(value)
-    setTyped(value === null ? '' : String(value))
-  }
-  const typedError = typed.trim() !== '' && load === null ? 'Enter a weight like 60 or 62.5.' : null
-  const invalid = typedError !== null
+  if (state.why !== null)
+    return <WhyThisInline id={state.why} onBack={() => dispatch({ type: 'closeWhy' })} />
 
   return (
     <View style={styles.editor}>
@@ -63,30 +60,60 @@ export function SetEditor({
       )}
       <Stepper
         label="Weight"
-        valueText={loadWords(load === null ? null : { value: load, unit }, loadMeans)}
-        display={load === null ? 'No weight' : `${load} ${unit}`}
-        onIncrement={() => changeLoad(stepLoad(load, step, 1))}
-        onDecrement={() => changeLoad(stepLoad(load, step, -1))}
+        valueText={loadWords(state.load === null ? null : { value: state.load, unit }, loadMeans)}
+        display={state.load === null ? 'No weight' : `${state.load} ${unit}`}
+        onIncrement={() => dispatch({ type: 'step', step, direction: 1 })}
+        onDecrement={() => dispatch({ type: 'step', step, direction: -1 })}
+      />
+      <WhyLink
+        title={`About load steps (${step} ${unit})`}
+        onPress={() => dispatch({ type: 'why', id: 'load-increments' })}
       />
       <TextField
         label={`Weight in ${unit === 'kg' ? 'kilograms' : 'pounds'}`}
-        value={typed}
+        value={state.typed}
         keyboardType="decimal-pad"
         returnKeyType="done"
-        onChangeText={(text) => {
-          setTyped(text)
-          const value = Number(text.trim().replace(',', '.'))
-          setLoad(text.trim() === '' || !Number.isFinite(value) || value < 0 ? null : value)
-        }}
-        error={typedError}
+        onChangeText={(text) => dispatch({ type: 'typed', text })}
+        error={state.typedError}
       />
       <Stepper
         label="Reps"
-        valueText={repsWords(reps)}
-        display={reps === null ? 'Not set' : String(reps)}
-        onIncrement={() => setReps(stepReps(reps, 1))}
-        onDecrement={() => setReps(stepReps(reps, -1))}
+        valueText={repsWords(state.reps)}
+        display={state.reps === null ? 'Not set' : String(state.reps)}
+        onIncrement={() => dispatch({ type: 'stepReps', direction: 1 })}
+        onDecrement={() => dispatch({ type: 'stepReps', direction: -1 })}
       />
+      {state.rirShown && (
+        <View style={styles.rir}>
+          <Text variant="secondary" tone="secondary">
+            Reps in reserve (optional)
+          </Text>
+          <View style={styles.chips} accessibilityRole="radiogroup">
+            {RIR_CHIPS.map((chip) => (
+              <RirChipButton
+                key={String(chip)}
+                chip={chip}
+                selected={state.rirChip === chip}
+                onPress={() => dispatch({ type: 'rir', chip })}
+              />
+            ))}
+          </View>
+          <WhyLink
+            title="Why reps in reserve?"
+            onPress={() => dispatch({ type: 'why', id: 'effort-gate' })}
+          />
+          {state.farFromFailure && (
+            <View style={styles.note} accessibilityLiveRegion="polite">
+              <Text variant="secondary">This looks far from failure.</Text>
+              <WhyLink
+                title="What this means"
+                onPress={() => dispatch({ type: 'why', id: 'effort-proximity' })}
+              />
+            </View>
+          )}
+        </View>
+      )}
       {set.done ? (
         <>
           <Button title="Save" disabled={invalid} onPress={() => onSave(entry(), 'saved')} />
@@ -114,6 +141,50 @@ export function SetEditor({
   )
 }
 
+/** One RIR chip: selected shows a tick and a filled chip, not colour alone. */
+function RirChipButton({
+  chip,
+  selected,
+  onPress,
+}: {
+  chip: RirChip
+  selected: boolean
+  onPress: () => void
+}) {
+  return (
+    <Tap
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityLabel={rirChipLabel(chip)}
+      accessibilityState={{ selected, checked: selected }}
+      accessibilityHint={selected ? 'Clears it' : undefined}
+      style={[styles.chip, selected && styles.chipSelected]}
+    >
+      {selected && <CheckIcon color={colors.onAccent} size={sizes.iconSmall} />}
+      <Text variant="number" tone={selected ? 'onAccent' : 'primary'}>
+        {String(chip)}
+      </Text>
+    </Tap>
+  )
+}
+
 const styles = StyleSheet.create({
   editor: { gap: spacing.md },
+  rir: { gap: spacing.sm },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  chip: {
+    minHeight: sizes.field,
+    minWidth: sizes.field,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xxs,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.sm,
+    borderWidth: sizes.border,
+    borderColor: colors.separator,
+    backgroundColor: colors.surfaceRaised,
+  },
+  chipSelected: { backgroundColor: colors.accent, borderColor: colors.accent },
+  note: { gap: spacing.xs },
 })

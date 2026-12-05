@@ -111,6 +111,16 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
           </View>
         ))}
       </View>
+      {built.flatMap((id) => {
+        const Service = defs.get(id)?.Service
+        return Service === undefined
+          ? []
+          : [
+              <NavContext key={`service-${id}`} value={navFor(id, 0)}>
+                <Service />
+              </NavContext>,
+            ]
+      })}
       {hasTabBar && (
         <TabBar
           tabs={built.flatMap((id) => defs.get(id) ?? [])}

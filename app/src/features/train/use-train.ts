@@ -1,12 +1,14 @@
 // Small hooks shared by the Train screens.
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useHost, useNow, useView } from '../../app-context.tsx'
 import { createExpoKeepAwake } from '../../native/expo-keep-awake.ts'
+import { createExpoNotifications } from '../../native/expo-notifications.ts'
 import { useNav } from '../../nav/nav-context.ts'
 import { createAppSessionStore } from '../../platform.ts'
 import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from './clock.ts'
 import { newRowId } from './ids.ts'
+import { alertSnapshotOf, createRestAlerts, type RestAlerts } from './rest-alerts.ts'
 import { startEmpty, startFromRoutine } from './session-model.ts'
 import type { SessionStore } from './session-store.ts'
 
@@ -18,6 +20,26 @@ let sessionStore: SessionStore | null = null
 export function useSessionStore(): SessionStore {
   sessionStore ??= createAppSessionStore()
   return sessionStore
+}
+
+let restAlerts: RestAlerts | null = null
+
+/** S5: the one rest-alert controller over the native notifications port. */
+export function useRestAlerts(): {
+  alerts: RestAlerts
+  snapshot: () => ReturnType<typeof alertSnapshotOf>
+} {
+  const host = useHost()
+  const store = useSessionStore()
+  restAlerts ??= createRestAlerts({
+    port: createExpoNotifications(),
+    setTimer: (fn, ms) => void setTimeout(fn, ms),
+  })
+  const snapshot = useCallback(
+    () => alertSnapshotOf(host.engine.view(), store, Date.now()),
+    [host, store],
+  )
+  return { alerts: restAlerts, snapshot }
 }
 
 /** The settings unit loads are shown and entered in; kg until the settings row arrives. */

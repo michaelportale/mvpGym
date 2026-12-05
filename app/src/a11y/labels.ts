@@ -1,6 +1,6 @@
 // Spoken text for VoiceOver, built in one place so it can be tested and never drifts (F4.1).
 // Labels read as words: no symbols, dashes or unit shorthand.
-import type { Load, LoadMeans } from '@gym-next/core'
+import type { Load, LoadMeans, RirChip } from '@gym-next/core'
 
 export const NOT_SET = 'not set'
 
@@ -40,16 +40,21 @@ export interface SetRowLabelInput {
   state: SetRowState
   /** Last time's values, read as part of the same stop. */
   previous?: { load: Load | null; loadMeans: LoadMeans | null; reps: number | null } | null
+  /** A warm-up row reads "Warm-up 1" instead of "Set 1". */
+  warmup?: boolean
+  /** The logged reps in reserve, read after the state. */
+  rir?: number | null
 }
 
 /** One VoiceOver stop per set row: "Set 2, 75 pounds each, 8 reps, done". */
 export function setRowLabel(row: SetRowLabelInput): string {
   const parts = [
-    `Set ${row.index}`,
+    `${row.warmup === true ? 'Warm-up' : 'Set'} ${row.index}`,
     loadWords(row.load, row.loadMeans),
     repsWords(row.reps),
     STATE_WORDS[row.state],
   ]
+  if (row.rir != null) parts.push(rirWords(row.rir))
   if (row.previous)
     parts.push(
       `previous ${loadWords(row.previous.load, row.previous.loadMeans)}`,
@@ -73,4 +78,31 @@ export function movedAnnouncement(name: string, position: number): string {
 /** Announced when a move is refused at the edge of the list. */
 export function moveRefusedAnnouncement(name: string, direction: MoveDirection): string {
   return `${name} is already ${direction === 'up' ? 'first' : 'last'}`
+}
+
+/** "2 reps in reserve", "1 rep in reserve"; 5 and up reads "5 or more" like the 5+ chip. */
+export function rirWords(rir: number): string {
+  if (rir >= 5) return '5 or more reps in reserve'
+  return `${rir} ${rir === 1 ? 'rep' : 'reps'} in reserve`
+}
+
+/** A reps-in-reserve chip: "2 reps in reserve", "5 or more reps in reserve". */
+export function rirChipLabel(chip: RirChip): string {
+  return rirWords(chip === '5+' ? 5 : chip)
+}
+
+function durationWords(ms: number): string {
+  const total = Math.ceil(Math.max(0, ms) / 1000)
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  const parts: string[] = []
+  if (m > 0) parts.push(`${m} ${m === 1 ? 'minute' : 'minutes'}`)
+  if (s > 0 || m === 0) parts.push(`${s} ${s === 1 ? 'second' : 'seconds'}`)
+  return parts.join(' ')
+}
+
+/** The rest dock: "Rest, 1 minute 23 seconds left", "Rest paused, 10 seconds left", "Rest done". */
+export function restLabel(phase: 'running' | 'paused' | 'over', remainingMs: number): string {
+  if (phase === 'over') return 'Rest done'
+  return `${phase === 'paused' ? 'Rest paused' : 'Rest'}, ${durationWords(remainingMs)} left`
 }

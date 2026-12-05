@@ -1,8 +1,13 @@
-import { fromKg, type PrMetric, sessionOffsetMinutes } from '@gym-next/core'
+import { fromKg, type PrMetric, type RuleId, sessionOffsetMinutes } from '@gym-next/core'
+import { useState } from 'react'
+import { StyleSheet, View } from 'react-native'
 import { useView } from '../../app-context.tsx'
+import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
 import { useNav } from '../../nav/nav-context.ts'
+import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Empty, ListRow, Screen, Text } from '../../ui/index.ts'
 import { clockText, loadText, wallTime } from './format.ts'
+import { nextTimeLines, nextTimeReason } from './next-time.ts'
 import { finishSummary } from './session-model.ts'
 import { useUnit } from './use-train.ts'
 
@@ -19,6 +24,7 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
   const nav = useNav()
   const unit = useUnit()
   const summary = finishSummary(view, workoutId)
+  const [why, setWhy] = useState<RuleId | null>(null)
   if (summary === null) {
     return (
       <Screen title="Workout">
@@ -63,7 +69,48 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
           ))}
         </Card>
       )}
+      <NextTime workoutId={workoutId} unit={unit} onWhy={setWhy} />
       <Button title="Done" onPress={nav.pop} />
+      <WhyThisSheet id={why} onClose={() => setWhy(null)} />
     </Screen>
   )
 }
+
+/** S10: one line per progressing item; the next session opens at these values. */
+function NextTime({
+  workoutId,
+  unit,
+  onWhy,
+}: {
+  workoutId: string
+  unit: 'kg' | 'lb'
+  onWhy: (id: RuleId) => void
+}) {
+  const lines = nextTimeLines(useView(), workoutId)
+  if (lines.length === 0) return null
+  return (
+    <Card>
+      <Text variant="headline" accessibilityRole="header">
+        Next time
+      </Text>
+      {lines.map((line) => (
+        <View key={line.itemId} style={styles.line}>
+          <ListRow
+            title={line.exerciseName}
+            value={`${loadText(line.load, unit)} × ${line.reps}`}
+            detail={nextTimeReason(line)}
+          />
+          <WhyLink
+            title="Why?"
+            accessibilityLabel={`Why this for ${line.exerciseName}`}
+            onPress={() => onWhy(line.why)}
+          />
+        </View>
+      ))}
+    </Card>
+  )
+}
+
+const styles = StyleSheet.create({
+  line: { gap: spacing.xxs },
+})

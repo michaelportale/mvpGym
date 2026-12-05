@@ -53,4 +53,31 @@ describe('session store (device-local, never synced)', () => {
     createSessionStore(db).saveDraft(draft('s1'))
     expect(createSessionStore(db).draft('s1')).toEqual(draft('s1'))
   })
+
+  it('keeps one rest per session, running or paused, and a second store sees it', () => {
+    const db = nodeSqlDb(':memory:')
+    const store = createSessionStore(db)
+    expect(store.rest('w1')).toBeNull()
+    const running = { workoutId: 'w1', setId: 's1', deadlineMs: 90_000, pausedRemainingMs: null }
+    store.saveRest(running)
+    expect(createSessionStore(db).rest('w1')).toEqual(running)
+    const paused = { workoutId: 'w1', setId: 's2', deadlineMs: null, pausedRemainingMs: 30_000 }
+    store.saveRest(paused)
+    expect(store.rest('w1')).toEqual(paused)
+    store.clearRest('w1')
+    expect(store.rest('w1')).toBeNull()
+  })
+
+  it('a session flag is set once and dropped with the session, with its rest', () => {
+    const store = createSessionStore(nodeSqlDb(':memory:'))
+    expect(store.flag('w1', 'alerts-off-shown')).toBe(false)
+    store.setFlag('w1', 'alerts-off-shown')
+    store.setFlag('w1', 'alerts-off-shown')
+    expect(store.flag('w1', 'alerts-off-shown')).toBe(true)
+    expect(store.flag('w2', 'alerts-off-shown')).toBe(false)
+    store.saveRest({ workoutId: 'w1', setId: 's1', deadlineMs: 1, pausedRemainingMs: null })
+    store.dropSession('w1')
+    expect(store.flag('w1', 'alerts-off-shown')).toBe(false)
+    expect(store.rest('w1')).toBeNull()
+  })
 })

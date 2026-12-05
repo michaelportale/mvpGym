@@ -6,6 +6,9 @@ import {
   moveRefusedAnnouncement,
   NOT_SET,
   repsWords,
+  restLabel,
+  rirChipLabel,
+  rirWords,
   setRowLabel,
 } from './labels.ts'
 
@@ -55,5 +58,42 @@ describe('a11y labels', () => {
     expect(movedAnnouncement('Bench press', 2)).toBe('Bench press moved to position 2')
     expect(moveRefusedAnnouncement('Squat', 'up')).toBe('Squat is already first')
     expect(moveRefusedAnnouncement('Squat', 'down')).toBe('Squat is already last')
+  })
+
+  it('a warm-up row reads as a warm-up, and a logged RIR is read in words', () => {
+    expect(
+      setRowLabel({
+        index: 1,
+        load: { value: 40, unit: 'kg' },
+        loadMeans: null,
+        reps: 6,
+        state: 'pending',
+        warmup: true,
+      }),
+    ).toBe('Warm-up 1, 40 kilograms, 6 reps, to do')
+    expect(
+      setRowLabel({
+        index: 2,
+        load: { value: 100, unit: 'kg' },
+        loadMeans: null,
+        reps: 5,
+        state: 'done',
+        rir: 2,
+      }),
+    ).toBe('Set 2, 100 kilograms, 5 reps, done, 2 reps in reserve')
+    expect(rirWords(1)).toBe('1 rep in reserve')
+    expect(rirWords(5)).toBe('5 or more reps in reserve')
+  })
+
+  it('rest reads minutes and seconds in words, or that it is done or paused', () => {
+    expect(restLabel('running', 83_000)).toBe('Rest, 1 minute 23 seconds left')
+    expect(restLabel('running', 60_000)).toBe('Rest, 1 minute left')
+    expect(restLabel('paused', 9_500)).toBe('Rest paused, 10 seconds left')
+    expect(restLabel('over', 0)).toBe('Rest done')
+  })
+
+  it('RIR chips name the value and the selection', () => {
+    expect(rirChipLabel(0)).toBe('0 reps in reserve')
+    expect(rirChipLabel('5+')).toBe('5 or more reps in reserve')
   })
 })

@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import type { TabId } from '../nav/routes.ts'
 import { DumbbellIcon } from '../ui/index.ts'
+import { RestAlertsService } from './train/RestAlertsService.tsx'
 import { TrainRoot } from './train/TrainRoot.tsx'
 
 export interface TabDef {
@@ -11,6 +12,11 @@ export interface TabDef {
   Icon: ComponentType<{ color: string; size: number }>
   /** The tab's root screen; it renders its own <Screen>. */
   Root: ComponentType
+  /**
+   * Optional: rendered once, always mounted while signed in, with no UI (e.g. Train's rest alerts,
+   * which reconcile at launch and open Train when an alert is tapped).
+   */
+  Service?: ComponentType
 }
 
 /**
@@ -18,5 +24,5 @@ export interface TabDef {
  * leaves out any tab not listed here. With none, Settings is the root and there is no tab bar.
  */
 export const TABS: readonly TabDef[] = [
-  { id: 'train', title: 'Train', Icon: DumbbellIcon, Root: TrainRoot },
+  { id: 'train', title: 'Train', Icon: DumbbellIcon, Root: TrainRoot, Service: RestAlertsService },
 ]

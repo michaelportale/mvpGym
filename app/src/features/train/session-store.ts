@@ -1,6 +1,7 @@
-// S1/S2 device-local session state in the app's SQLite file: drafts (typed values not logged) and
-// per-session UI state (last seen, open editor, Resume). Never synced, so no contract change.
-import type { Load, Unit } from '@gym-next/core'
+// S1/S2/S4 device-local session state in the app's SQLite file: drafts (typed values not logged),
+// per-session UI state (last seen, open editor, Resume), the rest timer and once-per-session
+// flags. Never synced, so no contract change.
+import type { Load, Rest, Unit } from '@gym-next/core'
 import type { SqlDb } from '../../storage/sql-db.ts'
 
 export interface Draft {
@@ -30,10 +31,26 @@ export interface SessionStore {
   clearDraft(setId: string): void
   ui(workoutId: string): SessionUi
   setUi(ui: SessionUi): void
-  /** Finish or discard: forget the session's drafts and UI state. */
+  /** S4: the session's one rest, running or paused; null when none. */
+  rest(workoutId: string): Rest | null
+  saveRest(rest: Rest): void
+  clearRest(workoutId: string): void
+  /** A once-per-session flag, such as "the alerts-off notice was shown". */
+  flag(workoutId: string, name: SessionFlag): boolean
+  setFlag(workoutId: string, name: SessionFlag): void
+  /** Finish or discard: forget the session's drafts, UI state, rest and flags. */
   dropSession(workoutId: string): void
   /** One write for several changes (backgrounding writes the draft and the UI state together). */
   transaction<T>(fn: () => T): T
+}
+
+export type SessionFlag = 'alerts-off-shown'
+
+type RestRecord = {
+  workout_id: string
+  set_id: string
+  deadline_ms: number | null
+  paused_remaining_ms: number | null
 }
 
 type DraftRecord = {
@@ -79,6 +96,17 @@ export function createSessionStore(db: SqlDb): SessionStore {
     last_seen INTEGER,
     keypad_set_id TEXT,
     resumed_at INTEGER
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS local_rest (
+    workout_id TEXT PRIMARY KEY,
+    set_id TEXT NOT NULL,
+    deadline_ms INTEGER,
+    paused_remaining_ms INTEGER
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS local_session_flags (
+    workout_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (workout_id, name)
   )`)
   return {
     saveDraft(d) {
@@ -136,10 +164,54 @@ export function createSessionStore(db: SqlDb): SessionStore {
         ui.resumedAtMs,
       )
     },
+    rest(workoutId) {
+      const r = db.get<RestRecord>('SELECT * FROM local_rest WHERE workout_id = ?', workoutId)
+      return r === undefined
+        ? null
+        : {
+            workoutId: r.workout_id,
+            setId: r.set_id,
+            deadlineMs: r.deadline_ms,
+            pausedRemainingMs: r.paused_remaining_ms,
+          }
+    },
+    saveRest(rest) {
+      db.run(
+        `INSERT INTO local_rest (workout_id, set_id, deadline_ms, paused_remaining_ms)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(workout_id) DO UPDATE SET set_id = excluded.set_id,
+           deadline_ms = excluded.deadline_ms, paused_remaining_ms = excluded.paused_remaining_ms`,
+        rest.workoutId,
+        rest.setId,
+        rest.deadlineMs,
+        rest.pausedRemainingMs,
+      )
+    },
+    clearRest(workoutId) {
+      db.run('DELETE FROM local_rest WHERE workout_id = ?', workoutId)
+    },
+    flag(workoutId, name) {
+      return (
+        db.get<{ name: string }>(
+          'SELECT name FROM local_session_flags WHERE workout_id = ? AND name = ?',
+          workoutId,
+          name,
+        ) !== undefined
+      )
+    },
+    setFlag(workoutId, name) {
+      db.run(
+        'INSERT OR IGNORE INTO local_session_flags (workout_id, name) VALUES (?, ?)',
+        workoutId,
+        name,
+      )
+    },
     dropSession(workoutId) {
       db.transaction(() => {
         db.run('DELETE FROM local_drafts WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_ui WHERE workout_id = ?', workoutId)
+        db.run('DELETE FROM local_rest WHERE workout_id = ?', workoutId)
+        db.run('DELETE FROM local_session_flags WHERE workout_id = ?', workoutId)
       })
     },
     transaction: (fn) => db.transaction(fn),

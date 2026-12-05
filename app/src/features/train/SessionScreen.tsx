@@ -1,5 +1,5 @@
-import type { PlausibilityFlag } from '@gym-next/core'
-import { useEffect, useReducer, useRef, useState } from 'react'
+import type { PlausibilityFlag, RuleId, WarmupSet } from '@gym-next/core'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { AppState, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native'
 import {
   movedAnnouncement,
@@ -8,6 +8,7 @@ import {
   setRowLabel,
 } from '../../a11y/labels.ts'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
+import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { colors, radii, sizes, spacing, timing } from '../../theme/tokens.ts'
 import {
@@ -16,6 +17,7 @@ import {
   CheckIcon,
   confirm,
   Empty,
+  FadeIn,
   Screen,
   Sheet,
   Tap,
@@ -25,12 +27,17 @@ import {
 import { AddExerciseSheet } from './AddExerciseSheet.tsx'
 import { deviceNow } from './clock.ts'
 import { FinishSummaryScreen } from './FinishSummaryScreen.tsx'
+import { hapticFor } from './feedback.ts'
 import { clockText, displayLoad, flagMessage, loadText } from './format.ts'
 import { OvernightSheet } from './OvernightSheet.tsx'
+import { RestDock } from './RestDock.tsx'
+import { alertsOffNotice, nextLine } from './rest-alerts.ts'
+import { controlRest, type RestControl } from './rest-model.ts'
 import { SetEditor } from './SetEditor.tsx'
 import {
   addExercise,
   addSet,
+  addWarmups,
   backgroundSession,
   type CompleteResult,
   completeSet,
@@ -60,9 +67,10 @@ import {
   type UndoToken,
   undo,
   type WriteOpts,
+  warmupPrompt,
 } from './session-model.ts'
 import { createTapGuard } from './tap-guard.ts'
-import { newRowId, useElapsed, useSessionStore, useUnit } from './use-train.ts'
+import { newRowId, useElapsed, useRestAlerts, useSessionStore, useUnit } from './use-train.ts'
 
 type Outcome = { status: 'saved' | 'logged'; undo: UndoToken } | Refusal | { status: 'last_set' }
 
@@ -75,10 +83,24 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const haptics = useHaptics()
   const unit = useUnit()
   const store = useSessionStore()
-  // Drafts live in the device-local store; bump to re-read them after a change.
+  const { alerts, snapshot } = useRestAlerts()
+  // Drafts and the rest live in the device-local store; bump to re-read them after a change.
   const [, refreshDrafts] = useReducer((n: number) => n + 1, 0)
   const drafts = store.draftsFor(workoutId)
   const session = sessionView(view, workoutId, drafts)
+  const rest = readRest(store, workoutId)
+  const [why, setWhy] = useState<RuleId | null>(null)
+  const [alertsOff, setAlertsOff] = useState(false)
+  // S5: whenever the rest or what comes next changes, make the scheduled alert match it.
+  const alertKey = JSON.stringify([rest, nextLine(session)])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reconcile when the alert inputs change
+  useEffect(() => {
+    void alerts.reconcile(snapshot)
+  }, [alertKey, alerts, snapshot])
+  const restEnded = useCallback(() => {
+    haptics.play('rest-ended')
+    announcer.say('Rest over')
+  }, [haptics, announcer])
   const [frozen, setFrozen] = useState(false)
   const [last, setLast] = useState<{ label: string; token: UndoToken } | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
@@ -171,9 +193,25 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       setEditing(set.id)
       return false
     }
-    const ok = settle(result, `${group.name}, set ${set.number} done`)
-    if (ok) haptics.play('saved')
+    // settle plays the failure haptic itself; a logged set earns the one saved haptic (S6).
+    const ok = settle(result, `${group.name}, ${setName(set)} done`)
+    if (ok && hapticFor(result, 'tap') === 'saved') haptics.play('saved')
+    if (result.status === 'logged' && result.rest !== null) {
+      // S5: the first rest start may ask for notification permission; never awaited by the log.
+      void alerts.restStarted(snapshot).then((permission) => {
+        if (alertsOffNotice(store, workoutId, permission)) setAlertsOff(true)
+      })
+    }
     return ok
+  }
+
+  function restControl(control: RestControl) {
+    try {
+      controlRest(store, workoutId, control, Date.now())
+    } catch {
+      // The rest is device-local; a failed write leaves the old one showing.
+    }
+    refreshDrafts()
   }
 
   async function finish(end?: string) {
@@ -294,6 +332,13 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
             <ExerciseCard
               group={group}
               unit={unit}
+              warmup={warmupPrompt(view, workoutId, group.key, drafts)}
+              onAddWarmups={() => {
+                const result = addWarmups(engine, workoutId, group.key, { newId: newRowId }, opts())
+                if (result.status === 'none') refreshDrafts()
+                else settle(result, `Warm-ups added to ${group.name}`)
+              }}
+              onWhy={setWhy}
               currentSetId={session.currentSetId}
               first={index === 0}
               last={index === session.groups.length - 1}
@@ -351,6 +396,21 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           />
         </View>
       )}
+      {alertsOff && (
+        <Text variant="secondary" tone="secondary" accessibilityLiveRegion="polite">
+          Rest alerts are off. Turn on notifications for mvpGym in Settings to get one when rest
+          ends.
+        </Text>
+      )}
+      {rest !== null && (
+        <RestDock
+          key={rest.setId}
+          rest={rest}
+          onControl={restControl}
+          onEnded={restEnded}
+          onWhy={() => setWhy('rest-defaults')}
+        />
+      )}
       <PrimarySlot
         action={primaryAction(view, workoutId, drafts)}
         session={session}
@@ -372,7 +432,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
 
       <Sheet
         visible={editingSet !== null}
-        title={editingSet ? `${editingSet.group.name}, set ${editingSet.set.number}` : 'Set'}
+        title={editingSet ? `${editingSet.group.name}, ${setName(editingSet.set)}` : 'Set'}
         onClose={closeEditor}
       >
         {editingSet !== null && (
@@ -395,8 +455,13 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
             }}
             onKeepDraft={(entry) => {
               try {
-                keepDraft(store, { id: editingSet.set.id, workoutId }, entry, Date.now())
-                announcer.success(`${editingSet.group.name}, set ${editingSet.set.number} kept`)
+                keepDraft(
+                  store,
+                  { id: editingSet.set.id, workoutId },
+                  { load: entry.load, reps: entry.reps },
+                  Date.now(),
+                )
+                announcer.success(`${editingSet.group.name}, ${setName(editingSet.set)} kept`)
                 refreshDrafts()
                 closeEditor()
               } catch {
@@ -405,12 +470,12 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
             }}
             onSave={(edit: SetEdit, label: string) => {
               const result = editSet(engine, editingSet.set.id, edit, opts())
-              if (settle(result, `${editingSet.group.name}, set ${editingSet.set.number} ${label}`))
+              if (settle(result, `${editingSet.group.name}, ${setName(editingSet.set)} ${label}`))
                 closeEditor()
             }}
             onDelete={() => {
               const result = deleteSet(engine, editingSet.set.id, opts())
-              if (settle(result, `${editingSet.group.name}, set ${editingSet.set.number} deleted`))
+              if (settle(result, `${editingSet.group.name}, ${setName(editingSet.set)} deleted`))
                 closeEditor()
             }}
           />
@@ -443,6 +508,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         }}
       />
 
+      <WhyThisSheet id={why} onClose={() => setWhy(null)} />
+
       <OvernightSheet
         visible={frozen}
         workout={session.workout}
@@ -462,6 +529,19 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       />
     </Screen>
   )
+}
+
+/** "set 2", or "warm-up 1" for a warm-up row. */
+function setName(set: SessionSet): string {
+  return `${set.kind === 'warmup' ? 'warm-up' : 'set'} ${set.number}`
+}
+
+function readRest(store: ReturnType<typeof useSessionStore>, workoutId: string) {
+  try {
+    return store.rest(workoutId)
+  } catch {
+    return null
+  }
 }
 
 function findSet(session: SessionView, setId: string | null) {
@@ -501,7 +581,7 @@ function PrimarySlot({
   if (action.kind === 'enter')
     return (
       <Button
-        title={`Enter ${group.name}, set ${set.number}`}
+        title={`Enter ${group.name}, ${setName(set)}`}
         accessibilityHint="Opens the set to enter its weight and reps"
         onPress={() => onPress(action)}
       />
@@ -510,7 +590,7 @@ function PrimarySlot({
   return (
     <Button
       title={`Done: ${loadText(shown.load, unit)} × ${shown.reps}`}
-      accessibilityHint={`Logs ${group.name}, set ${set.number} as shown`}
+      accessibilityHint={`Logs ${group.name}, ${setName(set)} as shown`}
       onPress={() => onPress(action)}
     />
   )
@@ -533,6 +613,9 @@ function Elapsed({ startedAt }: { startedAt: string }) {
 function ExerciseCard({
   group,
   unit,
+  warmup,
+  onAddWarmups,
+  onWhy,
   currentSetId,
   first,
   last,
@@ -545,6 +628,10 @@ function ExerciseCard({
 }: {
   group: ExerciseGroup
   unit: 'kg' | 'lb'
+  /** S7: the warm-up ramp offered on this exercise, or null. */
+  warmup: WarmupSet[] | null
+  onAddWarmups: () => void
+  onWhy: (id: RuleId) => void
   currentSetId: string | null
   first: boolean
   last: boolean
@@ -567,6 +654,23 @@ function ExerciseCard({
           {group.item.note}
         </Text>
       )}
+      {warmup !== null && (
+        <View style={styles.warmup}>
+          <Text variant="secondary">
+            Warm up first: {warmup.map((w) => `${loadText(w.load, unit)} × ${w.reps}`).join(', ')}
+          </Text>
+          <Button
+            variant="secondary"
+            title="Add warm-ups"
+            accessibilityHint={`Adds ${warmup.length} warm-up sets before the first working set`}
+            onPress={onAddWarmups}
+          />
+          <View style={styles.links}>
+            <WhyLink title="Why these loads?" onPress={() => onWhy('warmup-loads')} />
+            <WhyLink title="Why offered here?" onPress={() => onWhy('warmup-prompt')} />
+          </View>
+        </View>
+      )}
       {group.sets.map((set) => {
         const state = set.done ? 'done' : set.id === currentSetId ? 'active' : 'pending'
         const shown = set.draft ?? set
@@ -576,6 +680,8 @@ function ExerciseCard({
           loadMeans,
           reps: shown.reps,
           state,
+          warmup: set.kind === 'warmup',
+          rir: set.done ? set.rir : null,
         })
         const draftWords =
           set.draft === null ? '' : set.draft.notSaved ? ', not saved' : ', draft, not logged'
@@ -593,9 +699,9 @@ function ExerciseCard({
               ]}
             >
               <Text variant="number" tone="secondary" style={styles.index}>
-                {set.side === null
-                  ? String(set.number)
-                  : `${set.number}${set.side === 'left' ? 'L' : 'R'}`}
+                {`${set.kind === 'warmup' ? 'W' : ''}${set.number}${
+                  set.side === null ? '' : set.side === 'left' ? 'L' : 'R'
+                }`}
               </Text>
               <Text variant="number" style={styles.fill}>
                 {loadText(shown.load, unit)} × {shown.reps ?? '–'}
@@ -605,7 +711,16 @@ function ExerciseCard({
                   {set.draft.notSaved ? 'Not saved' : 'Draft'}
                 </Text>
               )}
-              {state === 'done' && <CheckIcon color={colors.accentDone} />}
+              {set.done && set.rir !== null && (
+                <Text variant="caption" tone="secondary">
+                  RIR {set.rir >= 5 ? '5+' : set.rir}
+                </Text>
+              )}
+              {state === 'done' && (
+                <FadeIn motion="quick" pop>
+                  <CheckIcon color={colors.accentDone} />
+                </FadeIn>
+              )}
               {state === 'active' && set.draft === null && (
                 <Text variant="caption" tone="accent">
                   Next
@@ -728,4 +843,6 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   sheet: { gap: spacing.md },
+  warmup: { gap: spacing.sm },
+  links: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
 })

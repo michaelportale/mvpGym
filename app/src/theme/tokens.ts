@@ -96,6 +96,14 @@ export function durations(reduceMotion: boolean): Record<keyof typeof MOTION, nu
   return reduceMotion ? { quick: 0, standard: 0, slow: 0 } : { ...MOTION }
 }
 
+export type MotionName = keyof typeof MOTION
+
+/** One named duration; 0 under Reduce Motion. An unknown name throws, so a typo never animates. */
+export function motionDuration(name: string, reduceMotion: boolean): number {
+  if (!Object.hasOwn(MOTION, name)) throw new RangeError(`unknown motion ${name}`)
+  return durations(reduceMotion)[name as MotionName]
+}
+
 function luminance(hex: string): number {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex)) throw new RangeError(`expected #rrggbb, got ${hex}`)
   const [r, g, b] = [1, 3, 5].map((i) => {

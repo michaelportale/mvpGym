@@ -1,4 +1,4 @@
-// The Train session model (app Task 4; session spec S1-S3; owner decisions D2, D5, D7).
+// The Train session model (app Task 4; session spec S1-S4, S9; owner decisions D2, D4, D5, D7).
 // Every write goes through engine.mutate with a training mutation; the rules come from core
 // (planSession, fillForwardPatches, checkSet, completeBlocker, freezeState, insertPositions, ...).
 // Screens stay thin: they read sessionView and call these functions.
@@ -17,6 +17,7 @@ import {
   freezeState,
   insertPositions,
   isFinished,
+  isOver,
   type Load,
   lastActivityMs,
   moveWithGroups,
@@ -28,16 +29,23 @@ import {
   planItem,
   planRow,
   planSession,
+  type Rest,
   type Routine,
   type RoutineItem,
   type RowReader,
+  restSecondsFor,
+  restsAfterSet,
+  type SetKind,
   type SetLog,
   type SyncEngine,
   setRow,
+  startRest,
   startSessionMutations,
   type TrainingRow,
   undoneSets,
+  type WarmupSet,
   type Workout,
+  warmupPromptFor,
   workoutVolumeKg,
 } from '@gym-next/core'
 import { newRowId } from './ids.ts'
@@ -159,10 +167,16 @@ function setRowsOf(view: RowReader, workoutId: string): SetRowData[] {
 
 export interface SessionSet {
   id: string
-  /** 1-based number within its exercise block (a per-side pair shares one number). */
+  /**
+   * 1-based number within its exercise block (a per-side pair shares one number). Warm-ups are
+   * numbered on their own (W1, W2), so the working sets still read 1, 2, 3.
+   */
   number: number
+  kind: SetKind
   load: Load | null
   reps: number | null
+  /** Reps in reserve as stored (S9); null when not entered. */
+  rir: number | null
   side: 'left' | 'right' | null
   done: boolean
   /** S1: typed values not logged; shown in draft style, never counted or synced. */
@@ -234,6 +248,7 @@ export function sessionView(
     const first = block[0] as SetRowData
     const exercise = lookup(first.exerciseId) ?? null
     let number = 0
+    let warmups = 0
     return {
       key: first.id,
       exerciseId: first.exerciseId,
@@ -241,13 +256,18 @@ export function sessionView(
       exercise,
       item: items[index] ?? null,
       sets: block.map((row) => {
-        if (row.side !== 'right' || row.parentId === null) number += 1
+        const warmup = row.kind === 'warmup'
+        const counts = row.side !== 'right' || row.parentId === null
+        if (counts && warmup) warmups += 1
+        else if (counts) number += 1
         const draft = row.completedAt === null ? draftOf.get(row.id) : undefined
         return {
           id: row.id,
-          number,
+          number: warmup ? warmups : number,
+          kind: row.kind,
           load: row.load,
           reps: row.reps,
+          rir: row.rir,
           side: row.side ?? null,
           done: row.completedAt !== null,
           draft:
@@ -306,6 +326,79 @@ export function freezeOf(view: RowReader, workoutId: string, opts: WriteOpts): '
   const workout = workoutOf(view, workoutId)
   if (workout === null) return 'live'
   return freezeState(workout, sessionActivityMs(workout, opts), Date.parse(opts.now))
+}
+
+/** D4: the training defaults that live in synced settings; null means "use the register's". */
+export interface TrainingSettings {
+  restSeconds: number | null
+  bar: Load | null
+}
+
+export function trainingSettings(view: RowReader): TrainingSettings {
+  const row = view.list('settings')[0]
+  const rest = row?.restSeconds
+  const bar = row?.bar as { value?: unknown; unit?: unknown } | null | undefined
+  return {
+    restSeconds: typeof rest === 'number' && Number.isInteger(rest) && rest > 0 ? rest : null,
+    bar:
+      bar != null && typeof bar.value === 'number' && (bar.unit === 'kg' || bar.unit === 'lb')
+        ? { value: bar.value, unit: bar.unit }
+        : null,
+  }
+}
+
+/**
+ * S4: the rest that logging `setId` starts, or null (a warm-up, or a superset round not yet
+ * closed). Its length is the block's routine item rest (the longest in its superset), else the
+ * settings default, else the register's 90 s.
+ */
+export function restAfterLog(
+  view: RowReader,
+  workoutId: string,
+  setId: string,
+  nowMs: number,
+): Rest | null {
+  const rows = setRowsOf(view, workoutId)
+  const set = rows.find((row) => row.id === setId)
+  if (set === undefined) return null
+  const workout = view.read('workouts', workoutId)
+  const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
+  const grouped = blocks(rows)
+  const items = itemsForBlocks(routine, grouped)
+  const item = items[grouped.findIndex((block) => block.some((row) => row.id === setId))] ?? null
+  const group = item?.group ?? null
+  const groupItems =
+    group === null ? [] : (routine?.items ?? []).filter((other) => other.group === group)
+  return startRest({
+    workoutId,
+    set,
+    restSeconds: restSecondsFor(item, groupItems, undefined, trainingSettings(view).restSeconds),
+    nowMs,
+    closesRound: restsAfterSet(rows, setId),
+  })
+}
+
+/**
+ * Keeps the stored rest honest after a change: a rest whose set is gone or no longer done (Undo,
+ * Mark not done, delete), or whose session is gone or finished, is cleared. Best effort.
+ */
+function settleRest(view: RowReader, store: SessionStore | undefined, workoutId: string): void {
+  if (store === undefined) return
+  try {
+    const rest = store.rest(workoutId)
+    if (rest === null) return
+    const workout = view.read('workouts', workoutId)
+    const set = view.read('sets', rest.setId)
+    if (
+      workout === undefined ||
+      workout.endedAt != null ||
+      set === undefined ||
+      set.completedAt == null
+    )
+      store.clearRest(workoutId)
+  } catch {
+    // The rest is device-local and best effort; the logged sets are what count.
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -508,9 +601,11 @@ export function undo(
   deps: { newId: () => string },
   opts: WriteOpts,
 ): Saved | Refusal {
-  return guarded(engine, token.workoutId, opts, () =>
-    transact(engine, token.workoutId, (w) => reverse(w, token, deps.newId)),
-  )
+  return guarded(engine, token.workoutId, opts, () => {
+    const result = transact(engine, token.workoutId, (w) => reverse(w, token, deps.newId))
+    if (result.status === 'saved') settleRest(engine.view(), opts.store, token.workoutId)
+    return result
+  })
 }
 
 /** D2 freeze check before any write of an open session. */
@@ -586,10 +681,22 @@ export function startEmpty(
   return started(result, id)
 }
 
-export type Entry = 'as_prescribed' | { load: Load | null; reps: number | null }
+/**
+ * What a log writes. `rir` is optional (S9): left out, the stored value is untouched; a number
+ * (0 included) writes it; null clears it. It is ignored where RIR does not apply (rirApplies).
+ */
+export type Entry =
+  | 'as_prescribed'
+  | { load: Load | null; reps: number | null; rir?: number | null }
+
+/** S9: RIR is entered on working sets only, and on a per-side pair only on the second side. */
+export function rirApplies(set: { kind: SetKind; side?: 'left' | 'right' | null }): boolean {
+  return set.kind === 'working' && set.side !== 'left'
+}
 
 export type CompleteResult =
-  | { status: 'logged'; undo: UndoToken }
+  /** `rest` is the rest this log started (S4), null when it started none. */
+  | { status: 'logged'; undo: UndoToken; rest: Rest | null }
   /** Plausibility flags: ask, then call again with `confirmed: true`. */
   | { status: 'confirm'; flags: PlausibilityFlag[] }
   /** A second tap on a done set: nothing written. */
@@ -616,14 +723,19 @@ export function completeSet(
     const draft = opts.store?.draft(setId) ?? null
     const values =
       entry !== 'as_prescribed'
-        ? entry
+        ? { load: entry.load, reps: entry.reps }
         : draft !== null
           ? { load: draft.load, reps: draft.reps }
           : { load: set.load, reps: set.reps }
+    const rir =
+      entry !== 'as_prescribed' && entry.rir !== undefined && rirApplies(set)
+        ? entry.rir
+        : undefined
     const exercise = lookupOf(view)(set.exerciseId)
     const missing = completeBlocker(values, { loadKind: exercise?.loadKind ?? 'external' })
     if (missing !== null) return { status: 'blocked', missing }
-    if (!opts.confirmed) {
+    // Warm-ups never count toward plausibility (S8): a ramp step is meant to be light.
+    if (!opts.confirmed && set.kind === 'working') {
       const flags = checkSet(
         { exerciseId: set.exerciseId, ...values },
         { prescribed: { load: set.load, reps: set.reps }, workouts: workoutsOf(view) },
@@ -633,14 +745,26 @@ export function completeSet(
     const completed: SetRowData = { ...set, ...values, completedAt: opts.now }
     const patches = fillForwardPatches(setRowsOf(view, set.workoutId), completed)
     const result = transact(engine, set.workoutId, (w) => {
-      w.updateSet(setId, { load: values.load, reps: values.reps, completedAt: opts.now })
+      w.updateSet(setId, {
+        load: values.load,
+        reps: values.reps,
+        ...(rir === undefined ? {} : { rir }),
+        completedAt: opts.now,
+      })
       for (const { id, patch } of patches) w.updateSet(id, patch)
     })
     const store = opts.store
+    let rest: Rest | null = null
     if (store) {
       try {
-        if (result.status === 'saved') store.clearDraft(setId)
-        else
+        if (result.status === 'saved') {
+          store.clearDraft(setId)
+          rest = restAfterLog(engine.view(), set.workoutId, setId, Date.parse(opts.now))
+          const previous = store.rest(set.workoutId)
+          if (rest !== null) store.saveRest(rest)
+          else if (previous !== null && isOver(previous, Date.parse(opts.now)))
+            store.clearRest(set.workoutId)
+        } else
           store.saveDraft({
             setId,
             workoutId: set.workoutId,
@@ -652,13 +776,15 @@ export function completeSet(
         // The draft store is best effort; the synced row is what counts.
       }
     }
-    return result.status === 'saved' ? { status: 'logged', undo: result.undo } : result
+    return result.status === 'saved' ? { status: 'logged', undo: result.undo, rest } : result
   })
 }
 
 export interface SetEdit {
   load?: Load | null
   reps?: number | null
+  /** S9: a number writes it, null clears it; ignored where RIR does not apply. */
+  rir?: number | null
   /** Only `false`: mark a done set not done. Completing goes through completeSet. */
   done?: false
 }
@@ -674,12 +800,15 @@ export function editSet(
   const patch: Record<string, unknown> = {}
   if (edit.load !== undefined) patch.load = edit.load
   if (edit.reps !== undefined) patch.reps = edit.reps
+  if (edit.rir !== undefined && rirApplies(set)) patch.rir = edit.rir
   if (edit.done === false) patch.completedAt = null
   if (Object.keys(patch).length === 0)
     return { status: 'saved', undo: { workoutId: set.workoutId, ops: [] } }
-  return guarded(engine, set.workoutId, opts, () =>
-    transact(engine, set.workoutId, (w) => w.updateSet(setId, patch)),
-  )
+  return guarded(engine, set.workoutId, opts, () => {
+    const result = transact(engine, set.workoutId, (w) => w.updateSet(setId, patch))
+    if (result.status === 'saved') settleRest(engine.view(), opts.store, set.workoutId)
+    return result
+  })
 }
 
 /** The rows of the block holding `setId`. */
@@ -705,11 +834,12 @@ function newSetRows(
   perSide: boolean,
   positions: number[],
   newId: () => string,
+  kind: 'working' | 'warmup' = 'working',
 ): SetRowData[] {
   const base = {
     workoutId: template.workoutId,
     exerciseId: template.exerciseId,
-    kind: 'working' as const,
+    kind,
     load: template.load,
     reps: template.reps,
     rir: null,
@@ -771,6 +901,7 @@ function deleteRows(
     } catch {
       // A stale draft for a deleted set is never shown.
     }
+    settleRest(engine.view(), store, workoutId)
   }
   return result
 }
@@ -954,6 +1085,87 @@ export function addExercise(
         afterId,
         (positions) => newSetRows(template, perSide, positions, deps.newId),
         perSide ? 2 : 1,
+      ),
+    )
+  })
+}
+
+/**
+ * S7: the warm-up ramp to offer on the block whose key is `blockKey`, or null (core's
+ * warmupPromptFor decides: first exercise for its muscle group, external load above the bar, no
+ * warm-up yet, nothing done). The bar is the settings bar (D4) when set; a draft load on the first
+ * working set wins over the row. Not offered inside a superset until supersets land (S12).
+ */
+export function warmupPrompt(
+  view: RowReader,
+  workoutId: string,
+  blockKey: string,
+  drafts: readonly Draft[] = [],
+): WarmupSet[] | null {
+  const rows = setRowsOf(view, workoutId)
+  const grouped = blocks(rows)
+  const index = grouped.findIndex((block) => block[0]?.id === blockKey)
+  const block = grouped[index]
+  const first = block?.[0]
+  if (block === undefined || first === undefined || first.group != null) return null
+  // A repeated exercise is warmed up once, on its first block.
+  if (grouped.slice(0, index).some((other) => other[0]?.exerciseId === first.exerciseId))
+    return null
+  const workout = view.read('workouts', workoutId)
+  const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
+  const item = itemsForBlocks(routine, grouped)[index] ?? null
+  const itemStep = item !== null && 'step' in item.progression ? item.progression.step : null
+  const draftLoads = new Map(drafts.map((draft) => [draft.setId, draft.load]))
+  return warmupPromptFor(
+    rows,
+    first.exerciseId,
+    lookupOf(view),
+    draftLoads,
+    itemStep,
+    undefined,
+    trainingSettings(view).bar,
+  )
+}
+
+/**
+ * S7 Add warm-ups: inserts the offered ramp as undone warm-up rows before the block's first
+ * working set (a left and right row each for a per-side exercise). `none` when nothing is offered.
+ */
+export function addWarmups(
+  engine: SyncEngine,
+  workoutId: string,
+  blockKey: string,
+  deps: { newId: () => string },
+  opts: WriteOpts,
+): Saved | Refusal | { status: 'none' } {
+  return guarded(engine, workoutId, opts, (): Saved | Refusal | { status: 'none' } => {
+    const view = engine.view()
+    const ramp = warmupPrompt(view, workoutId, blockKey, opts.store?.draftsFor(workoutId) ?? [])
+    if (ramp === null) return { status: 'none' }
+    const rows = setRowsOf(view, workoutId)
+    const block = blockOf(rows, blockKey)
+    const firstWorking = block.find((row) => row.kind === 'working') ?? block[0]
+    if (firstWorking === undefined) return { status: 'none' }
+    const at = rows.indexOf(firstWorking)
+    const afterId = at > 0 ? (rows[at - 1]?.id ?? null) : null
+    const perSide = lookupOf(view)(firstWorking.exerciseId)?.perSide === true
+    const per = perSide ? 2 : 1
+    return transact(engine, workoutId, (w) =>
+      insertRows(
+        w,
+        rows,
+        afterId,
+        (positions) =>
+          ramp.flatMap((step, i) =>
+            newSetRows(
+              { workoutId, exerciseId: firstWorking.exerciseId, load: step.load, reps: step.reps },
+              perSide,
+              positions.slice(i * per, (i + 1) * per),
+              deps.newId,
+              'warmup',
+            ),
+          ),
+        ramp.length * per,
       ),
     )
   })
