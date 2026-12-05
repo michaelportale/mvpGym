@@ -1,6 +1,6 @@
-import { type ProgressionRecommendation, recommendProgression } from './progression.ts'
 import type { ExerciseLookup } from './prs.ts'
 import type { Routine, RoutineItem } from './routine.ts'
+import { type NextTimeRecommendation, recommendNextTime } from './suggestions.ts'
 import type { Load, SetLog, Workout } from './workout.ts'
 
 export interface PlannedSet {
@@ -13,7 +13,7 @@ export interface PlannedSet {
 
 export interface PlannedExercise {
   item: RoutineItem
-  recommendation: ProgressionRecommendation
+  recommendation: NextTimeRecommendation
   sets: PlannedSet[]
 }
 
@@ -26,7 +26,7 @@ export function planSession(
   for (const item of routine.items) {
     const exercise = exercises(item.exerciseId)
     if (exercise === undefined) continue
-    const recommendation = recommendProgression(item, exercise, workouts)
+    const recommendation = recommendNextTime(item, exercise, workouts)
     const sets: PlannedSet[] = Array.from({ length: recommendation.targetSets }, () => ({
       exerciseId: item.exerciseId,
       kind: 'working',
