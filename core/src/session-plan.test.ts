@@ -274,6 +274,21 @@ describe('fillForwardPatches', () => {
     const first = mk('a', 0, { completedAt: 'x' })
     expect(fillForwardPatches([first, mk('b', 1)], first)).toEqual([])
   })
+
+  it('a completed warm-up never fills working sets, and a working set never fills warm-ups', () => {
+    const warm = mk('w', 0, {
+      kind: 'warmup',
+      load: { value: 40, unit: 'kg' },
+      reps: 6,
+      completedAt: 'x',
+    })
+    const work = mk('a', 2, { load: { value: 60, unit: 'kg' }, reps: 8, completedAt: 'x' })
+    const sets = [warm, mk('w2', 1, { kind: 'warmup' }), work, mk('b', 3)]
+    expect(fillForwardPatches(sets, warm)).toEqual([])
+    expect(fillForwardPatches([work, mk('w3', 3, { kind: 'warmup' }), mk('b', 4)], work)).toEqual([
+      { id: 'b', patch: { load: { value: 60, unit: 'kg' }, reps: 8 } },
+    ])
+  })
 })
 
 describe('insertPositions', () => {

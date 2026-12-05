@@ -6,6 +6,7 @@ import {
   muscleGroup,
 } from './increments.ts'
 import type { ExerciseLookup } from './prs.ts'
+import { convert } from './units.ts'
 import { REGISTER, type Register, ruleValue } from './science.ts'
 import { isDone, type Load, type SetLog } from './workout.ts'
 
@@ -44,7 +45,9 @@ export function warmupRamp(
 /**
  * The ramp to offer on an exercise, or null when no warm-up prompt applies. `sessionSets` are in
  * session order; `drafts` maps set ids to unsaved loads that win over the row; `itemStep` is the
- * routine item's progression step, used when it shares the working load's unit.
+ * routine item's progression step, used when it shares the working load's unit. `userBar` is the
+ * bar weight from synced settings (D4); it replaces the register's default bar for a barbell lift,
+ * converted to the working unit and rounded down to the step.
  */
 export function warmupPromptFor(
   sessionSets: readonly SetLog[],
@@ -53,6 +56,7 @@ export function warmupPromptFor(
   drafts?: ReadonlyMap<string, Load | null>,
   itemStep?: Load | null,
   register: Register = REGISTER,
+  userBar: Load | null = null,
 ): WarmupSet[] | null {
   const exercise = lookup(exerciseId)
   if (exercise === undefined || exercise.loadKind !== 'external') return null
@@ -72,7 +76,11 @@ export function warmupPromptFor(
     itemStep && itemStep.unit === load.unit
       ? itemStep.value
       : defaultStep(exercise, load.unit, register).value
-  const bar = defaultBar(exercise, load.unit, register)
+  const registerBar = defaultBar(exercise, load.unit, register)
+  const bar =
+    registerBar === null || userBar === null
+      ? registerBar
+      : floorToStep(convert(userBar.value, userBar.unit, load.unit), step)
   const ramp = warmupRamp(load, { step, bar, register })
   return ramp.length === 0 ? null : ramp
 }

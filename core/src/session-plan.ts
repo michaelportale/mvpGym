@@ -186,12 +186,14 @@ export function fillForwardPatches(
   completed: SetLog,
 ): { id: string; patch: { load?: Load; reps?: number } }[] {
   const completedPosition = sets.find((set) => set.id === completed.id)?.position
-  if (completedPosition === undefined) return []
+  // A warm-up's load is a ramp step, never the working load; only same-kind rows are filled.
+  if (completedPosition === undefined || completed.kind === 'warmup') return []
   const patches: { id: string; patch: { load?: Load; reps?: number } }[] = []
   for (const set of sets) {
     if (
       set.id === completed.id ||
       set.exerciseId !== completed.exerciseId ||
+      set.kind !== completed.kind ||
       set.completedAt !== null ||
       set.position <= completedPosition
     ) {

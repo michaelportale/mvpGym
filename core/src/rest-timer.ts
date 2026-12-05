@@ -9,13 +9,17 @@ export interface Rest {
   pausedRemainingMs: number | null
 }
 
-/** Rest length for an item, using the longest rest among superset members; 0 or null is default. */
+/**
+ * Rest length for an item, using the longest rest among superset members. An item rest of 0 or
+ * null uses the default: the user's from synced settings (D4) when set, else the register's.
+ */
 export function restSecondsFor(
   item: { restSeconds: number | null } | null,
   groupItems: readonly { restSeconds: number | null }[] = [],
   register: Register = REGISTER,
+  userDefault: number | null = null,
 ): number {
-  const fallback = ruleValue('rest-defaults', 'restSeconds', register)
+  const fallback = userDefault ?? ruleValue('rest-defaults', 'restSeconds', register)
   const own = (it: { restSeconds: number | null } | null) =>
     it === null || it.restSeconds === null || it.restSeconds === 0 ? fallback : it.restSeconds
   return Math.max(own(item), ...groupItems.map(own))
