@@ -142,4 +142,24 @@ describe('planSession with pyramids', () => {
     const [plan] = planSession(routine(pyramid), lookup, history)
     expect(plan?.sets.map((s) => s.load)).toEqual([kg(10), kg(13), null])
   })
+
+  it('a second pyramid item of the same exercise reads its own sets from last time', () => {
+    const twice = {
+      id: 'r1',
+      name: 'Arms',
+      note: null,
+      items: [
+        { ...pyramidItem([p(10), p(10)]), id: 'first' },
+        { ...pyramidItem([p(12), p(12)]), id: 'second' },
+      ],
+    }
+    const history = [
+      workout('w1', '01', [set(kg(100), 10), set(kg(100), 10), set(kg(60), 12), set(kg(60), 12)]),
+    ]
+    const plans = planSession(twice, lookup, history)
+    expect(plans.map((plan) => plan.sets.map((s) => s.load))).toEqual([
+      [kg(100), kg(100)],
+      [kg(60), kg(60)],
+    ])
+  })
 })

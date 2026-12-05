@@ -318,3 +318,44 @@ describe('flat rules', () => {
     })
   })
 })
+
+describe('per-side pairs in triple and greyskull', () => {
+  /** One session of per-side pairs: the right row's parentId is its left row's id. */
+  const pairs = (left: number[], right: number[], load: Load = kg(20)): Workout => {
+    const w = sess([], load)
+    w.sets = left.flatMap((l, i) => {
+      const base = { exerciseId: 'squat', kind: 'working' as const, load, rir: null }
+      const at = w.endedAt as string
+      return [
+        { ...base, id: `${w.id}-${i}L`, reps: l, completedAt: at, side: 'left' as const },
+        {
+          ...base,
+          id: `${w.id}-${i}R`,
+          reps: right[i] ?? 0,
+          completedAt: at,
+          side: 'right' as const,
+          parentId: `${w.id}-${i}L`,
+        },
+      ]
+    })
+    return w
+  }
+  const perSide = { ...squat, perSide: true }
+
+  it('triple reads each pair as one set and progresses', () => {
+    const item = baseItem({
+      reps: { min: 8, max: 10 },
+      progression: { kind: 'triple', step: kg(2.5), deload: null, maxSets: 5 },
+    })
+    const rec = recommendProgression(item, perSide, [pairs([8, 8, 8], [8, 8, 8])])
+    expect(rec).toMatchObject({ decision: 'increase_reps', setReps: [9, 9, 9] })
+  })
+
+  it('greyskull counts a pair by its weaker side', () => {
+    const item = baseItem({
+      progression: { kind: 'greyskull', step: kg(2.5), deload: { afterMisses: 1, factor: 0.9 } },
+    })
+    const rec = recommendProgression(item, perSide, [pairs([5, 5, 5], [2, 2, 2])])
+    expect(rec.decision).not.toBe('increase_load')
+  })
+})

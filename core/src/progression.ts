@@ -69,7 +69,33 @@ function eligibleWorkingSets(workout: Workout, exerciseId: string): SetLog[] {
     if (set.load !== null && (!Number.isFinite(set.load.value) || set.load.value < 0)) continue
     result.push(set)
   }
-  return result
+  return pairsAsSets(result)
+}
+
+/**
+ * A per-side pair is one set at the weaker side's reps, so one strong side never carries
+ * progression. A right row pairs with its `parentId` left row, or else with the latest unpaired
+ * left row before it. A half-logged pair is dropped.
+ */
+function pairsAsSets(sets: readonly SetLog[]): SetLog[] {
+  const result: (SetLog | null)[] = []
+  const lefts = new Map<string, number>() // left id -> index in result, while unpaired
+  for (const set of sets) {
+    if (set.side === 'left') {
+      lefts.set(set.id, result.length)
+      result.push(null) // filled when its right row arrives
+    } else if (set.side === 'right') {
+      const leftId =
+        set.parentId && lefts.has(set.parentId) ? set.parentId : [...lefts.keys()].pop()
+      const at = leftId === undefined ? undefined : lefts.get(leftId)
+      const left = at === undefined ? undefined : sets.find((s) => s.id === leftId)
+      if (at === undefined || left === undefined || left.reps === null || set.reps === null)
+        continue
+      result[at] = { ...left, reps: Math.min(left.reps, set.reps), rir: set.rir ?? left.rir }
+      lefts.delete(leftId as string)
+    } else result.push(set)
+  }
+  return result.filter((set): set is SetLog => set !== null)
 }
 
 function summarizeSession(

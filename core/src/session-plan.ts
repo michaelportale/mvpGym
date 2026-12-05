@@ -99,12 +99,19 @@ export function planSession(
   workouts: readonly Workout[],
 ): PlannedExercise[] {
   const plan: PlannedExercise[] = []
+  /** Planned sets of each exercise so far: a repeated exercise reads its own slice of last time. */
+  const seen = new Map<string, number>()
   for (const item of routine.items) {
+    const offset = seen.get(item.exerciseId) ?? 0
+    seen.set(item.exerciseId, offset + item.targetSets)
     const exercise = exercises(item.exerciseId)
     if (exercise === undefined) continue
     const recommendation = recommendNextTime(item, exercise, workouts)
     const targets = item.pyramid
-      ? pyramidTargets(item.pyramid, lastRoutineSets(routine.id, item.exerciseId, workouts))
+      ? pyramidTargets(
+          item.pyramid,
+          lastRoutineSets(routine.id, item.exerciseId, workouts).slice(offset),
+        )
       : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
     plan.push({ item, recommendation, sets: plannedRows(item, exercise.perSide, targets) })
   }
