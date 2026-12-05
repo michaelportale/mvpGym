@@ -1,4 +1,5 @@
 import {
+  cleanNumber,
   defaultBar,
   defaultStep,
   floorToStep,
@@ -47,7 +48,8 @@ export function warmupRamp(
  * session order; `drafts` maps set ids to unsaved loads that win over the row; `itemStep` is the
  * routine item's progression step, used when it shares the working load's unit. `userBar` is the
  * bar weight from synced settings (D4); it replaces the register's default bar for a barbell lift,
- * converted to the working unit and rounded down to the step.
+ * converted to the working unit and rounded up to the step, so the floor is never below the
+ * physical bar.
  */
 export function warmupPromptFor(
   sessionSets: readonly SetLog[],
@@ -80,9 +82,14 @@ export function warmupPromptFor(
   const bar =
     registerBar === null || userBar === null
       ? registerBar
-      : floorToStep(convert(userBar.value, userBar.unit, load.unit), step)
+      : ceilToStep(convert(userBar.value, userBar.unit, load.unit), step)
   const ramp = warmupRamp(load, { step, bar, register })
   return ramp.length === 0 ? null : ramp
+}
+
+/** Rounds up to a whole number of steps, free of floating-point noise. */
+function ceilToStep(value: number, step: number): number {
+  return cleanNumber(Math.ceil(Number((value / step).toPrecision(12))) * step)
 }
 
 function firstExerciseFor(

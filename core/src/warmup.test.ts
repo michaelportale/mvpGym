@@ -171,7 +171,7 @@ describe('warmupPromptFor', () => {
       { load: L(25), reps: 6 },
       { load: L(47.5), reps: 6 },
     ])
-    // A bar in the other unit is converted and rounded down to the step: 45 lb is 20 kg here.
+    // A bar in the other unit is converted and rounded up to the step: 45 lb is 22.5 kg here.
     expect(
       warmupPromptFor(
         [set('bench', L(20))],
@@ -194,9 +194,21 @@ describe('warmupPromptFor', () => {
         L(45, 'lb'),
       ),
     ).toEqual([
-      { load: L(20), reps: 6 },
+      { load: L(22.5), reps: 6 },
       { load: L(40), reps: 6 },
     ])
+    // Rounded up, never down: a 45 lb bar (20.4 kg) is never floored to 20 kg.
+    expect(
+      warmupPromptFor(
+        [set('bench', L(22.5))],
+        'bench',
+        lookup,
+        undefined,
+        null,
+        undefined,
+        L(45, 'lb'),
+      ),
+    ).toBeNull()
     // Dumbbells have no bar floor whatever the setting.
     expect(
       warmupPromptFor([set('fly', L(20))], 'fly', lookup, undefined, null, undefined, L(25)),

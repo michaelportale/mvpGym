@@ -79,7 +79,6 @@ describe('planSession', () => {
       kind: 'working',
       load: null,
       reps: 5,
-      rir: 2,
       amrap: false,
       group: null,
       side: null,
@@ -144,11 +143,11 @@ describe('planSession', () => {
     const both = (id: string) => (id === BENCH ? lunge : lookup(id))
     const routine = mkRoutine([mkItem({ exerciseId: BENCH, targetSets: 2 })])
     const plan = planSession(routine, both, [])
-    expect(plan[0]?.sets.map((s) => [s.side, s.parentIndex, s.rir, s.reps])).toEqual([
-      ['left', null, null, 5],
-      ['right', 0, 2, 5],
-      ['left', null, null, 5],
-      ['right', 2, 2, 5],
+    expect(plan[0]?.sets.map((s) => [s.side, s.parentIndex, s.reps])).toEqual([
+      ['left', null, 5],
+      ['right', 0, 5],
+      ['left', null, 5],
+      ['right', 2, 5],
     ])
     const out = startSessionMutations(routine, plan, {
       workoutId: newId(),
@@ -160,6 +159,8 @@ describe('planSession', () => {
     expect(rows[1]?.parentId).toBe(rows[0]?.id)
     expect(rows[3]?.parentId).toBe(rows[2]?.id)
     expect(rows[0]?.parentId).toBeNull()
+    // RIR is observed effort only (S9, S10): the item's target RIR is never written on a row.
+    expect(rows.map((r) => r.rir)).toEqual([null, null, null, null])
     for (const { name, args } of out) {
       expect(() => trainingMutations.find((m) => m.name === name)?.args.parse(args)).not.toThrow()
     }

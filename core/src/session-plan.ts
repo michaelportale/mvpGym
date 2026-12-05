@@ -18,7 +18,6 @@ export interface PlannedSet {
   load: Load | null
   /** Null for an AMRAP set: the reps are left for the lifter to fill in. */
   reps: number | null
-  rir: number | null
   /** As many reps as possible. */
   amrap: boolean
   /** The item's superset group. */
@@ -49,14 +48,15 @@ function plannedRows(
       amrap: reps === null,
       group: item.group ?? null,
     }
+    // No RIR on planned rows: a set's rir is observed effort only (S9, S10). The item's
+    // targetRir stays on the routine item, for display.
     if (!perSide) {
-      rows.push({ ...row, rir: item.targetRir, side: null, parentIndex: null })
+      rows.push({ ...row, side: null, parentIndex: null })
       continue
     }
-    // RIR goes on the second side only (S9, S17).
     const left = rows.length
-    rows.push({ ...row, rir: null, side: 'left', parentIndex: null })
-    rows.push({ ...row, rir: item.targetRir, side: 'right', parentIndex: left })
+    rows.push({ ...row, side: 'left', parentIndex: null })
+    rows.push({ ...row, side: 'right', parentIndex: left })
   }
   return rows
 }
@@ -169,7 +169,7 @@ export function startSessionMutations(
           kind: 'working',
           load: set.load,
           reps: set.reps,
-          rir: set.rir,
+          rir: null,
           completedAt: null,
           parentId: set.parentIndex === null ? null : (ids[set.parentIndex] ?? null),
           side: set.side,
