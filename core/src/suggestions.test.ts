@@ -235,6 +235,28 @@ describe('recommendNextTime', () => {
     })
   })
 
+  it('progression needs every row of every pair at the top', () => {
+    const side = (s: 'left' | 'right', reps: number, rir: number | null = null) =>
+      set(kg(20), reps, rir, { side: s })
+    const item = doubleItem({ targetSets: 3 })
+    const rows = (lowIndex: number | null) =>
+      Array.from({ length: 6 }, (_, i) =>
+        side(i % 2 === 0 ? 'left' : 'right', i === lowIndex ? 11 : 12, i === 5 ? 3 : null),
+      )
+    for (const low of [0, 3, 5]) {
+      expect(recommendNextTime(item, press, [session(1, rows(low))]).decision).not.toBe(
+        'increase_load',
+      )
+    }
+    expect(recommendNextTime(item, press, [session(1, rows(null).slice(0, 4))]).decision).not.toBe(
+      'increase_load',
+    )
+    expect(recommendNextTime(item, press, [session(1, rows(null))])).toMatchObject({
+      decision: 'increase_load',
+      load: kg(22.5),
+    })
+  })
+
   it('every recommendation names its rule ids', () => {
     const cases = [
       recommendNextTime(doubleItem(), press, []),
