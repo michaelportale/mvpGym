@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest'
+import { dayFromIndex, dayIndex, localDate, offsetMinutesOf } from './local-day.ts'
+
+describe('offsetMinutesOf', () => {
+  it.each([
+    ['2026-12-05T10:00:00Z', 0],
+    ['2026-12-05T10:00:00z', 0],
+    ['2026-12-05T10:00:00+00:00', 0],
+    ['2026-12-05T10:00:00-05:00', -300],
+    ['2026-12-05T10:00:00+05:45', 345],
+    ['2026-12-05T10:00:00-09:30', -570],
+    ['2026-12-05T10:00:00.123+0100', 60],
+    ['2026-12-05T10:00:00+14', 840],
+  ])('reads %s as %i minutes', (iso, minutes) => {
+    expect(offsetMinutesOf(iso)).toBe(minutes)
+  })
+
+  it('returns null without an offset', () => {
+    expect(offsetMinutesOf('2026-12-05T10:00:00')).toBeNull()
+    expect(offsetMinutesOf('')).toBeNull()
+  })
+})
+
+describe('localDate', () => {
+  it.each([
+    ['2026-12-05T23:59:59-05:00', -300, '2026-12-05'],
+    ['2026-12-06T00:00:00-05:00', -300, '2026-12-06'],
+    ['2026-12-06T04:59:59Z', -300, '2026-12-05'],
+    ['2026-12-06T05:00:00Z', -300, '2026-12-06'],
+    ['2026-12-05T18:15:00Z', 345, '2026-12-06'],
+    ['2026-12-05T18:14:59Z', 345, '2026-12-05'],
+  ])('%s at offset %i is %s', (iso, offset, day) => {
+    expect(localDate(iso, offset)).toBe(day)
+  })
+
+  it('accepts epoch milliseconds', () => {
+    expect(localDate(Date.parse('2026-12-06T03:00:00Z'), -300)).toBe('2026-12-05')
+  })
+
+  it('throws RangeError on an unparseable time or offset', () => {
+    expect(() => localDate('nope', 0)).toThrow(RangeError)
+    expect(() => localDate(Number.NaN, 0)).toThrow(RangeError)
+    expect(() => localDate(0, Number.POSITIVE_INFINITY)).toThrow(RangeError)
+  })
+})
+
+describe('dayIndex', () => {
+  it('counts days since 1970-01-01 and round-trips', () => {
+    expect(dayIndex('1970-01-01')).toBe(0)
+    expect(dayIndex('1970-01-02')).toBe(1)
+    expect(dayIndex('2024-03-01')).toBe((dayIndex('2024-02-28') ?? 0) + 2)
+    expect(dayFromIndex(dayIndex('2026-12-05') ?? 0)).toBe('2026-12-05')
+  })
+
+  it('returns null for malformed or impossible days', () => {
+    for (const day of ['', '2026-1-05', '2026-02-30', '2026-13-01', '2026-12-05T00:00Z', 'x']) {
+      expect(dayIndex(day)).toBeNull()
+    }
+  })
+
+  it('dayFromIndex throws RangeError on a non-integer', () => {
+    expect(() => dayFromIndex(1.5)).toThrow(RangeError)
+  })
+})
