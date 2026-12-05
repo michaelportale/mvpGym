@@ -57,27 +57,27 @@ All ids are client-generated (UUIDv7) so the phone can create rows offline. The 
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
 agent, audit and vault tables below to the v2 training, body and nutrition tables.
 
-| Table                        | Key columns                                                                                     |
-| ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3) |
+| Table                        | Key columns                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------- |
+| `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3)  |
 | `settings` / `plan` (views)  | per-account synced rows over `users` (settings: week start, rest, bar, plates, nutrition targets) |
-| `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                   |
-| `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                 |
-| `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at               |
-| `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                     |
-| `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                        |
-| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.) |
-| `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2)                               |
-| `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)          |
-| `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                   |
-| `supplements`                | owned supplement names (v2)                                                                      |
-| `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                                       |
-| `friend_cards`               | user_id, card JSON, computed_at                                                                 |
-| `mutations`                  | id, user_id, name, args, applied_seq, result; actor_kind, token_id, applied_at, reverted_at     |
-| `mutation_effects`           | user_id, mutation_id, ord, table, row_id, before body (NULL = created), before deleted_at       |
-| `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                        |
-| `audit_events`               | seq (AUTOINCREMENT, never reused), at, user_id, kind, detail JSON                               |
-| `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at (empty vault; no behaviour yet) |
+| `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                     |
+| `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                   |
+| `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at                |
+| `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                       |
+| `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                          |
+| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.)   |
+| `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2)                                 |
+| `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)            |
+| `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                     |
+| `supplements`                | owned supplement names (v2)                                                                       |
+| `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                                         |
+| `friend_cards`               | user_id, card JSON, computed_at                                                                   |
+| `mutations`                  | id, user_id, name, args, applied_seq, result; actor_kind, token_id, applied_at, reverted_at       |
+| `mutation_effects`           | user_id, mutation_id, ord, table, row_id, before body (NULL = created), before deleted_at         |
+| `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                          |
+| `audit_events`               | seq (AUTOINCREMENT, never reused), at, user_id, kind, detail JSON                                 |
+| `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at (empty vault; no behaviour yet)   |
 
 ## Mutations and sync
 
