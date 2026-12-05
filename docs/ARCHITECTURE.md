@@ -1,6 +1,6 @@
 # Architecture
 
-Status: v1 (2026-12-01). Codename `gym-next`; the product name is undecided.
+Status: v1 (2026-12-01). Codename `gym-next`; the product is named mvpGym.
 
 An iPhone-first strength-training app for a small circle of people (the owner, a partner,
 friends), with a public API and MCP server that AI agents use the same way the app does.
@@ -11,7 +11,7 @@ friends), with a public API and MCP server that AI agents use the same way the a
 2. **One way to change data.** The app, the HTTP API and AI agents (including MCP write tools)
    all go through the same validated mutations. There is no second write path to keep in sync.
 3. **Private by construction.** A friend can only ever read a precomputed card, never your rows.
-4. **Boring to run.** One process, one SQLite file, continuous backups, automatic HTTPS.
+4. **Boring to run.** One process, one SQLite file, private host behind Tailscale Serve, nightly snapshot backups.
 
 Non-goals for v1: web client, nutrition, body measurements, WHOOP/HealthKit, advanced
 progression schemes, horizontal scaling.
@@ -28,7 +28,7 @@ progression schemes, horizontal scaling.
  └───────────────────┘  by cursor  │  ├ authz: one can() check    │        └─────────────┘
                                    │  ├ projections (friend card) │
                                    │  └ core/ (same code)         │
-                                   │ SQLite (WAL) ─► Litestream ─► off-site backup
+                                   │ SQLite (WAL) ─► nightly VACUUM INTO snapshot
                                    └──────────────────────────────┘
                                      Private testing: Tailscale Serve → loopback on a Mac
 ```
@@ -38,12 +38,12 @@ progression schemes, horizontal scaling.
 npm workspaces, TypeScript everywhere, strict mode. The application source is
 private and proprietary. The exercise catalogue has its own Unlicense notice in `NOTICE.md`.
 
-| Package   | What it is                                                                             | Runs on                                      |
-| --------- | -------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `core/`   | Pure domain logic: units, exercises, sets, workouts, routines, e1RM, progression, PRs. | phone + server + tests                       |
-| `server/` | HTTP API, auth, mutations, sync, projections, SQLite.                                  | Node 24, `.ts` run directly (type stripping) |
-| `mcp/`    | MCP server exposing read + scoped write tools over the HTTP API.                       | Node 24                                      |
-| `app/`    | Independent Expo iPhone app built on `core/` and `server/` sync in P5.                 | iOS                                          |
+| Package   | What it is                                                                              | Runs on                                      |
+| --------- | --------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `core/`   | Pure domain logic: units, exercises, sets, workouts, routines, e1RM, progression, PRs.  | phone + server + tests                       |
+| `server/` | HTTP API, auth, mutations, sync, projections, SQLite.                                   | Node 24, `.ts` run directly (type stripping) |
+| `mcp/`    | MCP server exposing read + scoped write tools over the HTTP API.                        | Node 24                                      |
+| `app/`    | Standalone Expo iPhone app (own package, not a root workspace) on `core/` and sync, P3. | iOS                                          |
 
 TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parameter
 properties, so Node can strip types without a build), relative imports carry `.ts`.
@@ -108,6 +108,35 @@ returns current rows or tombstones. The bundled catalogue is available separatel
 workout or routine emits tombstones for its child rows. Existing references to archived custom
 exercises or routines preserve training history.
 
+**Client kernel (`core/`).** The offline client logic is pure and shared by every store.
+`createTrainingTx` (`store-rules.ts`) holds the mutation rules used by both the server SQLite
+store and client stores; `memory-store.ts` is the in-memory implementation. `replica.ts` keeps
+base rows plus a pending queue (queued, acked, quarantined); the view is the base overlaid with
+a replay of queued and not-yet-pulled acked mutations. `createSyncEngine` (`sync-engine.ts`)
+exposes mutate, view, sync, retry and discard: it pushes in order in chunks of up to 100,
+bisecting a rejected chunk to quarantine single rejected mutations, and pulls pages of up to
+250. If every entry of a multi-entry chunk is rejected a safety brake stops further pushes but still pulls. Acked
+entries are dropped after a pull in the same server history reaches their `appliedSeq`.
+Account binding pins the HTTP credential. After login or session renewal, bind the user ID
+from that login before syncing. Rebinding invalidates an in-flight run, and late responses
+cannot change the replica. `http-transport.ts` maps the HTTP API onto the engine; only known per-mutation
+server codes count as rejected, everything else is treated as unavailable. `session-plan.ts`
+and `training-rows.ts` plan a session from a routine and fill forward first-set loads;
+`plausibility.ts` flags implausible sets before logging. `core/src/testing/` holds a store
+conformance suite, a fake server and a seeded simulator.
+
+**Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
+server before restoring a snapshot and start it again after restoration. Each server instance
+generates a fresh `historyId` and includes it on sync pull pages, push receipt envelopes and
+`invalid_cursor` responses. The replica stores that ID with its cursor and receipts. When the
+ID changes, it clears the old base and acknowledgements and pulls from zero. Queued local
+writes still go through normal validation and sync. Quarantined writes stay available for
+review. A fully acknowledged change made after the backup can be lost on restore.
+
+An ordinary server restart also triggers a full pull. This trades one rebuild per client
+for automatic restore detection on the single-server deployment, without a database migration.
+Deploy the server update before clients that require the history ID.
+
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
 app, the API and the agents cannot drift apart.
 
@@ -136,8 +165,8 @@ During personal testing, the Node server runs on the owner's MacBook, with the M
 next host. Bind Node to loopback and use Tailscale Serve for private HTTPS. Give this service
 its own SQLite database. Sync and agent requests require the host to be awake and reachable.
 
-The planned public deployment uses a Docker image and Caddy. Litestream will back up SQLite to
-S3-compatible storage. GitHub Actions runs typecheck, lint and tests on PRs. A future release
+Backups: a nightly `VACUUM INTO` snapshot is copied to iCloud Drive and checked by a restore
+test; Litestream is a possible later upgrade. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
 workflow will build the iOS app and upload it to TestFlight.
 
 ## Independent app and data import
@@ -147,8 +176,9 @@ workflow will build the iOS app and upload it to TestFlight.
   are never copied, and `core/` does not imitate `openGym`'s legacy `training.js` API.
 - The catalogue starts from `yuhonas/free-exercise-db` (Unlicense, filtered to 678 strength
   exercises; see `NOTICE.md`).
-- In P5, build a new Expo iPhone app in `app/` with its own bundle ID and TestFlight listing.
-  Its data layer uses `core/`, local `expo-sqlite`, and push/pull sync.
+- In P3, build a new Expo iPhone app named mvpGym in `app/`, a standalone package (not a root
+  npm workspace), with its own bundle ID and TestFlight listing. Its data layer uses `core/`,
+  local `expo-sqlite`, and push/pull sync.
 - Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases
@@ -158,9 +188,9 @@ workflow will build the iOS app and upload it to TestFlight.
 | P0    | Repo, TypeScript setup, CI, this document, `core/` and `server/` skeletons                                       |
 | P1    | `core/`: units, ids, exercises + catalogue, sets/workouts, e1RM, routines, linear & double progression, PRs/card |
 | P2    | `server/`: schema + migrations, auth, validated mutations, push/pull sync, OpenAPI                               |
-| P3    | Scoped API tokens, `mcp/` with read + scoped write tools generated from mutation schemas                         |
-| P4    | Friends: invite codes, precomputed cards, revoke                                                                 |
-| P5    | Independent Expo iPhone app on `core/` + sync, optional personal history import, public deployment and demo      |
+| P3    | Independent Expo iPhone app (mvpGym) on `core/` + sync, optional personal history import                         |
+| P4    | Scoped API tokens, `mcp/` with read + scoped write tools generated from mutation schemas                         |
+| P5    | Friends (optional): invite codes, precomputed cards, revoke                                                      |
 
 ## Build, test, run
 

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { changeSchema } from '@gym-next/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { ZodError } from 'zod'
 import { openDatabase } from './db.ts'
@@ -342,4 +343,12 @@ it('returns an oversized first change alone and resumes with the next event', ()
     hasMore: false,
     changes: [{ id: id(41) }],
   })
+})
+
+it('requires archived rows for exercise tombstones', () => {
+  const deleted = { table: 'sets', id: id(2), op: 'delete', deletedAt: time }
+  expect(changeSchema.parse(deleted)).toEqual(deleted)
+  expect(() =>
+    changeSchema.parse({ table: 'exercises', id: id(3), op: 'delete', deletedAt: time }),
+  ).toThrow()
 })

@@ -4,5 +4,15 @@
     "formatter": { "quoteStyle": "single", "semicolons": "asNeeded", "trailingCommas": "all" }
   },
   "linter": { "enabled": true, "rules": { "preset": "recommended" } },
-  "files": { "includes": ["**", "!**/node_modules", "!**/coverage", "!core/src/catalogue.json"] }
+  "files": {
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/coverage",
+      "!.serena",
+      "!.superpowers",
+      "!.work",
+      "!core/src/catalogue.json"
+    ]
+  }
 }

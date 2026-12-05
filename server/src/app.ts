@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import http, { type IncomingMessage } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import { CATALOGUE, trainingMutations, type Unit } from '@gym-next/core'
@@ -32,6 +33,7 @@ function pageNumber(params: URLSearchParams, name: string, fallback: number): nu
 }
 
 export function createApp({ db, version, passkeys: config }: AppOptions): http.Server {
+  const historyId = randomUUID()
   const auth = createAuth(db)
   const passkeys = config && createPasskeys(db, auth, config)
   const spec = openApi(Boolean(passkeys))
@@ -73,21 +75,21 @@ export function createApp({ db, version, passkeys: config }: AppOptions): http.S
         const actor = actorFor(req)
         if ([...searchParams.keys()].some((k) => k !== 'cursor' && k !== 'limit'))
           throw new HttpError(400, 'invalid_cursor_or_limit')
-        return sendJson(
-          res,
-          200,
-          pullChanges(
-            db,
-            actor,
-            pageNumber(searchParams, 'cursor', 0),
-            pageNumber(searchParams, 'limit', defaultPage),
-          ),
+        const page = pullChanges(
+          db,
+          actor,
+          pageNumber(searchParams, 'cursor', 0),
+          pageNumber(searchParams, 'limit', defaultPage),
         )
+        return sendJson(res, 200, { historyId, ...page })
       }
       case 'POST /v1/sync/push': {
         actorFor(req)
         const { mutations } = pushBody.parse(await readJson(req))
-        return sendJson(res, 200, { receipts: pushMutations(db, actorFor(req), mutations) })
+        return sendJson(res, 200, {
+          historyId,
+          receipts: pushMutations(db, actorFor(req), mutations),
+        })
       }
     }
     if (req.method === 'POST' && pathname.startsWith('/v1/mutations/')) {
@@ -129,7 +131,11 @@ export function createApp({ db, version, passkeys: config }: AppOptions): http.S
   return http.createServer((req, res) => {
     res.setHeader('cache-control', 'no-store')
     void route(req, res).catch((error: unknown) => {
-      if (error instanceof HttpError) return sendJson(res, error.status, { error: error.code })
+      if (error instanceof HttpError) {
+        const body =
+          error.code === 'invalid_cursor' ? { error: error.code, historyId } : { error: error.code }
+        return sendJson(res, error.status, body)
+      }
       if (error instanceof z.ZodError) return sendJson(res, 400, { error: 'invalid_input' })
       console.error('gym-next could not complete an HTTP request')
       return sendJson(res, 500, { error: 'internal_error' })

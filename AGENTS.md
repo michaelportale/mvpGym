@@ -19,6 +19,7 @@ These apply to every agent, local or cloud. Keep this file under 40 lines; it is
 
 - Build/test: `npm install`, then `npm run check` (typecheck + lint + test; Node 24 per `.nvmrc`). Single test: `npx vitest run core/src/units.test.ts`. Format: `npm run format` (Biome).
 - Layout: `core/` pure domain logic (no I/O, no `node:*`, export via `core/src/index.ts`, sibling `*.test.ts`); `server/` node:http + node:sqlite API; `scripts/` tooling. `mcp/` and `app/` are planned. Design: `docs/ARCHITECTURE.md`.
+- Client kernel in `core/`: `createSyncEngine` (`sync-engine.ts`), `replica.ts`, `store-rules.ts`; `planSession` (`session-plan.ts`), `checkSet` (`plausibility.ts`). Check before adding new sync/planning code.
 - All writes go through one validated `defineMutation` definition shared by app, OpenAPI and MCP. Never hand-edit `core/src/catalogue.json` (use `npm run catalogue`).
 - TS is strict with `erasableSyntaxOnly`: relative imports end in `.ts`; no enums, namespaces or parameter properties. Never copy code or data from `openGym`.
 - Ask before adding dependencies (version must be >= 7 days old) or changing CI, public contracts or migrations. Commit subjects: `area: lowercase summary`.

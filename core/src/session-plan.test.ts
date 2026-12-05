@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest'
+import type { Exercise } from './exercise.ts'
+import { uuidv7 } from './ids.ts'
+import type { Routine, RoutineItem } from './routine.ts'
+import {
+  fillForwardPatches,
+  type PlannedExercise,
+  planSession,
+  startSessionMutations,
+} from './session-plan.ts'
+import { trainingMutations } from './training-mutations.ts'
+import type { SetLog, Workout } from './workout.ts'
+
+let counter = 0
+const newId = () => uuidv7(1_700_000_000_000 + counter++, new Uint8Array(10))
+
+const SQUAT = uuidv7(1_600_000_000_000, new Uint8Array(10))
+const squat: Exercise = {
+  id: SQUAT,
+  name: 'Squat',
+  equipment: 'barbell',
+  primary: ['quads'],
+  secondary: [],
+  mechanic: 'compound',
+  loadKind: 'external',
+  perSide: false,
+  instructions: [],
+  images: [],
+  source: 'custom',
+}
+const BENCH = uuidv7(1_600_000_000_001, new Uint8Array(10))
+const lookup = (id: string) => (id === SQUAT ? squat : undefined)
+
+const mkItem = (over: Partial<RoutineItem> = {}): RoutineItem => ({
+  id: newId(),
+  exerciseId: SQUAT,
+  targetSets: 3,
+  reps: { min: 5, max: 5 },
+  targetRir: 2,
+  restSeconds: null,
+  progression: { kind: 'linear', step: { value: 5, unit: 'kg' }, deload: null },
+  note: null,
+  ...over,
+})
+const mkRoutine = (items: RoutineItem[]): Routine => ({
+  id: newId(),
+  name: 'Day A',
+  note: null,
+  items,
+})
+const doneSet = (load: number | null, reps: number): SetLog => ({
+  id: newId(),
+  exerciseId: SQUAT,
+  kind: 'working',
+  load: load === null ? null : { value: load, unit: 'kg' },
+  reps,
+  rir: null,
+  completedAt: '2026-11-17T10:15:00Z',
+})
+const finished = (sets: SetLog[]): Workout => ({
+  id: newId(),
+  routineId: null,
+  startedAt: '2026-11-17T10:00:00Z',
+  endedAt: '2026-11-17T11:00:00Z',
+  name: null,
+  note: null,
+  sets,
+})
+
+describe('planSession', () => {
+  it('no history gives load null and targetSets sets', () => {
+    const plan = planSession(mkRoutine([mkItem()]), lookup, [])
+    expect(plan).toHaveLength(1)
+    expect(plan[0]?.recommendation.decision).toBe('no_history')
+    expect(plan[0]?.sets).toEqual([
+      { exerciseId: SQUAT, kind: 'working', load: null, reps: 5, rir: 2 },
+      { exerciseId: SQUAT, kind: 'working', load: null, reps: 5, rir: 2 },
+      { exerciseId: SQUAT, kind: 'working', load: null, reps: 5, rir: 2 },
+    ])
+  })
+
+  it('linear progression plans the increased load from the last finished session', () => {
+    const history = [finished([doneSet(100, 5), doneSet(100, 5), doneSet(100, 5)])]
+    const plan = planSession(mkRoutine([mkItem()]), lookup, history)
+    expect(plan[0]?.recommendation.decision).toBe('increase_load')
+    expect(plan[0]?.sets.map((s) => s.load)).toEqual(Array(3).fill({ value: 105, unit: 'kg' }))
+  })
+
+  it('kind none carries the last load forward', () => {
+    const history = [finished([doneSet(100, 5), doneSet(100, 5), doneSet(100, 5)])]
+    const item = mkItem({ progression: { kind: 'none' } })
+    const plan = planSession(mkRoutine([item]), lookup, history)
+    expect(plan[0]?.sets.map((s) => s.load)).toEqual(Array(3).fill({ value: 100, unit: 'kg' }))
+  })
+
+  it('skips items whose exercise is unknown', () => {
+    const plan = planSession(mkRoutine([mkItem({ exerciseId: BENCH }), mkItem()]), lookup, [])
+    expect(plan.map((p) => p.item.exerciseId)).toEqual([SQUAT])
+  })
+})
+
+describe('startSessionMutations', () => {
+  it('args pass trainingMutations schemas', () => {
+    const routine = mkRoutine([mkItem(), mkItem({ targetSets: 2 })])
+    const plan: PlannedExercise[] = planSession(routine, lookup, [])
+    const out = startSessionMutations(routine, plan, {
+      workoutId: newId(),
+      startedAt: '2026-12-01T09:00:00Z',
+      newId,
+    })
+    expect(out.map((m) => m.name)).toEqual([
+      'startWorkout',
+      'logSet',
+      'logSet',
+      'logSet',
+      'logSet',
+      'logSet',
+    ])
+    expect(out[0]?.args).toMatchObject({
+      routineId: routine.id,
+      name: 'Day A',
+      endedAt: null,
+      note: null,
+    })
+    expect(out.slice(1).map((m) => m.args.position)).toEqual([0, 1, 2, 3, 4])
+    for (const { name, args } of out) {
+      const definition = trainingMutations.find((m) => m.name === name)
+      expect(definition).toBeDefined()
+      expect(() => definition?.args.parse(args)).not.toThrow()
+    }
+  })
+})
+
+describe('fillForwardPatches', () => {
+  const mk = (
+    id: string,
+    position: number,
+    over: Partial<SetLog> = {},
+    exerciseId = SQUAT,
+  ): SetLog & { position: number } => ({
+    id,
+    position,
+    exerciseId,
+    kind: 'working',
+    load: null,
+    reps: null,
+    rir: null,
+    completedAt: null,
+    ...over,
+  })
+
+  it('fills nulls on later undone sets only and never overwrites a prescribed load', () => {
+    const first = mk('a', 0, { load: { value: 60, unit: 'kg' }, reps: 8, completedAt: 'x' })
+    const sets = [
+      first,
+      mk('b', 1),
+      mk('c', 2, { load: { value: 70, unit: 'kg' } }),
+      mk('d', 3, { reps: 6 }),
+      mk('e', 4, { completedAt: 'y' }),
+      mk('f', 5, {}, BENCH),
+    ]
+    expect(fillForwardPatches(sets, first)).toEqual([
+      { id: 'b', patch: { load: { value: 60, unit: 'kg' }, reps: 8 } },
+      { id: 'c', patch: { reps: 8 } },
+      { id: 'd', patch: { load: { value: 60, unit: 'kg' } } },
+    ])
+  })
+
+  it('returns [] when nothing to patch', () => {
+    const first = mk('a', 0, { completedAt: 'x' })
+    expect(fillForwardPatches([first, mk('b', 1)], first)).toEqual([])
+  })
+})

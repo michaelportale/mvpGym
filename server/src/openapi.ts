@@ -46,6 +46,11 @@ const string = { type: 'string' } as const
 const dateTime = { type: 'string', format: 'date-time' } as const
 const unit = { type: 'string', enum: ['kg', 'lb'] } satisfies Schema
 const id = embeddedInputSchema(mutationId)
+const historyId = {
+  ...string,
+  minLength: 1,
+  description: 'Opaque history identifier, renewed on server startup',
+}
 const cursor = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const
 
 function object(properties: NonNullable<Schema['properties']>): Schema {
@@ -170,6 +175,30 @@ export function openApi(passkeysEnabled: boolean) {
     object({ ok: { const: false }, db: stringLiteral('error') }),
   )
 
+  const pull = operation(
+    'pullChanges',
+    response(
+      'Current rows and tombstones, paged by change count and approximately 1 MiB of data',
+      object({
+        historyId,
+        cursor,
+        hasMore: { type: 'boolean' },
+        changes: {
+          type: 'array',
+          maxItems: maxPage,
+          items: { oneOf: [...putChanges, ...deleteChanges] },
+        },
+      }),
+    ),
+    { errors: [400, 401, 403] },
+  )
+  pull.responses[400] = response('Invalid cursor or limit', {
+    oneOf: [
+      object({ error: stringLiteral('invalid_cursor_or_limit') }),
+      object({ error: stringLiteral('invalid_cursor'), historyId }),
+    ],
+  })
+
   const paths: Record<string, { get?: Operation; post?: Operation }> = {
     '/health': { get: health },
     '/openapi.json': {
@@ -209,6 +238,7 @@ export function openApi(passkeysEnabled: boolean) {
         response(
           'Mutation receipts in request order',
           object({
+            historyId,
             receipts: { type: 'array', items: ref('MutationReceipt') },
           }),
         ),
@@ -228,22 +258,7 @@ export function openApi(passkeysEnabled: boolean) {
     },
     '/v1/sync/pull': {
       get: {
-        ...operation(
-          'pullChanges',
-          response(
-            'Current rows and tombstones, paged by change count and approximately 1 MiB of data',
-            object({
-              cursor,
-              hasMore: { type: 'boolean' },
-              changes: {
-                type: 'array',
-                maxItems: maxPage,
-                items: { oneOf: [...putChanges, ...deleteChanges] },
-              },
-            }),
-          ),
-          { errors: [400, 401, 403] },
-        ),
+        ...pull,
         parameters: [
           { name: 'cursor', in: 'query', schema: { ...cursor, default: 0 } },
           {
