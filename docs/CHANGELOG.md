@@ -2,6 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — MCP server
+
+- New `mcp/` workspace (`@modelcontextprotocol/sdk` 1.32.2, stdio): read tools over an in-memory replica pulled with the agent token, and one write tool per registered mutation, offered only when the token holds its scopes. Writes post to `POST /v1/mutations/:name`; `_meta.mutationId` makes a retry idempotent.
+- New pure read projections in `core/`: `previewSession` (the planned session with the source of each number), `muscleBalance` and `listWorkoutSummaries`/`workoutIdsOn`.
+
 ## 2026-12-05 — Separate body and nutrition read scopes
 
 - Agent tokens need `body:read` or `nutrition:read` to pull those rows; without `nutrition:read` the settings row carries default nutrition targets. `GET /v1/me` reports the bearer's scopes.

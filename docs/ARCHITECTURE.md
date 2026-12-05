@@ -208,6 +208,30 @@ undoing would reach a row the mutation did not touch, and with `409 already_reve
 first. Revert is the one write that is not a registered mutation: it restores server-captured
 rows rather than accepting new input, and only an owner session can call it.
 
+### MCP
+
+`mcp/` is a thin stdio MCP server, spawned by the owner's agent client:
+`GYM_NEXT_URL=https://<host> GYM_NEXT_TOKEN=gnt_... node mcp/src/main.ts`. Configuration comes
+from the environment only; stdout carries protocol only, diagnostics go to stderr, and the token is
+never logged. It holds no database, file access or session secret (a test scans `mcp/src`
+imports). At start it calls `GET /v1/me` and offers only what the token allows:
+
+- **Read tools** (`training:read`): `list_routines`, `get_routine` (as stored),
+  `preview_next_session` (what the app will prescribe, each load, rep and set count labelled
+  `routine`, `history` or `progression`; without a routine id it takes the schedule's next),
+  `list_workouts` (newest first, duration, volume, PRs), `get_workout` (by id, or every id on a
+  local date), `get_lift_stats` (PR table and e1RM trend), `get_muscle_balance` (working sets
+  only) and `get_schedule` (next 7 days). `get_body_weight` also needs `body:read`. `new_ids`
+  returns UUIDv7s for row ids. Reads pull into an in-memory replica (`createSyncEngine`) before
+  answering and use the same `core/` functions as the app; loads keep the entered unit plus kg.
+- **Write tools** are generated from `trainingMutations`: name, the `inputSchema()` JSON Schema
+  verbatim, and a generated description. A tool is offered iff the token holds every scope the
+  server checks (`mutationActions`). Each call posts `POST /v1/mutations/:name` with a mutation
+  id from `_meta.mutationId` or a fresh UUIDv7; the result echoes it, and a retry with the same
+  id returns the stored receipt. After a write the replica pulls so the next read sees it.
+- Failures (401, 403, validation, unreachable server) come back as tool errors with a JSON
+  `error` code; a revoked token fails every call without stopping the server.
+
 ### Audit log
 
 `audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
