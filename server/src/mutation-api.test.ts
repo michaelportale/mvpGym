@@ -290,7 +290,12 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
       row: { id: aliceId, ...planDefaults, mode: 'rotation' },
     },
   )
-  const put = (table: string, row: { id: string }) => ({ table, id: row.id, op: 'put', row })
+  const put = (table: string, row: { id: string } & Record<string, unknown>) => ({
+    table,
+    id: row.id,
+    op: 'put',
+    row,
+  })
   const tombstone = (table: string, rowId: string, archivedRow?: object) => ({
     table,
     id: rowId,

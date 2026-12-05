@@ -73,7 +73,7 @@ function seedV1(file: string) {
   )
   user.run(uid(1), 'first-login', 'First', 'kg', T)
   user.run(uid(2), 'second-login', 'Second', 'lb', T)
-  const row = (table: string, owner: string, body: object & { id: string }) =>
+  const row = (table: string, owner: string, body: Record<string, unknown> & { id: string }) =>
     db
       .prepare(`INSERT INTO ${table}(owner_id,id,body) VALUES(?,?,?)`)
       .run(owner, body.id, JSON.stringify(body))

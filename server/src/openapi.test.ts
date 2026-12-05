@@ -212,8 +212,10 @@ describe('OpenAPI', () => {
 
   it('describes a put change for every synced table and never deletes per-user rows', () => {
     const doc = openApi(false)
+    const schema = doc.paths['/v1/sync/pull']?.get?.responses[200]?.content?.[json].schema
+    if (!schema) throw new Error('pull has no response schema')
     const items = (
-      doc.paths['/v1/sync/pull']?.get?.responses[200]?.content?.[json].schema as {
+      schema as {
         properties: { changes: { items: { oneOf: { properties: Record<string, unknown> }[] } } }
       }
     ).properties.changes.items.oneOf
@@ -222,7 +224,8 @@ describe('OpenAPI', () => {
       .map(({ properties }) => (properties.table as { const: string }).const)
     expect(puts.sort()).toEqual([...SYNCED_TABLES].sort())
     const plain = items.find(({ properties }) => 'enum' in (properties.table as object))
-    expect((plain?.properties.table as { enum: string[] }).enum.sort()).toEqual(
+    if (!plain) throw new Error('no plain tombstone schema')
+    expect((plain.properties.table as { enum: string[] }).enum.sort()).toEqual(
       ['measurements', 'nutrition_days', 'routine_items', 'sets', 'weigh_ins', 'workouts'].sort(),
     )
     // Rows stored before a defaulted field existed may omit it, so it is not required.
