@@ -7,6 +7,7 @@ import {
   remainingMs,
   restAdjustMs,
   restSecondsFor,
+  restsAfterSet,
   resumeRest,
   skipRest,
   startRest,
@@ -94,6 +95,16 @@ describe('rest timer', () => {
       120,
     )
     expect(restSecondsFor({ restSeconds: 60 }, [{ restSeconds: 0 }])).toBe(90)
+    const member = (id: string, exerciseId: string, completedAt: string | null = null) => ({
+      id,
+      exerciseId,
+      kind: 'working' as const,
+      group: 'g',
+      completedAt,
+    })
+    const sets = [member('a1', 'a', 'x'), member('a2', 'a'), member('b1', 'b'), member('b2', 'b')]
+    expect(restsAfterSet(sets, 'a2')).toBe(false)
+    expect(restsAfterSet(sets, 'b1')).toBe(true)
   })
 
   it('an item rest of 0 or null uses the 90 s default from the register', () => {
