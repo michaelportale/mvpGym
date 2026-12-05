@@ -1,4 +1,4 @@
-import { completeBlocker, type PlausibilityFlag } from '@gym-next/core'
+import type { PlausibilityFlag } from '@gym-next/core'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { AppState, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native'
 import {
@@ -42,9 +42,12 @@ import {
   editSet,
   finishDecision,
   finishWorkout,
+  closeEditor as forgetEditor,
   keepDraft,
   moveExercise,
+  type PrimaryAction,
   pinExerciseNote,
+  primaryAction,
   type Refusal,
   removeExercise,
   resumeSession,
@@ -74,7 +77,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const store = useSessionStore()
   // Drafts live in the device-local store; bump to re-read them after a change.
   const [, refreshDrafts] = useReducer((n: number) => n + 1, 0)
-  const session = sessionView(view, workoutId, store.draftsFor(workoutId))
+  const drafts = store.draftsFor(workoutId)
+  const session = sessionView(view, workoutId, drafts)
   const [frozen, setFrozen] = useState(false)
   const [last, setLast] = useState<{ label: string; token: UndoToken } | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
@@ -89,9 +93,9 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
 
   // S1: reopen the editor that was open when the app was killed, unless 5 min or more passed.
   useEffect(() => {
-    const { keypadSetId } = returnToSession(store, workoutId, Date.now())
+    const { keypadSetId } = returnToSession(store, workoutId, Date.now(), host.engine.view())
     if (keypadSetId !== null) setEditing(keypadSetId)
-  }, [store, workoutId])
+  }, [store, workoutId, host])
 
   // S1: leaving writes the open editor's values as one draft; coming back after 5 min or more
   // closes the editor (the draft stays) and never refocuses the keyboard.
@@ -101,7 +105,9 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         if (state === 'background') {
           backgroundSession(store, workoutId, editorValues.current, Date.now())
         } else if (state === 'active') {
-          if (returnToSession(store, workoutId, Date.now()).keypadSetId === null) {
+          if (
+            returnToSession(store, workoutId, Date.now(), host.engine.view()).keypadSetId === null
+          ) {
             editorValues.current = null
             setEditing(null)
           }
@@ -112,7 +118,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       }
     })
     return () => sub.remove()
-  }, [store, workoutId])
+  }, [store, workoutId, host])
 
   if (session === null) {
     return (
@@ -242,11 +248,15 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     settle(result, '')
   }
 
-  const current = findSet(session, session.currentSetId)
   const editingSet = findSet(session, editing)
   const closeEditor = () => {
     editorValues.current = null
     setEditing(null)
+    try {
+      forgetEditor(store, workoutId)
+    } catch {
+      // Best effort: a stale entry is dropped on return anyway.
+    }
   }
 
   return (
@@ -341,29 +351,24 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           />
         </View>
       )}
-      {current !== null ? (
-        completeBlocker(current.set.draft ?? current.set, {
-          loadKind: current.group.exercise?.loadKind ?? 'external',
-        }) === null ? (
-          <DoneButton
-            set={current.set}
-            group={current.group}
-            unit={unit}
-            onPress={(set, group) => {
-              // The press carries the set it showed; a bounce after the log is swallowed.
-              if (guard.accept(Date.now())) void complete(set, group, 'as_prescribed')
-            }}
-          />
-        ) : (
-          <Button
-            title={`Enter ${current.group.name}, set ${current.set.number}`}
-            accessibilityHint="Opens the set to enter its weight and reps"
-            onPress={() => setEditing(current.set.id)}
-          />
-        )
-      ) : (
-        session.groups.length > 0 && <Button title="Finish workout" onPress={() => void finish()} />
-      )}
+      <PrimarySlot
+        action={primaryAction(view, workoutId, drafts)}
+        session={session}
+        unit={unit}
+        onPress={(action) => {
+          // Every press on the slot passes the repeat-tap guard first, whatever the slot shows
+          // now: after a log it may already be the next set, or Finish. A bounce is dropped.
+          if (!guard.accept(Date.now())) return
+          const target =
+            action.kind === 'none'
+              ? null
+              : findSet(session, 'setId' in action ? action.setId : null)
+          if (action.kind === 'done' && target !== null)
+            void complete(target.set, target.group, 'as_prescribed')
+          else if (action.kind === 'enter') setEditing(action.setId)
+          else if (action.kind === 'finish') void finish()
+        }}
+      />
 
       <Sheet
         visible={editingSet !== null}
@@ -472,24 +477,41 @@ function confirmFlags(flags: readonly PlausibilityFlag[]): Promise<boolean> {
   return confirm({ title: 'Log this set?', message: flagMessage(flags), confirmLabel: 'Log set' })
 }
 
-/** The one big tap: logs the set it shows (its draft when it has one). */
-function DoneButton({
-  set,
-  group,
+/**
+ * The one primary slot: Done for the current set (logs it as shown, its draft when it has one),
+ * Enter when it lacks weight or reps, Finish when every set is done.
+ */
+function PrimarySlot({
+  action,
+  session,
   unit,
   onPress,
 }: {
-  set: SessionSet
-  group: ExerciseGroup
+  action: PrimaryAction
+  session: SessionView
   unit: 'kg' | 'lb'
-  onPress: (set: SessionSet, group: ExerciseGroup) => void
+  onPress: (action: PrimaryAction) => void
 }) {
+  if (action.kind === 'none') return null
+  if (action.kind === 'finish')
+    return <Button title="Finish workout" onPress={() => onPress(action)} />
+  const target = findSet(session, action.setId)
+  if (target === null) return null
+  const { set, group } = target
+  if (action.kind === 'enter')
+    return (
+      <Button
+        title={`Enter ${group.name}, set ${set.number}`}
+        accessibilityHint="Opens the set to enter its weight and reps"
+        onPress={() => onPress(action)}
+      />
+    )
   const shown = set.draft ?? set
   return (
     <Button
       title={`Done: ${loadText(shown.load, unit)} × ${shown.reps}`}
       accessibilityHint={`Logs ${group.name}, set ${set.number} as shown`}
-      onPress={() => onPress(set, group)}
+      onPress={() => onPress(action)}
     />
   )
 }

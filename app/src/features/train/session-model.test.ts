@@ -18,6 +18,7 @@ import {
   addExercise,
   addSet,
   backgroundSession,
+  closeEditor,
   completeSet,
   deleteSet,
   discardWorkout,
@@ -30,6 +31,7 @@ import {
   moveExercise,
   nextUp,
   pinExerciseNote,
+  primaryAction,
   RETURN_CLOSES_EDITOR_MS,
   removeExercise,
   resumeSession,
@@ -1046,5 +1048,154 @@ describe('session model: finish decision and guards', () => {
     const failed = undo(flaky, logged.undo, { newId }, { now: '2026-12-05T21:11:00.000+01:00' })
     expect(failed.status).toBe('failed')
     expect(view(engine, workoutId).groups).toEqual(before)
+  })
+})
+
+describe('fix round 2: drafts never lift the freeze', () => {
+  it('a draft typed after an overnight idle gap does not let Done log into last night', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: SQUAT }])
+    history(s.engine, routineId, 100, [SQUAT])
+    const workoutId = start(s.engine, routineId, '2026-12-05T21:00:00.000+01:00')
+    const [a, b] = setIds(s.engine, workoutId) as [string, string]
+    completeSet(s.engine, a, 'as_prescribed', {
+      now: '2026-12-05T21:30:00.000+01:00',
+      confirmed: false,
+    })
+    // 07:00 next morning: the user types a weight into set b and keeps it as a draft.
+    const morning = Date.parse('2026-12-06T07:00:00.000+01:00')
+    keepDraft(s.store, { id: b, workoutId }, { load: { value: 105, unit: 'kg' }, reps: 5 }, morning)
+    backgroundSession(
+      s.store,
+      workoutId,
+      { setId: b, load: { value: 105, unit: 'kg' }, reps: 5 },
+      morning,
+    )
+    const queued = s.engine.pending().length
+    const result = completeSet(s.engine, b, 'as_prescribed', {
+      now: '2026-12-06T07:01:00.000+01:00',
+      confirmed: false,
+      store: s.store,
+    })
+    expect(result).toEqual({ status: 'frozen' })
+    expect(s.engine.pending().length).toBe(queued)
+    // An explicit Resume lifts it; the draft is then logged.
+    resumeSession(s.store, workoutId, Date.parse('2026-12-06T07:02:00.000+01:00'))
+    const resumed = completeSet(s.engine, b, 'as_prescribed', {
+      now: '2026-12-06T07:03:00.000+01:00',
+      confirmed: false,
+      store: s.store,
+    })
+    expect(resumed.status).toBe('logged')
+    expect(s.engine.view().read('sets', b)?.load).toEqual({ value: 105, unit: 'kg' })
+  })
+
+  it('a draft written while live still counts as activity', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: SQUAT }])
+    history(s.engine, routineId, 100, [SQUAT])
+    const workoutId = start(s.engine, routineId, '2026-12-05T21:00:00.000+01:00')
+    const [, b] = setIds(s.engine, workoutId) as [string, string]
+    // Typed at 23:50, logged at 03:00: under 4 h idle from the draft, so still live.
+    keepDraft(
+      s.store,
+      { id: b, workoutId },
+      { load: { value: 100, unit: 'kg' }, reps: 5 },
+      Date.parse('2026-12-05T23:50:00.000+01:00'),
+    )
+    const result = completeSet(s.engine, b, 'as_prescribed', {
+      now: '2026-12-06T03:00:00.000+01:00',
+      confirmed: false,
+      store: s.store,
+    })
+    expect(result.status).toBe('logged')
+  })
+})
+
+describe('fix round 2: the primary slot and the repeat-tap guard', () => {
+  it('a bounce after logging the final set is dropped even though the slot now says Finish', () => {
+    const { engine, routineId } = setup([{ exerciseId: SQUAT, sets: 1 }])
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    const guard = createTapGuard(800)
+    const opts = { now: at('18:35:00') }
+    // The screen's handler: every press on the slot goes through the guard first.
+    const press = (ms: number) => {
+      if (!guard.accept(ms)) return 'dropped'
+      const action = primaryAction(engine.view(), workoutId)
+      if (action.kind === 'done')
+        return completeSet(engine, action.setId, 'as_prescribed', { ...opts, confirmed: false })
+          .status
+      if (action.kind === 'finish') return finishWorkout(engine, workoutId, opts).status
+      return action.kind
+    }
+    expect(primaryAction(engine.view(), workoutId).kind).toBe('done')
+    expect(press(1000)).toBe('logged')
+    expect(primaryAction(engine.view(), workoutId)).toEqual({ kind: 'finish' })
+    expect(press(1150)).toBe('dropped')
+    expect(activeWorkout(engine.view())?.id).toBe(workoutId)
+    expect(press(2500)).toBe('finished')
+  })
+
+  it('primaryAction: done for a loggable current set, enter when weight or reps are missing', () => {
+    const { engine, routineId } = setup([{ exerciseId: SQUAT, sets: 1 }])
+    const workoutId = start(engine, routineId) // no history: no weight
+    const [a] = setIds(engine, workoutId) as [string]
+    expect(primaryAction(engine.view(), workoutId)).toEqual({ kind: 'enter', setId: a })
+    const store = createSessionStore(nodeSqlDb(':memory:'))
+    keepDraft(
+      store,
+      { id: a, workoutId },
+      { load: { value: 40, unit: 'kg' }, reps: 5 },
+      Date.parse(NOW),
+    )
+    expect(primaryAction(engine.view(), workoutId, store.draftsFor(workoutId))).toEqual({
+      kind: 'done',
+      setId: a,
+    })
+    expect(
+      primaryAction(engine.view(), startEmpty(createEngineForEmpty(), { now: () => NOW, newId })),
+    ).toEqual({ kind: 'none' })
+  })
+})
+
+function createEngineForEmpty(): SyncEngine {
+  return engineOver(createMemoryReplicaStorage())
+}
+
+describe('fix round 2: editor state', () => {
+  it('closing the editor forgets it, and a logged set is never reopened', () => {
+    const { engine, store, workoutId, ids } = dbSession()
+    const [a, b] = ids as [string, string]
+    const T = Date.parse(at('18:40:00'))
+    backgroundSession(store, workoutId, { setId: a, load: { value: 100, unit: 'kg' }, reps: 5 }, T)
+    completeSet(engine, a, 'as_prescribed', { now: at('18:41:00'), confirmed: false, store })
+    expect(returnToSession(store, workoutId, T + 1000, engine.view())).toEqual({
+      keypadSetId: null,
+    })
+    backgroundSession(store, workoutId, { setId: b, load: { value: 100, unit: 'kg' }, reps: 5 }, T)
+    closeEditor(store, workoutId)
+    expect(store.ui(workoutId).keypadSetId).toBeNull()
+    expect(returnToSession(store, workoutId, T + 1000, engine.view())).toEqual({
+      keypadSetId: null,
+    })
+  })
+
+  it('mark not done keeps weight and reps edited in the same sheet', () => {
+    const { engine, workoutId, ids } = dbSession()
+    const a = ids[0] as string
+    completeSet(engine, a, 'as_prescribed', { now: at('18:41:00'), confirmed: false })
+    editSet(
+      engine,
+      a,
+      { load: { value: 90, unit: 'kg' }, reps: 3, done: false },
+      { now: at('18:42:00') },
+    )
+    expect(engine.view().read('sets', a)).toMatchObject({
+      load: { value: 90, unit: 'kg' },
+      reps: 3,
+      completedAt: null,
+    })
+    expect(view(engine, workoutId).currentSetId).toBe(a)
   })
 })

@@ -280,21 +280,25 @@ export function missingItems(view: RowReader, workoutId: string): RoutineItem[] 
   return routine.items.filter((item) => !used.has(item.id))
 }
 
-/** Device-local activity for the freeze rule: Resume, and the latest draft change. */
-function localActivity(opts: Omit<WriteOpts, 'now'>, workoutId: string): number | null {
-  const times: number[] = []
-  if (opts.activityMs != null) times.push(opts.activityMs)
-  if (opts.store) {
-    const resumed = opts.store.ui(workoutId).resumedAtMs
-    if (resumed !== null) times.push(resumed)
-    for (const draft of opts.store.draftsFor(workoutId)) times.push(draft.updatedAtMs)
-  }
-  return times.length === 0 ? null : Math.max(...times)
-}
-
-/** The session's last activity: start, completed sets, Resume and draft changes (S2). */
+/**
+ * The session's last activity (S2): start, completed sets and an explicit Resume, then each draft
+ * change in time order, but only while the session was still live when it was written. A draft
+ * typed into a session that had already frozen overnight never lifts the freeze; only a logged
+ * write or Resume does.
+ */
 export function sessionActivityMs(workout: Workout, opts: Omit<WriteOpts, 'now'>): number {
-  return lastActivityMs(workout, localActivity(opts, workout.id))
+  const explicit: number[] = []
+  if (opts.activityMs != null) explicit.push(opts.activityMs)
+  const resumed = opts.store?.ui(workout.id).resumedAtMs ?? null
+  if (resumed !== null) explicit.push(resumed)
+  let last = lastActivityMs(workout, explicit.length === 0 ? null : Math.max(...explicit))
+  const drafts = (opts.store?.draftsFor(workout.id) ?? [])
+    .map((draft) => draft.updatedAtMs)
+    .sort((x, y) => x - y)
+  for (const at of drafts) {
+    if (at > last && freezeState(workout, last, at) === 'live') last = at
+  }
+  return last
 }
 
 /** D2 at write time: frozen when an idle gap of 4 h or more crosses local midnight. */
@@ -356,15 +360,25 @@ export function returnToSession(
   store: SessionStore,
   workoutId: string,
   nowMs: number,
+  view?: RowReader,
 ): { keypadSetId: string | null } {
   const ui = store.ui(workoutId)
   if (ui.keypadSetId === null) return { keypadSetId: null }
   const away = ui.lastSeenMs === null ? 0 : nowMs - ui.lastSeenMs
-  if (away >= RETURN_CLOSES_EDITOR_MS) {
+  // Never reopen an editor for a set that is gone or already logged.
+  const row = view?.read('sets', ui.keypadSetId)
+  const stale = view !== undefined && (row === undefined || row.completedAt != null)
+  if (stale || away >= RETURN_CLOSES_EDITOR_MS) {
     store.setUi({ ...ui, keypadSetId: null })
     return { keypadSetId: null }
   }
   return { keypadSetId: ui.keypadSetId }
+}
+
+/** The editor closed: forget it, so a relaunch does not reopen it. */
+export function closeEditor(store: SessionStore, workoutId: string): void {
+  const ui = store.ui(workoutId)
+  if (ui.keypadSetId !== null) store.setUi({ ...ui, keypadSetId: null })
 }
 
 /** D2 Resume: lifts the freeze until the next idle gap across midnight; survives a relaunch. */
@@ -995,6 +1009,40 @@ export function finishDecision(
   const undone = undoneSets(workout.sets).length
   if (undone === workout.sets.length) return { kind: 'discard' }
   return undone > 0 ? { kind: 'confirm', undone } : { kind: 'finish' }
+}
+
+export type PrimaryAction =
+  /** Log the current set as shown (its draft when it has one). */
+  | { kind: 'done'; setId: string }
+  /** The current set lacks weight or reps (core completeBlocker): open its editor. */
+  | { kind: 'enter'; setId: string }
+  /** Every set is done. */
+  | { kind: 'finish' }
+  /** No sets yet. */
+  | { kind: 'none' }
+
+/**
+ * What the screen's one primary slot does now. Its role changes after each log (Done, then the
+ * next set, then Finish), so every press on it goes through the repeat-tap guard first.
+ */
+export function primaryAction(
+  view: RowReader,
+  workoutId: string,
+  drafts: readonly Draft[] = [],
+): PrimaryAction {
+  const session = sessionView(view, workoutId, drafts)
+  if (session === null || session.groups.length === 0) return { kind: 'none' }
+  const setId = session.currentSetId
+  if (setId === null) return { kind: 'finish' }
+  for (const group of session.groups) {
+    const set = group.sets.find((s) => s.id === setId)
+    if (set === undefined) continue
+    const blocker = completeBlocker(set.draft ?? set, {
+      loadKind: group.exercise?.loadKind ?? 'external',
+    })
+    return blocker === null ? { kind: 'done', setId } : { kind: 'enter', setId }
+  }
+  return { kind: 'none' }
 }
 
 export type FinishResult =

@@ -93,7 +93,8 @@ export function SetEditor({
           <Button
             variant="secondary"
             title="Mark not done"
-            onPress={() => onSave({ done: false }, 'marked not done')}
+            disabled={invalid}
+            onPress={() => onSave({ ...entry(), done: false }, 'marked not done')}
           />
         </>
       ) : (
