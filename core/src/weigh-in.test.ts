@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseWeighInInput, weighInWinner } from './weigh-in.ts'
+import { parseWeighInInput, type WeighInSource, weighInWinner } from './weigh-in.ts'
 
 describe('parseWeighInInput', () => {
   it.each([
@@ -42,8 +42,9 @@ describe('parseWeighInInput', () => {
 })
 
 describe('weighInWinner', () => {
-  const manual = (measuredAt: string) => ({ source: 'manual' as const, measuredAt })
-  const health = (measuredAt: string) => ({ source: 'health' as const, measuredAt })
+  type Entry = { source: WeighInSource; measuredAt: string }
+  const manual = (measuredAt: string): Entry => ({ source: 'manual', measuredAt })
+  const health = (measuredAt: string): Entry => ({ source: 'health', measuredAt })
 
   it('takes the incoming entry when the day is empty', () => {
     const incoming = health('2026-12-05T07:00:00Z')

@@ -52,7 +52,7 @@ describe('bodyweightView', () => {
 
   it('weigh-ins out of order are sorted and the input is not mutated', () => {
     const input = [kg(daysAgo(0), 82), kg(daysAgo(2), 80)]
-    const copy = structuredClone(input)
+    const copy = JSON.parse(JSON.stringify(input))
     const view = bodyweightView(input, options)
     expect(view.points.map((p) => p.day)).toEqual([daysAgo(2), daysAgo(0)])
     expect(input).toEqual(copy)
