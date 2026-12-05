@@ -60,8 +60,13 @@ const rejected = (status: number, code: string): Rejected => ({ kind: 'rejected'
  * keyed by mutation id, and a seq change log pulled as the current row or tombstone per touched
  * (table, id). The memory store's change log is the seq log (seq = index + 1).
  */
-export function createFakeServer(): FakeServer {
-  let store: MemoryStore = createMemoryStore()
+export function createFakeServer(
+  account: { settings?: TrainingRow; plan?: TrainingRow } = {},
+): FakeServer {
+  let store: MemoryStore = createMemoryStore(account)
+  // Like the real server's account trigger: the per-account rows enter the change feed.
+  if (account.settings) store.recordChange('settings', account.settings.id, 'put')
+  if (account.plan) store.recordChange('plan', account.plan.id, 'put')
   let receipts = new Map<string, Receipt>()
   const rejections = new Map<string, string>()
   let generation = 1
