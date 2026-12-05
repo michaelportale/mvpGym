@@ -146,6 +146,18 @@ function weekRoutineOn(plan: Plan, day: string, live: ReadonlySet<string>) {
   return { routineId: routineId !== null && live.has(routineId) ? routineId : null, pinned: false }
 }
 
+/**
+ * The routine dated for a day: in week mode the override or the weekday, in rotation only a pin
+ * (loop sessions carry no date), in none mode nothing. Dangling ids read as nothing.
+ */
+export function scheduledOn(plan: Plan, day: string, live: ReadonlySet<string>): string | null {
+  if (plan.mode === 'week') return weekRoutineOn(plan, day, live).routineId
+  const pin = plan.overrides[day]
+  return plan.mode === 'rotation' && pin !== undefined && pin !== 'rest' && live.has(pin)
+    ? pin
+    : null
+}
+
 /** What to train next, or null when nothing is scheduled. Never throws on dangling ids. */
 export function nextSession(
   plan: Plan,

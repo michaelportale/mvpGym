@@ -1,5 +1,6 @@
 export * from './bodyweight-trend.ts'
 export * from './catalogue.ts'
+export * from './coverage.ts'
 export * from './custom-exercise.ts'
 export * from './e1rm.ts'
 export * from './effort.ts'
