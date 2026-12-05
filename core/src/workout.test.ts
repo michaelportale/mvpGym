@@ -5,6 +5,7 @@ import {
   isDone,
   isFinished,
   loadKg,
+  openWorkoutId,
   type SetLog,
   type Workout,
 } from './workout.ts'
@@ -91,5 +92,27 @@ describe('compareWorkouts', () => {
     const c = workout({ id: 'c', endedAt: '2026-11-17T10:45:00Z' })
     const open = workout({ id: '0', endedAt: null })
     expect([open, c, b, a].sort(compareWorkouts).map((w) => w.id)).toEqual(['a', 'b', 'c', '0'])
+  })
+})
+
+describe('openWorkoutId', () => {
+  it('is null when every workout is finished or there are none', () => {
+    expect(openWorkoutId([])).toBeNull()
+    expect(openWorkoutId([workout()])).toBeNull()
+  })
+
+  it('picks the latest started open workout across timezone offsets', () => {
+    // 06:30-05:00 is 11:30Z, later than 11:00Z although it sorts earlier as a string.
+    const utc = workout({ id: 'a', startedAt: '2026-11-17T11:00:00Z', endedAt: null })
+    const offset = workout({ id: 'b', startedAt: '2026-11-17T06:30:00-05:00', endedAt: null })
+    const finished = workout({ id: 'c', startedAt: '2026-11-18T10:00:00Z' })
+    expect(openWorkoutId([offset, finished, utc])).toBe('b')
+    expect(openWorkoutId([utc, offset])).toBe('b')
+  })
+
+  it('breaks a start-time tie by id, like compareWorkouts', () => {
+    const x = workout({ id: 'x', endedAt: null })
+    const y = workout({ id: 'y', endedAt: null })
+    expect(openWorkoutId([y, x])).toBe('y')
   })
 })

@@ -44,7 +44,10 @@ export function isDone(set: SetLog): boolean {
   return set.completedAt !== null
 }
 
-export function isFinished(workout: Workout): boolean {
+/** The fields that place a workout in time; enough to order workouts or find the open one. */
+export type WorkoutTiming = Pick<Workout, 'id' | 'startedAt' | 'endedAt'>
+
+export function isFinished(workout: Pick<Workout, 'endedAt'>): boolean {
   return workout.endedAt !== null
 }
 
@@ -58,10 +61,20 @@ function compareTimestamps(a: string | null, b: string | null): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-export function compareWorkouts(a: Workout, b: Workout): number {
+export function compareWorkouts(a: WorkoutTiming, b: WorkoutTiming): number {
   const byStart = compareTimestamps(a.startedAt, b.startedAt)
   if (byStart !== 0) return byStart
   const byEnd = compareTimestamps(a.endedAt, b.endedAt)
   if (byEnd !== 0) return byEnd
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+/** The workout still in progress: the latest (by compareWorkouts) that is not finished. */
+export function openWorkoutId(workouts: readonly WorkoutTiming[]): string | null {
+  let open: WorkoutTiming | null = null
+  for (const workout of workouts) {
+    if (isFinished(workout)) continue
+    if (open === null || compareWorkouts(workout, open) > 0) open = workout
+  }
+  return open?.id ?? null
 }
