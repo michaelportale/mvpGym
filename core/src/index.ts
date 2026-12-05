@@ -1,6 +1,7 @@
 export * from './catalogue.ts'
 export * from './e1rm.ts'
 export * from './exercise.ts'
+export * from './exercise-search.ts'
 export * from './friend-card.ts'
 export * from './http-transport.ts'
 export * from './ids.ts'

@@ -22,6 +22,10 @@ describe('catalogue', () => {
     expect(CATALOGUE.filter((e) => e.primary.length === 0)).toHaveLength(0)
   })
 
+  it('every catalogue entry with images has exactly two frames', () => {
+    expect(CATALOGUE.filter((e) => e.images.length > 0 && e.images.length !== 2)).toEqual([])
+  })
+
   it('looks entries up by id', () => {
     expect(exerciseById('Barbell_Bench_Press_-_Medium_Grip')).toMatchObject({
       equipment: 'barbell',
