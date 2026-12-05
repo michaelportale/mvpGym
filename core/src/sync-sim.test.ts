@@ -316,7 +316,7 @@ describe('deterministic sync simulator', () => {
     expect(locallyQuarantined(clients)).not.toHaveLength(0)
   })
 
-  it('an acked set lost to a server restore is re-pushed after the server moves past the cursor', async () => {
+  it('a restored backup remains authoritative after the new history moves past an old receipt', async () => {
     const server = createFakeServer()
     const clean = { dropResponse: 0, unavailable: 0 }
     let pullDown = false
@@ -379,8 +379,8 @@ describe('deterministic sync simulator', () => {
     pullDown = false
     expect((await a.sync()).outcome).toBe('synced')
     expect(a.pending()).toEqual([])
-    expect(server.receipt(lost)).toBeDefined()
-    expect(server.rowState('sets', n(2))?.deletedAt).toBeNull()
+    expect(server.receipt(lost)).toBeUndefined()
+    expect(server.rowState('sets', n(2))).toBeUndefined()
     expect((await b.sync()).outcome).toBe('synced')
     const ids = (engine: SyncEngine) =>
       engine
@@ -388,7 +388,7 @@ describe('deterministic sync simulator', () => {
         .list('sets')
         .map((row) => row.id)
         .sort()
-    expect(ids(a)).toEqual([n(2), n(3), n(4)])
+    expect(ids(a)).toEqual([n(3), n(4)])
     expect(ids(b)).toEqual(ids(a))
     expect(server.rowIds('sets').sort()).toEqual(ids(a))
   })

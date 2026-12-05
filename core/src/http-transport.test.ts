@@ -22,9 +22,13 @@ const transport = (fetch: FetchLike, token: string | null = 'tok_123') =>
 
 describe('http transport', () => {
   it('push posts {mutations} with the bearer header and maps 200 receipts', async () => {
-    const f = fakeFetch(200, { receipts: [{ id: 'm1', appliedSeq: 7, result: { id: 'x' } }] })
+    const f = fakeFetch(200, {
+      historyId: 'h1',
+      receipts: [{ id: 'm1', appliedSeq: 7, result: { id: 'x' } }],
+    })
     expect(await transport(f.fetch).push(batch)).toEqual({
       kind: 'ok',
+      historyId: 'h1',
       receipts: [{ id: 'm1', appliedSeq: 7 }],
     })
     expect(f.calls).toEqual([
@@ -41,6 +45,7 @@ describe('http transport', () => {
 
   it('pull gets cursor and limit with the bearer header and parses the page', async () => {
     const page = {
+      historyId: 'h1',
       cursor: 3,
       hasMore: true,
       changes: [{ id: 's1', op: 'delete', table: 'sets', deletedAt: '2026-11-30T12:00:00Z' }],
@@ -57,16 +62,25 @@ describe('http transport', () => {
 
   it('extra server fields on push and pull responses still read as ok', async () => {
     const push = fakeFetch(200, {
+      historyId: 'h1',
       receipts: [{ id: 'm1', appliedSeq: 7, result: { id: 'x' }, serverNote: 1 }],
       serverVersion: '2',
     })
     expect(await transport(push.fetch).push(batch)).toEqual({
       kind: 'ok',
+      historyId: 'h1',
       receipts: [{ id: 'm1', appliedSeq: 7 }],
     })
-    const pull = fakeFetch(200, { cursor: 3, hasMore: false, changes: [], historyId: 'h1' })
+    const pull = fakeFetch(200, {
+      cursor: 3,
+      hasMore: false,
+      changes: [],
+      historyId: 'h1',
+      serverVersion: '2',
+    })
     expect(await transport(pull.fetch).pull(2, 250)).toEqual({
       kind: 'ok',
+      historyId: 'h1',
       cursor: 3,
       hasMore: false,
       changes: [],
@@ -107,8 +121,17 @@ describe('http transport', () => {
   })
 
   it('pull maps 400 invalid_cursor to reset and other 400s to unavailable', async () => {
-    expect(await transport(fakeFetch(400, { error: 'invalid_cursor' }).fetch).pull(9, 10)).toEqual({
+    expect(
+      await transport(fakeFetch(400, { error: 'invalid_cursor', historyId: 'h1' }).fetch).pull(
+        9,
+        10,
+      ),
+    ).toEqual({
       kind: 'reset',
+      historyId: 'h1',
+    })
+    expect(await transport(fakeFetch(400, { error: 'invalid_cursor' }).fetch).pull(9, 10)).toEqual({
+      kind: 'unavailable',
     })
     expect(
       await transport(fakeFetch(400, { error: 'invalid_cursor_or_limit' }).fetch).pull(9, 10),
@@ -122,7 +145,8 @@ describe('http transport', () => {
       fakeFetch(415, { error: 'unsupported_media_type' }).fetch,
       fakeFetch(503, { error: 'internal_error' }).fetch,
       throwingFetch,
-      fakeFetch(200, { receipts: 'nope' }).fetch,
+      fakeFetch(200, { historyId: 'h1', receipts: 'nope' }).fetch,
+      fakeFetch(200, { receipts: [], cursor: 0, hasMore: false, changes: [] }).fetch,
     ]) {
       expect(await transport(fetch).push(batch)).toEqual({ kind: 'unavailable' })
       expect(await transport(fetch).pull(0, 10)).toEqual({ kind: 'unavailable' })

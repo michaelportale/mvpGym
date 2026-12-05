@@ -42,10 +42,10 @@ const MUTATION_ERRORS: Readonly<Record<number, readonly string[]>> = {
 
 const trimSlash = (url: string) => url.replace(/\/+$/, '')
 
-async function errorCode(res: { json(): Promise<unknown> }): Promise<string | null> {
+async function readError(res: { json(): Promise<unknown> }) {
   try {
     const parsed = errorBody.safeParse(await res.json())
-    return parsed.success ? parsed.data.error : null
+    return parsed.success ? parsed.data : null
   } catch {
     return null
   }
@@ -53,7 +53,7 @@ async function errorCode(res: { json(): Promise<unknown> }): Promise<string | nu
 
 type Response<T> =
   | { kind: 'ok'; data: T }
-  | { kind: 'failed'; status: number; code: string | null }
+  | { kind: 'failed'; status: number; error: z.infer<typeof errorBody> | null }
   | { kind: 'unauthorized' }
   | { kind: 'unavailable' }
 
@@ -68,7 +68,7 @@ async function request<T>(
     const res = await fetch(url, init)
     if (res.status === 401) return { kind: 'unauthorized' }
     if (res.status >= 400 && res.status < 500)
-      return { kind: 'failed', status: res.status, code: await errorCode(res) }
+      return { kind: 'failed', status: res.status, error: await readError(res) }
     if (res.status < 200 || res.status >= 300) return { kind: 'unavailable' }
     const parsed = schema.safeParse(await res.json())
     // A 2xx body we cannot read is never treated as an ack.
@@ -85,6 +85,13 @@ export function createHttpTransport(opts: {
 }): SyncTransport {
   const base = trimSlash(opts.baseUrl)
   return {
+    bindSession() {
+      const boundToken = opts.token()
+      return createHttpTransport({
+        ...opts,
+        token: () => (opts.token() === boundToken ? boundToken : null),
+      })
+    },
     async push(batch): Promise<PushResult> {
       const token = opts.token()
       if (token === null) return { kind: 'unauthorized' }
@@ -100,15 +107,18 @@ export function createHttpTransport(opts: {
         },
         pushResponseSchema,
       )
+      if (opts.token() !== token) return { kind: 'unauthorized' }
       if (res.kind === 'failed') {
-        const { status, code } = res
-        return code !== null && MUTATION_ERRORS[status]?.includes(code)
+        const { status } = res
+        const code = res.error?.error
+        return code !== undefined && MUTATION_ERRORS[status]?.includes(code)
           ? { kind: 'rejected', status, code }
           : { kind: 'unavailable' }
       }
       if (res.kind !== 'ok') return res
       return {
         kind: 'ok',
+        historyId: res.data.historyId,
         receipts: res.data.receipts.map(({ id, appliedSeq }) => ({ id, appliedSeq })),
       }
     },
@@ -122,13 +132,18 @@ export function createHttpTransport(opts: {
         { method: 'GET', headers: { authorization: `Bearer ${token}` } },
         pullResponseSchema,
       )
+      if (opts.token() !== token) return { kind: 'unauthorized' }
       if (res.kind === 'ok') {
-        const { cursor: next, hasMore, changes } = res.data // drop unknown envelope fields
-        return { kind: 'ok', cursor: next, hasMore, changes }
+        const { historyId, cursor: next, hasMore, changes } = res.data // drop unknown envelope fields
+        return { kind: 'ok', historyId, cursor: next, hasMore, changes }
       }
       if (res.kind !== 'failed') return res
       // The cursor belongs to a different server history (reset or restore).
-      if (res.status === 400 && res.code === 'invalid_cursor') return { kind: 'reset' }
+      if (res.status === 400 && res.error?.error === 'invalid_cursor') {
+        const { historyId } = res.error
+        if (typeof historyId === 'string' && historyId.length > 0)
+          return { kind: 'reset', historyId }
+      }
       return { kind: 'unavailable' }
     },
   }
@@ -147,7 +162,7 @@ export async function login(opts: {
     body: JSON.stringify({ login: opts.login, password: opts.password, device: opts.device }),
   })
   if (res.status !== 200)
-    throw new LoginError(res.status, (await errorCode(res)) ?? `http_${res.status}`)
+    throw new LoginError(res.status, (await readError(res))?.error ?? `http_${res.status}`)
   const { token, expiresAt, userId } = sessionSchema.parse(await res.json())
   return { token, expiresAt, userId }
 }

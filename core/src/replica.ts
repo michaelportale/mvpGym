@@ -34,6 +34,9 @@ export interface ReplicaStorage extends RowBackend {
   /** Replace by id. */
   setPending(m: PendingMutation): void
   drop(ids: readonly string[]): void
+  /** Server history shared by the base cursor and all outstanding receipts. */
+  historyId(): string | null
+  setHistoryId(id: string): void
   cursor(): number
   setCursor(cursor: number): void
   /**
@@ -177,6 +180,7 @@ export function buildView(
 export function createMemoryReplicaStorage(): ReplicaStorage {
   let base = createMemoryStore()
   let queue: PendingMutation[] = []
+  let historyId: string | null = null
   let cursor = 0
   let userId: string | null = null
 
@@ -198,6 +202,10 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
     },
     drop: (ids) => {
       queue = queue.filter((m) => !ids.includes(m.id))
+    },
+    historyId: () => historyId,
+    setHistoryId: (id) => {
+      historyId = id
     },
     cursor: () => cursor,
     setCursor: (next) => {
@@ -223,12 +231,13 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
       cursor = 0
     },
     transaction(fn) {
-      const saved = { base: base.clone(), queue: [...queue], cursor, userId } // entries are never mutated
+      const saved = { base: base.clone(), queue: [...queue], cursor, historyId, userId } // entries are never mutated
       try {
         return fn()
       } catch (error) {
         base = saved.base
         queue = saved.queue
+        historyId = saved.historyId
         cursor = saved.cursor
         userId = saved.userId
         throw error

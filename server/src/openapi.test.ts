@@ -89,7 +89,11 @@ describe('OpenAPI', () => {
     })
     expect(JSON.stringify(request?.properties?.mutations)).not.toContain('"$schema"')
     expect(queued?.responses[200]?.content?.[json].schema).toMatchObject({
-      properties: { receipts: { items: { $ref: '#/components/schemas/MutationReceipt' } } },
+      required: ['historyId', 'receipts'],
+      properties: {
+        historyId: { type: 'string', minLength: 1 },
+        receipts: { items: { $ref: '#/components/schemas/MutationReceipt' } },
+      },
     })
 
     for (const definition of trainingMutations) {
@@ -142,8 +146,9 @@ describe('OpenAPI', () => {
       },
     ])
     expect(pull?.responses[200]?.content?.[json].schema).toMatchObject({
-      required: ['cursor', 'hasMore', 'changes'],
+      required: ['historyId', 'cursor', 'hasMore', 'changes'],
       properties: {
+        historyId: { type: 'string', minLength: 1 },
         changes: {
           items: {
             oneOf: expect.arrayContaining([

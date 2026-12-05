@@ -64,6 +64,7 @@ export function createFakeServer(): FakeServer {
   let store: MemoryStore = createMemoryStore()
   let receipts = new Map<string, Receipt>()
   const rejections = new Map<string, string>()
+  let generation = 1
   let pushes = 0
   // A deterministic server clock, one tick per push request (soft-delete timestamps only).
   const nowIso = () => new Date(Date.UTC(2026, 11, 1) + pushes * 1000).toISOString()
@@ -118,7 +119,7 @@ export function createFakeServer(): FakeServer {
       store = draft
       receipts = draftReceipts
     }
-    return { kind: 'ok', receipts: out }
+    return { kind: 'ok', historyId: String(generation), receipts: out }
   }
 
   function dryRunAt(state: State, mutation: Mutation): string | null {
@@ -140,7 +141,7 @@ export function createFakeServer(): FakeServer {
   function pull(cursor: number, limit: number): PullResult {
     const log = store.changes()
     const high = log.length
-    if (cursor > high) return { kind: 'reset' } // the real server's 400 invalid_cursor
+    if (cursor > high) return { kind: 'reset', historyId: String(generation) } // the real server's 400 invalid_cursor
     const page = log.slice(cursor, cursor + limit)
     const touched = new Map<string, Change>()
     for (const { table, id } of page) {
@@ -148,7 +149,13 @@ export function createFakeServer(): FakeServer {
       if (!touched.has(key)) touched.set(key, currentChange(table, id))
     }
     const next = cursor + page.length
-    return { kind: 'ok', cursor: next, hasMore: next < high, changes: [...touched.values()] }
+    return {
+      kind: 'ok',
+      historyId: String(generation),
+      cursor: next,
+      hasMore: next < high,
+      changes: [...touched.values()],
+    }
   }
 
   return {
@@ -184,6 +191,7 @@ export function createFakeServer(): FakeServer {
     ],
     snapshot: () => ({ store, receipts }) as unknown as ServerSnapshot,
     restore(snapshot) {
+      generation += 1
       ;({ store, receipts } = snapshot as unknown as State)
     },
     rowState(table, id) {

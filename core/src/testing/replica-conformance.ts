@@ -123,6 +123,8 @@ export function replicaConformance(name: string, makeStorage: () => ReplicaStora
       const storage = makeStorage()
       storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutRow })
       storage.enqueue(entry())
+      expect(storage.historyId()).toBeNull()
+      storage.setHistoryId('before')
       storage.setCursor(3)
       expect(() =>
         storage.transaction(() => {
@@ -131,6 +133,7 @@ export function replicaConformance(name: string, makeStorage: () => ReplicaStora
           storage.enqueue(entry({ id: 'm9' }))
           storage.setPending(entry({ state: 'acked', appliedSeq: 4 }))
           storage.drop(['m1'])
+          storage.setHistoryId('after')
           storage.setCursor(42)
           storage.setUserId('someone-else')
           throw new Error('boom')
@@ -139,6 +142,7 @@ export function replicaConformance(name: string, makeStorage: () => ReplicaStora
       expect(stateOf(storage, 'workouts', id(1))).toEqual({ row: workoutRow, deletedAt: null })
       expect(storage.get('sets', id(9))).toBeUndefined()
       expect(storage.pending()).toEqual([entry()])
+      expect(storage.historyId()).toBe('before')
       expect(storage.cursor()).toBe(3)
       expect(storage.userId()).toBeNull()
       expect(storage.transaction(() => 7)).toBe(7)

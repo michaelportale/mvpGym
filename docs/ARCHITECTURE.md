@@ -116,23 +116,26 @@ a replay of queued and not-yet-pulled acked mutations. `createSyncEngine` (`sync
 exposes mutate, view, sync, retry and discard: it pushes in order in chunks of up to 100,
 bisecting a rejected chunk to quarantine single rejected mutations, and pulls pages of up to
 250. If every entry of a multi-entry chunk is rejected a safety brake stops further pushes but still pulls. Acked
-entries are dropped only after a pull in the same sync reaches their `appliedSeq`. A
-`400 invalid_cursor` marks a server reset: the base is cleared and acked entries are re-queued
-and re-pushed. `http-transport.ts` maps the HTTP API onto the engine; only known per-mutation
+entries are dropped after a pull in the same server history reaches their `appliedSeq`.
+Account binding pins the HTTP credential. After login or session renewal, bind the user ID
+from that login before syncing. Rebinding invalidates an in-flight run, and late responses
+cannot change the replica. `http-transport.ts` maps the HTTP API onto the engine; only known per-mutation
 server codes count as rejected, everything else is treated as unavailable. `session-plan.ts`
 and `training-rows.ts` plan a session from a routine and fill forward first-set loads;
 `plausibility.ts` flags implausible sets before logging. `core/src/testing/` holds a store
 conformance suite, a fake server and a seeded simulator.
 
-Known limitation: server restore detection relies on `invalid_cursor` (client cursor ahead of
-the server). A server restored to an older point that then advances past a client's cursor is
-not detected as a reset, but acked creates are protected: before dropping an acked create the
-engine checks that its row reached the base (live or tombstoned) and re-queues it if not, and
-the restored server, having no receipt, applies it again. Every later acked write is re-queued
-with it, so a delete or edit of that row is not undone. Detection hinges on a lost create: lost
-edits or deletes of rows created before the backup, and rows that a client had already pulled
-before the restore, are not re-sent, so a server history id on pull and receipts (a future
-contract change) is still the full fix.
+**Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
+server before restoring a snapshot and start it again after restoration. Each server instance
+generates a fresh `historyId` and includes it on sync pull pages, push receipt envelopes and
+`invalid_cursor` responses. The replica stores that ID with its cursor and receipts. When the
+ID changes, it clears the old base and acknowledgements and pulls from zero. Queued local
+writes still go through normal validation and sync. Quarantined writes stay available for
+review. A fully acknowledged change made after the backup can be lost on restore.
+
+An ordinary server restart also triggers a full pull. This trades one rebuild per client
+for automatic restore detection on the single-server deployment, without a database migration.
+Deploy the server update before clients that require the history ID.
 
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
 app, the API and the agents cannot drift apart.

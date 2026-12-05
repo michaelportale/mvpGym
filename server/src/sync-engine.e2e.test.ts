@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto'
+import { mkdtempDisposableSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { backup, type DatabaseSync } from 'node:sqlite'
 import {
   createHttpTransport,
   createMemoryReplicaStorage,
@@ -10,34 +14,49 @@ import {
   type SyncTransport,
   uuidv7,
 } from '@gym-next/core'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { openDatabase } from './db.ts'
 
 const PASSWORD = 'long enough private password'
-const db = openDatabase(':memory:')
+let db: DatabaseSync
 let server: Server
 let baseUrl: string
 
-beforeAll(async () => {
+beforeEach(async () => {
+  db = openDatabase(':memory:')
   await createAuth(db).provision({ login: 'alice', displayName: 'Alice', password: PASSWORD })
   server = createApp({ db, version: 'test' })
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
-afterAll(async () => {
+afterEach(async () => {
   if (server) await new Promise<void>((ok, fail) => server.close((err) => (err ? fail(err) : ok())))
   db.close()
 })
 
 const newId = () => uuidv7(Date.now(), randomBytes(10))
 
-async function replica(wrap?: (real: SyncTransport) => SyncTransport) {
-  const session = await login({ baseUrl, fetch, login: 'alice', password: PASSWORD, device: 'e2e' })
-  const real = createHttpTransport({ baseUrl, token: () => session.token, fetch })
+async function replica({
+  wrap,
+  baseUrl: url = baseUrl,
+  storage = createMemoryReplicaStorage(),
+}: {
+  wrap?: (real: SyncTransport) => SyncTransport
+  baseUrl?: string
+  storage?: ReturnType<typeof createMemoryReplicaStorage>
+} = {}) {
+  const session = await login({
+    baseUrl: url,
+    fetch,
+    login: 'alice',
+    password: PASSWORD,
+    device: 'e2e',
+  })
+  const real = createHttpTransport({ baseUrl: url, token: () => session.token, fetch })
   const engine = createSyncEngine({
-    storage: createMemoryReplicaStorage(),
+    storage,
     transport: wrap ? wrap(real) : real,
     now: () => Date.now(),
     random: () => randomBytes(10),
@@ -89,17 +108,19 @@ describe('sync engine against the real server', () => {
 
   it('replaying a push whose response was dropped creates no duplicate sets', async () => {
     let dropped = false
-    const a = await replica((real) => ({
-      pull: (cursor, limit) => real.pull(cursor, limit),
-      async push(batch) {
-        const res = await real.push(batch)
-        if (!dropped) {
-          dropped = true
-          return { kind: 'unavailable' }
-        }
-        return res
-      },
-    }))
+    const a = await replica({
+      wrap: (real) => ({
+        pull: (cursor, limit) => real.pull(cursor, limit),
+        async push(batch) {
+          const res = await real.push(batch)
+          if (!dropped) {
+            dropped = true
+            return { kind: 'unavailable' }
+          }
+          return res
+        },
+      }),
+    })
     const workoutId = logSession(a.engine, 'e2e dropped')
     expect(await a.engine.sync()).toMatchObject({ outcome: 'offline' })
     expect(a.engine.pending().length).toBeGreaterThan(0)
@@ -112,6 +133,35 @@ describe('sync engine against the real server', () => {
       .list('sets')
       .filter((s) => 'workoutId' in s && s.workoutId === workoutId)
     expect(sets).toHaveLength(3)
+  })
+
+  it('rebuilds a cached replica after a restored database reuses its cursor', async () => {
+    using dir = mkdtempDisposableSync(join(tmpdir(), 'gym-restore-'))
+    const backupPath = join(dir.path, 'restored.db')
+    const storage = createMemoryReplicaStorage()
+    const original = await replica({ storage })
+    await backup(db, backupPath)
+    const lostId = logSession(original.engine, 'original history', 0)
+    expect((await original.engine.sync()).outcome).toBe('synced')
+    expect(original.engine.pending()).toEqual([])
+
+    using restoredDb = openDatabase(backupPath)
+    await using restoredServer = createApp({ db: restoredDb, version: 'test' })
+    await new Promise<void>((ok) => restoredServer.listen(0, '127.0.0.1', ok))
+    const restoredUrl = `http://127.0.0.1:${(restoredServer.address() as AddressInfo).port}`
+    const writerStorage = createMemoryReplicaStorage()
+    const writer = await replica({ baseUrl: restoredUrl, storage: writerStorage })
+    const replacementId = logSession(writer.engine, 'restored history', 0)
+    expect((await writer.engine.sync()).outcome).toBe('synced')
+    expect(writerStorage.cursor()).toBe(storage.cursor())
+
+    const returning = await replica({ baseUrl: restoredUrl, storage })
+    expect(returning.engine.view().read('workouts', lostId)).toBeDefined()
+    expect((await returning.engine.sync()).outcome).toBe('synced')
+    expect(returning.engine.view().read('workouts', lostId)).toBeUndefined()
+    expect(returning.engine.view().read('workouts', replacementId)).toMatchObject({
+      name: 'restored history',
+    })
   })
 
   it('after logout sync returns unauthorized and pending() still holds the queue', async () => {

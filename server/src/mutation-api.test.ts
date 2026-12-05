@@ -293,7 +293,7 @@ it('returns the original receipt when UUID case differs on a batch retry', async
   })
   const body: unknown = await retry.json()
   expect(retry.status, JSON.stringify(body)).toBe(200)
-  expect(body).toEqual({ receipts: [initial] })
+  expect(body).toEqual({ historyId: expect.any(String), receipts: [initial] })
   expect(initial).toMatchObject({ id: mutationId, result: { id: routine.id } })
   expect(await pull(initial.appliedSeq)).toEqual({
     cursor: initial.appliedSeq,

@@ -17,25 +17,27 @@ import {
 import { type TrainingTable, type TrainingTx, trainingMutations } from './training-mutations.ts'
 
 export type PushResult =
-  | { kind: 'ok'; receipts: { id: string; appliedSeq: number }[] }
+  | { kind: 'ok'; historyId: string; receipts: { id: string; appliedSeq: number }[] }
   | { kind: 'rejected'; status: number; code: string } // 400, 404, 409, 413, 422
   | { kind: 'unauthorized' } // 401
   | { kind: 'unavailable' } // network, 5xx and any other status
 
 export type PullResult =
-  | { kind: 'ok'; cursor: number; hasMore: boolean; changes: Change[] }
+  | { kind: 'ok'; historyId: string; cursor: number; hasMore: boolean; changes: Change[] }
   /** The local cursor belongs to a different server history (server reset or restore). */
-  | { kind: 'reset' }
+  | { kind: 'reset'; historyId: string }
   | { kind: 'unauthorized' }
   | { kind: 'unavailable' }
 
 export interface SyncTransport {
+  /** Capture the current login at bind time if the transport uses mutable credentials. */
+  bindSession?(): SyncTransport
   push(batch: readonly { id: string; name: string; args: unknown }[]): Promise<PushResult>
   pull(cursor: number, limit: number): Promise<PullResult>
 }
 
 export interface SyncReport {
-  /** 'unbound': no account is bound (see `bindUser`), so nothing was pushed or pulled. */
+  /** 'unbound': the binding was missing or changed during sync. */
   outcome: 'synced' | 'offline' | 'unauthorized' | 'unbound'
   pushed: number
   pulled: number
@@ -58,10 +60,11 @@ export interface SyncEngine {
   /**
    * Bind this engine to the logged-in account. The first bind records it in storage; later ones
    * must match it. On 'mismatch' storage is left alone and sync refuses (outcome 'unbound') until
-   * a matching bind, so one account's queue is never pushed with another account's session.
+   * a matching bind. Supply the user ID from the transport's current authenticated login.
+   * Each bind invalidates in-flight syncs; bind again after replacing a credential.
    */
   bindUser(userId: string): 'ok' | 'mismatch'
-  /** Concurrent calls share the in-flight sync. */
+  /** Concurrent calls on the same binding share the in-flight sync. */
   sync(): Promise<SyncReport>
 }
 
@@ -79,8 +82,7 @@ const CREATES: Partial<Record<TrainingMutationName, TrainingTable>> = {
 /**
  * True when `m` created a row that the base lacks even though a completed pull reached its
  * appliedSeq. A server that applied it would have sent that row (live or tombstoned), so the
- * server lost it, e.g. a restore from a backup older than the ack that then advanced past our
- * cursor without an invalid_cursor.
+ * same-history feed is inconsistent. An actual history change is handled before this check.
  */
 function createdRowMissing(storage: ReplicaStorage, m: PendingMutation): boolean {
   const table = CREATES[m.name]
@@ -98,7 +100,7 @@ export function createSyncEngine(deps: {
   const nowIso = () => new Date(deps.now()).toISOString()
   let inFlight: Promise<SyncReport> | null = null
   /** The account of the current session, once bindUser confirmed it owns this replica. */
-  let bound: string | null = null
+  let bound: { owner: string; transport: SyncTransport } | null = null
 
   // The view is cached so a gym tap applies one mutation instead of replaying the queue.
   // A storage write that can change the view (base rows, or which entries replay) invalidates
@@ -114,6 +116,21 @@ export function createSyncEngine(deps: {
     return cache
   }
 
+  // Called inside the transaction that accepts a page or receipts. A restore makes the
+  // backup authoritative. Only unacknowledged local work still needs a server decision.
+  function adoptHistory(id: string): void {
+    const previous = storage.historyId()
+    if (previous === id) return
+    const acked = storage.pending().filter((m) => m.state === 'acked')
+    // Binding the first history leaves a fresh replica's queued-only view intact.
+    if (previous !== null || storage.cursor() !== 0 || acked.length > 0) {
+      storage.resetBase()
+      storage.drop(acked.map((m) => m.id))
+      invalidate()
+    }
+    storage.setHistoryId(id)
+  }
+
   function quarantine(m: PendingMutation, error: string): void {
     storage.setPending({ ...m, state: 'quarantined', error })
     invalidate()
@@ -127,9 +144,10 @@ export function createSyncEngine(deps: {
       quarantined: [],
       blocked: [],
     }
-    const owner = storage.userId()
-    if (bound === null || owner === null || owner !== bound)
-      return { ...report, outcome: 'unbound' }
+    const session = bound
+    const active = () => session !== null && bound === session && storage.userId() === session.owner
+    if (!session || !active()) return { ...report, outcome: 'unbound' }
+    const sessionTransport = session.transport
 
     /**
      * Push in enqueue order; each request resolves before the next is sent. Rejections bisect
@@ -139,7 +157,11 @@ export function createSyncEngine(deps: {
       batch: PendingMutation[],
       poison: { m: PendingMutation; code: string }[],
     ): Promise<Outcome | null> {
-      const result = await transport.push(batch.map(({ id, name, args }) => ({ id, name, args })))
+      if (!active()) return 'unbound'
+      const result = await sessionTransport.push(
+        batch.map(({ id, name, args }) => ({ id, name, args })),
+      )
+      if (!active()) return 'unbound'
       switch (result.kind) {
         case 'ok': {
           const seqs = new Map(result.receipts.map((r) => [r.id, r.appliedSeq]))
@@ -151,6 +173,7 @@ export function createSyncEngine(deps: {
           // queued -> acked keeps the view identical while the entry still replays.
           const cursor = storage.cursor()
           storage.transaction(() => {
+            adoptHistory(result.historyId)
             for (const m of acked) storage.setPending(m)
           })
           if (acked.some((m) => m.appliedSeq <= cursor)) invalidate()
@@ -183,6 +206,7 @@ export function createSyncEngine(deps: {
         const chunk = queued.slice(i, i + MAX_PUSH_BATCH)
         const poison: { m: PendingMutation; code: string }[] = []
         const stop = await push(chunk, poison)
+        if (!active()) return 'unbound'
         // Safety brake: a server rejecting every entry of a multi-entry chunk is far more likely
         // broken (or misrouted) than every mutation being bad, so the server's word alone
         // quarantines nothing. Stop pushing but still pull: the post-pull replay sweep then
@@ -201,16 +225,26 @@ export function createSyncEngine(deps: {
     }
 
     /** Pull to the end. Returns the cursor reached when the server said there is no more. */
-    async function pullAll(): Promise<number | 'offline' | 'unauthorized' | 'reset'> {
+    async function pullAll(): Promise<
+      number | 'offline' | 'unauthorized' | 'unbound' | 'reset' | 'historyChanged'
+    > {
       for (;;) {
         const cursor = storage.cursor()
-        const page = await transport.pull(cursor, MAX_PULL_PAGE)
+        if (!active()) return 'unbound'
+        const page = await sessionTransport.pull(cursor, MAX_PULL_PAGE)
+        if (!active()) return 'unbound'
         if (page.kind === 'unauthorized') return 'unauthorized'
         if (page.kind === 'unavailable') return 'offline'
+        if (page.historyId !== storage.historyId() && (cursor !== 0 || page.kind === 'reset')) {
+          // This page was requested using the previous history's cursor.
+          storage.transaction(() => adoptHistory(page.historyId))
+          return 'historyChanged'
+        }
         if (page.kind === 'reset') return 'reset'
         // Never rewind; a page that claims more without advancing would loop forever.
         if (page.cursor < cursor || (page.hasMore && page.cursor === cursor)) return 'offline'
         storage.transaction(() => {
+          adoptHistory(page.historyId)
           for (const change of page.changes) storage.applyChange(change)
           storage.setCursor(page.cursor)
         })
@@ -236,22 +270,23 @@ export function createSyncEngine(deps: {
     let requeued = false
     for (;;) {
       const pushStop = await pushQueued()
+      if (!active() || pushStop === 'unbound') return finish('unbound')
       if (pushStop === 'unauthorized') return finish(pushStop)
       if (pushStop === 'offline') {
         report.outcome = 'offline'
         break
       }
       const pulled = await pullAll()
+      if (!active() || pulled === 'unbound') return finish('unbound')
       if (pulled === 'unauthorized') return finish(pulled)
-      if (pulled === 'reset') {
+      if (pulled === 'reset' || pulled === 'historyChanged') {
         if (resets > 0) {
           report.outcome = 'offline'
           break
         }
         resets += 1
-        // The server's history no longer matches ours, possibly restored from a backup older
-        // than our acks: drop the base and re-push every acked mutation (receipts are
-        // idempotent by mutation id), then pull from 0.
+        if (pulled === 'historyChanged') continue
+        // A bad cursor within the same history can retry outstanding receipts idempotently.
         storage.transaction(() => {
           storage.resetBase()
           for (const m of storage.pending())
@@ -269,9 +304,8 @@ export function createSyncEngine(deps: {
         .pending()
         .filter((m) => m.state === 'acked' && m.appliedSeq !== null && m.appliedSeq <= pulled)
       // An ack whose created row never arrived was lost by the server: re-queue it instead of
-      // dropping it. The server has no receipt for it any more, so it applies it again. The
-      // restore also lost every later ack (a delete or edit of that row would otherwise be
-      // undone), so re-queue those too; receipts make re-pushing a surviving one a no-op.
+      // dropping it. Retry later dependent writes too, since replaying a create alone could
+      // undo a delete or edit. Existing receipts make same-history retries idempotent.
       const lostFrom = Math.min(
         ...done.filter((m) => createdRowMissing(storage, m)).map((m) => m.appliedSeq as number),
       )
@@ -363,20 +397,22 @@ export function createSyncEngine(deps: {
       invalidate()
     },
     bindUser(userId) {
+      inFlight = null
       const owner = storage.userId()
       if (owner !== null && owner !== userId) {
         bound = null
         return 'mismatch'
       }
       if (owner === null) storage.setUserId(userId)
-      bound = userId
+      bound = { owner: userId, transport: transport.bindSession?.() ?? transport }
       return 'ok'
     },
     sync() {
       if (!inFlight) {
-        inFlight = runSync().finally(() => {
-          inFlight = null
+        const run = runSync().finally(() => {
+          if (inFlight === run) inFlight = null
         })
+        inFlight = run
       }
       return inFlight
     },

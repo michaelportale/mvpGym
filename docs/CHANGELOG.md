@@ -2,6 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-04 — Account switching and backup recovery
+
+- Bound each sync run to one login and rejected stale responses after an account switch.
+- Added a server history ID to sync pulls, push receipts and invalid-cursor responses. Replicas rebuild after server restart or backup restoration and retain unacknowledged local work. The nightly backup is the recovery point.
+
 ## 2026-12-01 — Client kernel and app-first phase order
 
 - Added the pure client kernel in `core/`: shared store rules, in-memory store, replica overlay, sync engine (ordered chunked push with quarantine and safety brake, paged pull, server-reset recovery), HTTP transport, session planning with fill-forward loads, and a set plausibility check; plus a conformance suite, fake server, seeded simulator and `scripts/gym.ts smoke`.

@@ -1,5 +1,6 @@
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { pullResponseSchema, pushResponseSchema } from '@gym-next/core'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createApp } from './app.ts'
@@ -63,19 +64,30 @@ it('takes a real password session through write, push replay, pull and revocatio
     token,
   )
   expect(retry.status).toBe(200)
-  expect(await retry.json()).toEqual({ receipts: [receipt] })
+  const pushed = pushResponseSchema.parse(await retry.json())
+  expect(pushed.receipts).toEqual([receipt])
   const pulled = await fetch(`${url}/v1/sync/pull?cursor=0`, {
     headers: { authorization: `Bearer ${token}` },
   })
   expect(pulled.status).toBe(200)
-  expect(
-    z.object({ changes: z.array(z.unknown()) }).parse(await pulled.json()).changes,
-  ).toContainEqual({
+  const page = pullResponseSchema.parse(await pulled.json())
+  expect(page.historyId).toBe(pushed.historyId)
+  expect(page.changes).toContainEqual({
     table: 'workouts',
     id: id(1),
     op: 'put',
     row: args,
   })
+  const beyond = await fetch(`${url}/v1/sync/pull?cursor=${page.cursor + 1}`, {
+    headers: { authorization: `Bearer ${token}` },
+  })
+  expect(beyond.status).toBe(400)
+  expect(await beyond.json()).toEqual({ error: 'invalid_cursor', historyId: page.historyId })
+  const malformed = await fetch(`${url}/v1/sync/pull?cursor=-1`, {
+    headers: { authorization: `Bearer ${token}` },
+  })
+  expect(malformed.status).toBe(400)
+  expect(await malformed.json()).toEqual({ error: 'invalid_cursor_or_limit' })
   expect((await post('/v1/auth/logout', {}, token)).status).toBe(204)
   expect(
     (await fetch(`${url}/v1/sync/pull`, { headers: { authorization: `Bearer ${token}` } })).status,

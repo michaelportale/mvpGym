@@ -68,6 +68,7 @@ function okServer(reject: (m: Batch[number]) => boolean = () => false) {
       if (poison) return { kind: 'rejected', status: 400, code: 'invalid_input' }
       return {
         kind: 'ok',
+        historyId: 'history-a',
         receipts: batch.map((m) => {
           seq += 1
           const args = m.args as { id: string }
@@ -78,11 +79,18 @@ function okServer(reject: (m: Batch[number]) => boolean = () => false) {
       }
     },
     pull(cursor) {
-      if (cursor > seq) return { kind: 'reset' } // like the server's 400 invalid_cursor
+      if (cursor > seq) return { kind: 'reset', historyId: 'history-a' } // like the server's 400 invalid_cursor
       const changes = log.filter((e) => e.seq > cursor).map((e) => e.change)
-      return { kind: 'ok', cursor: seq, hasMore: false, changes }
+      return { kind: 'ok', historyId: 'history-a', cursor: seq, hasMore: false, changes }
     },
   })
+}
+
+// A replica whose cursor and receipts already belong to the scripted server.
+function knownHistoryStorage() {
+  const storage = createMemoryReplicaStorage()
+  storage.setHistoryId('history-a')
+  return storage
 }
 
 function engineWith(
@@ -106,6 +114,113 @@ function engineWith(
 }
 
 describe('sync engine', () => {
+  it.each([1, 2])('rebuilds from a restored history whose cursor reached %i', async (high) => {
+    const storage = createMemoryReplicaStorage()
+    let restored = false
+    const calls: number[] = []
+    const t = fakeTransport({
+      pull(cursor) {
+        calls.push(cursor)
+        const n = restored ? 2 : 1
+        return {
+          kind: 'ok',
+          historyId: restored ? 'history-b' : 'history-a',
+          cursor: restored ? high : 1,
+          hasMore: false,
+          changes:
+            cursor === 0
+              ? [{ table: 'workouts', id: id(n), op: 'put', row: { ...workoutArgs, id: id(n) } }]
+              : [],
+        }
+      },
+    })
+    const first = engineWith(t.transport, storage).engine
+    await first.sync()
+    restored = true
+    const restarted = engineWith(t.transport, storage).engine
+    expect((await restarted.sync()).outcome).toBe('synced')
+    expect(
+      restarted
+        .view()
+        .list('workouts')
+        .map((row) => row.id),
+    ).toEqual([id(2)])
+    expect(calls).toEqual([0, 1, 0])
+  })
+
+  it('a receipt from a new history keeps the new write and drops old acknowledgements', async () => {
+    const storage = knownHistoryStorage()
+    storage.applyChange({ table: 'workouts', op: 'put', id: id(1), row: workoutArgs })
+    storage.setCursor(7)
+    storage.enqueue({
+      id: 'ack',
+      name: 'updateSet',
+      args: { id: id(2), patch: { reps: 8 } },
+      state: 'acked',
+      appliedSeq: 9,
+      error: null,
+    })
+    const quarantined = {
+      id: 'bad',
+      name: 'deleteSet' as const,
+      args: { id: id(3) },
+      state: 'quarantined' as const,
+      appliedSeq: null,
+      error: 'row_not_found',
+    }
+    storage.enqueue(quarantined)
+    const workout = { ...workoutArgs, id: id(4) }
+    const t = fakeTransport({
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'new',
+        receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })),
+      }),
+      pull: () => ({
+        kind: 'ok',
+        historyId: 'new',
+        cursor: 1,
+        hasMore: false,
+        changes: [{ table: 'workouts', id: workout.id, op: 'put', row: workout }],
+      }),
+    })
+    const { engine } = engineWith(t.transport, storage)
+    const local = engine.mutate('startWorkout', workout).mutationId
+    expect((await engine.sync()).outcome).toBe('synced')
+    expect(t.pushes).toEqual([[local]])
+    expect(t.pulls).toEqual([[0, 250]])
+    expect(engine.pending()).toEqual([quarantined])
+    expect(engine.view().list('workouts')).toEqual([workout])
+  })
+
+  it('restarts pagination when a restore occurs between pull pages', async () => {
+    const page = (n: number): Change => ({
+      table: 'workouts',
+      op: 'put',
+      id: id(n),
+      row: { ...workoutArgs, id: id(n) },
+    })
+    const pages: PullResult[] = [
+      { kind: 'ok', historyId: 'before', cursor: 1, hasMore: true, changes: [page(1)] },
+      { kind: 'reset', historyId: 'after' },
+      { kind: 'ok', historyId: 'after', cursor: 1, hasMore: false, changes: [page(2)] },
+    ]
+    const t = fakeTransport({ pull: () => pages.shift() ?? { kind: 'unavailable' } })
+    const { engine } = engineWith(t.transport)
+    expect((await engine.sync()).outcome).toBe('synced')
+    expect(t.pulls).toEqual([
+      [0, 250],
+      [1, 250],
+      [0, 250],
+    ])
+    expect(
+      engine
+        .view()
+        .list('workouts')
+        .map((row) => row.id),
+    ).toEqual([id(2)])
+  })
+
   it('mutate then sync pushes once and pulls', async () => {
     const server = okServer()
     const { engine, storage } = engineWith(server.transport)
@@ -188,6 +303,7 @@ describe('sync engine', () => {
     const t = fakeTransport({
       push: (batch) => ({
         kind: 'ok',
+        historyId: 'history-a',
         receipts: batch.map((m, i) => ({ id: m.id, appliedSeq: i + 1 })),
       }),
       pull: () => ({ kind: 'unavailable' }),
@@ -225,7 +341,11 @@ describe('sync engine', () => {
       push: (batch) => {
         calls += 1
         if (calls === 2) return { kind: 'unavailable' }
-        return { kind: 'ok', receipts: batch.map((m, i) => ({ id: m.id, appliedSeq: i + 1 })) }
+        return {
+          kind: 'ok',
+          historyId: 'history-a',
+          receipts: batch.map((m, i) => ({ id: m.id, appliedSeq: i + 1 })),
+        }
       },
     })
     const { engine } = engineWith(t.transport)
@@ -240,16 +360,21 @@ describe('sync engine', () => {
 
   it('pulls every page until hasMore is false and drops acked mutations past the cursor', async () => {
     const pages: PullResult[] = [
-      { kind: 'ok', cursor: 1, hasMore: true, changes: [] },
+      { kind: 'ok', historyId: 'history-a', cursor: 1, hasMore: true, changes: [] },
       {
         kind: 'ok',
+        historyId: 'history-a',
         cursor: 2,
         hasMore: false,
         changes: [{ id: id(1), op: 'put', table: 'workouts', row: workoutArgs }],
       },
     ]
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: [{ id: batch[0]?.id ?? '', appliedSeq: 2 }] }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: [{ id: batch[0]?.id ?? '', appliedSeq: 2 }],
+      }),
       pull: () => pages.shift() ?? { kind: 'unavailable' },
     })
     const { engine, storage } = engineWith(t.transport)
@@ -271,7 +396,7 @@ describe('sync engine', () => {
   })
 
   it('a corrupt persisted entry never wedges view, mutate or sync and becomes discardable', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.enqueue({
       id: 'corrupt',
       name: 'logSet',
@@ -292,15 +417,16 @@ describe('sync engine', () => {
 
   it('quarantines queued entries that no longer replay after a completed pull', async () => {
     const t = fakeTransport({
-      push: () => ({ kind: 'ok', receipts: [] }), // no receipt: the entry stays queued
+      push: () => ({ kind: 'ok', historyId: 'history-a', receipts: [] }), // no receipt: the entry stays queued
       pull: () => ({
         kind: 'ok',
+        historyId: 'history-a',
         cursor: 2,
         hasMore: false,
         changes: [{ id: id(1), op: 'delete', table: 'workouts', deletedAt: NOW }],
       }),
     })
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     const { engine } = engineWith(t.transport, storage)
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     const m = engine.mutate('logSet', setArgs(2)).mutationId
@@ -319,7 +445,7 @@ describe('sync engine', () => {
 
   it('never quarantines locally when the pull did not complete', async () => {
     const t = fakeTransport({ push: () => ({ kind: 'unavailable' }) })
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     const { engine } = engineWith(t.transport, storage)
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     const m = engine.mutate('logSet', setArgs(2)).mutationId
@@ -336,7 +462,7 @@ describe('sync engine', () => {
   })
 
   it('reset then an unavailable re-push quarantines nothing', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     // The workout lives only in the base; its startWorkout left the queue long ago.
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     storage.setCursor(50)
@@ -353,10 +479,14 @@ describe('sync engine', () => {
       push: (batch) => {
         pushes += 1
         return pushes === 1
-          ? { kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })) }
+          ? {
+              kind: 'ok',
+              historyId: 'history-a',
+              receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })),
+            }
           : { kind: 'unavailable' }
       },
-      pull: () => ({ kind: 'reset' }),
+      pull: () => ({ kind: 'reset', historyId: 'history-a' }),
     })
     const { engine } = engineWith(t.transport, storage)
     const fresh = engine.mutate('logSet', setArgs(2)).mutationId
@@ -406,6 +536,7 @@ describe('sync engine', () => {
     const t = fakeTransport({
       pull: () => ({
         kind: 'ok',
+        historyId: 'history-a',
         cursor: 1,
         hasMore: false,
         changes: [{ id: id(9), op: 'put', table: 'workouts', row: remote }],
@@ -447,13 +578,14 @@ describe('sync engine', () => {
         cursor === 1
           ? {
               kind: 'ok',
+              historyId: 'history-a',
               cursor: 2,
               hasMore: false,
               changes: [{ id: id(1), op: 'delete', table: 'workouts', deletedAt: NOW }],
             }
-          : { kind: 'ok', cursor: 2, hasMore: false, changes: [] },
+          : { kind: 'ok', historyId: 'history-a', cursor: 2, hasMore: false, changes: [] },
     })
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     storage.setCursor(1)
     const { engine } = engineWith(t.transport, storage)
@@ -515,7 +647,7 @@ describe('sync engine', () => {
   })
 
   it('reset re-queues acked, re-pushes and re-pulls', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     // Local state from an older server history: base rows, cursor 50, an acked entry at seq 60.
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     storage.applyChange({ id: id(8), op: 'put', table: 'sets', row: setArgs(8) })
@@ -553,8 +685,12 @@ describe('sync engine', () => {
 
   it('a second reset in the same sync reports offline', async () => {
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })) }),
-      pull: () => ({ kind: 'reset' }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })),
+      }),
+      pull: () => ({ kind: 'reset', historyId: 'history-a' }),
     })
     const { engine } = engineWith(t.transport)
     engine.mutate('startWorkout', workoutArgs)
@@ -570,10 +706,14 @@ describe('sync engine', () => {
   })
 
   it('push ok then pull unavailable drops nothing', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.setCursor(10) // a stale cursor above the receipts' seqs
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 3 })) }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: batch.map((m) => ({ id: m.id, appliedSeq: 3 })),
+      }),
       pull: () => ({ kind: 'unavailable' }),
     })
     const { engine } = engineWith(t.transport, storage)
@@ -583,11 +723,12 @@ describe('sync engine', () => {
   })
 
   it('lower cursor from server is not applied', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.setCursor(5)
     const t = fakeTransport({
       pull: () => ({
         kind: 'ok',
+        historyId: 'history-a',
         cursor: 3,
         hasMore: false,
         changes: [{ id: id(1), op: 'put', table: 'workouts', row: workoutArgs }],
@@ -601,9 +742,14 @@ describe('sync engine', () => {
 
   it('a missing receipt leaves that entry queued', async () => {
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: [{ id: batch[0]?.id ?? '', appliedSeq: 1 }] }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: [{ id: batch[0]?.id ?? '', appliedSeq: 1 }],
+      }),
       pull: () => ({
         kind: 'ok',
+        historyId: 'history-a',
         cursor: 1,
         hasMore: false,
         changes: [{ id: id(1), op: 'put', table: 'workouts', row: workoutArgs }],
@@ -619,8 +765,12 @@ describe('sync engine', () => {
 
   it('an ok pull that stops below an acked appliedSeq keeps the entry and its row visible', async () => {
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 5 })) }),
-      pull: () => ({ kind: 'ok', cursor: 4, hasMore: false, changes: [] }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: batch.map((m) => ({ id: m.id, appliedSeq: 5 })),
+      }),
+      pull: () => ({ kind: 'ok', historyId: 'history-a', cursor: 4, hasMore: false, changes: [] }),
     })
     const { engine } = engineWith(t.transport)
     const m = engine.mutate('startWorkout', workoutArgs).mutationId
@@ -692,7 +842,11 @@ describe('sync engine', () => {
 
   it('acking without a completed pull keeps the cached view', async () => {
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 5 })) }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: batch.map((m) => ({ id: m.id, appliedSeq: 5 })),
+      }),
       pull: () => ({ kind: 'unavailable' }),
     })
     const { engine } = engineWith(t.transport)
@@ -704,14 +858,18 @@ describe('sync engine', () => {
 
   it('a sync builds the view once and an empty pull page does not force another build', async () => {
     const pages: PullResult[] = [
-      { kind: 'ok', cursor: 3, hasMore: true, changes: [] },
-      { kind: 'ok', cursor: 4, hasMore: false, changes: [] },
+      { kind: 'ok', historyId: 'history-a', cursor: 3, hasMore: true, changes: [] },
+      { kind: 'ok', historyId: 'history-a', cursor: 4, hasMore: false, changes: [] },
     ]
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 9 })) }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: batch.map((m) => ({ id: m.id, appliedSeq: 9 })),
+      }),
       pull: () => pages.shift() ?? { kind: 'unavailable' },
     })
-    const real = createMemoryReplicaStorage()
+    const real = knownHistoryStorage()
     let builds = 0
     const storage: ReplicaStorage = {
       ...real,
@@ -730,7 +888,7 @@ describe('sync engine', () => {
   })
 
   it('an empty page that moves the cursor past an acked entry rebuilds the view', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.enqueue({
       id: 'acked',
       name: 'startWorkout',
@@ -741,7 +899,9 @@ describe('sync engine', () => {
     })
     // A (misbehaving) server reports seq 1 consumed but sends nothing: the row is no longer
     // replayed and not in the base, so the view must not keep showing a stale cache.
-    const pages: PullResult[] = [{ kind: 'ok', cursor: 1, hasMore: true, changes: [] }]
+    const pages: PullResult[] = [
+      { kind: 'ok', historyId: 'history-a', cursor: 1, hasMore: true, changes: [] },
+    ]
     const t = fakeTransport({ pull: () => pages.shift() ?? { kind: 'unavailable' } })
     const { engine } = engineWith(t.transport, storage)
     expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
@@ -750,7 +910,7 @@ describe('sync engine', () => {
   })
 
   it('an ack whose created row a restored server lost is re-pushed instead of dropped', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     storage.setCursor(1)
     // Acked at seq 2, then the server was restored to seq 1 and another client wrote seqs 2-3.
@@ -769,11 +929,21 @@ describe('sync engine', () => {
       row: setArgs(n),
     })
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 4 })) }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: batch.map((m) => ({ id: m.id, appliedSeq: 4 })),
+      }),
       pull: (cursor) =>
         cursor === 1
-          ? { kind: 'ok', cursor: 3, hasMore: false, changes: [other(5), other(6)] }
-          : { kind: 'ok', cursor: 4, hasMore: false, changes: [other(2)] },
+          ? {
+              kind: 'ok',
+              historyId: 'history-a',
+              cursor: 3,
+              hasMore: false,
+              changes: [other(5), other(6)],
+            }
+          : { kind: 'ok', historyId: 'history-a', cursor: 4, hasMore: false, changes: [other(2)] },
     })
     const { engine } = engineWith(t.transport, storage)
     const report = await engine.sync()
@@ -797,7 +967,7 @@ describe('sync engine', () => {
     storage: ReturnType<typeof createMemoryReplicaStorage>
     t: ReturnType<typeof fakeTransport>
   } => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.applyChange({ id: id(1), op: 'put', table: 'workouts', row: workoutArgs })
     storage.setCursor(1)
     storage.enqueue({
@@ -820,12 +990,17 @@ describe('sync engine', () => {
     const t = fakeTransport({
       push: (batch) => {
         repushed = true
-        return { kind: 'ok', receipts: batch.map((m, i) => ({ id: m.id, appliedSeq: 5 + i })) }
+        return {
+          kind: 'ok',
+          historyId: 'history-a',
+          receipts: batch.map((m, i) => ({ id: m.id, appliedSeq: 5 + i })),
+        }
       },
       pull: (cursor) =>
         cursor === 1
           ? {
               kind: 'ok',
+              historyId: 'history-a',
               cursor: 4,
               hasMore: false,
               changes: [
@@ -834,6 +1009,7 @@ describe('sync engine', () => {
             }
           : {
               kind: 'ok',
+              historyId: 'history-a',
               cursor: 6,
               hasMore: false,
               changes: repushed ? [later.served] : [],
@@ -870,7 +1046,7 @@ describe('sync engine', () => {
   })
 
   it('an ack whose created row arrived only as a tombstone is dropped, not re-pushed', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.enqueue({
       id: 'gone',
       name: 'logSet',
@@ -882,6 +1058,7 @@ describe('sync engine', () => {
     const t = fakeTransport({
       pull: () => ({
         kind: 'ok',
+        historyId: 'history-a',
         cursor: 3,
         hasMore: false,
         changes: [{ id: id(2), op: 'delete', table: 'sets', deletedAt: NOW }],
@@ -894,7 +1071,7 @@ describe('sync engine', () => {
   })
 
   it('a lost ack still missing after its re-push stays queued, never dropped', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.enqueue({
       id: 'lost',
       name: 'startWorkout',
@@ -904,8 +1081,12 @@ describe('sync engine', () => {
       error: null,
     })
     const t = fakeTransport({
-      push: (batch) => ({ kind: 'ok', receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })) }),
-      pull: () => ({ kind: 'ok', cursor: 2, hasMore: false, changes: [] }),
+      push: (batch) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        receipts: batch.map((m) => ({ id: m.id, appliedSeq: 1 })),
+      }),
+      pull: () => ({ kind: 'ok', historyId: 'history-a', cursor: 2, hasMore: false, changes: [] }),
     })
     const { engine } = engineWith(t.transport, storage)
     expect(await engine.sync()).toMatchObject({ outcome: 'synced' })
@@ -943,7 +1124,7 @@ describe('sync engine', () => {
   it('an engine with no bound account syncs nothing and reports unbound', async () => {
     const t = fakeTransport({})
     const engine = createSyncEngine({
-      storage: createMemoryReplicaStorage(),
+      storage: knownHistoryStorage(),
       transport: t.transport,
       now: () => NOW_MS,
       random: () => new Uint8Array(10),
@@ -962,7 +1143,7 @@ describe('sync engine', () => {
   })
 
   it('bindUser records the first account and accepts it again', () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     const { engine } = engineWith(fakeTransport({}).transport, storage)
     expect(storage.userId()).toBe(USER)
     expect(engine.bindUser(USER)).toBe('ok')
@@ -985,7 +1166,7 @@ describe('sync engine', () => {
   })
 
   it('a replica bound by an earlier engine must be re-bound before it syncs', async () => {
-    const storage = createMemoryReplicaStorage()
+    const storage = knownHistoryStorage()
     storage.setUserId(USER)
     const t = fakeTransport({})
     const engine = createSyncEngine({
