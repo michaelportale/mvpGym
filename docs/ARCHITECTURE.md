@@ -13,8 +13,10 @@ friends), with a public API and MCP server that AI agents use the same way the a
 3. **Private by construction.** A friend can only ever read a precomputed card, never your rows.
 4. **Boring to run.** One process, one SQLite file, private host behind Tailscale Serve, nightly snapshot backups.
 
-Non-goals for v1: web client, nutrition, body measurements, WHOOP/HealthKit, advanced
-progression schemes, horizontal scaling.
+Non-goals for v1: web client, horizontal scaling, agent access to WHOOP data, synced
+progress photos. Nutrition logging, body weight and measurements, and Triple, Greyskull and
+pyramid progressions are in v1 (owner decisions D8, D16, 2026-12-05); the WHOOP and Health
+bridges are later waves.
 
 ## System
 
@@ -57,13 +59,18 @@ agent, audit and vault tables below to the v2 training, body and nutrition table
 
 | Table                        | Key columns                                                                                     |
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `users`                      | id, display_name, unit (`kg`/`lb`), created_at, disabled_at (v3)                                |
+| `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3) |
+| `settings` / `plan` (views)  | per-account synced rows over `users` (settings: week start, rest, bar, plates, nutrition targets) |
 | `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                   |
 | `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                 |
 | `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at               |
 | `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                     |
 | `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                        |
 | `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.) |
+| `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2)                               |
+| `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)          |
+| `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                   |
+| `supplements`                | owned supplement names (v2)                                                                      |
 | `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                                       |
 | `friend_cards`               | user_id, card JSON, computed_at                                                                 |
 | `mutations`                  | id, user_id, name, args, applied_seq, result; actor_kind, token_id, applied_at, reverted_at     |
@@ -129,6 +136,16 @@ server codes count as rejected, everything else is treated as unavailable. `sess
 and `training-rows.ts` plan a session from a routine and fill forward first-set loads;
 `plausibility.ts` flags implausible sets before logging. `core/src/testing/` holds a store
 conformance suite, a fake server and a seeded simulator.
+
+**Rule modules (`core/`).** Pure and clock-free (callers pass `now`/`today`). Training numbers
+come from one register (`science.ts`, each value labelled Convention, Definition, Our inference
+or Evidence gap). Session rules: progression (linear, double, Triple, Greyskull, with an RIR
+gate on linear and double), pyramids, supersets, drop-sets and rest-pause (`intensifiers.ts`),
+per-side pairs, warm-ups, rest timer, plates and steppers. Planning: schedule (week or rotation
+loop, overrides, pass), coverage, future adjustments (a dated override queue only), roles,
+explained replacements, custom exercises and a Today summary. Body and nutrition: weigh-in
+trend, measurements, nutrition targets. `core/src/import/` parses workout CSV exports into
+deduplicated mutations for `scripts/import-history.ts`.
 
 **Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
 server before restoring a snapshot and start it again after restoration. Each server instance

@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — Contract v2, session and planning rules
+
+- Schema v2: synced `settings` and `plan` rows (views over `users`), `stations`, per-day `weigh_ins`, `measurements` and `nutrition_days`, and `supplements`; sets gain drop/burst kinds, `parentId`, `side`, `group` and `stationId`; routine items gain `group`, `intensifier`, `stationId` and `pyramid`; progression adds Triple and Greyskull. Old rows still parse.
+- Body and nutrition mutations under new `body:write` and `nutrition:write` scopes. Deleting an exercise a live routine uses is refused with `in_use`. No-op removals return a null id.
+- Catalogue exercises carry `loadMeans` (`each` for paired dumbbells and kettlebells).
+- Pure rule and planning modules in `core/` (see ARCHITECTURE), backed by a science register; owner decisions D1–D34 taken at their recommended defaults.
+- The sync simulator and server e2e now race contract-v2 rows across two clients.
+
 ## 2026-12-05 — Contract v3: agent tokens, revert, audit, session renewal
 
 - Schema v3: `api_tokens`, mutation attribution (`actor_kind`, `token_id`, `applied_at`, `reverted_at`), `mutation_effects` before-values, `audit_events`, `users.disabled_at`, `sessions.last_used_at`, and an empty `whoop_tokens` vault.
