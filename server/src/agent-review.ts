@@ -3,6 +3,7 @@ import {
   createTrainingTx,
   type RowBackend,
   rejectionOf,
+  SYNCED_TABLES,
   type TrainingEntityTable,
   type TrainingTable,
 } from '@gym-next/core'
@@ -13,6 +14,7 @@ import { HttpError } from './http.ts'
 import { sqliteBackend } from './training-store.ts'
 
 const SINGLETONS: ReadonlySet<string> = new Set(['settings', 'plan'])
+const TABLES: ReadonlySet<string> = new Set(SYNCED_TABLES)
 const PARENTS: Readonly<Record<string, readonly [string, string]>> = {
   sets: ['workouts', 'workoutId'],
   routine_items: ['routines', 'routineId'],
@@ -115,6 +117,8 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       for (const effect of effects) {
         const table = String(effect.table_name)
         const rowId = String(effect.row_id)
+        // Table names reach SQL text below, so only known synced tables pass.
+        if (!TABLES.has(table)) throw new Error('Unknown table in mutation effects')
         if (laterChange.get(userId, table, rowId, Number(mutation.applied_seq)))
           throw conflict(table, rowId)
       }

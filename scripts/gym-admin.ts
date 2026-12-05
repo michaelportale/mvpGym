@@ -30,6 +30,8 @@ if (!valid || !path) {
   console.error('gym-admin failed (database_not_found).')
   process.exitCode = 1
 } else {
+  // SQLite may create WAL and shared-memory files beside the database; keep them owner-only.
+  process.umask(process.umask() | 0o077)
   const db = openDatabase(path)
   try {
     switch (command) {
