@@ -27,7 +27,10 @@ export interface WorkoutSummary {
   prs: PrEvent[]
 }
 
-/** The local date a timestamp was written in. */
+/**
+ * The date written in a timestamp. Writers are expected to use the lifter's local offset (the MCP
+ * server tells agents to), which makes this the local day; a `Z` timestamp counts as UTC.
+ */
 const dayOf = (iso: string) => iso.slice(0, 10)
 
 /** Newest first. */

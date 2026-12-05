@@ -58,6 +58,8 @@ export function previewSession(
         ? true
         : recommendation.decision === 'no_history' ||
           item.progression.kind === 'none' ||
+          // Linear progression moves only the load; its reps are always the range's minimum.
+          item.progression.kind === 'linear' ||
           (item.intensifier ?? null) !== null
     const loadSource = (set: PlannedSet, logicalIndex: number): NumberSource => {
       if (item.pyramid) {

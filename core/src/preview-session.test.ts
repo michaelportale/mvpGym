@@ -112,8 +112,8 @@ describe('previewSession', () => {
         decision: 'increase_load',
         setCount: 'routine',
         sets: [
-          [105, 'progression', 5, 'progression'],
-          [105, 'progression', 5, 'progression'],
+          [105, 'progression', 5, 'routine'],
+          [105, 'progression', 5, 'routine'],
         ],
       },
       {
@@ -121,8 +121,8 @@ describe('previewSession', () => {
         decision: 'hold',
         setCount: 'routine',
         sets: [
-          [135, 'history', 5, 'progression'],
-          [135, 'history', 5, 'progression'],
+          [135, 'history', 5, 'routine'],
+          [135, 'history', 5, 'routine'],
         ],
       },
       {
