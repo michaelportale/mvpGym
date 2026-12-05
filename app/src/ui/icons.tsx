@@ -46,3 +46,12 @@ export function CheckIcon({ color, size = sizes.iconSmall }: IconProps) {
     </Svg>
   )
 }
+
+/** The Train tab: a dumbbell. */
+export function DumbbellIcon({ color, size = sizes.icon }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+      <Path d="M6 7v10M9 5v14M15 5v14M18 7v10M9 12h6M3 10v4M21 10v4" stroke={color} {...stroke} />
+    </Svg>
+  )
+}

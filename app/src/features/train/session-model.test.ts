@@ -1,0 +1,644 @@
+import {
+  createMemoryReplicaStorage,
+  createSyncEngine,
+  exerciseById,
+  exercisePRs,
+  type ReplicaStorage,
+  type SyncEngine,
+  type SyncTransport,
+  uuidv7,
+} from '@gym-next/core'
+import { describe, expect, it } from 'vitest'
+import { clockAt } from './clock.ts'
+import {
+  activeWorkout,
+  addExercise,
+  addSet,
+  completeSet,
+  deleteSet,
+  discardWorkout,
+  editSet,
+  finishSummary,
+  finishWorkout,
+  nextUp,
+  pinExerciseNote,
+  removeExercise,
+  type SessionView,
+  sessionView,
+  setSessionNote,
+  startEmpty,
+  startFromRoutine,
+  undo,
+  workoutsOf,
+} from './session-model.ts'
+
+const SQUAT = 'Barbell_Full_Squat'
+const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
+const ROW = 'Bent_Over_Barbell_Row'
+const CURL = 'Barbell_Curl'
+
+/** Never reached: the model only writes locally. */
+const offline: SyncTransport = {
+  push: async () => ({ kind: 'unavailable' }),
+  pull: async () => ({ kind: 'unavailable' }),
+}
+
+let counter = 0
+const newId = () => uuidv7(1_800_000_000_000 + counter++, new Uint8Array(10))
+
+function engineOver(storage: ReplicaStorage): SyncEngine {
+  let n = 0
+  return createSyncEngine({
+    storage,
+    transport: offline,
+    now: () => Date.parse('2026-12-05T18:00:00Z'),
+    random: () => {
+      n += 1
+      const bytes = new Uint8Array(10)
+      bytes[9] = n % 256
+      bytes[8] = Math.floor(n / 256)
+      return bytes
+    },
+  })
+}
+
+interface ItemSpec {
+  exerciseId: string
+  sets?: number
+  reps?: number
+  note?: string | null
+  group?: string | null
+}
+
+function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
+  const routineId = newId()
+  engine.mutate('createRoutine', { id: routineId, name, note: null })
+  const itemIds = items.map((spec, position) => {
+    const id = newId()
+    engine.mutate('addRoutineItem', {
+      id,
+      routineId,
+      position,
+      exerciseId: spec.exerciseId,
+      targetSets: spec.sets ?? 3,
+      reps: { min: spec.reps ?? 5, max: spec.reps ?? 5 },
+      targetRir: null,
+      restSeconds: 120,
+      progression: { kind: 'none' },
+      note: spec.note ?? null,
+      group: spec.group ?? null,
+      intensifier: null,
+      stationId: null,
+      pyramid: null,
+    })
+    return id
+  })
+  return { routineId, itemIds }
+}
+
+/** A finished workout on the routine with one done set per exercise at `kg` x 5. */
+function history(engine: SyncEngine, routineId: string | null, kg: number, exerciseIds: string[]) {
+  const workoutId = newId()
+  engine.mutate('startWorkout', {
+    id: workoutId,
+    routineId,
+    startedAt: '2026-12-01T18:00:00+01:00',
+    endedAt: null,
+    name: 'Before',
+    note: null,
+  })
+  exerciseIds.forEach((exerciseId, position) => {
+    engine.mutate('logSet', {
+      id: newId(),
+      workoutId,
+      position,
+      exerciseId,
+      kind: 'working',
+      load: { value: kg, unit: 'kg' },
+      reps: 5,
+      rir: null,
+      completedAt: '2026-12-01T18:10:00+01:00',
+    })
+  })
+  engine.mutate('updateWorkout', { id: workoutId, patch: { endedAt: '2026-12-01T19:00:00+01:00' } })
+  return workoutId
+}
+
+const NOW = '2026-12-05T18:30:00.000+01:00'
+const at = (time: string) => `2026-12-05T${time}.000+01:00`
+const start = (engine: SyncEngine, routineId: string, now = NOW) =>
+  startFromRoutine(engine, routineId, { now: () => now, newId })
+
+function view(engine: SyncEngine, workoutId: string): SessionView {
+  const v = sessionView(engine.view(), workoutId)
+  if (v === null) throw new Error('no session')
+  return v
+}
+
+const setIds = (engine: SyncEngine, workoutId: string) =>
+  view(engine, workoutId).groups.flatMap((g) => g.sets.map((s) => s.id))
+
+function setup(items: ItemSpec[] = [{ exerciseId: SQUAT }, { exerciseId: BENCH }]) {
+  const storage = createMemoryReplicaStorage()
+  const engine = engineOver(storage)
+  const r = routine(engine, items)
+  return { storage, engine, ...r }
+}
+
+describe('session model: start and log (app Task 4)', () => {
+  it('startFromRoutine creates the workout with planned sets', () => {
+    const { engine, routineId } = setup()
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    expect(activeWorkout(engine.view())?.id).toBe(workoutId)
+    const v = view(engine, workoutId)
+    expect(v.workout.routineId).toBe(routineId)
+    expect(v.workout.name).toBe('Day A')
+    expect(v.groups.map((g) => [g.exerciseId, g.sets.length])).toEqual([
+      [SQUAT, 3],
+      [BENCH, 3],
+    ])
+    expect(v.groups[0]?.sets[0]).toMatchObject({ load: { value: 100, unit: 'kg' }, reps: 5 })
+    expect(v.groups[1]?.sets[0]).toMatchObject({ load: null, reps: 5, done: false })
+    expect(v.currentSetId).toBe(v.groups[0]?.sets[0]?.id)
+  })
+
+  it('refuses to start a second session while one is open', () => {
+    const { engine, routineId } = setup()
+    start(engine, routineId)
+    expect(() => start(engine, routineId)).toThrow(RangeError)
+  })
+
+  it('as_prescribed logs one set', () => {
+    const { engine, routineId } = setup()
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    const [first, second] = setIds(engine, workoutId)
+    const result = completeSet(engine, first as string, 'as_prescribed', {
+      now: at('18:35:00'),
+      confirmed: false,
+    })
+    expect(result.status).toBe('logged')
+    const sets = view(engine, workoutId).groups[0]?.sets ?? []
+    expect(sets.map((s) => s.done)).toEqual([true, false, false])
+    expect(sets[0]).toMatchObject({ load: { value: 100, unit: 'kg' }, reps: 5 })
+    expect(view(engine, workoutId).currentSetId).toBe(second)
+  })
+
+  it('double completeSet returns already_done', () => {
+    const { engine, routineId } = setup()
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    const [first] = setIds(engine, workoutId) as [string]
+    const opts = { now: at('18:35:00'), confirmed: false }
+    expect(completeSet(engine, first, 'as_prescribed', opts).status).toBe('logged')
+    const queued = engine.pending().length
+    expect(completeSet(engine, first, 'as_prescribed', opts)).toEqual({ status: 'already_done' })
+    expect(engine.pending().length).toBe(queued)
+  })
+
+  it('first typed load fills later null-load sets and undo reverts all', () => {
+    const { engine, routineId } = setup()
+    const workoutId = start(engine, routineId) // no history: every load is null
+    const [a, b, c] = setIds(engine, workoutId) as [string, string, string]
+    const before = view(engine, workoutId)
+    const result = completeSet(
+      engine,
+      a,
+      { load: { value: 60, unit: 'kg' }, reps: 5 },
+      { now: at('18:35:00'), confirmed: false },
+    )
+    if (result.status !== 'logged') throw new Error(result.status)
+    const squat = view(engine, workoutId).groups[0]?.sets ?? []
+    expect(squat.map((s) => s.load)).toEqual([
+      { value: 60, unit: 'kg' },
+      { value: 60, unit: 'kg' },
+      { value: 60, unit: 'kg' },
+    ])
+    // Bench is another exercise: untouched.
+    expect(view(engine, workoutId).groups[1]?.sets.every((s) => s.load === null)).toBe(true)
+    undo(engine, result.undo, { newId })
+    expect(view(engine, workoutId).groups).toEqual(before.groups)
+    expect([a, b, c].every((id) => engine.view().read('sets', id)?.completedAt === null)).toBe(true)
+  })
+
+  it('an unknown load blocks completing as prescribed', () => {
+    const { engine, routineId } = setup()
+    const workoutId = start(engine, routineId)
+    const [a] = setIds(engine, workoutId) as [string]
+    expect(
+      completeSet(engine, a, 'as_prescribed', { now: at('18:35:00'), confirmed: false }),
+    ).toEqual({ status: 'blocked', missing: 'load' })
+    expect(
+      completeSet(
+        engine,
+        a,
+        { load: { value: 60, unit: 'kg' }, reps: null },
+        { now: at('18:35:00'), confirmed: false },
+      ),
+    ).toEqual({ status: 'blocked', missing: 'reps' })
+  })
+
+  it('160 kg against 100 kg best asks confirm, confirmed logs', () => {
+    const { engine, routineId } = setup()
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    const [a] = setIds(engine, workoutId) as [string]
+    const entry = { load: { value: 160, unit: 'kg' as const }, reps: 5 }
+    const asked = completeSet(engine, a, entry, { now: at('18:35:00'), confirmed: false })
+    expect(asked).toEqual({ status: 'confirm', flags: ['load_jump'] })
+    expect(engine.view().read('sets', a)?.completedAt).toBeNull()
+    const logged = completeSet(engine, a, entry, { now: at('18:35:00'), confirmed: true })
+    expect(logged.status).toBe('logged')
+    expect(engine.view().read('sets', a)?.load).toEqual({ value: 160, unit: 'kg' })
+  })
+
+  it('state survives a new engine over the same storage', () => {
+    const { storage, engine, routineId } = setup()
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    const [a, b] = setIds(engine, workoutId) as [string, string]
+    completeSet(engine, a, 'as_prescribed', { now: at('18:35:00'), confirmed: false })
+    const reopened = engineOver(storage)
+    expect(activeWorkout(reopened.view())?.id).toBe(workoutId)
+    expect(sessionView(reopened.view(), workoutId)).toEqual(view(engine, workoutId))
+    // S1: reopening lands on the first set not done.
+    expect(sessionView(reopened.view(), workoutId)?.currentSetId).toBe(b)
+  })
+})
+
+describe('session model: durability (S1)', () => {
+  it('a failed mutate returns failed, writes nothing and never reports logged', () => {
+    const { engine, routineId } = setup()
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    const [a] = setIds(engine, workoutId) as [string]
+    const full: SyncEngine = {
+      ...engine,
+      mutate: () => {
+        throw new Error('disk full')
+      },
+    }
+    const result = completeSet(full, a, 'as_prescribed', { now: at('18:35:00'), confirmed: false })
+    expect(result.status).toBe('failed')
+    expect(engine.view().read('sets', a)?.completedAt).toBeNull()
+  })
+
+  it('a failure part way rolls back the writes already made', () => {
+    const { engine, routineId } = setup()
+    const workoutId = start(engine, routineId)
+    const [a, b] = setIds(engine, workoutId) as [string, string]
+    let calls = 0
+    const flaky: SyncEngine = {
+      ...engine,
+      mutate: (name, args) => {
+        calls += 1
+        // The first fill-forward patch fails; the completion before it is rolled back.
+        if (calls === 2) throw new Error('disk full')
+        return engine.mutate(name, args)
+      },
+    }
+    const entry = { load: { value: 60, unit: 'kg' as const }, reps: 5 }
+    const result = completeSet(flaky, a, entry, { now: at('18:35:00'), confirmed: false })
+    expect(result.status).toBe('failed')
+    expect(engine.view().read('sets', a)).toMatchObject({ completedAt: null, load: null })
+    expect(engine.view().read('sets', b)).toMatchObject({ load: null })
+  })
+})
+
+describe('session model: overnight freeze (S2, D2)', () => {
+  // Started 21:00, last set 21:40; the next write comes after midnight and 4 h idle.
+  function lateSession() {
+    const s = setup()
+    history(s.engine, s.routineId, 100, [SQUAT])
+    const workoutId = start(s.engine, s.routineId, '2026-12-05T21:00:00.000+01:00')
+    const [a, b] = setIds(s.engine, workoutId) as [string, string]
+    completeSet(s.engine, a, 'as_prescribed', {
+      now: '2026-12-05T21:40:00.000+01:00',
+      confirmed: false,
+    })
+    return { ...s, workoutId, b }
+  }
+  const NEXT_MORNING = '2026-12-06T07:00:00.000+01:00'
+
+  it("startFromRoutine writes startedAt with the device's local offset", () => {
+    const { engine, routineId } = setup()
+    const now = clockAt(
+      () => Date.parse('2026-12-05T20:00:00Z'),
+      () => 120,
+    )
+    const workoutId = startFromRoutine(engine, routineId, { now, newId })
+    const startedAt = String(engine.view().read('workouts', workoutId)?.startedAt)
+    expect(startedAt).toBe('2026-12-05T22:00:00.000+02:00')
+  })
+
+  it('a frozen session refuses completeSet and writes nothing', () => {
+    const { engine, b } = lateSession()
+    const queued = engine.pending().length
+    const result = completeSet(engine, b, 'as_prescribed', { now: NEXT_MORNING, confirmed: false })
+    expect(result).toEqual({ status: 'frozen' })
+    expect(engine.pending().length).toBe(queued)
+    expect(engine.view().read('sets', b)?.completedAt).toBeNull()
+  })
+
+  it('refuses edits, added sets and notes while frozen', () => {
+    const { engine, workoutId, b } = lateSession()
+    const opts = { now: NEXT_MORNING }
+    const queued = engine.pending().length
+    expect(editSet(engine, b, { reps: 3 }, opts)).toEqual({ status: 'frozen' })
+    expect(addSet(engine, b, { newId }, opts)).toEqual({ status: 'frozen' })
+    expect(setSessionNote(engine, workoutId, 'late', opts)).toEqual({ status: 'frozen' })
+    expect(engine.pending().length).toBe(queued)
+  })
+
+  it('resume lifts the freeze until the next midnight', () => {
+    const { engine, workoutId, b } = lateSession()
+    const resumedAt = Date.parse(NEXT_MORNING)
+    const logged = completeSet(engine, b, 'as_prescribed', {
+      now: '2026-12-06T07:01:00.000+01:00',
+      confirmed: false,
+      activityMs: resumedAt,
+    })
+    expect(logged.status).toBe('logged')
+    // Idle again from 07:01 until after the following midnight: frozen again.
+    const c = setIds(engine, workoutId)[2] as string
+    const later = completeSet(engine, c, 'as_prescribed', {
+      now: '2026-12-07T07:00:00.000+01:00',
+      confirmed: false,
+      activityMs: resumedAt,
+    })
+    expect(later).toEqual({ status: 'frozen' })
+  })
+
+  it('finish after midnight uses the default end unless one is chosen', () => {
+    const a = lateSession()
+    const done = finishWorkout(a.engine, a.workoutId, { now: NEXT_MORNING })
+    expect(done).toMatchObject({ status: 'finished', endedAt: '2026-12-05T21:40:00.000+01:00' })
+
+    const b = lateSession()
+    finishWorkout(b.engine, b.workoutId, { now: NEXT_MORNING, end: NEXT_MORNING })
+    expect(b.engine.view().read('workouts', b.workoutId)?.endedAt).toBe(NEXT_MORNING)
+  })
+
+  it('a live finish ends now', () => {
+    const { engine, workoutId } = lateSession()
+    const now = '2026-12-05T22:10:00.000+01:00'
+    expect(finishWorkout(engine, workoutId, { now })).toMatchObject({ endedAt: now })
+  })
+
+  it('discard of a frozen session tombstones the workout', () => {
+    const { engine, workoutId, b } = lateSession()
+    discardWorkout(engine, workoutId)
+    expect(engine.view().read('workouts', workoutId)).toBeUndefined()
+    expect(engine.view().read('sets', b)).toBeUndefined()
+    expect(activeWorkout(engine.view())).toBeNull()
+  })
+})
+
+describe('session model: in-session editing (S3)', () => {
+  function logged(items?: ItemSpec[]) {
+    const s = setup(items)
+    history(s.engine, s.routineId, 100, [SQUAT, BENCH])
+    const workoutId = start(s.engine, s.routineId)
+    return { ...s, workoutId }
+  }
+  const opts = { now: at('18:40:00') }
+
+  it('editing a done set recomputes the session volume', () => {
+    const { engine, workoutId } = logged()
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(engine, a, 'as_prescribed', { ...opts, confirmed: false })
+    expect(view(engine, workoutId).volume).toEqual({ kg: 500, partial: false })
+    expect(editSet(engine, a, { reps: 8 }, opts).status).toBe('saved')
+    expect(view(engine, workoutId).volume).toEqual({ kg: 800, partial: false })
+    expect(editSet(engine, a, { done: false }, opts).status).toBe('saved')
+    expect(view(engine, workoutId).volume.kg).toBe(0)
+  })
+
+  it('deleting the last set of an exercise is refused unless removing the exercise', () => {
+    const { engine, workoutId } = logged()
+    const squat = () => view(engine, workoutId).groups[0]?.sets.map((s) => s.id) ?? []
+    const [a, b, c] = squat() as [string, string, string]
+    expect(deleteSet(engine, a, opts).status).toBe('saved')
+    expect(deleteSet(engine, b, opts).status).toBe('saved')
+    expect(deleteSet(engine, c, opts)).toEqual({ status: 'last_set' })
+    expect(squat()).toEqual([c])
+    expect(removeExercise(engine, workoutId, c, opts).status).toBe('saved')
+    expect(view(engine, workoutId).groups.map((g) => g.exerciseId)).toEqual([BENCH])
+  })
+
+  it('removeExercise deletes logged and planned sets and undo restores them', () => {
+    const { engine, workoutId } = logged()
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(engine, a, 'as_prescribed', { ...opts, confirmed: false })
+    const before = view(engine, workoutId).groups
+    const removed = removeExercise(engine, workoutId, a, opts)
+    if (removed.status !== 'saved') throw new Error(removed.status)
+    expect(view(engine, workoutId).groups.map((g) => g.exerciseId)).toEqual([BENCH])
+    undo(engine, removed.undo, { newId })
+    // Restored under new ids (a deleted id cannot be reused), same values, order and done state.
+    const strip = (groups: SessionView['groups']) =>
+      groups.map((g) => ({ ...g, key: '', sets: g.sets.map((s) => ({ ...s, id: '' })) }))
+    expect(strip(view(engine, workoutId).groups)).toEqual(strip(before))
+  })
+
+  it('add set copies the previous set, not done, right after its exercise; undo removes it', () => {
+    const { engine, workoutId } = logged()
+    const [a, , c] = setIds(engine, workoutId) as [string, string, string]
+    completeSet(
+      engine,
+      a,
+      { load: { value: 102.5, unit: 'kg' }, reps: 4 },
+      { ...opts, confirmed: false },
+    )
+    editSet(engine, c, { load: { value: 105, unit: 'kg' }, reps: 3 }, opts)
+    const added = addSet(engine, a, { newId }, opts)
+    if (added.status !== 'saved') throw new Error(added.status)
+    const groups = view(engine, workoutId).groups
+    expect(groups.map((g) => g.sets.length)).toEqual([4, 3])
+    expect(groups[0]?.sets[3]).toMatchObject({
+      load: { value: 105, unit: 'kg' },
+      reps: 3,
+      done: false,
+    })
+    undo(engine, added.undo, { newId })
+    expect(view(engine, workoutId).groups.map((g) => g.sets.length)).toEqual([3, 3])
+  })
+
+  it('an added exercise lands after the current exercise and starts unlogged', () => {
+    const { engine, workoutId } = logged()
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(engine, a, 'as_prescribed', { ...opts, confirmed: false })
+    const added = addExercise(engine, workoutId, ROW, { newId }, opts)
+    expect(added.status).toBe('saved')
+    const groups = view(engine, workoutId).groups
+    expect(groups.map((g) => g.exerciseId)).toEqual([SQUAT, ROW, BENCH])
+    expect(groups[1]?.sets).toHaveLength(1)
+    expect(groups[1]?.sets[0]).toMatchObject({ load: null, reps: null, done: false })
+    expect(groups[1]?.item).toBeNull()
+    // Positions stay contiguous.
+    const positions = engine
+      .view()
+      .list('sets')
+      .filter((s) => s.workoutId === workoutId)
+      .map((s) => Number(s.position))
+      .sort((x, y) => x - y)
+    expect(positions).toEqual([0, 1, 2, 3, 4, 5, 6])
+  })
+
+  it('an added exercise lands after the current superset and starts unlogged', () => {
+    const { engine, workoutId } = logged([
+      { exerciseId: SQUAT, sets: 2, group: 'a' },
+      { exerciseId: BENCH, sets: 2, group: 'a' },
+      { exerciseId: ROW, sets: 1 },
+    ])
+    expect(addExercise(engine, workoutId, CURL, { newId }, opts).status).toBe('saved')
+    const groups = view(engine, workoutId).groups
+    expect(groups.map((g) => [g.exerciseId, g.sets.length])).toEqual([
+      [SQUAT, 2],
+      [BENCH, 2],
+      [CURL, 1],
+      [ROW, 1],
+    ])
+    expect(groups[2]?.item).toBeNull()
+    expect(groups[2]?.sets[0]?.done).toBe(false)
+  })
+
+  it('a blank session note is stored as null', () => {
+    const { engine, workoutId } = logged()
+    setSessionNote(engine, workoutId, '  felt strong ', opts)
+    expect(engine.view().read('workouts', workoutId)?.note).toBe('felt strong')
+    setSessionNote(engine, workoutId, '   ', opts)
+    expect(engine.view().read('workouts', workoutId)?.note).toBeNull()
+  })
+
+  it('pinning an exercise note updates the routine item', () => {
+    const { engine, workoutId, itemIds } = logged([
+      { exerciseId: SQUAT, note: 'belt on' },
+      { exerciseId: BENCH },
+    ])
+    const groups = view(engine, workoutId).groups
+    expect(groups[0]?.item?.note).toBe('belt on')
+    expect(
+      pinExerciseNote(engine, workoutId, String(groups[1]?.item?.id), 'pause reps', opts).status,
+    ).toBe('saved')
+    expect(engine.view().read('routine_items', String(itemIds[1]))?.note).toBe('pause reps')
+    expect(view(engine, workoutId).groups[1]?.item?.note).toBe('pause reps')
+    pinExerciseNote(engine, workoutId, String(itemIds[1]), ' ', opts)
+    expect(engine.view().read('routine_items', String(itemIds[1]))?.note).toBeNull()
+  })
+
+  it('a repeated exercise maps each block to its own routine item', () => {
+    const { engine, workoutId, itemIds } = logged([
+      { exerciseId: SQUAT, sets: 1 },
+      { exerciseId: BENCH, sets: 1 },
+      { exerciseId: SQUAT, sets: 1 },
+    ])
+    expect(view(engine, workoutId).groups.map((g) => g.item?.id)).toEqual(itemIds)
+  })
+
+  it('finish deletes undone sets and keeps done ones', () => {
+    const { engine, workoutId } = logged()
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(engine, a, 'as_prescribed', { ...opts, confirmed: false })
+    const finished = finishWorkout(engine, workoutId, { now: at('19:00:00') })
+    expect(finished).toEqual({ status: 'finished', deleted: 5, endedAt: at('19:00:00') })
+    expect(activeWorkout(engine.view())).toBeNull()
+    const sets = engine
+      .view()
+      .list('sets')
+      .filter((s) => s.workoutId === workoutId)
+    expect(sets.map((s) => s.id)).toEqual([a])
+  })
+
+  it('an edit after finish is accepted and changes PRs', () => {
+    const { engine, workoutId } = logged()
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(engine, a, 'as_prescribed', { ...opts, confirmed: false })
+    finishWorkout(engine, workoutId, { now: at('19:00:00') })
+    const squat = exerciseById(SQUAT)
+    if (!squat) throw new Error('catalogue')
+    const best = () => exercisePRs(workoutsOf(engine.view()), squat).heaviestLoad?.kg
+    expect(best()).toBe(100)
+    // A day later: a finished workout is never frozen.
+    const edited = editSet(
+      engine,
+      a,
+      { load: { value: 110, unit: 'kg' } },
+      {
+        now: '2026-12-07T09:00:00.000+01:00',
+      },
+    )
+    expect(edited.status).toBe('saved')
+    expect(best()).toBe(110)
+  })
+})
+
+describe('session model: finish summary', () => {
+  it('reports duration, done sets, volume and this session PRs', () => {
+    const { engine, routineId } = setup()
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(
+      engine,
+      a,
+      { load: { value: 110, unit: 'kg' }, reps: 5 },
+      {
+        now: at('18:35:00'),
+        confirmed: false,
+      },
+    )
+    finishWorkout(engine, workoutId, { now: at('19:15:00') })
+    const summary = finishSummary(engine.view(), workoutId)
+    expect(summary).toMatchObject({
+      name: 'Day A',
+      durationMs: 45 * 60_000,
+      setsDone: 1,
+      volume: { kg: 550, partial: false },
+    })
+    expect(summary?.prs.map((p) => [p.exerciseName, p.metric])).toContainEqual([
+      'Barbell Full Squat',
+      'load',
+    ])
+  })
+})
+
+describe('session model: empty session', () => {
+  it('starts an open workout with no routine and no sets', () => {
+    const storage = createMemoryReplicaStorage()
+    const engine = engineOver(storage)
+    const workoutId = startEmpty(engine, { now: () => NOW, newId })
+    const v = view(engine, workoutId)
+    expect(v.workout).toMatchObject({ routineId: null, endedAt: null, startedAt: NOW })
+    expect(v.groups).toEqual([])
+    expect(v.currentSetId).toBeNull()
+    expect(addExercise(engine, workoutId, BENCH, { newId }, { now: NOW }).status).toBe('saved')
+    expect(view(engine, workoutId).groups.map((g) => g.exerciseId)).toEqual([BENCH])
+  })
+})
+
+describe('session model: next up (start screen)', () => {
+  it('names the scheduled routine from the plan, and null without a plan', () => {
+    const { storage, engine, routineId } = setup()
+    expect(nextUp(engine.view(), NOW)).toBeNull()
+    const planId = newId()
+    storage.applyChange({
+      id: planId,
+      op: 'put',
+      table: 'plan',
+      row: {
+        id: planId,
+        mode: 'week',
+        week: { mon: null, tue: null, wed: null, thu: null, fri: null, sat: routineId, sun: null },
+      },
+    })
+    // 2026-12-05 is a Saturday.
+    const fresh = engineOver(storage)
+    expect(nextUp(fresh.view(), NOW)).toEqual({
+      routineId,
+      title: 'Next: Day A',
+      detail: 'Today · Saturday',
+    })
+  })
+})

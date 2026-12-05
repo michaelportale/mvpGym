@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react'
 import type { TabId } from '../nav/routes.ts'
+import { DumbbellIcon } from '../ui/index.ts'
+import { TrainRoot } from './train/TrainRoot.tsx'
 
 export interface TabDef {
   id: TabId
@@ -15,4 +17,6 @@ export interface TabDef {
  * Built tabs. Each feature task appends its entry; the navigator orders them by TAB_ORDER and
  * leaves out any tab not listed here. With none, Settings is the root and there is no tab bar.
  */
-export const TABS: readonly TabDef[] = []
+export const TABS: readonly TabDef[] = [
+  { id: 'train', title: 'Train', Icon: DumbbellIcon, Root: TrainRoot },
+]
