@@ -34,6 +34,9 @@ export interface EngineHost {
 }
 
 export const SYNC_DEBOUNCE_MS = 2000
+/** Retry delays after an offline sync: 15 s, doubling, at most 5 minutes. */
+export const RETRY_BASE_MS = 15_000
+export const RETRY_MAX_MS = 5 * 60_000
 const DEVICE = 'iPhone'
 
 export function createEngineHost(deps: {
@@ -58,6 +61,8 @@ export function createEngineHost(deps: {
   let timerPending = false
   let running = false
   let rerun = false
+  let failures = 0
+  let retryPending = false
 
   const notify = () => {
     for (const listener of [...listeners]) listener()
@@ -82,21 +87,36 @@ export function createEngineHost(deps: {
       if (report.outcome === 'synced') {
         lastOutcome = 'synced'
         lastSyncedAt = new Date(deps.now()).toISOString()
+        failures = 0
       } else if (report.outcome === 'offline') {
         lastOutcome = 'offline'
+        failures += 1
       } else if (report.outcome === 'unauthorized') {
         tokenStore.set(null)
       }
     } catch {
       lastOutcome = 'offline' // storage or engine failure: keep the queue, try again later
+      failures += 1
     } finally {
       running = false
     }
     notify()
+    if (lastOutcome === 'offline' && failures > 0) scheduleRetry()
     if (rerun) {
       rerun = false
       requestSync()
     }
+  }
+
+  /** While offline with writes still queued, try again with backoff until a sync gets through. */
+  function scheduleRetry(): void {
+    if (retryPending || tokenStore.get() === null || inner.pending().length === 0) return
+    retryPending = true
+    const ms = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(failures - 1, 10))
+    deps.setTimer(() => {
+      retryPending = false
+      if (tokenStore.get() !== null) void runSync()
+    }, ms)
   }
 
   function requestSync(): void {

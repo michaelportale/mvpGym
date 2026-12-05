@@ -1,7 +1,7 @@
 // Native wiring only: nothing here runs under Vitest.
 import type { FetchLike } from '@gym-next/core'
 import Constants from 'expo-constants'
-import { deleteItemAsync, getItem, setItem } from 'expo-secure-store'
+import { deleteItemAsync, getItem, setItemAsync } from 'expo-secure-store'
 import { serverUrlFrom } from './config.ts'
 import { randomBytes } from './random.ts'
 import { openExpoSqlDb } from './storage/expo-sql-db.ts'
@@ -10,15 +10,21 @@ import { createEngineHost, type EngineHost, type TokenStore } from './sync/engin
 
 const TOKEN_KEY = 'session_token'
 
-/** The session token in the keychain. Reads are served from memory so a sign-out takes effect at once. */
+/**
+ * The session token in the keychain. Reads are served from memory so a sign-out takes effect at
+ * once. Keychain writes run one after another and each stores the latest token, so a sign-out's
+ * delete can never land after, and wipe, the token of a sign-in that followed it.
+ */
 function secureTokenStore(): TokenStore {
   let token = getItem(TOKEN_KEY)
+  let writes: Promise<void> = Promise.resolve()
+  const persist = () =>
+    token === null ? deleteItemAsync(TOKEN_KEY) : setItemAsync(TOKEN_KEY, token)
   return {
     get: () => token,
     set(next) {
       token = next
-      if (next === null) void deleteItemAsync(TOKEN_KEY)
-      else setItem(TOKEN_KEY, next)
+      writes = writes.then(persist).catch(() => {}) // a failed write is retried by the next set
     },
   }
 }

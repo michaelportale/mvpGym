@@ -5,7 +5,7 @@ import {
   type ReplicaStorage,
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
-import { createEngineHost } from './engine-host.ts'
+import { createEngineHost, SYNC_DEBOUNCE_MS } from './engine-host.ts'
 
 const BASE = 'http://server.test'
 const T0 = Date.parse('2026-12-01T10:00:00Z')
@@ -99,12 +99,24 @@ function setup(opts: { signedIn?: boolean; storage?: ReplicaStorage } = {}) {
     random,
     setTimer: (fn, ms) => timers.push({ fn, ms }),
   })
-  /** Fire every due timer and let the sync it starts finish. */
+  /** Fire every debounce timer and let the sync it starts finish; offline retries stay queued. */
   async function flush() {
-    while (timers.length > 0) {
-      for (const timer of timers.splice(0)) timer.fn()
+    const due = () => timers.filter((t) => t.ms === SYNC_DEBOUNCE_MS)
+    while (due().length > 0) {
+      for (const timer of due()) {
+        timers.splice(timers.indexOf(timer), 1)
+        timer.fn()
+      }
       await settle()
     }
+  }
+  /** Fire the queued offline retry and let its sync finish. */
+  async function retry() {
+    const timer = timers.find((t) => t.ms !== SYNC_DEBOUNCE_MS)
+    if (!timer) throw new Error('no retry queued')
+    timers.splice(timers.indexOf(timer), 1)
+    timer.fn()
+    await settle()
   }
   return {
     host,
@@ -112,6 +124,7 @@ function setup(opts: { signedIn?: boolean; storage?: ReplicaStorage } = {}) {
     storage,
     timers,
     flush,
+    retry,
     tokenStore,
     advance: (ms: number) => {
       now += ms
@@ -244,6 +257,31 @@ describe('engine host', () => {
       lastSyncedAt: '2026-12-01T10:01:00.000Z',
       pending: 0,
     })
+  })
+
+  it('offline with queued writes retries with backoff until a sync gets through', async () => {
+    const { host, server, timers, flush, retry } = setup()
+    server.fail(() => 'network_error')
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(timers.map((t) => t.ms)).toEqual([15_000])
+    await retry()
+    expect(timers.map((t) => t.ms)).toEqual([30_000])
+    for (let i = 0; i < 8; i++) await retry()
+    expect(timers.map((t) => t.ms)).toEqual([300_000])
+    server.fail(null)
+    await retry()
+    expect(host.status()).toMatchObject({ state: 'idle', pending: 0 })
+    expect(timers).toEqual([])
+  })
+
+  it('offline with nothing queued waits for the next request instead of retrying', async () => {
+    const { host, server, timers, flush } = setup()
+    server.fail(() => 'network_error')
+    host.requestSync()
+    await flush()
+    expect(host.status().state).toBe('offline')
+    expect(timers).toEqual([])
   })
 
   it('requestSync does nothing while signed out', async () => {
