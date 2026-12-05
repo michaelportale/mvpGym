@@ -9,20 +9,31 @@ import {
   uuidv7,
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
+import { nodeSqlDb } from '../../storage/node-sql-db.ts'
+import type { SqlDb } from '../../storage/sql-db.ts'
+import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
 import { clockAt } from './clock.ts'
 import {
   activeWorkout,
   addExercise,
   addSet,
+  backgroundSession,
   completeSet,
   deleteSet,
   discardWorkout,
   editSet,
+  finishDecision,
   finishSummary,
   finishWorkout,
+  keepDraft,
+  missingItems,
+  moveExercise,
   nextUp,
   pinExerciseNote,
+  RETURN_CLOSES_EDITOR_MS,
   removeExercise,
+  resumeSession,
+  returnToSession,
   type SessionView,
   sessionView,
   setSessionNote,
@@ -31,6 +42,8 @@ import {
   undo,
   workoutsOf,
 } from './session-model.ts'
+import { createSessionStore, type SessionStore } from './session-store.ts'
+import { createTapGuard } from './tap-guard.ts'
 
 const SQUAT = 'Barbell_Full_Squat'
 const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
@@ -46,8 +59,10 @@ const offline: SyncTransport = {
 let counter = 0
 const newId = () => uuidv7(1_800_000_000_000 + counter++, new Uint8Array(10))
 
+/** Shared across engines, so a relaunched engine never reuses a mutation id. */
+let n = 0
+
 function engineOver(storage: ReplicaStorage): SyncEngine {
-  let n = 0
   return createSyncEngine({
     storage,
     transport: offline,
@@ -138,6 +153,24 @@ function view(engine: SyncEngine, workoutId: string): SessionView {
 const setIds = (engine: SyncEngine, workoutId: string) =>
   view(engine, workoutId).groups.flatMap((g) => g.sets.map((s) => s.id))
 
+/** A custom per-side exercise (the catalogue has none). */
+function perSideExercise(engine: SyncEngine): string {
+  const id = newId()
+  engine.mutate('createExercise', {
+    id,
+    name: 'Split Squat',
+    equipment: 'dumbbell',
+    primary: ['quads'],
+    secondary: [],
+    mechanic: 'compound',
+    loadKind: 'external',
+    perSide: true,
+    instructions: [],
+    images: [],
+  })
+  return id
+}
+
 function setup(items: ItemSpec[] = [{ exerciseId: SQUAT }, { exerciseId: BENCH }]) {
   const storage = createMemoryReplicaStorage()
   const engine = engineOver(storage)
@@ -217,7 +250,7 @@ describe('session model: start and log (app Task 4)', () => {
     ])
     // Bench is another exercise: untouched.
     expect(view(engine, workoutId).groups[1]?.sets.every((s) => s.load === null)).toBe(true)
-    undo(engine, result.undo, { newId })
+    expect(undo(engine, result.undo, { newId }, { now: at('18:36:00') }).status).toBe('saved')
     expect(view(engine, workoutId).groups).toEqual(before.groups)
     expect([a, b, c].every((id) => engine.view().read('sets', id)?.completedAt === null)).toBe(true)
   })
@@ -427,19 +460,41 @@ describe('session model: in-session editing (S3)', () => {
     expect(view(engine, workoutId).groups.map((g) => g.exerciseId)).toEqual([BENCH])
   })
 
-  it('removeExercise deletes logged and planned sets and undo restores them', () => {
-    const { engine, workoutId } = logged()
-    const [a] = setIds(engine, workoutId) as [string]
-    completeSet(engine, a, 'as_prescribed', { ...opts, confirmed: false })
-    const before = view(engine, workoutId).groups
-    const removed = removeExercise(engine, workoutId, a, opts)
+  it('removeExercise deletes logged and planned sets and undo restores the same values under new ids, with parentId links remapped', () => {
+    const s = setup([{ exerciseId: SQUAT }])
+    const lungeId = perSideExercise(s.engine)
+    const { routineId } = routine(s.engine, [
+      { exerciseId: lungeId, sets: 2 },
+      { exerciseId: BENCH },
+    ])
+    const workoutId = start(s.engine, routineId)
+    const engine = s.engine
+    const [left] = setIds(engine, workoutId) as [string]
+    completeSet(
+      engine,
+      left,
+      { load: { value: 20, unit: 'kg' }, reps: 8 },
+      { ...opts, confirmed: false },
+    )
+    const rowsOf = () =>
+      engine
+        .view()
+        .list('sets')
+        .filter((r) => r.workoutId === workoutId && r.exerciseId === lungeId)
+        .sort((a, b) => Number(a.position) - Number(b.position))
+    const before = rowsOf()
+    expect(before.map((r) => r.side)).toEqual(['left', 'right', 'left', 'right'])
+    const removed = removeExercise(engine, workoutId, left, opts)
     if (removed.status !== 'saved') throw new Error(removed.status)
     expect(view(engine, workoutId).groups.map((g) => g.exerciseId)).toEqual([BENCH])
-    undo(engine, removed.undo, { newId })
-    // Restored under new ids (a deleted id cannot be reused), same values, order and done state.
-    const strip = (groups: SessionView['groups']) =>
-      groups.map((g) => ({ ...g, key: '', sets: g.sets.map((s) => ({ ...s, id: '' })) }))
-    expect(strip(view(engine, workoutId).groups)).toEqual(strip(before))
+    expect(undo(engine, removed.undo, { newId }, opts).status).toBe('saved')
+    const after = rowsOf()
+    const oldIds = new Set(before.map((r) => r.id))
+    expect(after.every((r) => !oldIds.has(r.id))).toBe(true)
+    const strip = (r: Record<string, unknown>) => ({ ...r, id: '', parentId: '' })
+    expect(after.map(strip)).toEqual(before.map(strip))
+    // Each right row hangs off the new id of the left row before it.
+    expect(after.map((r) => r.parentId)).toEqual([null, after[0]?.id, null, after[2]?.id])
   })
 
   it('add set copies the previous set, not done, right after its exercise; undo removes it', () => {
@@ -461,7 +516,7 @@ describe('session model: in-session editing (S3)', () => {
       reps: 3,
       done: false,
     })
-    undo(engine, added.undo, { newId })
+    undo(engine, added.undo, { newId }, opts)
     expect(view(engine, workoutId).groups.map((g) => g.sets.length)).toEqual([3, 3])
   })
 
@@ -640,5 +695,356 @@ describe('session model: next up (start screen)', () => {
       title: 'Next: Day A',
       detail: 'Today · Saturday',
     })
+  })
+})
+
+/** An engine and a session store over one SQLite database, like the app. */
+function onDb(db: SqlDb = nodeSqlDb(':memory:')) {
+  const storage = createSqliteReplica(db)
+  return { db, storage, engine: engineOver(storage), store: createSessionStore(db) }
+}
+
+function dbSession(): {
+  db: SqlDb
+  engine: SyncEngine
+  store: SessionStore
+  workoutId: string
+  ids: string[]
+} {
+  const s = onDb()
+  const { routineId } = routine(s.engine, [{ exerciseId: SQUAT }, { exerciseId: BENCH }])
+  history(s.engine, routineId, 100, [SQUAT, BENCH])
+  const workoutId = start(s.engine, routineId)
+  return { ...s, workoutId, ids: setIds(s.engine, workoutId) }
+}
+
+describe('session model: drafts (S1)', () => {
+  const T = Date.parse(at('18:40:00'))
+  const typed = { load: { value: 105, unit: 'kg' as const }, reps: 4 }
+
+  it('a draft is shown but never counts toward volume or progression', () => {
+    const { engine, store, workoutId, ids } = dbSession()
+    const queued = engine.pending().length
+    keepDraft(store, { id: ids[0] as string, workoutId }, typed, T)
+    const v = sessionView(engine.view(), workoutId, store.draftsFor(workoutId))
+    expect(v?.groups[0]?.sets[0]?.draft).toEqual({ ...typed, notSaved: false })
+    expect(v?.groups[0]?.sets[0]?.load).toEqual({ value: 100, unit: 'kg' })
+    expect(v?.volume).toEqual({ kg: 0, partial: false })
+    expect(v?.doneCount).toBe(0)
+    // Nothing reaches the sync queue, so nothing reaches history or progression.
+    expect(engine.pending().length).toBe(queued)
+    expect(engine.view().read('sets', ids[0] as string)?.load).toEqual({ value: 100, unit: 'kg' })
+  })
+
+  it('a draft survives a new engine and a new drafts store over the same db', () => {
+    const { db, store, workoutId, ids } = dbSession()
+    keepDraft(store, { id: ids[1] as string, workoutId }, typed, T)
+    const again = onDb(db)
+    const v = sessionView(again.engine.view(), workoutId, again.store.draftsFor(workoutId))
+    expect(v?.groups[0]?.sets[1]?.draft).toEqual({ ...typed, notSaved: false })
+  })
+
+  it('completing a set clears its draft and logs the draft values', () => {
+    const { engine, store, workoutId, ids } = dbSession()
+    const a = ids[0] as string
+    keepDraft(store, { id: a, workoutId }, typed, T)
+    const result = completeSet(engine, a, 'as_prescribed', {
+      now: at('18:41:00'),
+      confirmed: false,
+      store,
+    })
+    expect(result.status).toBe('logged')
+    expect(engine.view().read('sets', a)).toMatchObject({ load: typed.load, reps: 4 })
+    expect(store.draft(a)).toBeNull()
+  })
+
+  it('discard and finish drop the session drafts', () => {
+    const one = dbSession()
+    keepDraft(one.store, { id: one.ids[0] as string, workoutId: one.workoutId }, typed, T)
+    resumeSession(one.store, one.workoutId, T)
+    discardWorkout(one.engine, one.workoutId, { store: one.store })
+    expect(one.store.draftsFor(one.workoutId)).toEqual([])
+    expect(one.store.ui(one.workoutId).resumedAtMs).toBeNull()
+
+    const two = dbSession()
+    completeSet(two.engine, two.ids[0] as string, 'as_prescribed', {
+      now: at('18:41:00'),
+      confirmed: false,
+    })
+    keepDraft(two.store, { id: two.ids[1] as string, workoutId: two.workoutId }, typed, T)
+    finishWorkout(two.engine, two.workoutId, { now: at('19:00:00'), store: two.store })
+    expect(two.store.draftsFor(two.workoutId)).toEqual([])
+  })
+
+  it('a failed mutate returns failed, keeps the draft and never reports logged', () => {
+    const { engine, store, ids } = dbSession()
+    const a = ids[0] as string
+    const full: SyncEngine = {
+      ...engine,
+      mutate: () => {
+        throw new Error('disk full')
+      },
+    }
+    const result = completeSet(full, a, typed, { now: at('18:41:00'), confirmed: false, store })
+    expect(result.status).toBe('failed')
+    expect(engine.view().read('sets', a)?.completedAt).toBeNull()
+    // The row keeps the visible values, marked not saved, for Retry.
+    expect(store.draft(a)).toMatchObject({ ...typed, notSaved: true })
+    const retry = completeSet(engine, a, 'as_prescribed', {
+      now: at('18:42:00'),
+      confirmed: false,
+      store,
+    })
+    expect(retry.status).toBe('logged')
+    expect(store.draft(a)).toBeNull()
+  })
+
+  it('backgrounding with an open keypad writes one draft', () => {
+    const { store, workoutId, ids } = dbSession()
+    backgroundSession(store, workoutId, { setId: ids[2] as string, ...typed }, T)
+    expect(store.draftsFor(workoutId)).toEqual([
+      { setId: ids[2], workoutId, ...typed, notSaved: false, updatedAtMs: T },
+    ])
+    expect(store.ui(workoutId)).toMatchObject({ lastSeenMs: T, keypadSetId: ids[2] })
+    backgroundSession(store, workoutId, null, T + 1)
+    expect(store.draftsFor(workoutId)).toHaveLength(1)
+    expect(store.ui(workoutId).keypadSetId).toBeNull()
+  })
+
+  it('returning after 5 minutes reports keypad closed with the draft intact', () => {
+    const { store, workoutId, ids } = dbSession()
+    const setId = ids[2] as string
+    backgroundSession(store, workoutId, { setId, ...typed }, T)
+    expect(returnToSession(store, workoutId, T + RETURN_CLOSES_EDITOR_MS - 1)).toEqual({
+      keypadSetId: setId,
+    })
+    expect(returnToSession(store, workoutId, T + RETURN_CLOSES_EDITOR_MS)).toEqual({
+      keypadSetId: null,
+    })
+    expect(store.ui(workoutId).keypadSetId).toBeNull()
+    expect(store.draft(setId)).toMatchObject(typed)
+  })
+
+  it('reopen picks the first not-done set', () => {
+    const { db, engine, workoutId, ids } = dbSession()
+    completeSet(engine, ids[0] as string, 'as_prescribed', {
+      now: at('18:41:00'),
+      confirmed: false,
+    })
+    expect(sessionView(onDb(db).engine.view(), workoutId)?.currentSetId).toBe(ids[1])
+  })
+})
+
+describe('session model: Resume is persisted (S2)', () => {
+  it('a kill after Resume does not bring the prompt back', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: SQUAT }])
+    history(s.engine, routineId, 100, [SQUAT])
+    const workoutId = start(s.engine, routineId, '2026-12-05T21:00:00.000+01:00')
+    const [a, b] = setIds(s.engine, workoutId) as [string, string]
+    completeSet(s.engine, a, 'as_prescribed', {
+      now: '2026-12-05T21:40:00.000+01:00',
+      confirmed: false,
+    })
+    const morning = '2026-12-06T07:00:00.000+01:00'
+    expect(
+      completeSet(s.engine, b, 'as_prescribed', { now: morning, confirmed: false, store: s.store }),
+    ).toEqual({ status: 'frozen' })
+    resumeSession(s.store, workoutId, Date.parse(morning))
+    const relaunched = onDb(s.db)
+    const result = completeSet(relaunched.engine, b, 'as_prescribed', {
+      now: '2026-12-06T07:02:00.000+01:00',
+      confirmed: false,
+      store: relaunched.store,
+    })
+    expect(result).toMatchObject({ status: 'logged' })
+  })
+})
+
+describe('session model: repeat-tap guard', () => {
+  it('a bounce on the Done button after a log never logs the next set', () => {
+    const { engine, routineId } = setup()
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId)
+    const [a, b] = setIds(engine, workoutId) as [string, string]
+    const guard = createTapGuard(800)
+    // The screen's handler: the press carries the set id shown when it rendered.
+    const press = (setId: string, ms: number) =>
+      guard.accept(ms) &&
+      completeSet(engine, setId, 'as_prescribed', { now: at('18:35:00'), confirmed: false })
+    expect(press(a, 1000)).toMatchObject({ status: 'logged' })
+    // After the log the button shows set b; the bounce 120 ms later is swallowed.
+    expect(press(b, 1120)).toBe(false)
+    expect(engine.view().read('sets', b)?.completedAt).toBeNull()
+    expect(press(b, 2000)).toMatchObject({ status: 'logged' })
+  })
+})
+
+describe('session model: move exercise (S3)', () => {
+  const opts = { now: at('18:40:00') }
+  const order = (engine: SyncEngine, workoutId: string) =>
+    view(engine, workoutId).groups.map((g) => g.exerciseId)
+
+  it('moves an exercise down and up, refuses at the edges, positions stay contiguous', () => {
+    const { engine, routineId } = setup([
+      { exerciseId: SQUAT, sets: 2 },
+      { exerciseId: BENCH, sets: 2 },
+      { exerciseId: ROW, sets: 1 },
+    ])
+    const workoutId = start(engine, routineId)
+    const squatSet = setIds(engine, workoutId)[0] as string
+    const down = moveExercise(engine, workoutId, squatSet, 'down', opts)
+    expect(down).toMatchObject({ status: 'moved', position: 2 })
+    expect(order(engine, workoutId)).toEqual([BENCH, SQUAT, ROW])
+    const positions = engine
+      .view()
+      .list('sets')
+      .filter((r) => r.workoutId === workoutId)
+      .map((r) => Number(r.position))
+      .sort((x, y) => x - y)
+    expect(positions).toEqual([0, 1, 2, 3, 4])
+    const rowSet = view(engine, workoutId).groups[2]?.sets[0]?.id as string
+    expect(moveExercise(engine, workoutId, rowSet, 'down', opts)).toEqual({ status: 'refused' })
+    expect(moveExercise(engine, workoutId, squatSet, 'up', opts)).toMatchObject({ position: 1 })
+    expect(order(engine, workoutId)).toEqual([SQUAT, BENCH, ROW])
+    // Undo puts it back.
+    const again = moveExercise(engine, workoutId, squatSet, 'down', opts)
+    if (again.status !== 'moved') throw new Error(again.status)
+    undo(engine, again.undo, { newId }, opts)
+    expect(order(engine, workoutId)).toEqual([SQUAT, BENCH, ROW])
+  })
+
+  it('a superset moves as a whole, and a single exercise jumps the whole superset', () => {
+    const { engine, routineId } = setup([
+      { exerciseId: SQUAT, sets: 1, group: 'a' },
+      { exerciseId: BENCH, sets: 1, group: 'a' },
+      { exerciseId: ROW, sets: 1 },
+    ])
+    const workoutId = start(engine, routineId)
+    const [squatSet, , rowSet] = setIds(engine, workoutId) as [string, string, string]
+    expect(moveExercise(engine, workoutId, squatSet, 'down', opts)).toMatchObject({ position: 2 })
+    expect(order(engine, workoutId)).toEqual([ROW, SQUAT, BENCH])
+    expect(moveExercise(engine, workoutId, rowSet, 'down', opts)).toMatchObject({ position: 2 })
+    expect(order(engine, workoutId)).toEqual([SQUAT, BENCH, ROW])
+  })
+
+  it('refuses while frozen', () => {
+    const { engine, routineId } = setup()
+    const workoutId = start(engine, routineId, '2026-12-05T21:00:00.000+01:00')
+    const first = setIds(engine, workoutId)[0] as string
+    expect(
+      moveExercise(engine, workoutId, first, 'down', { now: '2026-12-06T07:00:00.000+01:00' }),
+    ).toEqual({ status: 'frozen' })
+  })
+})
+
+describe('session model: adding from a routine item (S3)', () => {
+  it('an exercise added from a routine item gets history-planned sets', () => {
+    const { engine, routineId, itemIds } = setup([
+      { exerciseId: SQUAT, sets: 3 },
+      { exerciseId: BENCH, sets: 2 },
+    ])
+    history(engine, routineId, 80, [BENCH])
+    const workoutId = start(engine, routineId)
+    const bench = view(engine, workoutId).groups[1]?.sets[0]?.id as string
+    removeExercise(engine, workoutId, bench, { now: NOW })
+    expect(missingItems(engine.view(), workoutId).map((i) => i.id)).toEqual([itemIds[1]])
+    const added = addExercise(engine, workoutId, BENCH, { newId }, { now: NOW }, itemIds[1])
+    expect(added.status).toBe('saved')
+    const groups = view(engine, workoutId).groups
+    expect(groups.map((g) => g.exerciseId)).toEqual([SQUAT, BENCH])
+    expect(groups[1]?.sets.map((s) => [s.load?.value, s.reps])).toEqual([
+      [80, 5],
+      [80, 5],
+    ])
+    expect(groups[1]?.item?.id).toBe(itemIds[1])
+    expect(missingItems(engine.view(), workoutId)).toEqual([])
+  })
+})
+
+describe('session model: finish decision and guards', () => {
+  it('finishDecision: frozen shows the sheet, nothing done discards, undone confirms, else finishes', () => {
+    const { engine, routineId } = setup([{ exerciseId: SQUAT, sets: 2 }])
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId, '2026-12-05T21:00:00.000+01:00')
+    const [a, b] = setIds(engine, workoutId) as [string, string]
+    const at2130 = { now: '2026-12-05T21:30:00.000+01:00' }
+    expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'discard' })
+    completeSet(engine, a, 'as_prescribed', { ...at2130, confirmed: false })
+    expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'confirm', undone: 1 })
+    expect(
+      finishDecision(engine.view(), workoutId, { now: '2026-12-06T07:00:00.000+01:00' }),
+    ).toEqual({
+      kind: 'frozen',
+    })
+    completeSet(engine, b, 'as_prescribed', { ...at2130, confirmed: false })
+    expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'finish' })
+    finishWorkout(engine, workoutId, at2130)
+    expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'gone' })
+  })
+
+  it('a double finish or discard reports gone instead of throwing', () => {
+    const { engine, routineId } = setup()
+    const workoutId = start(engine, routineId)
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(
+      engine,
+      a,
+      { load: { value: 50, unit: 'kg' }, reps: 5 },
+      { now: NOW, confirmed: false },
+    )
+    expect(finishWorkout(engine, workoutId, { now: at('19:00:00') }).status).toBe('finished')
+    expect(finishWorkout(engine, workoutId, { now: at('19:00:01') })).toEqual({ status: 'gone' })
+    const other = startEmpty(engine, { now: () => at('19:10:00'), newId })
+    expect(discardWorkout(engine, other)).toEqual({ status: 'discarded' })
+    expect(discardWorkout(engine, other)).toEqual({ status: 'gone' })
+  })
+
+  it('a start that fails part way leaves no half-started workout', () => {
+    const { engine, routineId } = setup()
+    let calls = 0
+    const flaky: SyncEngine = {
+      ...engine,
+      mutate: (name, args) => {
+        calls += 1
+        if (calls === 4) throw new Error('disk full')
+        return engine.mutate(name, args)
+      },
+    }
+    expect(() => start(flaky, routineId)).toThrow('disk full')
+    expect(activeWorkout(engine.view())).toBeNull()
+    expect(engine.view().list('sets')).toEqual([])
+  })
+
+  it('undo is refused while frozen and is all-or-nothing', () => {
+    const { engine, routineId } = setup()
+    const workoutId = start(engine, routineId, '2026-12-05T21:00:00.000+01:00')
+    const [a] = setIds(engine, workoutId) as [string]
+    const logged = completeSet(
+      engine,
+      a,
+      { load: { value: 60, unit: 'kg' }, reps: 5 },
+      {
+        now: '2026-12-05T21:10:00.000+01:00',
+        confirmed: false,
+      },
+    )
+    if (logged.status !== 'logged') throw new Error(logged.status)
+    expect(undo(engine, logged.undo, { newId }, { now: '2026-12-06T07:00:00.000+01:00' })).toEqual({
+      status: 'frozen',
+    })
+    let calls = 0
+    const flaky: SyncEngine = {
+      ...engine,
+      mutate: (name, args) => {
+        calls += 1
+        if (calls === 2) throw new Error('disk full')
+        return engine.mutate(name, args)
+      },
+    }
+    const before = view(engine, workoutId).groups
+    const failed = undo(flaky, logged.undo, { newId }, { now: '2026-12-05T21:11:00.000+01:00' })
+    expect(failed.status).toBe('failed')
+    expect(view(engine, workoutId).groups).toEqual(before)
   })
 })

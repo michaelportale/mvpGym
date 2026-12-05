@@ -1,15 +1,24 @@
 // Small hooks shared by the Train screens.
-import { uuidv7 } from '@gym-next/core'
 import { useEffect, useState } from 'react'
 import { useHost, useNow, useView } from '../../app-context.tsx'
 import { createExpoKeepAwake } from '../../native/expo-keep-awake.ts'
 import { useNav } from '../../nav/nav-context.ts'
-import { randomBytes } from '../../random.ts'
+import { createAppSessionStore } from '../../platform.ts'
 import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from './clock.ts'
+import { newRowId } from './ids.ts'
 import { startEmpty, startFromRoutine } from './session-model.ts'
+import type { SessionStore } from './session-store.ts'
 
-export const newRowId = (): string => uuidv7(Date.now(), randomBytes(10))
+export { newRowId }
+
+let sessionStore: SessionStore | null = null
+
+/** The device-local drafts and session UI store, opened once over the app's SQLite file. */
+export function useSessionStore(): SessionStore {
+  sessionStore ??= createAppSessionStore()
+  return sessionStore
+}
 
 /** The settings unit loads are shown and entered in; kg until the settings row arrives. */
 export function useUnit(): 'kg' | 'lb' {

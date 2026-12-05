@@ -83,6 +83,12 @@ export function scaledFontSize(style: TextStyleToken, fontScale: number): number
   return style.fontSize * Math.min(fontScale, style.maxScale)
 }
 
+/** Interaction timings in ms. */
+export const timing = {
+  /** A second press on the one-tap Done button inside this window is a bounce, not a new set. */
+  repeatTapGuard: 800,
+} as const
+
 const MOTION = { quick: 120, standard: 220, slow: 320 } as const
 
 /** Animation durations in ms; every one is 0 (an instant change) under Reduce Motion. */

@@ -11,6 +11,8 @@ export interface ButtonProps {
   /** primary: full-width accent fill, one per screen. */
   variant?: ButtonVariant
   disabled?: boolean
+  /** Spoken instead of the title when the title alone is ambiguous (e.g. "Move Squat up"). */
+  accessibilityLabel?: string
   accessibilityHint?: string
 }
 
@@ -19,13 +21,14 @@ export function Button({
   onPress,
   variant = 'primary',
   disabled,
+  accessibilityLabel,
   accessibilityHint,
 }: ButtonProps) {
   return (
     <Tap
       onPress={onPress}
       disabled={disabled}
-      accessibilityLabel={title}
+      accessibilityLabel={accessibilityLabel ?? title}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled: disabled === true }}
       style={[styles.base, variant === 'primary' ? styles.primary : styles.quiet]}

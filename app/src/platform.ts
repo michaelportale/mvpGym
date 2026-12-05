@@ -3,8 +3,10 @@ import type { FetchLike } from '@gym-next/core'
 import Constants from 'expo-constants'
 import { deleteItemAsync, getItem, setItemAsync } from 'expo-secure-store'
 import { serverUrlFrom } from './config.ts'
+import { createSessionStore, type SessionStore } from './features/train/session-store.ts'
 import { randomBytes } from './random.ts'
 import { openExpoSqlDb } from './storage/expo-sql-db.ts'
+import type { SqlDb } from './storage/sql-db.ts'
 import { createSqliteReplica } from './storage/sqlite-replica.ts'
 import { createEngineHost, type EngineHost, type TokenStore } from './sync/engine-host.ts'
 
@@ -36,9 +38,22 @@ export function appServerUrl(): string {
   return serverUrlFrom(Constants.expoConfig?.extra)
 }
 
+let appDb: SqlDb | null = null
+
+/** The app's one SQLite file: the synced replica and device-local tables (drafts) share it. */
+function appSqlDb(): SqlDb {
+  appDb ??= openExpoSqlDb('mvpgym.db')
+  return appDb
+}
+
+/** Train's device-local drafts and session UI state (never synced). */
+export function createAppSessionStore(): SessionStore {
+  return createSessionStore(appSqlDb())
+}
+
 export function createAppHost(): EngineHost {
   return createEngineHost({
-    storage: createSqliteReplica(openExpoSqlDb('mvpgym.db')),
+    storage: createSqliteReplica(appSqlDb()),
     baseUrl: appServerUrl(),
     tokenStore: secureTokenStore(),
     fetch: fetchLike,

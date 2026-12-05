@@ -19,11 +19,13 @@ import {
   isFinished,
   type Load,
   lastActivityMs,
+  moveWithGroups,
   nextSession,
   nextSessionLine,
   openWorkoutId,
   type PlausibilityFlag,
   type PrEvent,
+  planItem,
   planRow,
   planSession,
   type Routine,
@@ -35,11 +37,11 @@ import {
   startSessionMutations,
   type TrainingRow,
   undoneSets,
-  uuidv7,
   type Workout,
   workoutVolumeKg,
 } from '@gym-next/core'
-import { randomBytes } from '../../random.ts'
+import { newRowId } from './ids.ts'
+import type { Draft, SessionStore } from './session-store.ts'
 
 /** A set row as stored: a SetLog plus its workout and position. */
 type SetRowData = SetLog & { workoutId: string; position: number }
@@ -47,11 +49,10 @@ type SetRowData = SetLog & { workoutId: string; position: number }
 export interface WriteOpts {
   /** Now, as an ISO timestamp with the device offset (clock.ts). */
   now: string
-  /**
-   * Device-local activity that counts toward the freeze rule: the time the user chose Resume on
-   * the overnight prompt (later: drafts and rest changes).
-   */
+  /** Extra device-local activity for the freeze rule (tests; the store supplies the real one). */
   activityMs?: number | null
+  /** Device-local drafts and session UI state (S1, S2 Resume). */
+  store?: SessionStore
 }
 
 export type Refusal =
@@ -66,9 +67,11 @@ type UndoOp =
   | { kind: 'removed'; row: SetRowData }
   | { kind: 'workout'; id: string; before: Record<string, unknown> }
   | { kind: 'item'; id: string; before: Record<string, unknown> }
+  | { kind: 'started'; id: string }
 
 /** Everything one action changed, so Undo can put it back. */
 export interface UndoToken {
+  workoutId: string
   ops: UndoOp[]
 }
 
@@ -162,6 +165,8 @@ export interface SessionSet {
   reps: number | null
   side: 'left' | 'right' | null
   done: boolean
+  /** S1: typed values not logged; shown in draft style, never counted or synced. */
+  draft: { load: Load | null; reps: number | null; notSaved: boolean } | null
 }
 
 export interface ExerciseGroup {
@@ -213,13 +218,18 @@ function routineOf(view: RowReader, routineId: string | null): Routine | null {
   return row ? assembleRoutine(row, view.list('routine_items')) : null
 }
 
-export function sessionView(view: RowReader, workoutId: string): SessionView | null {
+export function sessionView(
+  view: RowReader,
+  workoutId: string,
+  drafts: readonly Draft[] = [],
+): SessionView | null {
   const workout = workoutOf(view, workoutId)
   if (workout === null) return null
   const lookup = lookupOf(view)
   const rows = setRowsOf(view, workoutId)
   const grouped = blocks(rows)
   const items = itemsForBlocks(routineOf(view, workout.routineId), grouped)
+  const draftOf = new Map(drafts.map((d) => [d.setId, d]))
   const groups = grouped.map((block, index): ExerciseGroup => {
     const first = block[0] as SetRowData
     const exercise = lookup(first.exerciseId) ?? null
@@ -232,6 +242,7 @@ export function sessionView(view: RowReader, workoutId: string): SessionView | n
       item: items[index] ?? null,
       sets: block.map((row) => {
         if (row.side !== 'right' || row.parentId === null) number += 1
+        const draft = row.completedAt === null ? draftOf.get(row.id) : undefined
         return {
           id: row.id,
           number,
@@ -239,6 +250,10 @@ export function sessionView(view: RowReader, workoutId: string): SessionView | n
           reps: row.reps,
           side: row.side ?? null,
           done: row.completedAt !== null,
+          draft:
+            draft === undefined
+              ? null
+              : { load: draft.load, reps: draft.reps, notSaved: draft.notSaved },
         }
       }),
     }
@@ -254,60 +269,217 @@ export function sessionView(view: RowReader, workoutId: string): SessionView | n
   }
 }
 
+/** Routine items with no block in the session (removed, say): they can be added back, planned. */
+export function missingItems(view: RowReader, workoutId: string): RoutineItem[] {
+  const workout = view.read('workouts', workoutId)
+  const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
+  if (routine === null) return []
+  const used = new Set(
+    itemsForBlocks(routine, blocks(setRowsOf(view, workoutId))).flatMap((i) => (i ? [i.id] : [])),
+  )
+  return routine.items.filter((item) => !used.has(item.id))
+}
+
+/** Device-local activity for the freeze rule: Resume, and the latest draft change. */
+function localActivity(opts: Omit<WriteOpts, 'now'>, workoutId: string): number | null {
+  const times: number[] = []
+  if (opts.activityMs != null) times.push(opts.activityMs)
+  if (opts.store) {
+    const resumed = opts.store.ui(workoutId).resumedAtMs
+    if (resumed !== null) times.push(resumed)
+    for (const draft of opts.store.draftsFor(workoutId)) times.push(draft.updatedAtMs)
+  }
+  return times.length === 0 ? null : Math.max(...times)
+}
+
+/** The session's last activity: start, completed sets, Resume and draft changes (S2). */
+export function sessionActivityMs(workout: Workout, opts: Omit<WriteOpts, 'now'>): number {
+  return lastActivityMs(workout, localActivity(opts, workout.id))
+}
+
 /** D2 at write time: frozen when an idle gap of 4 h or more crosses local midnight. */
 export function freezeOf(view: RowReader, workoutId: string, opts: WriteOpts): 'live' | 'frozen' {
   const workout = workoutOf(view, workoutId)
   if (workout === null) return 'live'
-  const last = lastActivityMs(workout, opts.activityMs ?? null)
-  return freezeState(workout, last, Date.parse(opts.now))
+  return freezeState(workout, sessionActivityMs(workout, opts), Date.parse(opts.now))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Device-local state (S1 drafts, S2 Resume)
+
+/** S1: back after this long, the editor that was open is closed; its draft stays. */
+export const RETURN_CLOSES_EDITOR_MS = 5 * 60_000
+
+export interface EditorValues {
+  setId: string
+  load: Load | null
+  reps: number | null
+}
+
+/** Keep typed values as a draft (Save without logging): shown, never logged or synced. */
+export function keepDraft(
+  store: SessionStore,
+  set: { id: string; workoutId: string },
+  values: { load: Load | null; reps: number | null },
+  nowMs: number,
+): void {
+  store.saveDraft({
+    setId: set.id,
+    workoutId: set.workoutId,
+    ...values,
+    notSaved: false,
+    updatedAtMs: nowMs,
+  })
+}
+
+/** Leaving the app: the open editor's values become a draft, with the UI state, in one write. */
+export function backgroundSession(
+  store: SessionStore,
+  workoutId: string,
+  editor: EditorValues | null,
+  nowMs: number,
+): void {
+  store.transaction(() => {
+    if (editor !== null) {
+      const { setId, ...values } = editor
+      keepDraft(store, { id: setId, workoutId }, values, nowMs)
+    }
+    store.setUi({ ...store.ui(workoutId), lastSeenMs: nowMs, keypadSetId: editor?.setId ?? null })
+  })
+}
+
+/**
+ * Coming back: the editor to reopen, or null. After RETURN_CLOSES_EDITOR_MS or more away it stays
+ * closed (its draft is kept); the app never refocuses the keyboard on its own then.
+ */
+export function returnToSession(
+  store: SessionStore,
+  workoutId: string,
+  nowMs: number,
+): { keypadSetId: string | null } {
+  const ui = store.ui(workoutId)
+  if (ui.keypadSetId === null) return { keypadSetId: null }
+  const away = ui.lastSeenMs === null ? 0 : nowMs - ui.lastSeenMs
+  if (away >= RETURN_CLOSES_EDITOR_MS) {
+    store.setUi({ ...ui, keypadSetId: null })
+    return { keypadSetId: null }
+  }
+  return { keypadSetId: ui.keypadSetId }
+}
+
+/** D2 Resume: lifts the freeze until the next idle gap across midnight; survives a relaunch. */
+export function resumeSession(store: SessionStore, workoutId: string, nowMs: number): void {
+  store.setUi({ ...store.ui(workoutId), resumedAtMs: nowMs })
 }
 
 // ---------------------------------------------------------------------------------------------
 // Writing
 
-/**
- * Runs a sequence of writes, recording how to undo each. If any write throws, the ones already
- * made are undone (best effort) and the action reports `failed`: it never half-happens.
- */
-function transact(
-  engine: SyncEngine,
-  body: (w: Writer) => void,
-): { status: 'saved'; undo: UndoToken } | { status: 'failed'; error: unknown } {
-  const token: UndoToken = { ops: [] }
+interface Writer {
+  startWorkout(args: Record<string, unknown> & { id: string }): void
+  updateSet(id: string, patch: Record<string, unknown>): void
+  logSet(row: object & { id: string }): void
+  deleteSet(id: string): void
+  updateWorkout(id: string, patch: Record<string, unknown>): void
+  updateItem(id: string, patch: Record<string, unknown>): void
+  deleteWorkout(id: string): void
+}
+
+/** Writes straight to the engine, recording nothing (rollback only). */
+function rawWriter(engine: SyncEngine): Writer {
+  return {
+    startWorkout: (args) => void engine.mutate('startWorkout', args),
+    updateSet: (id, patch) => void engine.mutate('updateSet', { id, patch }),
+    logSet: (row) => void engine.mutate('logSet', row),
+    deleteSet: (id) => void engine.mutate('deleteSet', { id }),
+    updateWorkout: (id, patch) => void engine.mutate('updateWorkout', { id, patch }),
+    updateItem: (id, patch) => void engine.mutate('updateRoutineItem', { id, patch }),
+    deleteWorkout: (id) => void engine.mutate('deleteWorkout', { id }),
+  }
+}
+
+/** Writes to the engine and records how to undo each write in `token`. */
+function recordingWriter(engine: SyncEngine, token: UndoToken): Writer {
+  const raw = rawWriter(engine)
   const view = () => engine.view()
   const pick = (row: TrainingRow | undefined, keys: string[]) =>
     Object.fromEntries(keys.map((key) => [key, row?.[key] ?? null]))
-  const w: Writer = {
+  return {
+    startWorkout(args) {
+      raw.startWorkout(args)
+      token.ops.push({ kind: 'started', id: args.id })
+    },
     updateSet(id, patch) {
       const before = pick(view().read('sets', id), Object.keys(patch))
-      engine.mutate('updateSet', { id, patch })
+      raw.updateSet(id, patch)
       token.ops.push({ kind: 'update', id, before })
     },
     logSet(row) {
-      engine.mutate('logSet', row)
+      raw.logSet(row)
       token.ops.push({ kind: 'added', id: row.id })
     },
-    deleteSet(row) {
-      engine.mutate('deleteSet', { id: row.id })
+    deleteSet(id) {
+      const row = setRow.parse(view().read('sets', id)) as SetRowData
+      raw.deleteSet(id)
       token.ops.push({ kind: 'removed', row })
     },
     updateWorkout(id, patch) {
       const before = pick(view().read('workouts', id), Object.keys(patch))
-      engine.mutate('updateWorkout', { id, patch })
+      raw.updateWorkout(id, patch)
       token.ops.push({ kind: 'workout', id, before })
     },
     updateItem(id, patch) {
       const before = pick(view().read('routine_items', id), Object.keys(patch))
-      engine.mutate('updateRoutineItem', { id, patch })
+      raw.updateItem(id, patch)
       token.ops.push({ kind: 'item', id, before })
     },
+    deleteWorkout: () => {
+      throw new RangeError('deleteWorkout is not undoable')
+    },
   }
+}
+
+/**
+ * The writes that reverse `token`. Deleted sets come back with the same values under new ids (a
+ * deleted id cannot be reused), and parentId links are remapped to the new ids.
+ */
+function reverse(w: Writer, token: UndoToken, newId: () => string): void {
+  const removed = token.ops
+    .flatMap((op) => (op.kind === 'removed' ? [op.row] : []))
+    .sort((a, b) => a.position - b.position)
+  const ids = new Map<string, string>()
+  // Parents (a per-side pair's left row) sort first, so a child can point at its new id.
+  for (const row of removed) {
+    const id = newId()
+    ids.set(row.id, id)
+    const parentId = row.parentId == null ? null : (ids.get(row.parentId) ?? row.parentId)
+    w.logSet({ ...row, id, parentId } as SetRowData)
+  }
+  for (const op of [...token.ops].reverse()) {
+    if (op.kind === 'update') w.updateSet(op.id, op.before)
+    else if (op.kind === 'added') w.deleteSet(op.id)
+    else if (op.kind === 'workout') w.updateWorkout(op.id, op.before)
+    else if (op.kind === 'item') w.updateItem(op.id, op.before)
+    else if (op.kind === 'started') w.deleteWorkout(op.id)
+  }
+}
+
+/**
+ * Runs a sequence of writes, recording how to undo each. If any write throws, the ones already
+ * made are reversed (best effort) and the action reports `failed`: it never half-happens.
+ */
+function transact(
+  engine: SyncEngine,
+  workoutId: string,
+  body: (w: Writer) => void,
+): { status: 'saved'; undo: UndoToken } | { status: 'failed'; error: unknown } {
+  const token: UndoToken = { workoutId, ops: [] }
   try {
-    body(w)
+    body(recordingWriter(engine, token))
     return { status: 'saved', undo: token }
   } catch (error) {
     try {
-      undo(engine, token, { newId: rollbackId })
+      reverse(rawWriter(engine), token, newRowId)
     } catch {
       // The rollback failed too; the sync badge shows any write the server later refuses.
     }
@@ -315,36 +487,16 @@ function transact(
   }
 }
 
-/** Ids for sets a rollback re-creates. */
-const rollbackId = () => uuidv7(Date.now(), randomBytes(10))
-
-interface Writer {
-  updateSet(id: string, patch: Record<string, unknown>): void
-  logSet(row: SetRowData): void
-  deleteSet(row: SetRowData): void
-  updateWorkout(id: string, patch: Record<string, unknown>): void
-  updateItem(id: string, patch: Record<string, unknown>): void
-}
-
-/** Undo one action. Deleted sets come back under new ids: a deleted id cannot be reused. */
-export function undo(engine: SyncEngine, token: UndoToken, deps: { newId: () => string }): void {
-  const removed = token.ops
-    .flatMap((op) => (op.kind === 'removed' ? [op.row] : []))
-    .sort((a, b) => a.position - b.position)
-  const ids = new Map<string, string>()
-  // Parents (a per-side pair's left row) sort first, so a child can point at its new id.
-  for (const row of removed) {
-    const id = deps.newId()
-    ids.set(row.id, id)
-    const parentId = row.parentId == null ? null : (ids.get(row.parentId) ?? row.parentId)
-    engine.mutate('logSet', { ...row, id, parentId })
-  }
-  for (const op of [...token.ops].reverse()) {
-    if (op.kind === 'update') engine.mutate('updateSet', { id: op.id, patch: op.before })
-    else if (op.kind === 'added') engine.mutate('deleteSet', { id: op.id })
-    else if (op.kind === 'workout') engine.mutate('updateWorkout', { id: op.id, patch: op.before })
-    else if (op.kind === 'item') engine.mutate('updateRoutineItem', { id: op.id, patch: op.before })
-  }
+/** Undo one action: refused while frozen, and all-or-nothing like the action itself. */
+export function undo(
+  engine: SyncEngine,
+  token: UndoToken,
+  deps: { newId: () => string },
+  opts: WriteOpts,
+): Saved | Refusal {
+  return guarded(engine, token.workoutId, opts, () =>
+    transact(engine, token.workoutId, (w) => reverse(w, token, deps.newId)),
+  )
 }
 
 /** D2 freeze check before any write of an open session. */
@@ -365,7 +517,13 @@ function readSet(engine: SyncEngine, setId: string): SetRowData {
 }
 
 function assertNoOpenWorkout(engine: SyncEngine): void {
-  if (activeWorkout(engine.view()) !== null) throw new RangeError('a workout is already open')
+  if (activeWorkoutId(engine.view()) !== null) throw new RangeError('a workout is already open')
+}
+
+/** Throws the write error after rolling back, so a failed start leaves no half-started workout. */
+function started(result: ReturnType<typeof transact>, workoutId: string): string {
+  if (result.status === 'failed') throw result.error
+  return workoutId
 }
 
 export function startFromRoutine(
@@ -384,8 +542,14 @@ export function startFromRoutine(
     startedAt: deps.now(),
     newId: deps.newId,
   })
-  for (const { name, args } of writes) engine.mutate(name, args)
-  return workoutId
+  const result = transact(engine, workoutId, (w) => {
+    for (const { name, args } of writes) {
+      const row = args as Record<string, unknown> & { id: string }
+      if (name === 'startWorkout') w.startWorkout(row)
+      else w.logSet(row)
+    }
+  })
+  return started(result, workoutId)
 }
 
 /** A session with no routine: exercises are added as you go. */
@@ -395,15 +559,17 @@ export function startEmpty(
 ): string {
   assertNoOpenWorkout(engine)
   const id = deps.newId()
-  engine.mutate('startWorkout', {
-    id,
-    routineId: null,
-    startedAt: deps.now(),
-    endedAt: null,
-    name: null,
-    note: null,
-  })
-  return id
+  const result = transact(engine, id, (w) =>
+    w.startWorkout({
+      id,
+      routineId: null,
+      startedAt: deps.now(),
+      endedAt: null,
+      name: null,
+      note: null,
+    }),
+  )
+  return started(result, id)
 }
 
 export type Entry = 'as_prescribed' | { load: Load | null; reps: number | null }
@@ -418,6 +584,11 @@ export type CompleteResult =
   | { status: 'blocked'; missing: 'load' | 'reps' }
   | Refusal
 
+/**
+ * Log a set. `as_prescribed` logs what the row shows: its draft when it has one (S1), else its
+ * planned values. Logging clears the draft; a failed write keeps the values as a "not saved"
+ * draft for Retry.
+ */
 export function completeSet(
   engine: SyncEngine,
   setId: string,
@@ -428,7 +599,13 @@ export function completeSet(
   if (set.completedAt !== null) return { status: 'already_done' }
   return guarded(engine, set.workoutId, opts, (): CompleteResult => {
     const view = engine.view()
-    const values = entry === 'as_prescribed' ? { load: set.load, reps: set.reps } : entry
+    const draft = opts.store?.draft(setId) ?? null
+    const values =
+      entry !== 'as_prescribed'
+        ? entry
+        : draft !== null
+          ? { load: draft.load, reps: draft.reps }
+          : { load: set.load, reps: set.reps }
     const exercise = lookupOf(view)(set.exerciseId)
     const missing = completeBlocker(values, { loadKind: exercise?.loadKind ?? 'external' })
     if (missing !== null) return { status: 'blocked', missing }
@@ -441,10 +618,26 @@ export function completeSet(
     }
     const completed: SetRowData = { ...set, ...values, completedAt: opts.now }
     const patches = fillForwardPatches(setRowsOf(view, set.workoutId), completed)
-    const result = transact(engine, (w) => {
+    const result = transact(engine, set.workoutId, (w) => {
       w.updateSet(setId, { load: values.load, reps: values.reps, completedAt: opts.now })
       for (const { id, patch } of patches) w.updateSet(id, patch)
     })
+    const store = opts.store
+    if (store) {
+      try {
+        if (result.status === 'saved') store.clearDraft(setId)
+        else
+          store.saveDraft({
+            setId,
+            workoutId: set.workoutId,
+            ...values,
+            notSaved: true,
+            updatedAtMs: Date.parse(opts.now),
+          })
+      } catch {
+        // The draft store is best effort; the synced row is what counts.
+      }
+    }
     return result.status === 'saved' ? { status: 'logged', undo: result.undo } : result
   })
 }
@@ -468,9 +661,10 @@ export function editSet(
   if (edit.load !== undefined) patch.load = edit.load
   if (edit.reps !== undefined) patch.reps = edit.reps
   if (edit.done === false) patch.completedAt = null
-  if (Object.keys(patch).length === 0) return { status: 'saved', undo: { ops: [] } }
+  if (Object.keys(patch).length === 0)
+    return { status: 'saved', undo: { workoutId: set.workoutId, ops: [] } }
   return guarded(engine, set.workoutId, opts, () =>
-    transact(engine, (w) => w.updateSet(setId, patch)),
+    transact(engine, set.workoutId, (w) => w.updateSet(setId, patch)),
   )
 }
 
@@ -488,7 +682,6 @@ function insertRows(
   count: number,
 ): void {
   const { positions, patches } = insertPositions(rows, afterId, count)
-  // Shift later rows first, from the back, so positions never collide mid-way.
   for (const patch of [...patches].reverse()) w.updateSet(patch.id, { position: patch.position })
   for (const row of make(positions)) w.logSet(row)
 }
@@ -533,7 +726,7 @@ export function addSet(
     const last = block[block.length - 1] as SetRowData
     const perSide = last.side != null
     const template = perSide ? (block.find((r) => r.id === last.parentId) ?? last) : last
-    return transact(engine, (w) =>
+    return transact(engine, set.workoutId, (w) =>
       insertRows(
         w,
         rows,
@@ -545,9 +738,27 @@ export function addSet(
   })
 }
 
-/** The rows to delete with a set: the set and anything hanging off it (a per-side right row). */
-function withChildren(rows: readonly SetRowData[], setId: string): SetRowData[] {
-  return rows.filter((row) => row.id === setId || row.parentId === setId)
+/** Delete rows, children first, then forget their drafts. */
+function deleteRows(
+  engine: SyncEngine,
+  workoutId: string,
+  rows: readonly SetRowData[],
+  opts: WriteOpts,
+): Saved | { status: 'failed'; error: unknown } {
+  const result = transact(engine, workoutId, (w) => {
+    for (const row of [...rows].reverse()) w.deleteSet(row.id)
+  })
+  if (result.status === 'saved' && opts.store) {
+    const store = opts.store
+    try {
+      store.transaction(() => {
+        for (const row of rows) store.clearDraft(row.id)
+      })
+    } catch {
+      // A stale draft for a deleted set is never shown.
+    }
+  }
+  return result
 }
 
 /** Delete a set. An exercise keeps its last set unless the whole exercise is removed (S3). */
@@ -559,33 +770,125 @@ export function deleteSet(
   const set = readSet(engine, setId)
   const rows = setRowsOf(engine.view(), set.workoutId)
   const target = set.side === 'right' && set.parentId != null ? set.parentId : setId
-  const doomed = withChildren(rows, target)
+  const doomed = rows.filter((row) => row.id === target || row.parentId === target)
   if (blockOf(rows, setId).every((row) => doomed.includes(row))) return { status: 'last_set' }
-  return guarded(engine, set.workoutId, opts, () =>
-    transact(engine, (w) => {
-      for (const row of [...doomed].reverse()) w.deleteSet(row)
-    }),
-  )
+  return guarded(engine, set.workoutId, opts, () => deleteRows(engine, set.workoutId, doomed, opts))
 }
 
-/** Remove the block holding `setId`, logged sets included; Undo brings it back. */
+/** Remove the block holding `setId`, logged sets included, and its drafts; Undo brings it back. */
 export function removeExercise(
   engine: SyncEngine,
   workoutId: string,
   setId: string,
   opts: WriteOpts,
 ): Saved | Refusal {
-  return guarded(engine, workoutId, opts, () => {
-    const block = blockOf(setRowsOf(engine.view(), workoutId), setId)
-    return transact(engine, (w) => {
-      for (const row of [...block].reverse()) w.deleteSet(row)
+  return guarded(engine, workoutId, opts, () =>
+    deleteRows(engine, workoutId, blockOf(setRowsOf(engine.view(), workoutId), setId), opts),
+  )
+}
+
+/** A block plus its superset group (a superset is the run of blocks sharing a group). */
+function units(
+  rows: readonly SetRowData[],
+): { id: string; group: string | null; rows: SetRowData[] }[] {
+  return blocks(rows).map((block) => ({
+    id: (block[0] as SetRowData).id,
+    group: block[0]?.group ?? null,
+    rows: block,
+  }))
+}
+
+export type MoveResult =
+  | { status: 'moved'; undo: UndoToken; name: string; position: number }
+  /** Already first (up) or last (down). */
+  | { status: 'refused' }
+  | Refusal
+
+/**
+ * S3: move the exercise holding `setId` up or down one place. A superset moves as a whole, and a
+ * single exercise jumps a whole superset (core's moveWithGroups). `position` is the 1-based place
+ * it lands at, for the announcement.
+ */
+export function moveExercise(
+  engine: SyncEngine,
+  workoutId: string,
+  setId: string,
+  direction: 'up' | 'down',
+  opts: WriteOpts,
+): MoveResult {
+  return guarded(engine, workoutId, opts, (): MoveResult => {
+    const view = engine.view()
+    const rows = setRowsOf(view, workoutId)
+    const entries = units(rows)
+    const moving = entries.find((entry) => entry.rows.some((row) => row.id === setId))
+    if (moving === undefined) throw new RangeError(`no set ${setId}`)
+    const moved = moveWithGroups(entries, moving.id, direction === 'up' ? -1 : 1)
+    if (moved.every((entry, i) => entry.id === entries[i]?.id)) return { status: 'refused' }
+    const ordered = moved.flatMap((entry) => entry.rows)
+    const result = transact(engine, workoutId, (w) => {
+      ordered.forEach((row, position) => {
+        if (row.position !== position) w.updateSet(row.id, { position })
+      })
     })
+    if (result.status === 'failed') return result
+    // The landing place counts a superset as one place.
+    let place = 0
+    let previous: string | null = null
+    for (const entry of moved) {
+      if (entry.group === null || entry.group !== previous) place += 1
+      previous = entry.group
+      if (entry.id === moving.id) break
+    }
+    const name = lookupOf(view)(moving.rows[0]?.exerciseId ?? '')?.name ?? 'Exercise'
+    return { status: 'moved', undo: result.undo, name, position: place }
+  })
+}
+
+/** Rows for an item's planned sets (planItem), with per-side parents linked. */
+function plannedRows(
+  item: RoutineItem,
+  exercise: Exercise,
+  view: RowReader,
+  workoutId: string,
+  routineId: string,
+  positions: number[],
+  newId: () => string,
+): SetRowData[] {
+  const routine = routineOf(view, routineId)
+  let offset = 0
+  for (const other of routine?.items ?? []) {
+    if (other.id === item.id) break
+    if (other.exerciseId === item.exerciseId) offset += other.targetSets
+  }
+  const plan = planItem(item, exercise, workoutsOf(view), { routineId, offset })
+  const ids: string[] = []
+  return plan.sets.map((set, i) => {
+    const id = newId()
+    ids.push(id)
+    return {
+      id,
+      workoutId,
+      position: positions[i] ?? i,
+      exerciseId: set.exerciseId,
+      kind: 'working',
+      load: set.load,
+      reps: set.reps,
+      rir: set.rir,
+      completedAt: null,
+      parentId: set.parentIndex === null ? null : (ids[set.parentIndex] ?? null),
+      side: set.side,
+      // Added mid-session it stands alone; it never joins a superset by accident.
+      group: null,
+      stationId: null,
+    }
   })
 }
 
 /**
- * Add an exercise mid-session: one empty set (a left and right row for a per-side exercise), after
- * the block of the current set (its superset group when it has one), or at the end when all done.
+ * Add an exercise mid-session after the block of the current set (its superset group when it has
+ * one), or at the end when all done. From a routine item (`itemId`, see missingItems) its sets are
+ * planned from history with core's planItem; otherwise it gets one empty set (a left and right row
+ * for a per-side exercise).
  */
 export function addExercise(
   engine: SyncEngine,
@@ -593,6 +896,7 @@ export function addExercise(
   exerciseId: string,
   deps: { newId: () => string },
   opts: WriteOpts,
+  itemId?: string,
 ): Saved | Refusal {
   return guarded(engine, workoutId, opts, () => {
     const view = engine.view()
@@ -607,9 +911,29 @@ export function addExercise(
       while (end + 1 < rows.length && inBlock(rows[end + 1] as SetRowData)) end += 1
       afterId = rows[end]?.id ?? afterId
     }
-    const perSide = lookupOf(view)(exerciseId)?.perSide === true
+    const exercise = lookupOf(view)(exerciseId)
+    const workout = view.read('workouts', workoutId)
+    const routineId = typeof workout?.routineId === 'string' ? workout.routineId : null
+    const item =
+      itemId === undefined || routineId === null
+        ? undefined
+        : routineOf(view, routineId)?.items.find((i) => i.id === itemId)
+    if (item !== undefined && exercise !== undefined && routineId !== null) {
+      const count = planItem(item, exercise, []).sets.length
+      return transact(engine, workoutId, (w) =>
+        insertRows(
+          w,
+          rows,
+          afterId,
+          (positions) =>
+            plannedRows(item, exercise, view, workoutId, routineId, positions, deps.newId),
+          count,
+        ),
+      )
+    }
+    const perSide = exercise?.perSide === true
     const template = { workoutId, exerciseId, load: null, reps: null }
-    return transact(engine, (w) =>
+    return transact(engine, workoutId, (w) =>
       insertRows(
         w,
         rows,
@@ -631,7 +955,7 @@ export function setSessionNote(
   opts: WriteOpts,
 ): Saved | Refusal {
   return guarded(engine, workoutId, opts, () =>
-    transact(engine, (w) => w.updateWorkout(workoutId, { note: noteOrNull(text) })),
+    transact(engine, workoutId, (w) => w.updateWorkout(workoutId, { note: noteOrNull(text) })),
   )
 }
 
@@ -644,17 +968,45 @@ export function pinExerciseNote(
   opts: WriteOpts,
 ): Saved | Refusal {
   return guarded(engine, workoutId, opts, () =>
-    transact(engine, (w) => w.updateItem(itemId, { note: noteOrNull(text) })),
+    transact(engine, workoutId, (w) => w.updateItem(itemId, { note: noteOrNull(text) })),
   )
 }
 
-export type FinishResult = { status: 'finished'; deleted: number; endedAt: string } | Refusal
+export type FinishDecision =
+  /** S2: show the overnight sheet, which states the end it uses. */
+  | { kind: 'frozen' }
+  /** Nothing done: offer Discard rather than saving an empty workout. */
+  | { kind: 'discard' }
+  /** D7: confirm deleting this many undone sets first. */
+  | { kind: 'confirm'; undone: number }
+  | { kind: 'finish' }
+  /** Already finished or gone (a double tap). */
+  | { kind: 'gone' }
+
+/** What tapping Finish should do. */
+export function finishDecision(
+  view: RowReader,
+  workoutId: string,
+  opts: WriteOpts,
+): FinishDecision {
+  const workout = workoutOf(view, workoutId)
+  if (workout === null || isFinished(workout)) return { kind: 'gone' }
+  if (freezeOf(view, workoutId, opts) === 'frozen') return { kind: 'frozen' }
+  const undone = undoneSets(workout.sets).length
+  if (undone === workout.sets.length) return { kind: 'discard' }
+  return undone > 0 ? { kind: 'confirm', undone } : { kind: 'finish' }
+}
+
+export type FinishResult =
+  | { status: 'finished'; deleted: number; endedAt: string }
+  | { status: 'gone' }
+  | { status: 'failed'; error: unknown }
 
 /**
  * D7: delete the undone sets (the caller confirms with their count first), then set endedAt.
  * The end is `opts.end` when chosen; otherwise now, or for a frozen session (S2) the last
  * completed set's time, so overnight time is never logged silently. Finish is the remedy for a
- * frozen session, so it is never refused as frozen.
+ * frozen session, so it is never refused as frozen. A second Finish reports `gone`.
  */
 export function finishWorkout(
   engine: SyncEngine,
@@ -663,25 +1015,43 @@ export function finishWorkout(
 ): FinishResult {
   const view = engine.view()
   const workout = workoutOf(view, workoutId)
-  if (workout === null) throw new RangeError(`no workout ${workoutId}`)
-  if (isFinished(workout)) throw new RangeError(`workout ${workoutId} is already finished`)
+  if (workout === null || isFinished(workout)) return { status: 'gone' }
   const endedAt =
     opts.end ??
     (freezeOf(view, workoutId, opts) === 'frozen' ? defaultFinishEnd(workout) : opts.now)
   const undone = undoneSets(setRowsOf(view, workoutId))
-  const result = transact(engine, (w) => {
+  const result = transact(engine, workoutId, (w) => {
     // Children first (a per-side right row hangs off its left row).
-    for (const row of [...undone].reverse()) w.deleteSet(row)
+    for (const row of [...undone].reverse()) w.deleteSet(row.id)
     w.updateWorkout(workoutId, { endedAt })
   })
-  return result.status === 'saved'
-    ? { status: 'finished', deleted: undone.length, endedAt }
-    : result
+  if (result.status === 'failed') return result
+  dropLocal(opts.store, workoutId)
+  return { status: 'finished', deleted: undone.length, endedAt }
 }
 
-/** Delete the session and its sets (a soft tombstone that syncs). */
-export function discardWorkout(engine: SyncEngine, workoutId: string): void {
-  engine.mutate('deleteWorkout', { id: workoutId })
+function dropLocal(store: SessionStore | undefined, workoutId: string): void {
+  try {
+    store?.dropSession(workoutId)
+  } catch {
+    // Leftover local state for a closed session is never read again.
+  }
+}
+
+/** Delete the session and its sets (a soft tombstone that syncs), and its local drafts. */
+export function discardWorkout(
+  engine: SyncEngine,
+  workoutId: string,
+  opts: { store?: SessionStore } = {},
+): { status: 'discarded' } | { status: 'gone' } | { status: 'failed'; error: unknown } {
+  if (engine.view().read('workouts', workoutId) === undefined) return { status: 'gone' }
+  try {
+    engine.mutate('deleteWorkout', { id: workoutId })
+  } catch (error) {
+    return { status: 'failed', error }
+  }
+  dropLocal(opts.store, workoutId)
+  return { status: 'discarded' }
 }
 
 /** The finish summary's PRs carry the exercise name for display. */

@@ -1,14 +1,11 @@
-import {
-  defaultFinishEnd,
-  lastActivityMs,
-  sessionOffsetMinutes,
-  type Workout,
-} from '@gym-next/core'
+import { defaultFinishEnd, sessionOffsetMinutes, type Workout } from '@gym-next/core'
 import { StyleSheet, View } from 'react-native'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Sheet, Text } from '../../ui/index.ts'
 import { deviceNow } from './clock.ts'
 import { wallTime } from './format.ts'
+import { sessionActivityMs } from './session-model.ts'
+import type { SessionStore } from './session-store.ts'
 
 /**
  * S2 / D2: the session sat idle across midnight, so nothing was logged. Resume, Finish (saying
@@ -17,7 +14,7 @@ import { wallTime } from './format.ts'
 export function OvernightSheet({
   visible,
   workout,
-  activityMs,
+  store,
   onResume,
   onFinish,
   onDiscard,
@@ -25,7 +22,7 @@ export function OvernightSheet({
 }: {
   visible: boolean
   workout: Workout
-  activityMs: number | null
+  store: SessionStore
   onResume: () => void
   onFinish: (end: string) => void
   onDiscard: () => void
@@ -33,7 +30,7 @@ export function OvernightSheet({
 }) {
   if (!visible) return null
   const offset = sessionOffsetMinutes(workout.startedAt)
-  const idleSince = wallTime(new Date(lastActivityMs(workout, activityMs)).toISOString(), offset)
+  const idleSince = wallTime(new Date(sessionActivityMs(workout, { store })).toISOString(), offset)
   const end = defaultFinishEnd(workout)
   const now = deviceNow()
   const anyDone = workout.sets.some((set) => set.completedAt !== null)
