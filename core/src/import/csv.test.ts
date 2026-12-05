@@ -20,6 +20,13 @@ const GRAVL = `Workout Date;Workout;Exercise;Set;Weight;Unit;Reps;RIR
 `
 
 describe('parseCsvRows', () => {
+  it('a quote inside an unquoted field is literal and CRLF in quotes becomes LF', () => {
+    expect(parseCsvRows('a,5" bar,c\nd,"x\r\ny",f\n')).toEqual([
+      ['a', '5" bar', 'c'],
+      ['d', 'x\ny', 'f'],
+    ])
+  })
+
   it('handles quotes, escaped quotes, embedded commas and newlines, CRLF and a BOM', () => {
     expect(parseCsvRows('﻿a,"b,c","say ""hi""","two\nlines"\r\nx,,z\r\n')).toEqual([
       ['a', 'b,c', 'say "hi"', 'two\nlines'],
@@ -108,6 +115,12 @@ describe('parseWorkoutCsv', () => {
       reps: 12,
       rir: 2,
     })
+  })
+
+  it('warnings name the file line, past blank lines and quoted newlines', () => {
+    const text = 'Date,Exercise,Weight,Reps\n\n2026-11-02,"Bench\nPress",60,5\n,Bench,60,5\n'
+    const result = parseWorkoutCsv(text, { app: 'generic', defaultUnit: 'kg' })
+    expect(result.warnings).toEqual([{ row: 5, code: 'missing_date' }])
   })
 
   it('a csv row missing date, exercise or any measure is a warning not a set', () => {

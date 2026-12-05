@@ -54,7 +54,8 @@ function formatOffset(minutes: number): string {
   return `${minutes < 0 ? '-' : '+'}${hh}:${String(abs % 60).padStart(2, '0')}`
 }
 
-const nameKey = (name: string) => normalize(name).join(' ')
+/** Custom exercise names are stored cut to 80 characters, so names compare on that cut. */
+const nameKey = (name: string) => normalize(name.trim().slice(0, 80)).join(' ')
 
 function signature(sets: ExistingWorkout['sets']): string {
   return JSON.stringify(
@@ -168,7 +169,9 @@ export function planImport(
       const endDay = session.endTime < session.startTime ? addDays(session.date, 1) : session.date
       endedAt = `${endDay}T${session.endTime}:00${offset}`
     }
-    const workoutId = importWorkoutId(session.sourceKey, Date.parse(startedAt), opts.hash)
+    // The id's time is the wall time read as UTC: a reimport in another zone gets the same id.
+    const wallMs = Date.parse(`${session.date}T${session.startTime ?? '12:00'}:00Z`)
+    const workoutId = importWorkoutId(session.sourceKey, wallMs, opts.hash)
     // Not-yet-created customs compare by name, so a duplicate or conflict creates nothing.
     const incoming = signature(
       session.sets.map((set) => {

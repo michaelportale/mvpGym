@@ -73,34 +73,44 @@ export interface ImportWarning {
 
 /** RFC 4180 records: quoted fields, doubled quotes, embedded delimiters and newlines, a BOM. */
 export function parseCsvRows(text: string, delimiter = ','): string[][] {
-  const rows: string[][] = []
+  return csvRecords(text, delimiter).map(({ cells }) => cells)
+}
+
+/** Records with the 1-based file line each starts on; blank lines are skipped. */
+function csvRecords(text: string, delimiter: string): { cells: string[]; line: number }[] {
+  const records: { cells: string[]; line: number }[] = []
   let row: string[] = []
   let field = ''
   let quoted = false
+  let line = 1
+  let startLine = 1
   let i = text.charCodeAt(0) === 0xfeff ? 1 : 0
   const endRow = () => {
     row.push(field)
-    if (row.length > 1 || row[0] !== '') rows.push(row)
+    if (row.length > 1 || row[0] !== '') records.push({ cells: row, line: startLine })
     row = []
     field = ''
   }
   for (; i < text.length; i++) {
     const char = text[i]
+    if (char === '\n') line++
     if (quoted) {
       if (char === '"' && text[i + 1] === '"') {
         field += '"'
         i++
       } else if (char === '"') quoted = false
-      else field += char
-    } else if (char === '"') quoted = true
+      else if (char !== '\r' || text[i + 1] !== '\n') field += char
+    } else if (char === '"' && field === '') quoted = true
     else if (char === delimiter) {
       row.push(field)
       field = ''
-    } else if (char === '\n') endRow()
-    else if (char !== '\r') field += char
+    } else if (char === '\n') {
+      endRow()
+      startLine = line
+    } else if (char !== '\r') field += char
   }
   if (field !== '' || row.length > 0) endRow()
-  return rows
+  return records
 }
 
 const headerKey = (header: string) => header.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -176,16 +186,16 @@ export function parseWorkoutCsv(
 ): { sessions: ParsedSession[]; warnings: ImportWarning[] } {
   const firstLine = text.slice(0, text.indexOf('\n') === -1 ? undefined : text.indexOf('\n'))
   const delimiter = firstLine.includes(';') && !firstLine.includes(',') ? ';' : ','
-  const [headers, ...records] = parseCsvRows(text, delimiter)
-  if (headers === undefined) return { sessions: [], warnings: [] }
+  const [head, ...records] = csvRecords(text, delimiter)
+  if (head === undefined) return { sessions: [], warnings: [] }
+  const headers = head.cells
   const columns = resolveHeaders(headers)
   if (columns.exercise === undefined || (columns.date ?? columns.startTime) === undefined) {
     return { sessions: [], warnings: [{ row: 1, code: 'missing_columns' }] }
   }
   const warnings: ImportWarning[] = []
   const sessions = new Map<string, ParsedSession>()
-  for (const [index, record] of records.entries()) {
-    const row = index + 2
+  for (const { cells: record, line: row } of records) {
     const cell = (field: CsvField) => {
       const column = columns[field]
       return column === undefined ? '' : (record[column] ?? '').trim()

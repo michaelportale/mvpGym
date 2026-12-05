@@ -55,7 +55,8 @@ const args = (mutations: ImportMutation[], name: ImportMutation['name']) =>
 describe('planImport', () => {
   it('deterministic workout id is stable for a source key', () => {
     const key = 'strong|2026-11-02|18:30|push day'
-    const at = Date.parse('2026-11-02T18:30:00-05:00')
+    // The id's time is the local wall time read as UTC, so it does not depend on the offset.
+    const at = Date.parse('2026-11-02T18:30:00Z')
     expect(importWorkoutId(key, at, fakeHash)).toBe(importWorkoutId(key, at, fakeHash))
     expect(importWorkoutId(key, at, fakeHash)).not.toBe(importWorkoutId(`${key}x`, at, fakeHash))
     const { mutations } = planImport([session()], base())
@@ -96,6 +97,36 @@ describe('planImport', () => {
       { id: workout.id, sets: args(first.mutations, 'logSet').map((s) => setRow.parse(s)) },
     ]
     const again = planImport([session()], { ...base(), existing })
+    expect(again.preview).toMatchObject({ new: 0, duplicate: 1, conflict: 0 })
+    expect(again.mutations).toEqual([])
+  })
+
+  it('reimport from another time zone is still all duplicates', () => {
+    const first = planImport([session()], base())
+    const workout = args(first.mutations, 'startWorkout')[0] as { id: string }
+    const existing = [
+      { id: workout.id, sets: args(first.mutations, 'logSet').map((s) => setRow.parse(s)) },
+    ]
+    for (const offsetMinutes of [60, -300, 330]) {
+      const again = planImport([session()], { ...base(), existing, offsetMinutes })
+      expect(again.preview, String(offsetMinutes)).toMatchObject({ new: 0, duplicate: 1 })
+    }
+  })
+
+  it('reimport with a custom name over 80 characters matches the custom it created', () => {
+    const long = `Cable ${'very '.repeat(20)}long row`
+    const sets = [{ exercise: long, kind: 'working' as const, load: null, reps: 10, rir: null }]
+    const first = planImport([session({ sets })], base())
+    const created = args(first.mutations, 'createExercise')[0] as { id: string; name: string }
+    expect(created.name.length).toBeLessThanOrEqual(80)
+    const workout = args(first.mutations, 'startWorkout')[0] as { id: string }
+    const again = planImport([session({ sets })], {
+      ...base(),
+      exercises: [...CATALOGUE, created],
+      existing: [
+        { id: workout.id, sets: args(first.mutations, 'logSet').map((s) => setRow.parse(s)) },
+      ],
+    })
     expect(again.preview).toMatchObject({ new: 0, duplicate: 1, conflict: 0 })
     expect(again.mutations).toEqual([])
   })
