@@ -178,7 +178,8 @@ app, the API and the agents cannot drift apart.
 - **Scopes (final list, `TOKEN_SCOPES` in `server/src/auth.ts`):** `training:read` (catalogue
   and the sync pull of training rows), `body:read` (weigh-ins, measurements), `nutrition:read`
   (nutrition days, supplements and the nutrition targets in settings; without it they pull as
-  defaults), `exercises:write`,
+  defaults; a `body:write` or `nutrition:write` receipt then answers `result.id: null`, so a
+  day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
   `settings:write`, `body:write`, `nutrition:write`. `deleteWorkout` and `deleteSet` need
   `workouts:write` and `workouts:delete`; grant the delete scope deliberately. A coach preset
@@ -220,7 +221,8 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
   `preview_next_session` (what the app will prescribe, each load, rep and set count labelled
   `routine`, `history` or `progression`; without a routine id it takes the schedule's next),
   `list_workouts` (newest first, duration, volume, PRs), `get_workout` (by id, or every id on a
-  local date), `get_lift_stats` (PR table and e1RM trend), `get_muscle_balance` (working sets
+  local date; agents are told to write timestamps with the local offset, since a workout's day is
+  the date written in `startedAt`), `get_lift_stats` (PR table and e1RM trend), `get_muscle_balance` (working sets
   only) and `get_schedule` (next 7 days). `get_body_weight` also needs `body:read`. `new_ids`
   returns UUIDv7s for row ids. Reads pull into an in-memory replica (`createSyncEngine`) before
   answering and use the same `core/` functions as the app; loads keep the entered unit plus kg.

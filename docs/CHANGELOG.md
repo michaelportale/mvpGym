@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — Review fixes for the roadmap PR
+
+- A token with `body:write` or `nutrition:write` but not the matching read scope gets `result.id: null`, so a day-keyed upsert no longer reveals which days hold rows.
+- MCP: tools reject invalid arguments before any network call, a write's receipt survives a failed follow-up pull, and the server instructions ask agents for local-offset timestamps.
+- `previewSession` labels linear-progression reps as `routine`.
+- App: keychain writes are serialized so a sign-out cannot wipe a later sign-in; an offline sync with queued writes retries with backoff (15 s doubling to 5 min). CI now runs `app/` checks.
+
 ## 2026-12-05 — mvpGym app scaffold
 
 - New standalone `app/` (Expo SDK 58, exact pins, own lockfile): core runs on Hermes, a SQLite replica passes the core store and replica conformance suites, and an engine host handles login, keychain token and sync status. Login and offline flows are not yet verified on a simulator or device.
