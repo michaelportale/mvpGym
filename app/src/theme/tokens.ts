@@ -1,0 +1,88 @@
+// The only place colours are written down. Everything else reads these tokens (a static test
+// enforces it). Dark-first graphite surfaces; one icy-blue accent family kept for meaning:
+// the primary action, progress and done marks. No orange, no bevels.
+import type { TextStyle } from 'react-native'
+
+export const colors = {
+  background: '#0D0F12',
+  surface: '#15181C',
+  surfaceRaised: '#1D2126',
+  separator: '#2B3036',
+  text: '#EDF0F3',
+  textSecondary: '#A4ACB6',
+  /** Active set, primary action, selected tab. */
+  accent: '#8ECDF5',
+  /** Done marks (always paired with a tick or text, never colour alone). */
+  accentDone: '#B5E0FA',
+  /** Rest timer and progress. */
+  accentRest: '#6FB4E3',
+  /** Text and glyphs on an accent or danger fill. */
+  onAccent: '#0A1520',
+  danger: '#FF6B78',
+  /** Smoked glass for sheets; Reduce Transparency swaps in `surfaceRaised`. */
+  glass: 'rgba(29, 33, 38, 0.92)',
+  scrim: 'rgba(0, 0, 0, 0.6)',
+} as const
+
+export type ColorToken = keyof typeof colors
+
+export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const
+export const radii = { sm: 8, md: 12, lg: 16, pill: 999 } as const
+
+/** Roughly iOS's largest accessibility text size (AX5) as React Native reports it. */
+export const MAX_FONT_SCALE = 3.12
+
+export interface TextStyleToken {
+  fontSize: number
+  fontWeight: TextStyle['fontWeight']
+  fontVariant?: TextStyle['fontVariant']
+  /** Cap on the system font multiplier (`maxFontSizeMultiplier`). */
+  maxScale: number
+}
+
+const TABULAR: TextStyle['fontVariant'] = ['tabular-nums']
+
+/**
+ * System fonts. The primary action is never capped, so secondary text can never outgrow it.
+ * Big numbers are capped so they scroll instead of wrapping digits.
+ */
+export const textStyles = {
+  /** The "what now?" figure. */
+  display: { fontSize: 56, fontWeight: '700', fontVariant: TABULAR, maxScale: 1.6 },
+  title: { fontSize: 28, fontWeight: '700', maxScale: 2 },
+  headline: { fontSize: 17, fontWeight: '600', maxScale: MAX_FONT_SCALE },
+  body: { fontSize: 17, fontWeight: '400', maxScale: MAX_FONT_SCALE },
+  number: { fontSize: 17, fontWeight: '600', fontVariant: TABULAR, maxScale: MAX_FONT_SCALE },
+  button: { fontSize: 17, fontWeight: '600', maxScale: MAX_FONT_SCALE },
+  secondary: { fontSize: 15, fontWeight: '400', maxScale: 2.5 },
+  caption: { fontSize: 13, fontWeight: '400', maxScale: 2 },
+} as const satisfies Record<string, TextStyleToken>
+
+export type TextVariant = keyof typeof textStyles
+
+/** The rendered size of a style at a system font multiplier, after its cap. */
+export function scaledFontSize(style: TextStyleToken, fontScale: number): number {
+  return style.fontSize * Math.min(fontScale, style.maxScale)
+}
+
+const MOTION = { quick: 120, standard: 220, slow: 320 } as const
+
+/** Animation durations in ms; every one is 0 (an instant change) under Reduce Motion. */
+export function durations(reduceMotion: boolean): Record<keyof typeof MOTION, number> {
+  return reduceMotion ? { quick: 0, standard: 0, slow: 0 } : { ...MOTION }
+}
+
+function luminance(hex: string): number {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) throw new RangeError(`expected #rrggbb, got ${hex}`)
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }) as [number, number, number]
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/** WCAG 2 contrast ratio between two `#rrggbb` colours, from 1 to 21. */
+export function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
+  return (hi + 0.05) / (lo + 0.05)
+}

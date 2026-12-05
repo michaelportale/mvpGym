@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import {
+  activeWorkoutId,
+  initialTab,
+  notificationRoute,
+  popStack,
+  popToRoot,
+  pushStack,
+  TAB_ORDER,
+  visibleTabs,
+} from './routes.ts'
+
+const workout = (id: string, startedAt: string, endedAt: string | null = null) => ({
+  id,
+  startedAt,
+  endedAt,
+})
+
+describe('routes', () => {
+  it('tab order is fixed and contains only built tabs', () => {
+    expect(TAB_ORDER).toEqual(['today', 'plan', 'train', 'progress', 'exercises'])
+    expect(visibleTabs(['exercises', 'train', 'today'])).toEqual(['today', 'train', 'exercises'])
+    expect(visibleTabs([])).toEqual([])
+  })
+
+  it('initial route is train when a workout is open', () => {
+    expect(initialTab(['today', 'train'], 'w1')).toBe('train')
+  })
+
+  it('initial route is today when no workout is open (D22)', () => {
+    expect(initialTab(['today', 'train'], null)).toBe('today')
+  })
+
+  it('initial route falls back to the first built tab, or none', () => {
+    expect(initialTab(['plan', 'exercises'], 'w1')).toBe('plan')
+    expect(initialTab([], null)).toBeNull()
+  })
+
+  it('notification route for a finished workout resolves to train start, not the session', () => {
+    const built = ['today', 'train'] as const
+    expect(notificationRoute({ workoutId: 'w1' }, { built, openWorkoutId: null })).toEqual({
+      tab: 'train',
+      screen: 'start',
+    })
+    expect(notificationRoute({ workoutId: 'w1' }, { built, openWorkoutId: 'w2' })).toEqual({
+      tab: 'train',
+      screen: 'start',
+    })
+    expect(notificationRoute({ workoutId: 'w1' }, { built, openWorkoutId: 'w1' })).toEqual({
+      tab: 'train',
+      screen: 'session',
+      workoutId: 'w1',
+    })
+  })
+
+  it('a notification without a workout, or before train is built, goes nowhere', () => {
+    expect(notificationRoute({}, { built: ['train'], openWorkoutId: null })).toBeNull()
+    expect(notificationRoute(null, { built: ['train'], openWorkoutId: null })).toBeNull()
+    expect(
+      notificationRoute({ workoutId: 'w1' }, { built: ['today'], openWorkoutId: 'w1' }),
+    ).toBeNull()
+  })
+
+  it('active workout is the latest started one still open', () => {
+    expect(activeWorkoutId([])).toBeNull()
+    expect(
+      activeWorkoutId([
+        workout('a', '2026-12-01T10:00:00Z'),
+        workout('b', '2026-12-02T10:00:00Z', '2026-12-02T11:00:00Z'),
+        workout('c', '2026-12-01T12:00:00Z'),
+      ]),
+    ).toBe('c')
+  })
+
+  it('stacks push, pop and never pop their root', () => {
+    const one = pushStack(['root'], 'detail')
+    expect(one).toEqual(['root', 'detail'])
+    expect(popStack(one)).toEqual(['root'])
+    expect(popStack(['root'])).toEqual(['root'])
+    expect(popToRoot(['root', 'a', 'b'])).toEqual(['root'])
+  })
+})
