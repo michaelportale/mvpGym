@@ -88,3 +88,58 @@ describe('assertValidRoutineItem', () => {
     ).toThrow(RangeError)
   })
 })
+
+describe('assertValidRoutineItem new rules', () => {
+  const step = { value: 2.5, unit: 'kg' as const }
+
+  it('accepts triple with a ceiling above the base sets or none, and greyskull', () => {
+    for (const maxSets of [4, 10, null]) {
+      expect(() =>
+        assertValidRoutineItem(
+          baseItem({ progression: { kind: 'triple', step, deload: null, maxSets } }),
+        ),
+      ).not.toThrow()
+    }
+    expect(() =>
+      assertValidRoutineItem(
+        baseItem({
+          progression: { kind: 'greyskull', step, deload: { afterMisses: 1, factor: 0.9 } },
+        }),
+      ),
+    ).not.toThrow()
+  })
+
+  it('rejects a triple ceiling at or below the base sets or above 10', () => {
+    for (const maxSets of [3, 2, 11, 4.5]) {
+      expect(() =>
+        assertValidRoutineItem(
+          baseItem({ progression: { kind: 'triple', step, deload: null, maxSets } }),
+        ),
+      ).toThrow(RangeError)
+    }
+  })
+
+  it('checks pyramid invariants', () => {
+    const pyramid = [
+      { reps: 10, load: null, restSeconds: null },
+      { reps: null, load: null, restSeconds: 60 },
+    ]
+    const none = { kind: 'none' } as const
+    expect(() =>
+      assertValidRoutineItem(baseItem({ targetSets: 2, progression: none, pyramid })),
+    ).not.toThrow()
+    expect(() => assertValidRoutineItem(baseItem({ targetSets: 2, pyramid }))).toThrow(RangeError)
+    expect(() =>
+      assertValidRoutineItem(baseItem({ targetSets: 3, progression: none, pyramid })),
+    ).toThrow(RangeError)
+    expect(() =>
+      assertValidRoutineItem(
+        baseItem({
+          targetSets: 1,
+          progression: none,
+          pyramid: [{ reps: 0, load: null, restSeconds: null }],
+        }),
+      ),
+    ).toThrow(RangeError)
+  })
+})

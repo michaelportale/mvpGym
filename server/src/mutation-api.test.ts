@@ -40,6 +40,7 @@ const routineItem = {
   group: null,
   intensifier: null,
   stationId: null,
+  pyramid: null,
 }
 const workout = {
   id: id(6),

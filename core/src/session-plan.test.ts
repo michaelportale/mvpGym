@@ -72,11 +72,18 @@ describe('planSession', () => {
     const plan = planSession(mkRoutine([mkItem()]), lookup, [])
     expect(plan).toHaveLength(1)
     expect(plan[0]?.recommendation.decision).toBe('no_history')
-    expect(plan[0]?.sets).toEqual([
-      { exerciseId: SQUAT, kind: 'working', load: null, reps: 5, rir: 2 },
-      { exerciseId: SQUAT, kind: 'working', load: null, reps: 5, rir: 2 },
-      { exerciseId: SQUAT, kind: 'working', load: null, reps: 5, rir: 2 },
-    ])
+    const planned = {
+      exerciseId: SQUAT,
+      kind: 'working',
+      load: null,
+      reps: 5,
+      rir: 2,
+      amrap: false,
+      group: null,
+      side: null,
+      parentIndex: null,
+    }
+    expect(plan[0]?.sets).toEqual([planned, planned, planned])
   })
 
   it('linear progression plans the increased load from the last finished session', () => {
@@ -91,6 +98,69 @@ describe('planSession', () => {
     const item = mkItem({ progression: { kind: 'none' } })
     const plan = planSession(mkRoutine([item]), lookup, history)
     expect(plan[0]?.sets.map((s) => s.load)).toEqual(Array(3).fill({ value: 100, unit: 'kg' }))
+  })
+
+  it('planSession emits per-set reps and amrap flags from the recommendation', () => {
+    const greyskull = mkItem({
+      progression: { kind: 'greyskull', step: { value: 5, unit: 'kg' }, deload: null },
+    })
+    const [grey] = planSession(mkRoutine([greyskull]), lookup, [])
+    expect(grey?.sets.map((s) => [s.reps, s.amrap])).toEqual([
+      [5, false],
+      [5, false],
+      [null, true],
+    ])
+    const triple = mkItem({
+      reps: { min: 8, max: 10 },
+      progression: { kind: 'triple', step: { value: 5, unit: 'kg' }, deload: null, maxSets: 5 },
+    })
+    const history = [finished([doneSet(100, 10), doneSet(100, 10), doneSet(100, 10)])]
+    const [climb] = planSession(mkRoutine([triple]), lookup, history)
+    expect(climb?.sets.map((s) => [s.reps, s.amrap])).toEqual([
+      [10, false],
+      [10, false],
+      [10, false],
+      [8, false],
+    ])
+  })
+
+  it('planSession carries the item group onto sets', () => {
+    const plan = planSession(
+      mkRoutine([mkItem({ group: 'a' }), mkItem({ group: 'a' }), mkItem()]),
+      lookup,
+      [],
+    )
+    expect(plan.map((p) => p.sets.map((s) => s.group))).toEqual([
+      ['a', 'a', 'a'],
+      ['a', 'a', 'a'],
+      [null, null, null],
+    ])
+  })
+
+  it('planSession emits a left and right row per set for per-side items', () => {
+    const lunge: Exercise = { ...squat, id: BENCH, name: 'Lunge', perSide: true }
+    const both = (id: string) => (id === BENCH ? lunge : lookup(id))
+    const routine = mkRoutine([mkItem({ exerciseId: BENCH, targetSets: 2 })])
+    const plan = planSession(routine, both, [])
+    expect(plan[0]?.sets.map((s) => [s.side, s.parentIndex, s.rir, s.reps])).toEqual([
+      ['left', null, null, 5],
+      ['right', 0, 2, 5],
+      ['left', null, null, 5],
+      ['right', 2, 2, 5],
+    ])
+    const out = startSessionMutations(routine, plan, {
+      workoutId: newId(),
+      startedAt: '2026-12-01T09:00:00Z',
+      newId,
+    })
+    const rows = out.slice(1).map((m) => m.args)
+    expect(rows.map((r) => r.side)).toEqual(['left', 'right', 'left', 'right'])
+    expect(rows[1]?.parentId).toBe(rows[0]?.id)
+    expect(rows[3]?.parentId).toBe(rows[2]?.id)
+    expect(rows[0]?.parentId).toBeNull()
+    for (const { name, args } of out) {
+      expect(() => trainingMutations.find((m) => m.name === name)?.args.parse(args)).not.toThrow()
+    }
   })
 
   it('skips items whose exercise is unknown', () => {

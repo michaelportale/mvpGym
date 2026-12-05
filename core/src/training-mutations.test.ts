@@ -40,6 +40,7 @@ const routineItem = {
   group: null,
   intensifier: null,
   stationId: null,
+  pyramid: null,
 }
 const workout = {
   id: '018f693a-db81-7f20-b82c-000000000004',
@@ -373,12 +374,48 @@ describe('training mutations', () => {
       group: _g,
       intensifier: _i,
       stationId: _s,
+      pyramid: _p,
       ...oldItem
     } = { ...routineItem, routineId: routine.id }
     tx.create('routines', routine)
     tx.create('routine_items', oldItem)
     run(tx, 'updateRoutineItem', { id: routineItem.id, patch: { targetSets: 5 } })
     expect(tx.read('routine_items', routineItem.id)).toEqual({ ...routineItem, targetSets: 5 })
+  })
+
+  it('old routine item rows without new fields still parse on update', () => {
+    const tx = new MemoryTrainingTx()
+    const { group: _g, intensifier: _i, stationId: _s, pyramid: _p, ...oldItem } = routineItem
+    tx.create('routines', routine)
+    tx.create('routine_items', oldItem)
+    run(tx, 'updateRoutineItem', { id: routineItem.id, patch: { note: 'tempo' } })
+    expect(tx.read('routine_items', routineItem.id)).toEqual({ ...routineItem, note: 'tempo' })
+    const pyramid = [{ reps: 10, load: null, restSeconds: null }]
+    run(tx, 'updateRoutineItem', {
+      id: routineItem.id,
+      patch: { targetSets: 1, progression: { kind: 'none' }, pyramid },
+    })
+    run(tx, 'updateRoutineItem', { id: routineItem.id, patch: { note: null } })
+    expect(tx.read('routine_items', routineItem.id)).toMatchObject({ targetSets: 1, pyramid })
+  })
+
+  it('rejects a routine item update that breaks the triple or pyramid invariants', () => {
+    const tx = new MemoryTrainingTx()
+    tx.create('routines', routine)
+    run(tx, 'addRoutineItem', {
+      ...routineItem,
+      progression: { kind: 'triple', step: { value: 5, unit: 'lb' }, deload: null, maxSets: 5 },
+    })
+    expect(() =>
+      run(tx, 'updateRoutineItem', { id: routineItem.id, patch: { targetSets: 5 } }),
+    ).toThrow(z.ZodError)
+    expect(() =>
+      run(tx, 'updateRoutineItem', {
+        id: routineItem.id,
+        patch: { pyramid: [{ reps: 10, load: null, restSeconds: null }] },
+      }),
+    ).toThrow(z.ZodError)
+    expect(tx.read('routine_items', routineItem.id)).toMatchObject({ targetSets: 3, pyramid: null })
   })
 
   it.each([

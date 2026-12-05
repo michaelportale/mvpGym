@@ -235,6 +235,28 @@ describe('recommendNextTime', () => {
     })
   })
 
+  it('progression needs every row of every pair at the top', () => {
+    const side = (s: 'left' | 'right', reps: number, rir: number | null = null) =>
+      set(kg(20), reps, rir, { side: s })
+    const item = doubleItem({ targetSets: 3 })
+    const rows = (lowIndex: number | null) =>
+      Array.from({ length: 6 }, (_, i) =>
+        side(i % 2 === 0 ? 'left' : 'right', i === lowIndex ? 11 : 12, i === 5 ? 3 : null),
+      )
+    for (const low of [0, 3, 5]) {
+      expect(recommendNextTime(item, press, [session(1, rows(low))]).decision).not.toBe(
+        'increase_load',
+      )
+    }
+    expect(recommendNextTime(item, press, [session(1, rows(null).slice(0, 4))]).decision).not.toBe(
+      'increase_load',
+    )
+    expect(recommendNextTime(item, press, [session(1, rows(null))])).toMatchObject({
+      decision: 'increase_load',
+      load: kg(22.5),
+    })
+  })
+
   it('every recommendation names its rule ids', () => {
     const cases = [
       recommendNextTime(doubleItem(), press, []),
@@ -251,6 +273,56 @@ describe('recommendNextTime', () => {
       expect(next.ruleIds.length).toBeGreaterThan(0)
       for (const id of next.ruleIds) expect(RULE_IDS).toContain(id)
     }
+  })
+})
+
+describe('recommendNextTime for triple and greyskull', () => {
+  it('names the rule and leaves the RIR gate to linear and double', () => {
+    const triple = doubleItem({
+      reps: { min: 8, max: 12 },
+      progression: { kind: 'triple', step: kg(2.5), deload: null, maxSets: null },
+    })
+    const raised = recommendNextTime(triple, press, [atTop(0)])
+    expect(raised).toMatchObject({
+      decision: 'increase_load',
+      load: kg(52.5),
+      setReps: [8, 8, 8],
+      effort: null,
+      showLine: true,
+    })
+    expect(raised.ruleIds).toEqual(['rep-ranges', 'triple-progression'])
+
+    const greyskull = doubleItem({
+      reps: { min: 5, max: 5 },
+      progression: { kind: 'greyskull', step: kg(2.5), deload: { afterMisses: 1, factor: 0.9 } },
+    })
+    const amrap = session(1, [set(kg(50), 5), set(kg(50), 5), set(kg(50), 7, 0)])
+    const next = recommendNextTime(greyskull, press, [amrap])
+    expect(next).toMatchObject({
+      decision: 'increase_load',
+      load: kg(52.5),
+      setReps: [5, 5, null],
+      effort: null,
+    })
+    expect(next.ruleIds).toEqual(['rep-ranges', 'greyskull-progression'])
+    const reset = recommendNextTime(greyskull, press, [
+      session(1, [set(kg(50), 5), set(kg(50), 5), set(kg(50), 3)]),
+    ])
+    expect(reset).toMatchObject({ decision: 'deload', load: kg(45), reviewSuggested: false })
+    expect(reset.ruleIds).toEqual(['rep-ranges', 'greyskull-progression'])
+  })
+
+  it('an intensifier still suppresses the line for the new rules', () => {
+    const triple = doubleItem({
+      progression: { kind: 'triple', step: kg(2.5), deload: null, maxSets: 5 },
+      intensifier: { kind: 'drop', count: 1, percent: 20 },
+    })
+    expect(recommendNextTime(triple, press, [atTop(3)])).toMatchObject({
+      decision: 'hold',
+      load: kg(50),
+      setReps: [8, 8, 8],
+      showLine: false,
+    })
   })
 })
 
