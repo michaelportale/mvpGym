@@ -218,6 +218,22 @@ describe('planImport', () => {
     ])
   })
 
+  it('a per-date offset follows a DST change', () => {
+    const offsetMinutes = (date: string) => (date < '2026-11-01' ? -240 : -300)
+    const sessions = [
+      session({ sourceKey: 'a', date: '2026-10-31' }),
+      session({ sourceKey: 'b', date: '2026-11-02' }),
+    ]
+    const started = args(
+      planImport(sessions, { ...base(), offsetMinutes }).mutations,
+      'startWorkout',
+    )
+    expect(started.map((w) => w.startedAt)).toEqual([
+      '2026-10-31T18:30:00-04:00',
+      '2026-11-02T18:30:00-05:00',
+    ])
+  })
+
   it('empty input plans nothing', () => {
     expect(planImport([], base())).toEqual({
       preview: { new: 0, duplicate: 0, conflict: 0, conflicts: [], exercises: [] },

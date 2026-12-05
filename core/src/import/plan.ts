@@ -83,7 +83,8 @@ export function planImport(
     mapping?: ExerciseMapping
     hash: (key: string) => Uint8Array
     newId: () => string
-    offsetMinutes: number
+    /** The device's UTC offset, or one per local date so DST changes are honoured. */
+    offsetMinutes: number | ((date: string) => number)
   },
 ): { preview: ImportPreview; mutations: ImportMutation[] } {
   const known = new Map<string, string>()
@@ -155,8 +156,12 @@ export function planImport(
   const existing = new Map(opts.existing.map((w) => [w.id, signature(w.sets)]))
   const preview: ImportPreview = { new: 0, duplicate: 0, conflict: 0, conflicts: [], exercises: [] }
   const workoutMutations: ImportMutation[] = []
-  const offset = formatOffset(opts.offsetMinutes)
+  const offsetOn = (date: string) =>
+    formatOffset(
+      typeof opts.offsetMinutes === 'number' ? opts.offsetMinutes : opts.offsetMinutes(date),
+    )
   for (const session of sessions) {
+    const offset = offsetOn(session.date)
     const startedAt = `${session.date}T${session.startTime ?? '12:00'}:00${offset}`
     let endedAt = startedAt
     if (session.endTime !== null && session.startTime !== null) {
