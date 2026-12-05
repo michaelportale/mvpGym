@@ -1,0 +1,187 @@
+import {
+  createHttpTransport,
+  createSyncEngine,
+  type FetchLike,
+  LoginError,
+  login,
+  type ReplicaStorage,
+  type SyncEngine,
+} from '@gym-next/core'
+import type { SyncStatus } from './sync-status.ts'
+
+export type { SyncStatus } from './sync-status.ts'
+
+export interface TokenStore {
+  get(): string | null
+  set(token: string | null): void
+}
+
+export interface EngineHost {
+  /** The engine, wrapped so a mutate, discard or retry notifies subscribers and requests a sync. */
+  engine: SyncEngine
+  status(): SyncStatus
+  /** Fires after mutate and sync. Returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void
+  /** Debounced 2 s, never awaited by UI. A no-op while signed out. */
+  requestSync(): void
+  signIn(login: string, password: string): Promise<'ok' | 'bad_credentials' | 'offline'>
+  /** Clears the token only, keeps the replica and queue. */
+  signOut(): void
+}
+
+export const SYNC_DEBOUNCE_MS = 2000
+const DEVICE = 'iPhone'
+
+export function createEngineHost(deps: {
+  storage: ReplicaStorage
+  baseUrl: string
+  tokenStore: TokenStore
+  fetch: FetchLike
+  now: () => number
+  random: () => Uint8Array
+  setTimer: (fn: () => void, ms: number) => unknown
+}): EngineHost {
+  const { storage, tokenStore } = deps
+  const transport = createHttpTransport({
+    baseUrl: deps.baseUrl,
+    token: () => tokenStore.get(),
+    fetch: deps.fetch,
+  })
+  const inner = createSyncEngine({ storage, transport, now: deps.now, random: deps.random })
+  const listeners = new Set<() => void>()
+  let lastSyncedAt: string | null = null
+  let lastOutcome: 'synced' | 'offline' | null = null
+  let timerPending = false
+  let running = false
+  let rerun = false
+
+  const notify = () => {
+    for (const listener of [...listeners]) listener()
+  }
+
+  // A stored token is only kept with the account the replica is bound to; signIn guarantees it.
+  const owner = storage.userId()
+  if (tokenStore.get() !== null) {
+    if (owner === null) tokenStore.set(null)
+    else inner.bindUser(owner)
+  }
+
+  async function runSync(): Promise<void> {
+    if (running) {
+      rerun = true
+      return
+    }
+    running = true
+    notify()
+    try {
+      const report = await inner.sync()
+      if (report.outcome === 'synced') {
+        lastOutcome = 'synced'
+        lastSyncedAt = new Date(deps.now()).toISOString()
+      } else if (report.outcome === 'offline') {
+        lastOutcome = 'offline'
+      } else if (report.outcome === 'unauthorized') {
+        tokenStore.set(null)
+      }
+    } catch {
+      lastOutcome = 'offline' // storage or engine failure: keep the queue, try again later
+    } finally {
+      running = false
+    }
+    notify()
+    if (rerun) {
+      rerun = false
+      requestSync()
+    }
+  }
+
+  function requestSync(): void {
+    if (timerPending || tokenStore.get() === null) return
+    timerPending = true
+    deps.setTimer(() => {
+      timerPending = false
+      if (tokenStore.get() !== null) void runSync()
+    }, SYNC_DEBOUNCE_MS)
+  }
+
+  const engine: SyncEngine = {
+    ...inner,
+    mutate(name, args) {
+      const result = inner.mutate(name, args)
+      notify()
+      requestSync()
+      return result
+    },
+    discard(mutationId) {
+      inner.discard(mutationId)
+      notify()
+    },
+    retry(mutationId) {
+      inner.retry(mutationId)
+      notify()
+      requestSync()
+    },
+  }
+
+  return {
+    engine,
+    status() {
+      const pending = inner.pending()
+      const state: SyncStatus['state'] =
+        tokenStore.get() === null
+          ? 'signed_out'
+          : running
+            ? 'syncing'
+            : lastOutcome === 'offline'
+              ? 'offline'
+              : 'idle'
+      return {
+        state,
+        lastSyncedAt,
+        pending: pending.filter((m) => m.state !== 'quarantined').length,
+        quarantined: pending.filter((m) => m.state === 'quarantined'),
+      }
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    requestSync,
+    async signIn(loginName, password) {
+      let session: { token: string; userId: string }
+      try {
+        session = await login({
+          baseUrl: deps.baseUrl,
+          fetch: deps.fetch,
+          login: loginName,
+          password,
+          device: DEVICE,
+        })
+      } catch (error) {
+        // 401 is a wrong login or password and 400 an unusable one; anything else (network,
+        // 429, 5xx, an unreadable body) is worth retrying later.
+        const refused =
+          error instanceof LoginError && (error.status === 401 || error.status === 400)
+        return refused ? 'bad_credentials' : 'offline'
+      }
+      // The transport binds the token current at bindUser time, so store it first.
+      tokenStore.set(session.token)
+      if (inner.bindUser(session.userId) === 'mismatch') {
+        // This replica's queue belongs to another account; never push it under this login.
+        tokenStore.set(null)
+        notify()
+        return 'bad_credentials'
+      }
+      lastOutcome = null
+      notify()
+      requestSync()
+      return 'ok'
+    },
+    signOut() {
+      tokenStore.set(null)
+      notify()
+    },
+  }
+}

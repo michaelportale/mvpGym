@@ -10,3 +10,10 @@ coverage/
 docs/*
 !docs/ARCHITECTURE.md
 !docs/CHANGELOG.md
+
+# Expo app: generated native projects and local state
+app/node_modules/
+app/ios/
+app/android/
+app/.expo/
+app/dist/
