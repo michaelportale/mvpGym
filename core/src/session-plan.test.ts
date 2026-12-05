@@ -6,6 +6,7 @@ import {
   fillForwardPatches,
   insertPositions,
   type PlannedExercise,
+  planItem,
   planSession,
   startSessionMutations,
 } from './session-plan.ts'
@@ -167,6 +168,38 @@ describe('planSession', () => {
   it('skips items whose exercise is unknown', () => {
     const plan = planSession(mkRoutine([mkItem({ exerciseId: BENCH }), mkItem()]), lookup, [])
     expect(plan.map((p) => p.item.exerciseId)).toEqual([SQUAT])
+  })
+})
+
+describe('planItem', () => {
+  it('planItem matches planSession for a single item', () => {
+    const history = [finished([doneSet(100, 5), doneSet(100, 5), doneSet(100, 5)])]
+    for (const item of [
+      mkItem(),
+      mkItem({ progression: { kind: 'none' } }),
+      mkItem({ reps: { min: 8, max: 10 }, targetSets: 2 }),
+    ]) {
+      const routine = mkRoutine([item])
+      const [fromSession] = planSession(routine, lookup, history)
+      expect(planItem(item, squat, history, { routineId: routine.id, offset: 0 })).toEqual(
+        fromSession,
+      )
+    }
+  })
+
+  it('a pyramid with no routine context takes the item loads', () => {
+    const item = mkItem({
+      targetSets: 2,
+      progression: { kind: 'none' },
+      pyramid: [
+        { reps: 8, load: { value: 60, unit: 'kg' }, restSeconds: null },
+        { reps: 5, load: { value: 70, unit: 'kg' }, restSeconds: null },
+      ],
+    })
+    expect(planItem(item, squat, []).sets.map((s) => [s.load?.value, s.reps])).toEqual([
+      [60, 8],
+      [70, 5],
+    ])
   })
 })
 

@@ -1,3 +1,4 @@
+import type { Exercise } from './exercise.ts'
 import type { ExerciseLookup } from './prs.ts'
 import type { PyramidSet, Routine, RoutineItem } from './routine.ts'
 import { type NextTimeRecommendation, recommendNextTime } from './suggestions.ts'
@@ -93,6 +94,29 @@ function pyramidTargets(pyramid: readonly PyramidSet[], last: readonly SetLog[])
   })
 }
 
+/**
+ * One item's planned sets (S3: also used for an exercise added mid-session from a routine item).
+ * `context` places it in a routine: pyramids read their loads from the same routine's last
+ * workout, starting `offset` sets in (a repeated exercise reads its own slice). Without a
+ * routine a pyramid takes the item's own loads.
+ */
+export function planItem(
+  item: RoutineItem,
+  exercise: Exercise,
+  workouts: readonly Workout[],
+  context: { routineId: string | null; offset: number } = { routineId: null, offset: 0 },
+): PlannedExercise {
+  const recommendation = recommendNextTime(item, exercise, workouts)
+  const last =
+    context.routineId === null
+      ? []
+      : lastRoutineSets(context.routineId, item.exerciseId, workouts).slice(context.offset)
+  const targets = item.pyramid
+    ? pyramidTargets(item.pyramid, last)
+    : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
+  return { item, recommendation, sets: plannedRows(item, exercise.perSide, targets) }
+}
+
 export function planSession(
   routine: Routine,
   exercises: ExerciseLookup,
@@ -106,14 +130,7 @@ export function planSession(
     seen.set(item.exerciseId, offset + item.targetSets)
     const exercise = exercises(item.exerciseId)
     if (exercise === undefined) continue
-    const recommendation = recommendNextTime(item, exercise, workouts)
-    const targets = item.pyramid
-      ? pyramidTargets(
-          item.pyramid,
-          lastRoutineSets(routine.id, item.exerciseId, workouts).slice(offset),
-        )
-      : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
-    plan.push({ item, recommendation, sets: plannedRows(item, exercise.perSide, targets) })
+    plan.push(planItem(item, exercise, workouts, { routineId: routine.id, offset }))
   }
   return plan
 }
