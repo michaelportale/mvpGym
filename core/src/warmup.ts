@@ -6,8 +6,8 @@ import {
   muscleGroup,
 } from './increments.ts'
 import type { ExerciseLookup } from './prs.ts'
-import { convert } from './units.ts'
 import { REGISTER, type Register, ruleValue } from './science.ts'
+import { convert } from './units.ts'
 import { isDone, type Load, type SetLog } from './workout.ts'
 
 export interface WarmupSet {
