@@ -140,7 +140,66 @@ function migrateToV2(db: DatabaseSync): void {
   }
 }
 
-const MIGRATIONS = [migrateToV1, migrateToV2]
+/**
+ * Contract v3: agent tokens, attribution and before-values for revert, the audit log, disabled
+ * accounts, session last use, and the empty WHOOP token vault (no behaviour yet).
+ */
+function migrateToV3(db: DatabaseSync): void {
+  db.exec(`
+    ALTER TABLE users ADD COLUMN disabled_at TEXT;
+    ALTER TABLE sessions ADD COLUMN last_used_at TEXT;
+    CREATE TABLE api_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      scopes TEXT NOT NULL CHECK(json_valid(scopes) AND json_type(scopes) = 'array'),
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      last_used_at TEXT,
+      revoked_at TEXT
+    ) STRICT;
+    CREATE INDEX api_tokens_by_user ON api_tokens(user_id, created_at);
+    ALTER TABLE mutations ADD COLUMN actor_kind TEXT NOT NULL DEFAULT 'session'
+      CHECK(actor_kind IN ('session', 'token'));
+    ALTER TABLE mutations ADD COLUMN token_id TEXT REFERENCES api_tokens(id);
+    ALTER TABLE mutations ADD COLUMN applied_at TEXT;
+    ALTER TABLE mutations ADD COLUMN reverted_at TEXT;
+    CREATE INDEX token_mutations ON mutations(user_id, actor_kind, applied_seq);
+    CREATE TABLE mutation_effects (
+      user_id TEXT NOT NULL,
+      mutation_id TEXT NOT NULL,
+      ord INTEGER NOT NULL,
+      table_name TEXT NOT NULL,
+      row_id TEXT NOT NULL,
+      before_body TEXT CHECK(before_body IS NULL OR json_valid(before_body)),
+      before_deleted_at TEXT,
+      PRIMARY KEY(user_id, mutation_id, ord),
+      UNIQUE(user_id, mutation_id, table_name, row_id),
+      FOREIGN KEY(user_id, mutation_id) REFERENCES mutations(user_id, id)
+    ) STRICT;
+    CREATE INDEX changes_by_row ON changes(user_id, table_name, row_id, seq);
+    CREATE TABLE audit_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      at TEXT NOT NULL,
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      kind TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(detail) AND json_type(detail) = 'object')
+    ) STRICT;
+    CREATE INDEX audit_by_user ON audit_events(user_id, seq);
+    CREATE TABLE whoop_tokens (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      nonce BLOB NOT NULL,
+      ciphertext BLOB NOT NULL,
+      tag BLOB NOT NULL,
+      key_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+  `)
+}
+
+const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** Upgrade step by step to `target` (tests stop early to seed an older schema). */

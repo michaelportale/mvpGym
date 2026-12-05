@@ -117,7 +117,7 @@ it('migration v1 to v2 keeps every existing row and adds the v2 tables', () => {
   seedV1(file)
   const db = openDatabase(file)
   try {
-    expect(schemaVersion(db)).toBe(2)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     const bodies = (table: string) =>
       db
@@ -197,6 +197,51 @@ it('allows one live row per owner and day in the per-day tables', () => {
     insert(uid(2), uid(12))
     db.prepare('UPDATE weigh_ins SET deleted_at=? WHERE id=?').run(T, uid(10))
     insert(uid(1), uid(13))
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v2 to v3 keeps every existing row and adds the agent, audit and vault tables', () => {
+  const file = path()
+  seedV1(file)
+  const v2 = new DatabaseSync(file)
+  v2.exec('PRAGMA foreign_keys = ON')
+  transaction(v2, () => migrate(v2, 2))
+  v2.prepare(
+    'INSERT INTO sessions(token_hash,user_id,device,expires_at,created_at) VALUES(?,?,?,?,?)',
+  ).run('h'.repeat(64), uid(1), 'phone', '2027-01-01T00:00:00.000Z', T)
+  v2.prepare(
+    'INSERT INTO mutations(user_id,id,name,args,applied_seq,result) VALUES(?,?,?,?,?,?)',
+  ).run(uid(1), uid(40), 'updateRoutine', '{}', 1, '{"id":null}')
+  v2.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(3)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(db.prepare('SELECT count(*) AS n FROM sets WHERE owner_id=?').get(uid(1))?.n).toBe(1)
+    expect(db.prepare('SELECT disabled_at FROM users WHERE id=?').get(uid(1))).toEqual({
+      disabled_at: null,
+    })
+    expect(db.prepare('SELECT device, last_used_at FROM sessions').get()).toEqual({
+      device: 'phone',
+      last_used_at: null,
+    })
+    expect(
+      db.prepare('SELECT actor_kind, token_id, applied_at, reverted_at FROM mutations').get(),
+    ).toEqual({ actor_kind: 'session', token_id: null, applied_at: null, reverted_at: null })
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+      .all()
+      .map(({ name }) => name)
+    const added = ['api_tokens', 'mutation_effects', 'audit_events', 'whoop_tokens']
+    expect(tables).toEqual(expect.arrayContaining(added))
+    for (const table of added)
+      expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n).toBe(0)
+    expect(() =>
+      db.prepare('UPDATE mutations SET actor_kind=? WHERE id=?').run('robot', uid(40)),
+    ).toThrow(/CHECK/)
   } finally {
     db.close()
   }
