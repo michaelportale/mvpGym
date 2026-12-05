@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { CATALOGUE } from './catalogue.ts'
 import { EQUIPMENT, type Exercise, MOVEMENT_ROLES, MUSCLES } from './exercise.ts'
 import { MAX_ITEM_SETS, type Routine, type RoutineItem } from './routine.ts'
+import { ruleValue } from './science.ts'
 import type { SetLog, Workout } from './workout.ts'
 
 export const rowId = z.uuidv7().toLowerCase()
@@ -122,7 +123,10 @@ const progression = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('greyskull'),
     step,
-    deload: deload.default({ afterMisses: 1, factor: 0.9 }),
+    deload: deload.default({
+      afterMisses: ruleValue('greyskull-progression', 'resetAfterMisses'),
+      factor: ruleValue('greyskull-progression', 'resetPercent') / 100,
+    }),
   }),
 ])
 

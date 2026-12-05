@@ -105,6 +105,7 @@ describe('recommendProgression', () => {
       load: null,
       targetReps: 5,
       targetSets: 3,
+      setReps: Array(3).fill(5),
       consecutiveMisses: 0,
       previousLoad: null,
     })
@@ -127,6 +128,7 @@ describe('recommendProgression', () => {
         load: kg(100),
         targetReps: 5,
         targetSets: 3,
+        setReps: Array(3).fill(5),
         consecutiveMisses: 0,
         previousLoad: kg(100),
       },
@@ -145,6 +147,7 @@ describe('recommendProgression', () => {
         load: kg(102.5),
         targetReps: 5,
         targetSets: 3,
+        setReps: Array(3).fill(5),
         consecutiveMisses: 0,
         previousLoad: kg(100),
       })
@@ -217,6 +220,7 @@ describe('recommendProgression', () => {
         load: kg(90),
         targetReps: 5,
         targetSets: 3,
+        setReps: Array(3).fill(5),
         consecutiveMisses: 3,
         previousLoad: kg(100),
       })
@@ -279,6 +283,7 @@ describe('recommendProgression', () => {
         load: kg(80),
         targetReps: 9,
         targetSets: 3,
+        setReps: Array(3).fill(9),
         consecutiveMisses: 0,
         previousLoad: kg(80),
       })
@@ -293,6 +298,7 @@ describe('recommendProgression', () => {
         load: kg(80),
         targetReps: 11,
         targetSets: 3,
+        setReps: Array(3).fill(11),
         consecutiveMisses: 0,
         previousLoad: kg(80),
       })
@@ -307,6 +313,7 @@ describe('recommendProgression', () => {
         load: kg(82.5),
         targetReps: 8,
         targetSets: 3,
+        setReps: Array(3).fill(8),
         consecutiveMisses: 0,
         previousLoad: kg(80),
       })
@@ -352,6 +359,7 @@ describe('recommendProgression', () => {
         load: null,
         targetReps: 9,
         targetSets: 3,
+        setReps: Array(3).fill(9),
         consecutiveMisses: 0,
         previousLoad: null,
       })
@@ -366,6 +374,7 @@ describe('recommendProgression', () => {
         load: null,
         targetReps: 12,
         targetSets: 3,
+        setReps: Array(3).fill(12),
         consecutiveMisses: 0,
         previousLoad: null,
       })
@@ -390,6 +399,7 @@ describe('recommendProgression', () => {
         load: lb(15),
         targetReps: 8,
         targetSets: 3,
+        setReps: Array(3).fill(8),
         consecutiveMisses: 0,
         previousLoad: lb(20),
       })

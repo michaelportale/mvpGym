@@ -1,6 +1,6 @@
 import type { Exercise } from './exercise.ts'
 import { defaultStep } from './increments.ts'
-import { type ProgressionRecommendation, recommendProgression } from './progression.ts'
+import { flatSetReps, type ProgressionRecommendation, recommendProgression } from './progression.ts'
 import type { ProgressionRule, RoutineItem } from './routine.ts'
 import { REGISTER, type Register, type RuleId, ruleValue } from './science.ts'
 import type { Unit } from './units.ts'
@@ -61,7 +61,8 @@ function lastSessionSets(
 /**
  * The progression recommendation with the owner's C3 gates: a load increase needs every
  * prescribed set (both sides when per-side) done at one load, each at the top of the range, and a
- * final-set RIR of at least the register's cut-off. Applies to linear and double progression.
+ * final-set RIR of at least the register's cut-off. Applies to linear and double progression;
+ * Triple and Greyskull follow their own rules (progression.ts).
  */
 export function recommendNextTime(
   item: SuggestionItem,
@@ -69,7 +70,7 @@ export function recommendNextTime(
   workouts: readonly SuggestionWorkout[],
   register: Register = REGISTER,
 ): NextTimeRecommendation {
-  const base = recommendProgression(item, exercise, workouts)
+  const base = recommendProgression(item, exercise, workouts, register)
   const ruleIds: RuleId[] = ['rep-ranges']
   if (item.progression.kind === 'double') ruleIds.push('double-progression')
   const result = (
@@ -91,6 +92,7 @@ export function recommendNextTime(
         load: base.previousLoad,
         targetReps: item.reps.min,
         targetSets: item.targetSets,
+        setReps: flatSetReps(item.targetSets, item.reps.min),
         consecutiveMisses: 0,
         previousLoad: base.previousLoad,
       },
@@ -99,6 +101,11 @@ export function recommendNextTime(
   }
   if (base.decision === 'no_history' || item.progression.kind === 'none') {
     return result(base, { showLine: false })
+  }
+  // Triple and Greyskull carry their own cycle and deload; the C3 gates cover linear and double.
+  if (item.progression.kind === 'triple' || item.progression.kind === 'greyskull') {
+    ruleIds.push(`${item.progression.kind}-progression`)
+    return result(base)
   }
 
   if (base.decision === 'deload') {
@@ -130,6 +137,7 @@ export function recommendNextTime(
     decision: 'hold',
     load: base.previousLoad,
     targetReps,
+    setReps: flatSetReps(base.targetSets, targetReps),
   })
 
   if (sets.length < expectedRows || !oneLoad || !allTop) {

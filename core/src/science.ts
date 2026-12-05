@@ -6,6 +6,8 @@ export const RULE_IDS = [
   'warmup-injury',
   'rep-ranges',
   'double-progression',
+  'triple-progression',
+  'greyskull-progression',
   'effort-gate',
   'effort-proximity',
   'weekly-volume',
@@ -133,6 +135,34 @@ export const REGISTER: Register = {
     ...convention,
     inference: 'Triggering on a single session is a common convention.',
     values: { repIncrease: 1, triggerSessions: 1 },
+  },
+  'triple-progression': {
+    claim:
+      'Triple progression adds 1 rep to every set per good session, then adds 1 set at a time up to a ceiling (by default 2 above your base sets, at most 10), then adds load and starts again. After 3 stalls in a row the load drops to 90% unless your rule sets its own deload.',
+    reason: 'Adding reps, then sets, then load spreads progress into small steps.',
+    ...convention,
+    inference: 'The ceiling default and the stall count are our conventions.',
+    values: {
+      repIncrease: 1,
+      setIncrease: 1,
+      defaultExtraSets: 2,
+      stallsBeforeDeload: 3,
+      deloadPercent: 90,
+    },
+  },
+  'greyskull-progression': {
+    claim:
+      'Greyskull progression makes the last set as many reps as possible. Reaching the target adds 1 step; reaching 2 times the target adds 2 steps. By default 1 miss resets the load to 90%.',
+    reason: 'The last all-out set shows how much room there is to add weight.',
+    ...convention,
+    inference: 'The reset default is a convention you can change or turn off.',
+    values: {
+      singleSteps: 1,
+      doubleSteps: 2,
+      doubleAtMultiple: 2,
+      resetAfterMisses: 1,
+      resetPercent: 90,
+    },
   },
   'effort-gate': {
     claim:
