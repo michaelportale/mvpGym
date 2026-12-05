@@ -22,17 +22,15 @@ export function restSecondsFor(
 }
 
 /**
- * Whether completing `completedId` starts rest: it must be a working set and the last working set
- * of its round still undone. In a superset that is the round's last member; for a per-side pair,
- * the second side.
+ * Whether completing `completedId` starts rest: it must be a working set and the last undone row
+ * of its round. In a superset that is the round's last member; for a per-side pair, the second
+ * side. Pending drops or bursts hold the rest, since they follow with no countdown.
  */
 export function restsAfterSet(sets: readonly SupersetSet[], completedId: string): boolean {
   const round = rounds(sets).find((r) => r.some((set) => set.id === completedId))
   const completed = round?.find((set) => set.id === completedId)
   if (!round || completed?.kind !== 'working') return false
-  return round.every(
-    (set) => set.kind !== 'working' || set.id === completedId || set.completedAt !== null,
-  )
+  return round.every((set) => set.id === completedId || set.completedAt !== null)
 }
 
 /** The ±adjust step for the rest controls, in ms. */
