@@ -36,6 +36,7 @@ export * from './strength-trend.ts'
 export * from './suggestions.ts'
 export * from './sync-engine.ts'
 export * from './sync-wire.ts'
+export * from './today.ts'
 export * from './training-mutations.ts'
 export * from './training-rows.ts'
 export {
