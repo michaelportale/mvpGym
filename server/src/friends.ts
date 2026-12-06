@@ -182,8 +182,13 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
       if (code === null) return failed(userId, t)
       return transaction(db, () => {
         const hash = tokenHash(code)
+        // A disabled account's code reads like any dead code.
         const row = db
-          .prepare('SELECT user_id, expires_at, used_at FROM friend_codes WHERE code_hash = ?')
+          .prepare(`
+            SELECT c.user_id, c.expires_at, c.used_at FROM friend_codes c
+            JOIN users u ON u.id = c.user_id AND u.disabled_at IS NULL
+            WHERE c.code_hash = ?
+          `)
           .get(hash)
         if (!row || row.used_at !== null || Date.parse(String(row.expires_at)) <= t)
           return failed(userId, t)
@@ -241,6 +246,7 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
           .prepare(`
             SELECT f.id, f.created_at, u.id AS friend_id, u.display_name FROM friendships f
             JOIN users u ON u.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
+              AND u.disabled_at IS NULL
             WHERE f.user_a = ? OR f.user_b = ?
             ORDER BY u.display_name, f.id
           `)

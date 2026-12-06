@@ -55,6 +55,7 @@ beforeEach(() => {
     DELETE FROM friendships; DELETE FROM friend_cards; DELETE FROM friend_codes;
     DELETE FROM mutation_effects; DELETE FROM mutations; DELETE FROM sets; DELETE FROM workouts;
     DELETE FROM changes WHERE table_name IN ('workouts', 'sets');
+    UPDATE users SET disabled_at = NULL;
   `)
 })
 
@@ -366,6 +367,22 @@ describe('F13 friends', () => {
     expect((await call('DELETE', `/v1/friends/${id}`, alice)).status).toBe(404)
     // Nobody left to see them: the stored cards are gone too.
     expect(db.prepare('SELECT count(*) AS n FROM friend_cards').get()?.n).toBe(0)
+  })
+
+  it('a disabled account leaves its friends’ cards and its codes stop working', async () => {
+    await befriend(alice, bob)
+    await workout(alice, [{ load: 100 }])
+    const code = (await call('POST', '/v1/friends/codes', alice)).body.code as string
+    expect((await cardsOf(bob)).map((f) => f.displayName)).toEqual(['Alice'])
+    db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(iso(Date.now()), aliceId)
+    expect(await cardsOf(bob)).toEqual([])
+    const accepted = await call('POST', '/v1/friends/accept', carol, { code })
+    expect(accepted).toMatchObject({ status: 404, body: { error: 'invalid_code' } })
+    expect(
+      db
+        .prepare('SELECT count(*) AS n FROM friendships WHERE user_a = ? OR user_b = ?')
+        .get(carolId, carolId)?.n,
+    ).toBe(0)
   })
 
   it('a stranger sees no cards and cannot end or join anyone else’s friendship', async () => {
