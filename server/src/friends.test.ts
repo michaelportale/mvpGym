@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app.ts'
 import { type Actor, can, createAuth, TOKEN_SCOPES } from './auth.ts'
 import { openDatabase } from './db.ts'
@@ -268,6 +268,27 @@ describe('F13 friends', () => {
     expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(105 * (1 + 5 / 30))
     const stored = db.prepare('SELECT card FROM friend_cards WHERE user_id = ?').get(aliceId)
     expect(String(stored?.card)).not.toMatch(/Private|note/)
+  })
+
+  it('a card rebuild that throws still commits the push and leaves the card for later', async () => {
+    await befriend(alice, bob)
+    db.exec(`
+      CREATE TEMP TRIGGER card_insert_fails BEFORE INSERT ON friend_cards
+      BEGIN SELECT RAISE(ABORT, 'synthetic card failure'); END;
+      CREATE TEMP TRIGGER card_update_fails BEFORE UPDATE ON friend_cards
+      BEGIN SELECT RAISE(ABORT, 'synthetic card failure'); END;
+    `)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { id, setIds } = await workout(alice, [{ load: 100 }])
+      expect(db.prepare('SELECT 1 FROM workouts WHERE id = ?').get(id)).toBeDefined()
+      expect(db.prepare('SELECT 1 FROM sets WHERE id = ?').get(setIds[0])).toBeDefined()
+      expect(logged).toHaveBeenCalled()
+      expect(JSON.stringify(logged.mock.calls)).not.toMatch(/Private/)
+    } finally {
+      logged.mockRestore()
+      db.exec('DROP TRIGGER card_insert_fails; DROP TRIGGER card_update_fails;')
+    }
   })
 
   it('card excludes warm-ups and unconfirmed implausible sets', async () => {

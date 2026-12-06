@@ -88,7 +88,11 @@ export function refreshFriendCard(db: DatabaseSync, userId: string, nowMs: numbe
   `).run(userId, JSON.stringify(card), at)
 }
 
-/** Rebuild the card when anything a card reads changed after `sinceSeq` (run inside the write). */
+/**
+ * Rebuild the card when anything a card reads changed after `sinceSeq` (run inside the write).
+ * The card is derived and rebuilt again when read stale, so a failed rebuild is logged and never
+ * fails the write it follows.
+ */
 export function refreshFriendCardAfter(
   db: DatabaseSync,
   userId: string,
@@ -100,7 +104,12 @@ export function refreshFriendCardAfter(
       `SELECT 1 FROM changes WHERE user_id = ? AND seq > ? AND table_name IN (${CARD_TABLES.map(() => '?').join(',')}) LIMIT 1`,
     )
     .get(userId, sinceSeq, ...CARD_TABLES)
-  if (touched) refreshFriendCard(db, userId, nowMs)
+  if (!touched) return
+  try {
+    refreshFriendCard(db, userId, nowMs)
+  } catch {
+    console.error('gym-next could not rebuild a friend card; it is rebuilt when next read stale')
+  }
 }
 
 export function highSeq(db: DatabaseSync, userId: string): number {
