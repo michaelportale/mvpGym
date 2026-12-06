@@ -23,27 +23,25 @@ import { openExpoSqlDb } from './storage/expo-sql-db.ts'
 import type { SqlDb } from './storage/sql-db.ts'
 import { createSqliteReplica } from './storage/sqlite-replica.ts'
 import { createEngineHost, type EngineHost } from './sync/engine-host.ts'
+import { createSecureValue } from './sync/secure-value.ts'
 import { createSessionTokens, type SessionTokens } from './sync/session-tokens.ts'
 
 /** One keychain value: the session token and the origin that issued it (sync/session-tokens). */
 const TOKEN_KEY = 'session_token'
 
-/**
- * One keychain value. Reads are served from memory so a sign-out takes effect at once. Keychain
- * writes run one after another and each stores the latest value, so a sign-out's delete can
- * never land after, and wipe, the session of a sign-in that followed it.
- */
+/** The session token's keychain value; an unconfirmed sign-out delete is remembered in SQLite. */
 function secureValue(key: string): { get(): string | null; set(value: string | null): void } {
-  let value = getItem(key)
-  let writes: Promise<void> = Promise.resolve()
-  const persist = () => (value === null ? deleteItemAsync(key) : setItemAsync(key, value))
-  return {
-    get: () => value,
-    set(next) {
-      value = next
-      writes = writes.then(persist).catch(() => {}) // a failed write is retried by the next set
+  return createSecureValue(
+    key,
+    { getItem, setItemAsync, deleteItemAsync },
+    {
+      get: () => appDevicePrefs().get('tokenDeletePending') !== null,
+      set: (on) =>
+        on
+          ? appDevicePrefs().set('tokenDeletePending', '1')
+          : appDevicePrefs().remove('tokenDeletePending'),
     },
-  }
+  )
 }
 
 let tokens: SessionTokens | null = null
