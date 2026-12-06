@@ -94,6 +94,16 @@ describe('exercise detail model (P5)', () => {
     expect(lb.history.chart.top[1]?.value).toBeCloseTo(264.555, 2)
   })
 
+  it('est. 1RM toggle is offered only for loaded exercises', () => {
+    const s = onDb()
+    history(s.engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-01')
+    history(s.engine, null, [{ exerciseId: 'Pullups', kg: 0, reps: 8 }], '2026-11-01')
+    const loaded = exerciseDetail(s.engine.view(), SQUAT, 'kg')
+    const unloaded = exerciseDetail(s.engine.view(), 'Pullups', 'kg')
+    expect(loaded.status === 'found' && loaded.history?.offersE1rm).toBe(true)
+    expect(unloaded.status === 'found' && unloaded.history?.offersE1rm).toBe(false)
+  })
+
   it('chart values read in the unit, to one decimal, or as reps', () => {
     expect(chartValueText(264.555, 'lb')).toBe('264.6 lb')
     expect(chartValueText(100, 'kg')).toBe('100 kg')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chartGeometry, chartSummary } from './chart-model.ts'
+import { chartGeometry, chartSummary, trendGeometry } from './chart-model.ts'
 
 // Chart coordinates, not layout sizes.
 const [W, H] = [200, 100]
@@ -36,5 +36,52 @@ describe('chart model', () => {
     expect(chartSummary('Top set', [points[0] as (typeof points)[0]], (v) => `${v} kg`)).toBe(
       'Top set chart, 1 session: 100 kg on 1 Nov 2026.',
     )
+  })
+})
+
+describe('dated trend chart model (Progress body weight)', () => {
+  const d = (day: string, value: number) => ({ day, value })
+
+  it('chart model handles no points, one point and a flat series', () => {
+    expect(trendGeometry({ dots: [], line: [], goal: null }, box)).toBeNull()
+
+    const one = trendGeometry({ dots: [d('2026-12-01', 80)], line: [], goal: null }, box)
+    expect(one).toEqual({ dots: [{ x: 100, y: 50 }], line: null, goalY: null, min: 80, max: 80 })
+
+    const flat = trendGeometry(
+      {
+        dots: [d('2026-12-01', 80), d('2026-12-03', 80), d('2026-12-05', 80)],
+        line: [d('2026-12-01', 80), d('2026-12-03', 80), d('2026-12-05', 80)],
+        goal: null,
+      },
+      box,
+    )
+    expect(flat?.dots.map((dot) => dot.y)).toEqual([50, 50, 50])
+    expect(flat?.line).toBe('M10 50L100 50L190 50')
+    for (const n of [flat?.min, flat?.max, ...(flat?.dots ?? []).flatMap((p) => [p.x, p.y])])
+      expect(Number.isFinite(n)).toBe(true)
+  })
+
+  it('places points by date, not by index, and draws the line over the dots', () => {
+    const g = trendGeometry(
+      {
+        dots: [d('2026-12-01', 82), d('2026-12-02', 80), d('2026-12-11', 81)],
+        line: [d('2026-12-01', 82), d('2026-12-02', 81), d('2026-12-11', 81)],
+        goal: null,
+      },
+      box,
+    )
+    expect(g?.dots.map((dot) => dot.x)).toEqual([10, 28, 190])
+    expect(g?.dots.map((dot) => dot.y)).toEqual([10, 90, 50])
+    expect(g?.line).toBe('M10 10L28 50L190 50')
+  })
+
+  it('a goal widens the scale so its line is always on the chart', () => {
+    const g = trendGeometry(
+      { dots: [d('2026-12-01', 80), d('2026-12-05', 82)], line: [], goal: 78 },
+      box,
+    )
+    expect(g).toMatchObject({ min: 78, max: 82, goalY: 90, line: null })
+    expect(g?.dots.map((dot) => dot.y)).toEqual([50, 10])
   })
 })

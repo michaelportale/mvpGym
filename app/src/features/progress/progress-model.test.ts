@@ -1,0 +1,382 @@
+import type { RowReader, TrainingRow, TrainingTable } from '@gym-next/core'
+import { describe, expect, it } from 'vitest'
+import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
+import { setWeekdayRoutine } from '../plan/schedule-model.ts'
+import { saveTodayWeighIn } from '../today/weigh-in-model.ts'
+import {
+  BENCH,
+  history,
+  newId,
+  onDb,
+  routine,
+  SQUAT,
+  withSettings,
+} from '../train/train-fixtures.ts'
+import { createProgressModel, type ProgressCtx, workoutDetail } from './progress-model.ts'
+
+const ctx: ProgressCtx = { nowIso: NOW, today: TODAY, range: '3M', weeksBack: 0 }
+
+function weighIn(
+  engine: ReturnType<typeof onDb>['engine'],
+  day: string,
+  kg: number,
+  source: 'manual' | 'health' = 'manual',
+) {
+  engine.mutate('setWeighIn', {
+    id: newId(),
+    day,
+    load: { value: kg, unit: 'kg' },
+    measuredAt: `${day}T07:00:00+01:00`,
+    source,
+    healthSampleId: source === 'health' ? `sample-${day}` : null,
+  })
+}
+
+describe('progress model: body weight (A8 §1.1)', () => {
+  it('a weigh-in typed offline appears in the chart model at once', () => {
+    const { engine } = onDb()
+    const model = createProgressModel()
+    expect(model.build(engine.view(), ctx).body.dots).toEqual([])
+    expect(saveTodayWeighIn(engine, '81.4', 'kg', ctx, { newId }).status).toBe('saved')
+    const body = model.build(engine.view(), ctx).body
+    expect(body.dots).toEqual([{ day: TODAY, value: 81.4 }])
+    expect(body.last7).toEqual([
+      { day: TODAY, date: '5 Dec 2026', value: '81.4 kg', health: false },
+    ])
+  })
+
+  it('with no weigh-ins it says so plainly and has no NaN', () => {
+    const { engine } = onDb()
+    const body = createProgressModel().build(engine.view(), ctx).body
+    expect(body).toMatchObject({
+      dots: [],
+      line: [],
+      changes: [],
+      needMore: 'Log 3 more weigh-ins to see a trend.',
+      summary: 'Body weight chart, no weigh-ins in this range.',
+    })
+    expect(JSON.stringify(body)).not.toMatch(/NaN|undefined|Infinity/)
+  })
+
+  it('fewer than 3 weigh-ins draws dots only and counts the rest needed', () => {
+    const { engine } = onDb()
+    weighIn(engine, '2026-12-01', 82)
+    weighIn(engine, '2026-12-03', 81, 'health')
+    const body = createProgressModel().build(engine.view(), ctx).body
+    expect(body.dots).toHaveLength(2)
+    expect(body.line).toEqual([])
+    expect(body.needMore).toBe('Log 1 more weigh-in to see a trend.')
+    expect(body.summary).toBe(
+      'Body weight chart, 2 weigh-ins: 82 kg on 1 Dec 2026 to 81 kg on 3 Dec 2026. Not enough for a trend yet.',
+    )
+    expect(body.last7.map((w) => [w.date, w.value, w.health])).toEqual([
+      ['3 Dec 2026', '81 kg', true],
+      ['1 Dec 2026', '82 kg', false],
+    ])
+  })
+
+  it('the 7-day line, week and 30-day change read in the settings unit', () => {
+    const s = withSettings(onDb(), {})
+    s.engine.mutate('updateSettings', {
+      id: s.engine.view().list('settings')[0]?.id,
+      patch: { unit: 'lb' },
+    })
+    for (const [day, kg] of [
+      ['2026-11-20', 82],
+      ['2026-11-26', 82],
+      ['2026-11-28', 81],
+      ['2026-12-05', 80],
+    ] as const)
+      weighIn(s.engine, day, kg)
+    const body = createProgressModel().build(s.engine.view(), ctx).body
+    expect(body.unit).toBe('lb')
+    expect(body.needMore).toBeNull()
+    expect(body.line).toHaveLength(4)
+    // Trend on 5 Dec is 80 (alone in its 7 days); on 28 Nov it is (82 + 81) / 2; on 20 Nov 82.
+    expect(body.changes).toEqual([
+      { label: 'Week', value: '−3.3 lb' },
+      { label: '30 days', value: '−4.4 lb' },
+    ])
+    expect(body.why).toBe(
+      'The line is the 7-day average: at each weigh-in, the mean of your weigh-ins in the 7 days up to that day.',
+    )
+    expect(body.summary).toMatch(/^Body weight chart, 3 months, 4 weigh-ins: 7-day average /)
+  })
+
+  it('range chips cut what is drawn, 3M by default, and All draws everything', () => {
+    const { engine } = onDb()
+    weighIn(engine, '2026-01-10', 90)
+    weighIn(engine, '2026-11-20', 82)
+    weighIn(engine, '2026-12-01', 81)
+    const model = createProgressModel()
+    expect(model.build(engine.view(), ctx).body.dots).toHaveLength(2)
+    expect(model.build(engine.view(), { ...ctx, range: '1M' }).body.dots).toHaveLength(2)
+    expect(model.build(engine.view(), { ...ctx, range: '1Y' }).body.dots).toHaveLength(3)
+    expect(model.build(engine.view(), { ...ctx, range: 'All' }).body.dots).toHaveLength(3)
+  })
+
+  it('all-equal values produce no NaN', () => {
+    const { engine } = onDb()
+    for (const day of ['2026-12-01', '2026-12-02', '2026-12-03']) weighIn(engine, day, 80)
+    const body = createProgressModel().build(engine.view(), ctx).body
+    expect(JSON.stringify(body)).not.toMatch(/NaN|undefined|Infinity/)
+  })
+})
+
+describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
+  it('a weigh-in alone does not recompute your lifts', () => {
+    const { engine } = onDb()
+    history(engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-12-01')
+    const model = createProgressModel()
+    const first = model.build(engine.view(), ctx)
+    weighIn(engine, '2026-12-02', 80)
+    const second = model.build(engine.view(), ctx)
+    expect(second.lifts).toBe(first.lifts)
+    expect(second.strength).toBe(first.strength)
+    expect(second.body).not.toBe(first.body)
+    history(engine, null, [{ exerciseId: BENCH, kg: 80, reps: 5 }], '2026-12-03')
+    const third = model.build(engine.view(), ctx)
+    expect(third.lifts).not.toBe(first.lifts)
+    expect(third.lifts.map((l) => l.name)).toEqual(['Barbell Full Squat', expect.any(String)])
+  })
+
+  it('your lifts read "Best: load" or reps, heaviest first, and strength trend shows change', () => {
+    const { engine } = onDb()
+    history(engine, null, [{ exerciseId: BENCH, kg: 80, reps: 5 }], '2026-11-20')
+    history(engine, null, [{ exerciseId: BENCH, kg: 85, reps: 5 }], '2026-11-27')
+    history(engine, null, [{ exerciseId: SQUAT, kg: 120, reps: 3 }], '2026-12-01')
+    const view = createProgressModel().build(engine.view(), ctx)
+    expect(view.lifts.map((l) => [l.name, l.best])).toEqual([
+      ['Barbell Full Squat', 'Best: 120 kg × 3'],
+      ['Barbell Bench Press - Medium Grip', 'Best: 85 kg × 5'],
+    ])
+    expect(view.strength).toHaveLength(1)
+    expect(view.strength[0]).toMatchObject({
+      exerciseId: BENCH,
+      current: '99.2 kg',
+      change: '+5.8 kg in 8 weeks',
+    })
+  })
+
+  it('strength trend is empty without two estimates, so the section hides', () => {
+    const { engine } = onDb()
+    history(engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-12-01')
+    expect(createProgressModel().build(engine.view(), ctx).strength).toEqual([])
+  })
+
+  it('history lists finished workouts newest first with time, sets, volume and PRs', () => {
+    const { engine } = onDb()
+    const older = history(engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-20')
+    const newer = history(
+      engine,
+      null,
+      [
+        { exerciseId: SQUAT, kg: 110, reps: 5 },
+        { exerciseId: SQUAT, kg: 100, reps: 5 },
+      ],
+      '2026-12-01',
+    )
+    const { history: list } = createProgressModel().build(engine.view(), ctx)
+    expect(list.total).toBe(2)
+    expect(list.recent.map((w) => w.id)).toEqual([newer, older])
+    expect(list.recent[0]).toMatchObject({
+      title: 'Before',
+      date: '1 Dec 2026',
+      detail: '1 h · 2 working sets · 1050 kg',
+      prs: '1 PR',
+    })
+    expect(list.recent[1]?.prs).toBeNull()
+  })
+
+  it('weekly volume counts primary 1 and secondary ½ in the settings week, with planned beside it', () => {
+    const s = withPlan(onDb(), { mode: 'week' })
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH, sets: 4 }])
+    expect(setWeekdayRoutine(s.engine, 'sat', routineId).status).toBe('saved')
+    history(
+      s.engine,
+      null,
+      [
+        { exerciseId: BENCH, kg: 80, reps: 5 },
+        { exerciseId: BENCH, kg: 80, reps: 5 },
+        { exerciseId: BENCH, kg: 80, reps: 5 },
+      ],
+      TODAY,
+    )
+    // Sunday 29 Nov is in last Monday-week, not this one.
+    history(s.engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-29')
+    const model = createProgressModel()
+    const volume = model.build(s.engine.view(), ctx).volume
+    expect(volume.title).toBe('This week')
+    expect(volume.canGoForward).toBe(false)
+    expect(volume.canGoBack).toBe(true)
+    const chest = volume.rows.find((r) => r.muscle === 'chest')
+    expect(chest).toMatchObject({
+      done: '3 sets',
+      planned: '4 planned',
+      percent: '75%',
+      fill: 0.75,
+    })
+    expect(volume.rows.find((r) => r.muscle === 'triceps')).toMatchObject({
+      done: '≈1.5 sets',
+      planned: '2 planned',
+      percent: '75%',
+    })
+    expect(volume.rows.some((r) => r.muscle === 'quads')).toBe(false)
+
+    const last = model.build(s.engine.view(), { ...ctx, weeksBack: 1 }).volume
+    expect(last.title).toBe('Last week')
+    expect(last.rows.map((r) => r.muscle)).toContain('quads')
+    expect(last.rows.every((r) => r.planned === null && r.percent === null)).toBe(true)
+    expect(last.canGoForward).toBe(true)
+    expect(last.canGoBack).toBe(false)
+  })
+
+  it('weekly volume percent is real past the plan while the bar is capped at full', () => {
+    const s = withPlan(onDb(), { mode: 'week' })
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH, sets: 2 }])
+    setWeekdayRoutine(s.engine, 'sat', routineId)
+    history(
+      s.engine,
+      null,
+      [1, 2, 3].map(() => ({ exerciseId: BENCH, kg: 80, reps: 5 })),
+      TODAY,
+    )
+    const chest = createProgressModel()
+      .build(s.engine.view(), ctx)
+      .volume.rows.find((r) => r.muscle === 'chest')
+    expect(chest).toMatchObject({ percent: '150%', fill: 1 })
+  })
+
+  it('a sunday week start moves the week edge', () => {
+    const s = withSettings(onDb(), {})
+    s.engine.mutate('updateSettings', {
+      id: s.engine.view().list('settings')[0]?.id,
+      patch: { weekStart: 'sunday' },
+    })
+    history(s.engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-29')
+    const volume = createProgressModel().build(s.engine.view(), ctx).volume
+    expect(volume.rows.map((r) => r.muscle)).toContain('quads')
+  })
+
+  it('an empty week explains itself', () => {
+    const { engine } = onDb()
+    const volume = createProgressModel().build(engine.view(), ctx).volume
+    expect(volume.rows).toEqual([])
+    expect(volume.empty).toBe('No working sets this week.')
+    expect(volume.canGoBack).toBe(false)
+  })
+
+  it('balance ranks muscles by their share of the last 4 weeks of sets', () => {
+    const { engine } = onDb()
+    history(
+      engine,
+      null,
+      [
+        { exerciseId: BENCH, kg: 80, reps: 5 },
+        { exerciseId: BENCH, kg: 80, reps: 5 },
+      ],
+      '2026-12-01',
+    )
+    const balance = createProgressModel().build(engine.view(), ctx).balance
+    expect(balance.rows.map((r) => [r.label, r.share, r.sets])).toEqual([
+      ['Chest', '50%', '2 sets'],
+      ['Shoulders', '25%', '1 set'],
+      ['Triceps', '25%', '1 set'],
+    ])
+    expect(balance.rows[0]?.fill).toBe(1)
+    expect(balance.rows[1]?.fill).toBe(0.5)
+  })
+})
+
+describe('workout detail (read-only)', () => {
+  it('lists each exercise with its sets as load × reps and the PRs', () => {
+    const { engine } = onDb()
+    history(engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-20')
+    const id = history(
+      engine,
+      null,
+      [
+        { exerciseId: SQUAT, kg: 110, reps: 5 },
+        { exerciseId: BENCH, kg: 80, reps: 8 },
+      ],
+      '2026-12-01',
+    )
+    const detail = workoutDetail(engine.view(), id, 'kg')
+    if (detail === null) throw new Error('missing')
+    expect(detail).toMatchObject({
+      title: 'Before',
+      date: '1 Dec 2026',
+      detail: '1 h · 2 working sets · 1190 kg',
+      note: null,
+    })
+    expect(detail.exercises).toEqual([
+      { exerciseId: SQUAT, name: 'Barbell Full Squat', sets: ['110 kg × 5'] },
+      { exerciseId: BENCH, name: 'Barbell Bench Press - Medium Grip', sets: ['80 kg × 8'] },
+    ])
+    expect(detail.prList).toContain('Barbell Full Squat: heaviest load')
+    expect(workoutDetail(engine.view(), newId(), 'kg')).toBeNull()
+  })
+})
+
+/** A RowReader over plain rows, for the size test (the engine would take minutes to fill). */
+function rowsReader(rows: Partial<Record<TrainingTable, TrainingRow[]>>): RowReader {
+  const list = (table: TrainingTable) => rows[table] ?? []
+  return {
+    list,
+    read: (table, id) => list(table).find((r) => r.id === id),
+    readArchived: (table, id) => list(table).find((r) => r.id === id),
+  }
+}
+
+describe('progress model size', () => {
+  it('progress model over 2000 synthetic workouts builds within the time budget', () => {
+    const workouts: TrainingRow[] = []
+    const sets: TrainingRow[] = []
+    const lifts = [SQUAT, BENCH, 'Barbell_Deadlift', 'Barbell_Curl', 'Pullups']
+    const start = Date.parse('2021-01-01T18:00:00+01:00')
+    for (let w = 0; w < 2000; w++) {
+      const startedAt = new Date(start + w * 86_400_000).toISOString()
+      const endedAt = new Date(start + w * 86_400_000 + 3_600_000).toISOString()
+      const id = newId()
+      workouts.push({ id, routineId: null, startedAt, endedAt, name: null, note: null })
+      for (let i = 0; i < 10; i++) {
+        sets.push({
+          id: newId(),
+          workoutId: id,
+          position: i,
+          exerciseId: lifts[(w + i) % lifts.length] as string,
+          kind: i === 0 ? 'warmup' : 'working',
+          load: { value: 60 + (w % 40), unit: 'kg' },
+          reps: 5 + (i % 3),
+          rir: null,
+          completedAt: startedAt,
+          parentId: null,
+          side: null,
+          group: null,
+          stationId: null,
+        })
+      }
+    }
+    const weighIns: TrainingRow[] = Array.from({ length: 1000 }, (_, i) => ({
+      id: newId(),
+      day: new Date(start + i * 86_400_000).toISOString().slice(0, 10),
+      load: { value: 80 + (i % 5), unit: 'kg' },
+      measuredAt: new Date(start + i * 86_400_000).toISOString(),
+      source: 'manual',
+      healthSampleId: null,
+    }))
+    const reader = rowsReader({ workouts, sets, weigh_ins: weighIns })
+    const model = createProgressModel()
+    const began = performance.now()
+    const view = model.build(reader, { ...ctx, nowIso: '2026-06-24T20:00:00.000+01:00' })
+    const firstMs = performance.now() - began
+    expect(view.history.total).toBe(2000)
+    expect(view.lifts.length).toBeGreaterThan(0)
+    // Budget: the first build of a large history stays under half a second under Node.
+    expect(firstMs).toBeLessThan(500)
+    const again = performance.now()
+    model.build(reader, { ...ctx, nowIso: '2026-06-24T20:00:00.000+01:00', range: '1Y' })
+    // A range change reuses the training sections.
+    expect(performance.now() - again).toBeLessThan(100)
+  })
+})

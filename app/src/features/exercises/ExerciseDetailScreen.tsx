@@ -25,7 +25,7 @@ export function ExerciseDetailScreen({ exerciseId }: { exerciseId: string }) {
       </Screen>
     )
   const { exercise, history } = detail
-  const showE1rm = metric === 'e1rm' && history !== null && history.chart.e1rm.length > 0
+  const showE1rm = metric === 'e1rm' && history !== null && history.offersE1rm
   return (
     <Screen title={exercise.name}>
       {detail.own && (
@@ -65,10 +65,10 @@ export function ExerciseDetailScreen({ exerciseId }: { exerciseId: string }) {
           </Text>
           <ListRow title="Best set" value={history.best} />
           <ListRow title="Last session" detail={history.last.date} value={history.last.sets} />
-          {history.chart.e1rm.length > 0 && (
+          {history.offersE1rm && (
             <View style={styles.toggle}>
               <Chip label="Top set" selected={!showE1rm} onPress={() => setMetric('top')} />
-              <Chip label="e1RM" selected={showE1rm} onPress={() => setMetric('e1rm')} />
+              <Chip label="Est. 1RM" selected={showE1rm} onPress={() => setMetric('e1rm')} />
             </View>
           )}
           <LineChart

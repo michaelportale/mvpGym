@@ -35,6 +35,8 @@ export interface HistoryView {
   last: { date: string; sets: string }
   sessions: { workoutId: string; date: string; sets: string; pr: boolean }[]
   chart: { top: ChartPoint[]; e1rm: ChartPoint[] }
+  /** The "Top set / Est. 1RM" toggle shows only for loaded exercises (A8 §1.4). */
+  offersE1rm: boolean
   /** What chart values are in: the settings unit, or reps for unloaded work. */
   unit: Unit | 'reps'
 }
@@ -138,6 +140,7 @@ export function exerciseDetail(view: RowReader, exerciseId: string, unit: Unit):
               top: found.chart.top.map((p) => point(p, loaded)),
               e1rm: found.chart.e1rm.map((p) => point(p, true)),
             },
+            offersE1rm: found.chart.e1rm.length > 0,
             unit: loaded ? unit : 'reps',
           },
   }
