@@ -90,8 +90,8 @@ export function refreshFriendCard(db: DatabaseSync, userId: string, nowMs: numbe
 
 /**
  * Rebuild the card when anything a card reads changed after `sinceSeq` (run inside the write).
- * The card is derived and rebuilt again when read stale, so a failed rebuild is logged and never
- * fails the write it follows.
+ * The card is derived and rebuilt again when read stale, so a failed rebuild is logged and does
+ * not fail the write it follows, unless SQLite rolled that write's transaction back.
  */
 export function refreshFriendCardAfter(
   db: DatabaseSync,
@@ -107,7 +107,10 @@ export function refreshFriendCardAfter(
   if (!touched) return
   try {
     refreshFriendCard(db, userId, nowMs)
-  } catch {
+  } catch (error) {
+    // SQLite itself rolled the write back (a full disk, an I/O error): the write must fail too,
+    // or what runs after this would commit on its own.
+    if (!db.isTransaction) throw error
     console.error('gym-next could not rebuild a friend card; it is rebuilt when next read stale')
   }
 }

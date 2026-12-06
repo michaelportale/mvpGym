@@ -349,6 +349,43 @@ describe('F13 friends', () => {
     expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(100 * (1 + 5 / 30))
   })
 
+  it('a rebuild failure that rolls back the transaction fails the undo and records no audit', async () => {
+    await befriend(alice, bob)
+    const agent = await mintToken(alice, ['training:read', 'workouts:write'])
+    const extra = await workout(agent, [{ load: 105 }], Date.now() - 2 * DAY)
+    const logged = db
+      .prepare(
+        "SELECT id FROM mutations WHERE user_id = ? AND name = 'logSet' AND args LIKE ? AND actor_kind = 'token'",
+      )
+      .get(aliceId, `%${extra.setIds[0]}%`)
+    // RAISE(ROLLBACK) ends the whole transaction, as a full disk or an I/O error would.
+    db.exec(`
+      CREATE TEMP TRIGGER card_insert_rolls_back BEFORE INSERT ON friend_cards
+      BEGIN SELECT RAISE(ROLLBACK, 'synthetic rollback'); END;
+      CREATE TEMP TRIGGER card_update_rolls_back BEFORE UPDATE ON friend_cards
+      BEGIN SELECT RAISE(ROLLBACK, 'synthetic rollback'); END;
+    `)
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const undo = await call('POST', `/v1/agent-mutations/${String(logged?.id)}/revert`, alice)
+      expect(undo.status).toBe(500)
+    } finally {
+      quiet.mockRestore()
+      db.exec('DROP TRIGGER card_insert_rolls_back; DROP TRIGGER card_update_rolls_back;')
+    }
+    const reverted = db
+      .prepare('SELECT reverted_at FROM mutations WHERE user_id = ? AND id = ?')
+      .get(aliceId, String(logged?.id))
+    expect(reverted?.reverted_at).toBeNull()
+    expect(
+      db
+        .prepare(
+          "SELECT 1 FROM audit_events WHERE user_id = ? AND kind = 'mutation.reverted' AND detail LIKE ?",
+        )
+        .get(aliceId, `%${String(logged?.id)}%`),
+    ).toBeUndefined()
+  })
+
   it('friend can read card, cannot pull or read workouts or sets', async () => {
     await befriend(alice, bob)
     await workout(alice, [{ load: 100 }])
