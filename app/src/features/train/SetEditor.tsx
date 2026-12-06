@@ -37,6 +37,7 @@ export function SetEditor({
   unit,
   steppers,
   plates,
+  loadHint = null,
   onChange,
   onComplete,
   onKeepDraft,
@@ -56,6 +57,8 @@ export function SetEditor({
   steppers: boolean
   /** S15: the plate line for a load, or null (not a barbell, or a finished workout). */
   plates: (load: Load | null) => string | null
+  /** S20: "Last on Barbell Bench Press: 80 kg" when the load is empty for want of comparable history. */
+  loadHint?: string | null
   /** Every change, so leaving the app can keep the typed values as a draft (S1). */
   onChange: (entry: EditorEntry) => void
   onComplete: (entry: EditorEntry) => void
@@ -123,6 +126,11 @@ export function SetEditor({
       {plateLine !== null && (
         <Text variant="secondary" accessibilityLiveRegion="polite">
           {plateLine}
+        </Text>
+      )}
+      {loadHint !== null && shownLoad === null && (
+        <Text variant="secondary" tone="secondary">
+          {`${loadHint}. Enter today's weight; it is not copied across.`}
         </Text>
       )}
       {state.keypad?.field === 'load' && (

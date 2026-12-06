@@ -57,6 +57,12 @@ export interface SessionStore {
   /** Device-local training settings. */
   prefs(): TrainPrefs
   setPrefs(patch: Partial<TrainPrefs>): void
+  /** S20: the exercise a swap replaced, for the empty-load hint; null when not swapped. */
+  swapSource(workoutId: string, exerciseId: string): string | null
+  setSwapSource(workoutId: string, exerciseId: string, fromExerciseId: string): void
+  /** Today: the newest agent change (applied seq) the owner has seen; 0 when none. */
+  agentSeenSeq(): number
+  setAgentSeenSeq(seq: number): void
   /** Finish or discard: forget the session's drafts, UI state, rest, flags and layout. */
   dropSession(workoutId: string): void
   /** One write for several changes (backgrounding writes the draft and the UI state together). */
@@ -155,6 +161,12 @@ export function createSessionStore(db: SqlDb): SessionStore {
     layout TEXT NOT NULL
   )`)
   db.exec('CREATE TABLE IF NOT EXISTS local_prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+  db.exec(`CREATE TABLE IF NOT EXISTS local_session_swaps (
+    workout_id TEXT NOT NULL,
+    exercise_id TEXT NOT NULL,
+    from_exercise_id TEXT NOT NULL,
+    PRIMARY KEY (workout_id, exercise_id)
+  )`)
   const pref = (key: string) =>
     db.get<{ value: string }>('SELECT value FROM local_prefs WHERE key = ?', key)?.value
   return {
@@ -290,8 +302,38 @@ export function createSessionStore(db: SqlDb): SessionStore {
           )
       })
     },
+    swapSource(workoutId, exerciseId) {
+      return (
+        db.get<{ from_exercise_id: string }>(
+          'SELECT from_exercise_id FROM local_session_swaps WHERE workout_id = ? AND exercise_id = ?',
+          workoutId,
+          exerciseId,
+        )?.from_exercise_id ?? null
+      )
+    },
+    setSwapSource(workoutId, exerciseId, fromExerciseId) {
+      db.run(
+        `INSERT INTO local_session_swaps (workout_id, exercise_id, from_exercise_id) VALUES (?, ?, ?)
+         ON CONFLICT(workout_id, exercise_id) DO UPDATE SET from_exercise_id = excluded.from_exercise_id`,
+        workoutId,
+        exerciseId,
+        fromExerciseId,
+      )
+    },
+    agentSeenSeq() {
+      const seq = Number(pref('agentSeenSeq') ?? 0)
+      return Number.isFinite(seq) ? seq : 0
+    },
+    setAgentSeenSeq(seq) {
+      db.run(
+        `INSERT INTO local_prefs (key, value) VALUES ('agentSeenSeq', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        String(seq),
+      )
+    },
     dropSession(workoutId) {
       db.transaction(() => {
+        db.run('DELETE FROM local_session_swaps WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_layout WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_drafts WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_ui WHERE workout_id = ?', workoutId)

@@ -23,7 +23,10 @@ import {
   isFinished,
   isOver,
   type Load,
+  type LoadSource,
   lastActivityMs,
+  loadMeansOf,
+  loadPrefill,
   moveWithGroups,
   nextBurstReps,
   nextSession,
@@ -60,6 +63,7 @@ import {
   warmupPromptFor,
   workoutVolumeKg,
 } from '@gym-next/core'
+import { loadText } from './format.ts'
 import { newRowId } from './ids.ts'
 import type { Draft, SessionStore } from './session-store.ts'
 
@@ -1783,5 +1787,178 @@ export function finishSummary(view: RowReader, workoutId: string): FinishSummary
         ...event,
         exerciseName: lookup(event.exerciseId)?.name ?? 'Unknown exercise',
       })),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// C2 swap and C1 station during a session; S20 load hint
+
+/** Done-or-not set rows of the given exercises across all workouts, as S20 load sources. */
+function loadSources(view: RowReader, exerciseIds: ReadonlySet<string>): LoadSource[] {
+  const lookup = lookupOf(view)
+  return view.list('sets').flatMap((row) => {
+    const set = setRow.parse(row)
+    if (!exerciseIds.has(set.exerciseId)) return []
+    const exercise = lookup(set.exerciseId)
+    return [
+      {
+        exerciseId: set.exerciseId,
+        loadMeans: exercise === undefined ? null : loadMeansOf(exercise),
+        kind: set.kind,
+        load: set.load,
+        completedAt: set.completedAt,
+      },
+    ]
+  })
+}
+
+/** S20: the load a swapped-in exercise starts from (comparable history only), else null. */
+function swapPrefill(view: RowReader, exerciseId: string): Load | null {
+  const exercise = lookupOf(view)(exerciseId)
+  if (exercise === undefined) return null
+  return loadPrefill(
+    { exerciseId, loadMeans: loadMeansOf(exercise) },
+    loadSources(view, new Set([exerciseId])),
+  ).load
+}
+
+export type SwapResult =
+  | Saved
+  | Refusal
+  /** Nothing left to swap (every set is logged), or the exercise is not in this session. */
+  | { status: 'refused'; reason: 'nothing_left' | 'per_side' | 'unknown_exercise' }
+
+/**
+ * C2 "This workout only": the not-yet-completed sets of `fromExerciseId` become `toExerciseId`
+ * at `stationId`; logged sets keep the original exercise and station. S20: their loads come
+ * from the new exercise's comparable history, else stay empty (the hint names the old load).
+ * A per-side lift and a two-handed one never swap into each other (their rows differ).
+ */
+export function swapInWorkout(
+  engine: SyncEngine,
+  workoutId: string,
+  fromExerciseId: string,
+  toExerciseId: string,
+  opts: WriteOpts & { stationId?: string | null },
+): SwapResult {
+  const view = engine.view()
+  const lookup = lookupOf(view)
+  const to = lookup(toExerciseId)
+  if (to === undefined) return { status: 'refused', reason: 'unknown_exercise' }
+  if ((lookup(fromExerciseId)?.perSide ?? false) !== to.perSide)
+    return { status: 'refused', reason: 'per_side' }
+  const open = setRowsOf(view, workoutId).filter(
+    (row) => row.exerciseId === fromExerciseId && row.completedAt === null,
+  )
+  if (open.length === 0) return { status: 'refused', reason: 'nothing_left' }
+  const prefill = swapPrefill(view, toExerciseId)
+  return guarded(engine, workoutId, opts, () => {
+    const result = transact(engine, workoutId, (w) => {
+      for (const row of open)
+        w.updateSet(row.id, {
+          exerciseId: toExerciseId,
+          stationId: opts.stationId ?? null,
+          load: row.kind === 'working' ? prefill : null,
+        })
+    })
+    if (result.status === 'saved') {
+      for (const row of open) opts.store?.clearDraft(row.id)
+      try {
+        opts.store?.setSwapSource(workoutId, toExerciseId, fromExerciseId)
+      } catch {
+        // The hint is a convenience; the empty load is the guard (S20).
+      }
+    }
+    return result
+  })
+}
+
+/**
+ * S20: "Last on Barbell Bench Press: 80 kg" for an undone set with no load and no comparable
+ * history, from the exercise it was swapped from or its own history under another meaning.
+ */
+export function loadHint(
+  view: RowReader,
+  setId: string,
+  store: Pick<SessionStore, 'swapSource'> | undefined,
+  unit: 'kg' | 'lb',
+): string | null {
+  const row = view.read('sets', setId)
+  if (row === undefined) return null
+  const set = setRow.parse(row) as SetRowData
+  if (set.completedAt !== null || set.load !== null) return null
+  const lookup = lookupOf(view)
+  const exercise = lookup(set.exerciseId)
+  if (exercise === undefined) return null
+  const from = store?.swapSource(set.workoutId, set.exerciseId) ?? null
+  const ids = new Set([set.exerciseId, ...(from === null ? [] : [from])])
+  const { load, hint } = loadPrefill(
+    { exerciseId: set.exerciseId, loadMeans: loadMeansOf(exercise) },
+    loadSources(view, ids),
+  )
+  if (load !== null || hint === null || hint.load === null) return null
+  const name = lookup(hint.exerciseId)?.name ?? 'another exercise'
+  return `Last on ${name}: ${loadText(hint.load, unit, hint.loadMeans)}`
+}
+
+/**
+ * C1: the station for an exercise block's sets. It can change until a set of the block is
+ * logged; after that it is fixed (`locked`) and changing it needs a swap.
+ */
+export function setStation(
+  engine: SyncEngine,
+  workoutId: string,
+  setId: string,
+  stationId: string | null,
+  opts: WriteOpts,
+): Saved | Refusal | { status: 'locked' } {
+  const block = blockOf(setRowsOf(engine.view(), workoutId), setId)
+  if (block.some((row) => row.completedAt !== null)) return { status: 'locked' }
+  return guarded(engine, workoutId, opts, () =>
+    transact(engine, workoutId, (w) => {
+      for (const row of block) w.updateSet(row.id, { stationId })
+    }),
+  )
+}
+
+/** C2 "Also update my plan": the routine item with the exercise swapped, not yet written. */
+export interface PlanSwapPreview {
+  before: RoutineItem
+  /** Sets, reps, rest and rule kept; only the exercise and station change. */
+  item: RoutineItem
+  /** Where the next session starts: the new exercise's comparable history, else empty. */
+  startLoad: Load | null
+}
+
+export function previewPlanSwap(
+  view: RowReader,
+  itemId: string,
+  toExerciseId: string,
+  stationId: string | null,
+): PlanSwapPreview | null {
+  const row = view.read('routine_items', itemId)
+  if (row === undefined || typeof row.routineId !== 'string') return null
+  const before = routineOf(view, row.routineId)?.items.find((item) => item.id === itemId)
+  if (before === undefined) return null
+  return {
+    before,
+    item: { ...before, exerciseId: toExerciseId, stationId },
+    startLoad: swapPrefill(view, toExerciseId),
+  }
+}
+
+/** Accepting the preview writes only that item's exercise and station. */
+export function acceptPlanSwap(
+  engine: SyncEngine,
+  preview: PlanSwapPreview,
+): { status: 'saved' } | { status: 'failed'; error: unknown } {
+  try {
+    engine.mutate('updateRoutineItem', {
+      id: preview.item.id,
+      patch: { exerciseId: preview.item.exerciseId, stationId: preview.item.stationId ?? null },
+    })
+    return { status: 'saved' }
+  } catch (error) {
+    return { status: 'failed', error }
   }
 }

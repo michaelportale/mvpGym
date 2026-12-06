@@ -22,13 +22,22 @@ import {
   Text,
   TextField,
 } from '../../ui/index.ts'
-import { lookupOf, trainingSettings, workoutsOf } from '../train/session-model.ts'
+import { loadText } from '../train/format.ts'
+import { ReplacementSheet } from '../train/ReplacementSheet.tsx'
+import {
+  acceptPlanSwap,
+  lookupOf,
+  previewPlanSwap,
+  trainingSettings,
+  workoutsOf,
+} from '../train/session-model.ts'
 import { useUnit } from '../train/use-train.ts'
 import {
   canSave,
   type ItemAction,
   type ItemDraft,
   itemErrors,
+  itemPatch,
   itemTargets,
   openDraft,
   PYRAMID_RULE_NOTE,
@@ -66,7 +75,10 @@ export function ItemScreen({ itemId }: { itemId: string }) {
         <Empty title="This exercise is no longer in the routine." />
       </Screen>
     )
-  return <ItemEditor key={itemId} engineItem={stored} exercise={exercise} />
+  // Replacing the exercise remounts the editor with a fresh draft.
+  return (
+    <ItemEditor key={`${itemId}:${stored.exerciseId}`} engineItem={stored} exercise={exercise} />
+  )
 }
 
 function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercise: Exercise }) {
@@ -78,6 +90,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const haptics = useHaptics()
   const [draft, setDraft] = useState<ItemDraft>(() => openDraft(engineItem, unit))
   const [error, setError] = useState<string | null>(null)
+  const [replacing, setReplacing] = useState(false)
   const workouts = workoutsOf(view)
   const ctx = { exercise, unit, workouts }
   const act = (action: ItemAction) => setDraft((d) => reduceItem(d, action, ctx))
@@ -87,6 +100,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const rules = ruleOptions(draft, ctx)
   const stations = stationChoices(view, exercise.id)
   const currentStation = stationName(view, item.stationId)
+  const edited = Object.keys(itemPatch(engineItem, draft)).length > 0
   const targets = itemTargets(item, exercise, workouts)
   const restDefault =
     trainingSettings(view).restSeconds ?? ruleValue('rest-defaults', 'restSeconds')
@@ -113,6 +127,30 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
     if (result.status === 'failed') haptics.play('write-failed')
     setError(message)
     announcer.failure(message)
+  }
+
+  /** C2 "Replace": a preview of the item with the new exercise; only Accept writes it. */
+  async function replace(toId: string, stationId: string | null) {
+    setReplacing(false)
+    const preview = previewPlanSwap(view, engineItem.id, toId, stationId)
+    if (preview === null) return
+    const toName = lookupOf(view)(toId)?.name ?? 'the new exercise'
+    const ok = await confirm({
+      title: `Replace ${exercise.name}?`,
+      message: `${toName} takes its place, keeping its sets, reps, rest and rule. ${
+        preview.startLoad === null
+          ? 'The weight starts empty next time.'
+          : `Next time starts from ${loadText(preview.startLoad, unit)}.`
+      }`,
+      confirmLabel: 'Replace',
+    })
+    if (!ok) return
+    if (acceptPlanSwap(host.engine, preview).status === 'saved')
+      announcer.success(`${exercise.name} replaced by ${toName}`)
+    else {
+      haptics.play('write-failed')
+      setError('Could not replace it on this phone. Try again.')
+    }
   }
 
   async function remove() {
@@ -413,7 +451,23 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
       </Card>
 
       <Button title="Save" disabled={!canSave(draft)} onPress={save} />
+      <Button
+        variant="secondary"
+        title="Replace exercise"
+        disabled={edited}
+        accessibilityHint={
+          edited
+            ? 'Save your changes first'
+            : 'Shows exercises that work the same main muscle, with reasons'
+        }
+        onPress={() => setReplacing(true)}
+      />
       <Button variant="destructive" title="Remove from routine" onPress={() => void remove()} />
+      <ReplacementSheet
+        source={replacing ? { exerciseId: exercise.id, name: exercise.name } : null}
+        onClose={() => setReplacing(false)}
+        onPick={(toId, stationId) => void replace(toId, stationId)}
+      />
     </Screen>
   )
 }

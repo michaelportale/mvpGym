@@ -18,13 +18,14 @@ import {
   confirm,
   Empty,
   FadeIn,
+  ListRow,
   Screen,
   Sheet,
   Tap,
   Text,
   TextField,
 } from '../../ui/index.ts'
-import { stationName } from '../plan/stations-model.ts'
+import { stationChoices, stationName } from '../plan/stations-model.ts'
 import { AddExerciseSheet } from './AddExerciseSheet.tsx'
 import { deviceNow } from './clock.ts'
 import { FinishSummaryScreen } from './FinishSummaryScreen.tsx'
@@ -48,11 +49,13 @@ import {
   setName,
 } from './format.ts'
 import { OvernightSheet } from './OvernightSheet.tsx'
+import { ReplacementSheet } from './ReplacementSheet.tsx'
 import { RestDock } from './RestDock.tsx'
 import { alertsOffNotice, nextLine } from './rest-alerts.ts'
 import { controlRest, type RestControl } from './rest-model.ts'
 import { SetEditor } from './SetEditor.tsx'
 import {
+  acceptPlanSwap,
   addBurst,
   addDrop,
   addExercise,
@@ -72,10 +75,13 @@ import {
   closeEditor as forgetEditor,
   keepDraft,
   leaveSuperset,
+  loadHint,
+  lookupOf,
   moveExercise,
   type PrimaryAction,
   pinExerciseNote,
   plateLineFor,
+  previewPlanSwap,
   primaryAction,
   type Refusal,
   removeExercise,
@@ -86,7 +92,9 @@ import {
   type SetEdit,
   sessionView,
   setSessionNote,
+  setStation,
   supersetWithNext,
+  swapInWorkout,
   type UndoToken,
   undo,
   undoneLogOf,
@@ -100,6 +108,12 @@ type Outcome =
   | { status: 'saved' | 'logged'; undo: UndoToken }
   | Refusal
   | { status: 'last_set' | 'locked' | 'refused' }
+
+const SWAP_REFUSED = {
+  nothing_left: 'Every set of this exercise is logged; there is nothing left to swap.',
+  per_side: 'That exercise is logged one side at a time and this one is not, so it cannot swap in.',
+  unknown_exercise: 'That exercise is no longer available.',
+} as const
 
 const REFUSED_TEXT = {
   last_set: 'An exercise keeps its last set. Remove the exercise instead.',
@@ -155,6 +169,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const [adding, setAdding] = useState(false)
   const [noteFor, setNoteFor] = useState<ExerciseGroup | null>(null)
   const [menuFor, setMenuFor] = useState<ExerciseGroup | null>(null)
+  const [swapFor, setSwapFor] = useState<ExerciseGroup | null>(null)
+  const [stationFor, setStationFor] = useState<ExerciseGroup | null>(null)
   const [error, setError] = useState<string | null>(null)
   /** The open editor's values, written as a draft when the app leaves (S1). */
   const editorValues = useRef<EditorValues | null>(null)
@@ -374,6 +390,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         steppers={prefs.showSteppers}
         large={focus !== undefined}
         plates={(load) => plateText(plateLineFor(view, workoutId, set.id, load), unit)}
+        loadHint={loadHint(view, set.id, store, unit)}
         onChange={(entry) => {
           // Only typed changes become a draft; untouched planned values stay as they are.
           const base = set.draft ?? set
@@ -414,6 +431,42 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         {...(focus ? { onSkip: focus.skip } : {})}
       />
     )
+  }
+
+  /** C2: swap the sets not yet done; then offer to update the routine item too (a preview). */
+  async function swap(group: ExerciseGroup, toId: string, stationId: string | null) {
+    const toName = lookupName(toId)
+    const result = swapInWorkout(engine, workoutId, group.exerciseId, toId, {
+      ...opts(),
+      stationId,
+    })
+    if (result.status === 'refused') {
+      const message = SWAP_REFUSED[result.reason]
+      announcer.say(message)
+      setError(message)
+      return
+    }
+    if (!settle(result, `${group.name} swapped for ${toName}`)) return
+    setSwapFor(null)
+    const preview =
+      group.item === null ? null : previewPlanSwap(engine.view(), group.item.id, toId, stationId)
+    if (preview === null) return
+    const accepted = await confirm({
+      title: 'Also update your plan?',
+      message: `The routine will use ${toName} instead of ${group.name}, keeping its sets, reps, rest and rule. ${
+        preview.startLoad === null
+          ? 'The weight starts empty next time.'
+          : `Next time starts from ${loadText(preview.startLoad, unit)}.`
+      } Not now keeps the change to this workout only.`,
+      confirmLabel: 'Update plan',
+    })
+    if (!accepted) return
+    if (acceptPlanSwap(engine, preview).status === 'saved') announcer.success('Plan updated')
+    else fail()
+  }
+
+  function lookupName(exerciseId: string): string {
+    return lookupOf(view)(exerciseId)?.name ?? 'the new exercise'
   }
 
   async function removeGroup(group: ExerciseGroup) {
@@ -626,6 +679,17 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           setMenuFor(null)
           setNoteFor(group)
         }}
+        onSwap={(group) => {
+          setMenuFor(null)
+          setSwapFor(group)
+        }}
+        stationsFor={(group) =>
+          group.sets.some((set) => set.done) ? [] : stationChoices(view, group.exerciseId)
+        }
+        onStation={(group) => {
+          setMenuFor(null)
+          setStationFor(group)
+        }}
         onRemove={(group) => {
           setMenuFor(null)
           void removeGroup(group)
@@ -648,6 +712,47 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           if (settle(result, `${exercise.name} added`)) setAdding(false)
         }}
       />
+
+      <ReplacementSheet
+        source={swapFor}
+        onClose={() => setSwapFor(null)}
+        onPick={(toId, stationId) => {
+          if (swapFor !== null) void swap(swapFor, toId, stationId)
+        }}
+      />
+
+      <Sheet
+        visible={stationFor !== null}
+        title={stationFor === null ? 'Station' : `${stationFor.name} station`}
+        onClose={() => setStationFor(null)}
+      >
+        {stationFor !== null && (
+          <View style={styles.sheet}>
+            {[
+              ...stationChoices(view, stationFor.exerciseId),
+              { id: null as string | null, name: 'No station' },
+            ].map((station) => (
+              <ListRow
+                key={station.id ?? 'none'}
+                title={station.name}
+                onPress={() => {
+                  const first = stationFor.sets[0]
+                  if (first === undefined) return
+                  const result = setStation(engine, workoutId, first.id, station.id, opts())
+                  if (result.status === 'locked') {
+                    const message = 'A set is logged, so the station is fixed. Swap to change it.'
+                    announcer.say(message)
+                    setError(message)
+                    setStationFor(null)
+                    return
+                  }
+                  if (settle(result, `${stationFor.name} at ${station.name}`)) setStationFor(null)
+                }}
+              />
+            ))}
+          </View>
+        )}
+      </Sheet>
 
       <NoteSheet
         group={noteFor}
@@ -1012,6 +1117,9 @@ function ExerciseMenu({
   onLeave,
   onWithin,
   onNote,
+  onSwap,
+  stationsFor,
+  onStation,
   onRemove,
 }: {
   group: ExerciseGroup | null
@@ -1021,6 +1129,11 @@ function ExerciseMenu({
   onLeave: (group: ExerciseGroup) => void
   onWithin: (group: ExerciseGroup, direction: 'up' | 'down') => void
   onNote: (group: ExerciseGroup) => void
+  /** C2: swap the sets not yet done for another exercise. */
+  onSwap: (group: ExerciseGroup) => void
+  /** C1: stations that can take this exercise; empty once a set is logged (then it is fixed). */
+  stationsFor: (group: ExerciseGroup) => readonly unknown[]
+  onStation: (group: ExerciseGroup) => void
   onRemove: (group: ExerciseGroup) => void
 }) {
   const at = group === null ? -1 : session.groups.findIndex((g) => g.key === group.key)
@@ -1065,6 +1178,22 @@ function ExerciseMenu({
               title="Note"
               accessibilityHint="Pins a note to this exercise in the routine"
               onPress={() => onNote(group)}
+            />
+          )}
+          {group.sets.some((set) => !set.done) && (
+            <Button
+              variant="secondary"
+              title="Swap exercise"
+              accessibilityHint="Replaces it for the sets not yet done; logged sets keep it"
+              onPress={() => onSwap(group)}
+            />
+          )}
+          {stationsFor(group).length > 0 && (
+            <Button
+              variant="secondary"
+              title="Change station"
+              accessibilityHint="Fixed once a set is logged"
+              onPress={() => onStation(group)}
             />
           )}
           <Button variant="destructive" title="Remove exercise" onPress={() => onRemove(group)} />
