@@ -1,4 +1,4 @@
-import { MUSCLES, NO_FILTERS } from '@gym-next/core'
+import { exerciseById, MUSCLES, NO_FILTERS } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { blankForm, ownExercises, saveCustom } from '../plan/custom-exercise-model.ts'
 import { newId, onDb } from '../train/train-fixtures.ts'
@@ -99,5 +99,22 @@ describe('exercises list model (P5)', () => {
     const query = { text: 'belt squat', filters: NO_FILTERS }
     expect(pickerList(own, query).rows.map((r) => r.id)).toContain(id)
     expect(pickerList(own, query, id).rows.map((r) => r.id)).not.toContain(id)
+  })
+
+  it('picker mode leaves out a catalogue exercise being swapped away, in every list it shows', () => {
+    const id = 'Barbell_Bench_Press_-_Medium_Grip'
+    const name = exerciseById(id)?.name ?? ''
+    const ids = (list: ReturnType<typeof pickerList>) =>
+      [...list.rows, ...list.didYouMean, ...list.similar].map((r) => r.id)
+    const byName = { text: name, filters: NO_FILTERS }
+    const typo = { text: name.replace('Bench', 'Bnech'), filters: NO_FILTERS }
+    const everything = { text: '', filters: NO_FILTERS }
+    expect(ids(pickerList([], byName))).toContain(id)
+    expect(ids(pickerList([], typo))).toContain(id)
+    expect(ids(pickerList([], byName, id))).not.toContain(id)
+    expect(ids(pickerList([], typo, id))).not.toContain(id)
+    const all = pickerList([], everything)
+    const without = pickerList([], everything, id)
+    expect(without.rows.length + without.hidden).toBe(all.rows.length + all.hidden - 1)
   })
 })

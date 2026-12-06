@@ -68,12 +68,18 @@ export function rowOf(exercise: Exercise): ExerciseListRow {
   }
 }
 
-export function exerciseList(own: readonly Exercise[], query: ListQuery): ExerciseList {
+export function exerciseList(
+  own: readonly Exercise[],
+  query: ListQuery,
+  /** An exercise never offered, own or catalogue (the one a swap replaces). */
+  excludeId?: string,
+): ExerciseList {
   const { text, filters } = query
-  const results = searchExercises(text, own, filters)
-  const options = chipOptions(searchExercises(text, own), filters)
+  const offered = (exercise: Exercise) => exercise.id !== excludeId
+  const results = searchExercises(text, own, filters).filter(offered)
+  const options = chipOptions(searchExercises(text, own).filter(offered), filters)
   const searching = normalize(text).length > 0
-  const all = [...own, ...CATALOGUE]
+  const all = [...own, ...CATALOGUE].filter(offered)
   const shown = new Set(results.map((exercise) => exercise.id))
   const near = searching ? closeMatches(text, all) : []
   return {
@@ -112,10 +118,7 @@ export function pickerList(
   /** An exercise never offered (the one a swap replaces). */
   excludeId?: string,
 ): ExerciseList & { hidden: number } {
-  const list = exerciseList(
-    excludeId === undefined ? own : own.filter((e) => e.id !== excludeId),
-    query,
-  )
+  const list = exerciseList(own, query, excludeId)
   return {
     ...list,
     rows: list.rows.slice(0, PICKER_LIMIT),
