@@ -6,8 +6,10 @@ import {
   flagMessage,
   loadText,
   plateText,
+  rowCues,
   rowTag,
   setName,
+  setRowText,
   wallTime,
 } from './format.ts'
 
@@ -83,5 +85,26 @@ describe('train format', () => {
     expect(
       plateText({ perSide: [20, 2.5], loadable: 65, remainder: 1, barOnly: false }, 'kg'),
     ).toBe('Per side: 20 + 2.5 kg. Loads 65 kg, 1 kg short')
+  })
+
+  it('a set row with an empty field says it is not set, never a dash', () => {
+    const kg = { value: 100, unit: 'kg' } as const
+    expect(setRowText(kg, 8, 'kg')).toBe('100 kg × 8')
+    expect(setRowText(kg, null, 'kg')).toBe('100 kg, reps not set')
+    expect(setRowText(null, 8, 'kg')).toBe('No weight × 8')
+    expect(setRowText(null, null, 'kg')).toBe('Weight and reps not set')
+    expect(setRowText({ value: 20, unit: 'lb' }, 10, 'lb', 'each')).toBe('20 lb each × 10')
+  })
+
+  it('done, current and to-do rows differ by a mark or word, not colour alone', () => {
+    for (const draft of [null, 'draft', 'not_saved'] as const) {
+      const done = rowCues('done', draft).join()
+      const active = rowCues('active', draft).join()
+      const pending = rowCues('pending', draft).join()
+      expect(new Set([done, active, pending]).size).toBe(3)
+    }
+    expect(rowCues('done', null)).toEqual(['tick'])
+    expect(rowCues('active', 'draft')).toEqual(['Draft', 'Next'])
+    expect(rowCues('pending', 'not_saved')).toEqual(['Not saved'])
   })
 })

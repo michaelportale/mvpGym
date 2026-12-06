@@ -14,8 +14,8 @@ export interface SheetProps {
 }
 
 /**
- * A bottom sheet over a scrim. Smoked glass, or a solid surface under Reduce Transparency; it
- * appears instantly under Reduce Motion.
+ * A bottom sheet over a scrim, on an opaque raised surface so the screen behind never shows
+ * through (and Reduce Transparency has nothing to swap). It appears instantly under Reduce Motion.
  */
 export function Sheet({ visible, title, onClose, children }: SheetProps) {
   const prefs = usePrefs()
@@ -35,11 +35,7 @@ export function Sheet({ visible, title, onClose, children }: SheetProps) {
         />
         <View
           accessibilityViewIsModal
-          style={[
-            styles.panel,
-            { backgroundColor: prefs.reduceTransparency ? colors.surfaceRaised : colors.glass },
-            { paddingBottom: insets.bottom + spacing.lg },
-          ]}
+          style={[styles.panel, { paddingBottom: insets.bottom + spacing.lg }]}
         >
           <View style={styles.header}>
             <Text variant="headline" accessibilityRole="header" style={styles.title}>
@@ -64,6 +60,7 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
   panel: {
     maxHeight: '85%',
+    backgroundColor: colors.surfaceRaised,
     borderTopLeftRadius: radii.lg,
     borderTopRightRadius: radii.lg,
     paddingHorizontal: spacing.lg,

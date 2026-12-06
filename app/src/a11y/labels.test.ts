@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  doneLabel,
+  elapsedLabel,
   exerciseStillsLabel,
   friendCodeLabel,
+  loadStepLabel,
   loadWords,
   movedAnnouncement,
   moveLabel,
@@ -13,6 +16,7 @@ import {
   rirChipLabel,
   rirWords,
   setRowLabel,
+  warmupLabel,
 } from './labels.ts'
 
 describe('a11y labels', () => {
@@ -139,5 +143,35 @@ describe('a11y labels', () => {
 
   it('a friend code is spelled out one character at a time, without the dash', () => {
     expect(friendCodeLabel('AB0DE-12345')).toBe('Code A B 0 D E, 1 2 3 4 5')
+  })
+
+  it('keypad load chips read the change in words', () => {
+    expect(loadStepLabel(-1, 2.5, 'kg')).toBe('Minus 2.5 kilograms')
+    expect(loadStepLabel(2, 10, 'lb')).toBe('Plus 10 pounds')
+    expect(loadStepLabel(1, 1, 'kg')).toBe('Plus 1 kilogram')
+  })
+
+  it('the one-tap Done button reads what it logs in words', () => {
+    expect(doneLabel({ load: { value: 100, unit: 'kg' }, loadMeans: null, reps: 8 })).toBe(
+      'Done, 100 kilograms, 8 reps',
+    )
+    expect(
+      doneLabel({ load: { value: 20, unit: 'lb' }, loadMeans: 'each', reps: 1, side: 'left' }),
+    ).toBe('Done, left side, 20 pounds each, 1 rep')
+  })
+
+  it('the warm-up ramp reads each set in words', () => {
+    expect(
+      warmupLabel([
+        { load: { value: 40, unit: 'kg' }, reps: 5 },
+        { load: { value: 60, unit: 'kg' }, reps: 3 },
+      ]),
+    ).toBe('Warm up first: 40 kilograms for 5 reps, then 60 kilograms for 3 reps')
+  })
+
+  it('elapsed time reads hours, minutes and seconds in words', () => {
+    expect(elapsedLabel(245_000)).toBe('Elapsed 4 minutes 5 seconds')
+    expect(elapsedLabel(3_725_000)).toBe('Elapsed 1 hour 2 minutes 5 seconds')
+    expect(elapsedLabel(0)).toBe('Elapsed 0 seconds')
   })
 })

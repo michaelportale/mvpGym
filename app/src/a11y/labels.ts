@@ -95,11 +95,13 @@ export function rirChipLabel(chip: RirChip): string {
 
 function durationWords(ms: number): string {
   const total = Math.ceil(Math.max(0, ms) / 1000)
-  const m = Math.floor(total / 60)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
   const s = total % 60
   const parts: string[] = []
+  if (h > 0) parts.push(`${h} ${h === 1 ? 'hour' : 'hours'}`)
   if (m > 0) parts.push(`${m} ${m === 1 ? 'minute' : 'minutes'}`)
-  if (s > 0 || m === 0) parts.push(`${s} ${s === 1 ? 'second' : 'seconds'}`)
+  if (s > 0 || total === 0) parts.push(`${s} ${s === 1 ? 'second' : 'seconds'}`)
   return parts.join(' ')
 }
 
@@ -128,4 +130,33 @@ export function friendCodeLabel(code: string): string {
     .split('-')
     .map((part) => part.split('').join(' '))
     .join(', ')}`
+}
+
+/** The session clock: "Elapsed 4 minutes 5 seconds". */
+export function elapsedLabel(ms: number): string {
+  return `Elapsed ${durationWords(Math.floor(Math.max(0, ms) / 1000) * 1000)}`
+}
+
+/** A keypad load chip: "Minus 2.5 kilograms", "Plus 10 pounds". */
+export function loadStepLabel(steps: number, amount: number, unit: 'kg' | 'lb'): string {
+  return `${steps < 0 ? 'Minus' : 'Plus'} ${loadWords({ value: amount, unit }, null)}`
+}
+
+/** The one-tap Done button: "Done, left side, 20 pounds each, 8 reps". */
+export function doneLabel(input: {
+  load: Load | null
+  loadMeans: LoadMeans | null
+  reps: number | null
+  side?: 'left' | 'right' | null
+}): string {
+  const parts = ['Done']
+  if (input.side) parts.push(`${input.side} side`)
+  parts.push(loadWords(input.load, input.loadMeans), repsWords(input.reps))
+  return parts.join(', ')
+}
+
+/** The warm-up offer: "Warm up first: 40 kilograms for 5 reps, then 60 kilograms for 3 reps". */
+export function warmupLabel(sets: readonly { load: Load | null; reps: number | null }[]): string {
+  const each = sets.map((set) => `${loadWords(set.load, null)} for ${repsWords(set.reps)}`)
+  return `Warm up first: ${each.join(', then ')}`
 }

@@ -19,8 +19,6 @@ export const colors = {
   /** Text and glyphs on an accent or danger fill. */
   onAccent: '#0A1520',
   danger: '#FF6B78',
-  /** Smoked glass for sheets; Reduce Transparency swaps in `surfaceRaised`. */
-  glass: 'rgba(29, 33, 38, 0.92)',
   scrim: 'rgba(0, 0, 0, 0.6)',
 } as const
 

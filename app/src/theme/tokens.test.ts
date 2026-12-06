@@ -44,6 +44,11 @@ describe('colour tokens', () => {
       expect(contrastRatio(mark, against)).toBeGreaterThanOrEqual(3)
   })
 
+  it('every surface is opaque, so sheets never show the screen behind (only the scrim dims)', () => {
+    for (const [name, value] of Object.entries(colors))
+      if (name !== 'scrim') expect(value, name).toMatch(/^#[0-9A-F]{6}$/i)
+  })
+
   it('text levels and danger read on every surface', () => {
     for (const surface of surfaces) {
       expect(contrastRatio(colors.text, surface)).toBeGreaterThanOrEqual(7)

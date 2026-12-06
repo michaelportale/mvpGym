@@ -10,6 +10,7 @@ import {
   type SetKind,
   type Unit,
 } from '@gym-next/core'
+import { NOT_SET, type SetRowState } from '../../a11y/labels.ts'
 
 const DISPLAY_STEP = 0.1
 
@@ -28,6 +29,35 @@ export function loadText(load: Load | null, unit: Unit, loadMeans?: LoadMeans | 
   const shown = displayLoad(load, unit)
   if (shown === null) return 'No weight'
   return `${shown.value} ${shown.unit}${loadMeans === 'each' ? ' each' : ''}`
+}
+
+/**
+ * A set row's figures: "100 kg × 8", or plain words for an empty field ("100 kg, reps not set",
+ * "Weight and reps not set"), never a dash.
+ */
+export function setRowText(
+  load: Load | null,
+  reps: number | null,
+  unit: Unit,
+  loadMeans?: LoadMeans | null,
+): string {
+  if (load === null && reps === null) return `Weight and reps ${NOT_SET}`
+  const weight = loadText(load, unit, loadMeans)
+  return reps === null ? `${weight}, reps ${NOT_SET}` : `${weight} × ${reps}`
+}
+
+export type RowCue = 'tick' | 'Next' | 'Draft' | 'Not saved'
+
+/**
+ * What marks a set row besides its colour (F4.7): a tick when done, "Next" on the current set,
+ * and "Draft" or "Not saved" on typed values that are not logged.
+ */
+export function rowCues(state: SetRowState, draft: 'draft' | 'not_saved' | null): RowCue[] {
+  const cues: RowCue[] = []
+  if (draft !== null) cues.push(draft === 'draft' ? 'Draft' : 'Not saved')
+  if (state === 'done') cues.push('tick')
+  if (state === 'active') cues.push('Next')
+  return cues
 }
 
 /** The parts of a set row that name it. */

@@ -47,6 +47,7 @@ export function SetEditor({
   onAddBurst,
   onSkip,
   large = false,
+  message = null,
 }: {
   set: SessionSet
   /** The routine item's target RIR, shown as a hint only (never as the selected chip). */
@@ -73,6 +74,8 @@ export function SetEditor({
   onSkip?: () => void
   /** S19 Focus: large load and reps. */
   large?: boolean
+  /** A refusal or failure from this editor's last action, shown here rather than behind the sheet. */
+  message?: string | null
 }) {
   const [state, dispatch] = useReducer(editorReducer, set, (s) =>
     initialEditor({ ...s, targetRir }, unit),
@@ -94,12 +97,19 @@ export function SetEditor({
 
   return (
     <View style={styles.editor}>
+      {message !== null && (
+        <Text tone="danger" accessibilityLiveRegion="polite">
+          {message}
+        </Text>
+      )}
       {set.draft?.notSaved === true && (
         <Text tone="danger">These values were not saved. Log the set again to retry.</Text>
       )}
       {set.locked.load ? (
         <View style={styles.locked} accessible>
-          <Text variant="number">{`Weight ${loadText(shownLoad, unit, loadMeans)}`}</Text>
+          <Text variant="number" accessibilityLabel={`Weight, ${loadWords(shownLoad, loadMeans)}`}>
+            {`Weight ${loadText(shownLoad, unit, loadMeans)}`}
+          </Text>
           <Text variant="secondary" tone="secondary">
             {set.locked.reps
               ? 'This side is logged. To change it, mark this side not done.'

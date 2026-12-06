@@ -1,5 +1,6 @@
 import type { KeypadKey } from '@gym-next/core'
 import { StyleSheet, View } from 'react-native'
+import { loadStepLabel } from '../../a11y/labels.ts'
 import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
 import { Button, Tap, Text } from '../../ui/index.ts'
 
@@ -46,7 +47,7 @@ export function Keypad({
               <Tap
                 key={steps}
                 onPress={() => onChip(steps)}
-                accessibilityLabel={`${steps < 0 ? 'Minus' : 'Plus'} ${amount} ${unit}`}
+                accessibilityLabel={loadStepLabel(steps, amount, unit)}
                 style={styles.chip}
               >
                 <Text variant="number">{`${steps < 0 ? '−' : '+'}${amount}`}</Text>

@@ -2,10 +2,13 @@ import type { PlausibilityFlag, RuleId, WarmupSet } from '@gym-next/core'
 import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { AppState, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native'
 import {
+  doneLabel,
+  elapsedLabel,
   movedAnnouncement,
   moveLabel,
   moveRefusedAnnouncement,
   setRowLabel,
+  warmupLabel,
 } from '../../a11y/labels.ts'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
 import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
@@ -45,8 +48,10 @@ import {
   flagMessage,
   loadText,
   plateText,
+  rowCues,
   rowTag,
   setName,
+  setRowText,
 } from './format.ts'
 import { OvernightSheet } from './OvernightSheet.tsx'
 import { ReplacementSheet } from './ReplacementSheet.tsx'
@@ -172,6 +177,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const [swapFor, setSwapFor] = useState<ExerciseGroup | null>(null)
   const [stationFor, setStationFor] = useState<ExerciseGroup | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** The bottom docks' height: the scroll content ends this far up so nothing hides under them. */
+  const [dockHeight, setDockHeight] = useState(0)
   /** The open editor's values, written as a draft when the app leaves (S1). */
   const editorValues = useRef<EditorValues | null>(null)
   const [guard] = useState(() => createTapGuard(timing.repeatTapGuard))
@@ -357,9 +364,16 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   }
 
   const editingSet = findSet(session, editing)
+  /** Opens a set's editor without carrying in a message from an earlier action. */
+  const openEditor = (setId: string) => {
+    setError(null)
+    setEditing(setId)
+  }
   const closeEditor = () => {
     editorValues.current = null
     setEditing(null)
+    // A refusal shown in the sheet goes with it (it was announced when it happened).
+    setError(null)
     try {
       forgetEditor(store, workoutId)
     } catch {
@@ -389,6 +403,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         unit={unit}
         steppers={prefs.showSteppers}
         large={focus !== undefined}
+        message={focus ? null : error}
         plates={(load) => plateText(plateLineFor(view, workoutId, set.id, load), unit)}
         loadHint={loadHint(view, set.id, store, unit)}
         onChange={(entry) => {
@@ -513,130 +528,139 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           {error}
         </Text>
       )}
-      {layout === 'focus' ? (
-        <FocusView session={session} editor={editorFor} />
-      ) : (
-        <ScrollView
-          ref={scroll}
-          style={styles.fill}
-          contentContainerStyle={styles.list}
-          keyboardShouldPersistTaps="handled"
-          automaticallyAdjustKeyboardInsets
+      <View style={styles.fill}>
+        {layout === 'focus' ? (
+          <FocusView session={session} editor={editorFor} bottomInset={dockHeight} />
+        ) : (
+          <ScrollView
+            ref={scroll}
+            style={styles.fill}
+            contentContainerStyle={[styles.list, { paddingBottom: dockHeight + spacing.xl }]}
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
+          >
+            {session.groups.length === 0 && (
+              <Empty title="No exercises yet" message="Add the first exercise to start logging." />
+            )}
+            {session.groups.map((group, index) => (
+              <View
+                key={group.key}
+                onLayout={(event) => {
+                  // Reopening lands on the current set (S1): scroll its card into view once.
+                  const holdsCurrent = group.sets.some((s) => s.id === session.currentSetId)
+                  if (!holdsCurrent || scrolledToCurrent.current) return
+                  scrolledToCurrent.current = true
+                  scroll.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false })
+                }}
+              >
+                <ExerciseCard
+                  group={group}
+                  partners={partnersOf(session, group)}
+                  unit={unit}
+                  warmup={warmupPrompt(view, workoutId, group.key, drafts)}
+                  onAddWarmups={() => {
+                    const result = addWarmups(
+                      engine,
+                      workoutId,
+                      group.key,
+                      { newId: newRowId },
+                      opts(),
+                    )
+                    if (result.status === 'none') refreshDrafts()
+                    else settle(result, `Warm-ups added to ${group.name}`)
+                  }}
+                  onWhy={setWhy}
+                  currentSetId={session.currentSetId}
+                  first={index === 0}
+                  last={index === session.groups.length - 1}
+                  onEdit={openEditor}
+                  onRetry={(set) => void complete(set, group, 'as_prescribed')}
+                  onMove={(direction) => move(group, direction)}
+                  onSetCurrent={(setId) => {
+                    setPointer(setId)
+                    announcer.say(`${group.name} is current`)
+                  }}
+                  onAddSet={(setId) =>
+                    settle(
+                      addSet(engine, setId, { newId: newRowId }, opts()),
+                      `Set added to ${group.name}`,
+                    )
+                  }
+                  onMore={() => setMenuFor(group)}
+                />
+              </View>
+            ))}
+            <Button variant="secondary" title="Add exercise" onPress={() => setAdding(true)} />
+            <SessionNote
+              note={session.workout.note}
+              onSave={(text) =>
+                settle(setSessionNote(engine, workoutId, text, opts()), 'Note saved')
+              }
+            />
+            <Button variant="destructive" title="Discard session" onPress={() => void discard()} />
+          </ScrollView>
+        )}
+        <View
+          style={styles.docks}
+          onLayout={(event) => setDockHeight(event.nativeEvent.layout.height)}
         >
-          {session.groups.length === 0 && (
-            <Empty title="No exercises yet" message="Add the first exercise to start logging." />
-          )}
-          {session.groups.map((group, index) => (
-            <View
-              key={group.key}
-              onLayout={(event) => {
-                // Reopening lands on the current set (S1): scroll its card into view once.
-                const holdsCurrent = group.sets.some((s) => s.id === session.currentSetId)
-                if (!holdsCurrent || scrolledToCurrent.current) return
-                scrolledToCurrent.current = true
-                scroll.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false })
-              }}
-            >
-              <ExerciseCard
-                group={group}
-                partners={partnersOf(session, group)}
-                unit={unit}
-                warmup={warmupPrompt(view, workoutId, group.key, drafts)}
-                onAddWarmups={() => {
-                  const result = addWarmups(
-                    engine,
-                    workoutId,
-                    group.key,
-                    { newId: newRowId },
-                    opts(),
-                  )
-                  if (result.status === 'none') refreshDrafts()
-                  else settle(result, `Warm-ups added to ${group.name}`)
+          {last !== null && (
+            <View style={styles.undo}>
+              <Text variant="secondary" tone="secondary" style={styles.fill} numberOfLines={2}>
+                {last.label}
+              </Text>
+              <Button
+                variant="secondary"
+                title="Undo"
+                accessibilityHint={`Undoes: ${last.label}`}
+                onPress={() => {
+                  const result = undo(engine, last.token, { newId: newRowId }, opts())
+                  if (settle(result, `Undone: ${last.label}`)) {
+                    setLast(null)
+                    // The marker goes back to the set the undo reopened (or to the cursor rule).
+                    setPointer(undoneLogOf(last.token))
+                  }
                 }}
-                onWhy={setWhy}
-                currentSetId={session.currentSetId}
-                first={index === 0}
-                last={index === session.groups.length - 1}
-                onEdit={setEditing}
-                onRetry={(set) => void complete(set, group, 'as_prescribed')}
-                onMove={(direction) => move(group, direction)}
-                onSetCurrent={(setId) => {
-                  setPointer(setId)
-                  announcer.say(`${group.name} is current`)
-                }}
-                onAddSet={(setId) =>
-                  settle(
-                    addSet(engine, setId, { newId: newRowId }, opts()),
-                    `Set added to ${group.name}`,
-                  )
-                }
-                onMore={() => setMenuFor(group)}
               />
             </View>
-          ))}
-          <Button variant="secondary" title="Add exercise" onPress={() => setAdding(true)} />
-          <SessionNote
-            note={session.workout.note}
-            onSave={(text) => settle(setSessionNote(engine, workoutId, text, opts()), 'Note saved')}
-          />
-          <Button variant="destructive" title="Discard session" onPress={() => void discard()} />
-        </ScrollView>
-      )}
-      {last !== null && (
-        <View style={styles.undo}>
-          <Text variant="secondary" tone="secondary" style={styles.fill} numberOfLines={2}>
-            {last.label}
-          </Text>
-          <Button
-            variant="secondary"
-            title="Undo"
-            accessibilityHint={`Undoes: ${last.label}`}
-            onPress={() => {
-              const result = undo(engine, last.token, { newId: newRowId }, opts())
-              if (settle(result, `Undone: ${last.label}`)) {
-                setLast(null)
-                // The marker goes back to the set the undo reopened (or to the cursor rule).
-                setPointer(undoneLogOf(last.token))
-              }
-            }}
-          />
+          )}
+          {alertsOff && (
+            <Text variant="secondary" tone="secondary" accessibilityLiveRegion="polite">
+              Rest alerts are off. Turn on notifications for mvpGym in Settings to get one when rest
+              ends.
+            </Text>
+          )}
+          {rest !== null && (
+            <RestDock
+              key={rest.setId}
+              rest={rest}
+              onControl={restControl}
+              onEnded={restEnded}
+              onWhy={() => setWhy('rest-defaults')}
+            />
+          )}
+          {layout === 'list' && (
+            <PrimarySlot
+              action={primaryAction(view, workoutId, drafts, pointer)}
+              session={session}
+              unit={unit}
+              onPress={(action) => {
+                // Every press on the slot passes the repeat-tap guard first, whatever the slot shows
+                // now: after a log it may already be the next set, or Finish. A bounce is dropped.
+                if (!guard.accept(Date.now())) return
+                const target =
+                  action.kind === 'none'
+                    ? null
+                    : findSet(session, 'setId' in action ? action.setId : null)
+                if (action.kind === 'done' && target !== null)
+                  void complete(target.set, target.group, 'as_prescribed')
+                else if (action.kind === 'enter') openEditor(action.setId)
+                else if (action.kind === 'finish') void finish()
+              }}
+            />
+          )}
         </View>
-      )}
-      {alertsOff && (
-        <Text variant="secondary" tone="secondary" accessibilityLiveRegion="polite">
-          Rest alerts are off. Turn on notifications for mvpGym in Settings to get one when rest
-          ends.
-        </Text>
-      )}
-      {rest !== null && (
-        <RestDock
-          key={rest.setId}
-          rest={rest}
-          onControl={restControl}
-          onEnded={restEnded}
-          onWhy={() => setWhy('rest-defaults')}
-        />
-      )}
-      {layout === 'list' && (
-        <PrimarySlot
-          action={primaryAction(view, workoutId, drafts, pointer)}
-          session={session}
-          unit={unit}
-          onPress={(action) => {
-            // Every press on the slot passes the repeat-tap guard first, whatever the slot shows
-            // now: after a log it may already be the next set, or Finish. A bounce is dropped.
-            if (!guard.accept(Date.now())) return
-            const target =
-              action.kind === 'none'
-                ? null
-                : findSet(session, 'setId' in action ? action.setId : null)
-            if (action.kind === 'done' && target !== null)
-              void complete(target.set, target.group, 'as_prescribed')
-            else if (action.kind === 'enter') setEditing(action.setId)
-            else if (action.kind === 'finish') void finish()
-          }}
-        />
-      )}
+      </View>
 
       <Sheet
         visible={editingSet !== null && layout === 'list'}
@@ -865,7 +889,13 @@ function PrimarySlot({
   const side = set.side === null ? '' : `${set.side} side, `
   return (
     <Button
-      title={`Done: ${side}${loadText(shown.load, unit, group.exercise?.loadMeans)} × ${shown.reps}`}
+      title={`Done: ${side}${setRowText(shown.load, shown.reps, unit, group.exercise?.loadMeans)}`}
+      accessibilityLabel={doneLabel({
+        load: displayLoad(shown.load, unit),
+        loadMeans: group.exercise?.loadMeans ?? null,
+        reps: shown.reps,
+        side: set.side,
+      })}
       accessibilityHint={`Logs ${group.name}, ${setName(set)} as shown`}
       onPress={() => onPress(action)}
     />
@@ -878,7 +908,7 @@ function Elapsed({ startedAt }: { startedAt: string }) {
     <Text
       variant="number"
       style={styles.fill}
-      accessibilityLabel={`Elapsed ${clockText(ms)}`}
+      accessibilityLabel={elapsedLabel(ms)}
       accessibilityRole="timer"
     >
       {clockText(ms)}
@@ -982,7 +1012,12 @@ function ExerciseCard({
       )}
       {warmup !== null && (
         <View style={styles.warmup}>
-          <Text variant="secondary">
+          <Text
+            variant="secondary"
+            accessibilityLabel={warmupLabel(
+              warmup.map((w) => ({ load: displayLoad(w.load, unit), reps: w.reps })),
+            )}
+          >
             Warm up first: {warmup.map((w) => `${loadText(w.load, unit)} × ${w.reps}`).join(', ')}
           </Text>
           <Button
@@ -1017,6 +1052,10 @@ function ExerciseCard({
         })
         const draftWords =
           set.draft === null ? '' : set.draft.notSaved ? ', not saved' : ', draft, not logged'
+        const cues = rowCues(
+          state,
+          set.draft === null ? null : set.draft.notSaved ? 'not_saved' : 'draft',
+        )
         return (
           <View key={set.id} style={styles.setBlock}>
             <Tap
@@ -1035,27 +1074,27 @@ function ExerciseCard({
                 {rowTag(set)}
               </Text>
               <Text variant="number" style={styles.fill}>
-                {loadText(shown.load, unit, loadMeans)} × {shown.reps ?? '–'}
+                {setRowText(shown.load, shown.reps, unit, loadMeans)}
               </Text>
-              {set.draft !== null && (
-                <Text variant="caption" tone={set.draft.notSaved ? 'danger' : 'secondary'}>
-                  {set.draft.notSaved ? 'Not saved' : 'Draft'}
-                </Text>
-              )}
               {set.done && set.rir !== null && (
                 <Text variant="caption" tone="secondary">
                   RIR {set.rir >= 5 ? '5+' : set.rir}
                 </Text>
               )}
-              {state === 'done' && (
-                <FadeIn motion="quick" pop>
-                  <CheckIcon color={colors.accentDone} />
-                </FadeIn>
-              )}
-              {state === 'active' && set.draft === null && (
-                <Text variant="caption" tone="accent">
-                  Next
-                </Text>
+              {cues.map((cue) =>
+                cue === 'tick' ? (
+                  <FadeIn key={cue} motion="quick" pop>
+                    <CheckIcon color={colors.accentDone} />
+                  </FadeIn>
+                ) : (
+                  <Text
+                    key={cue}
+                    variant="caption"
+                    tone={cue === 'Next' ? 'accent' : cue === 'Not saved' ? 'danger' : 'secondary'}
+                  >
+                    {cue}
+                  </Text>
+                ),
               )}
             </Tap>
             {set.draft?.notSaved === true && (
@@ -1217,9 +1256,12 @@ interface FocusControls {
 function FocusView({
   session,
   editor,
+  bottomInset,
 }: {
   session: SessionView
   editor: (target: { group: ExerciseGroup; set: SessionSet }, focus: FocusControls) => ReactNode
+  /** The docks' height, so the last controls scroll clear of them. */
+  bottomInset: number
 }) {
   const [pointer, setPointer] = useState<string | null>(() => focusStart(session))
   const target = findSet(session, pointer) ?? findSet(session, focusStart(session))
@@ -1230,7 +1272,10 @@ function FocusView({
   const controls: FocusControls = { skip: () => setPointer(focusStep(session, set.id, 1)) }
   const total = Math.max(0, ...group.sets.filter((s) => s.kind !== 'warmup').map((s) => s.number))
   return (
-    <ScrollView style={styles.fill} contentContainerStyle={styles.list}>
+    <ScrollView
+      style={styles.fill}
+      contentContainerStyle={[styles.list, { paddingBottom: bottomInset + spacing.xl }]}
+    >
       <View style={styles.focusHead}>
         <Text variant="title" accessibilityRole="header">
           {group.name}
@@ -1347,7 +1392,20 @@ function NoteSheet({
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   status: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  list: { gap: spacing.lg, paddingBottom: spacing.xl },
+  list: { gap: spacing.lg },
+  /**
+   * Undo, rest and the primary action, pinned over the end of the scroll content on an opaque
+   * background; the content carries a bottom inset of their measured height.
+   */
+  docks: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    gap: spacing.lg,
+    paddingTop: spacing.sm,
+    backgroundColor: colors.background,
+  },
   setBlock: { gap: spacing.xs },
   row: {
     minHeight: sizes.field,
