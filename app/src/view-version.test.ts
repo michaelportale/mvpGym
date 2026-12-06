@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createViewVersion } from './view-version.ts'
+import { createViewVersion, gateVersion } from './view-version.ts'
 
 function fakeHost() {
   const listeners = new Set<() => void>()
@@ -35,5 +35,29 @@ describe('view version', () => {
     host.notify()
     expect(calls).toBe(1)
     expect(version.get()).toBe(2)
+  })
+
+  it('a hidden screen holds its version and is not told of changes until it shows again', () => {
+    const host = fakeHost()
+    const version = createViewVersion(host)
+    let calls = 0
+    const hidden = gateVersion(version, false)
+    const off = hidden.subscribe(() => {
+      calls += 1
+    })
+    host.notify()
+    host.notify()
+    expect(calls).toBe(0)
+    expect(hidden.get()).toBe(hidden.get())
+    off()
+    // Shown again: it reads the current version, so it renders once with the latest view.
+    const shown = gateVersion(version, true)
+    expect(shown.get()).toBe(2)
+    expect(shown.get()).not.toBe(hidden.get())
+    shown.subscribe(() => {
+      calls += 1
+    })
+    host.notify()
+    expect(calls).toBe(1)
   })
 })

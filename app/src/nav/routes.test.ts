@@ -3,6 +3,7 @@ import {
   activeWorkoutId,
   initialTab,
   notificationRoute,
+  onScreen,
   popStack,
   popToRoot,
   pushStack,
@@ -79,5 +80,11 @@ describe('routes', () => {
     expect(popStack(one)).toEqual(['root'])
     expect(popStack(['root'])).toEqual(['root'])
     expect(popToRoot(['root', 'a', 'b'])).toEqual(['root'])
+  })
+
+  it('only the top entry of the current tab is on screen (hidden tabs do not recompute)', () => {
+    expect(onScreen('train', 'train', 1, 2)).toBe(true)
+    expect(onScreen('train', 'train', 0, 2)).toBe(false)
+    expect(onScreen('today', 'train', 0, 1)).toBe(false)
   })
 })

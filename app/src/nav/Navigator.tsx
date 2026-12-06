@@ -11,6 +11,7 @@ import { type Nav, NavContext } from './nav-context.ts'
 import {
   activeWorkoutId,
   initialTab,
+  onScreen,
   popStack,
   popToRoot,
   pushStack,
@@ -72,7 +73,7 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
 
   // Each entry's push and pop act on its own stack, even if called after a tab switch.
   const navFor = useCallback(
-    (id: StackId, index: number): Nav => {
+    (id: StackId, index: number, shown = true): Nav => {
       const push = (element: ReactElement) => {
         const key = nextKey.current++
         update(id, (stack) => pushStack(stack, { key, element }))
@@ -85,6 +86,7 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
         openSettings: index === 0 && hasTabBar ? () => push(<SettingsScreen />) : null,
         switchTab,
         hasTabBar,
+        onScreen: shown,
       }
     },
     [built, switchTab, update],
@@ -97,7 +99,7 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
         {(Object.keys(stacks) as StackId[]).map((id) => (
           <View key={id} style={[styles.fill, id !== current && styles.hidden]}>
             {(stacks[id] ?? []).map((entry, index, stack) => {
-              const nav = navFor(id, index)
+              const nav = navFor(id, index, onScreen(id, current, index, stack.length))
               return (
                 <View
                   key={entry.key}

@@ -13,8 +13,9 @@ import { type Announcer, createAnnouncer } from './a11y/announce.ts'
 import { readPreference } from './a11y/preferences.ts'
 import { createExpoHaptics } from './native/expo-haptics.ts'
 import type { Haptics } from './native/haptics.ts'
+import { useNav } from './nav/nav-context.ts'
 import type { EngineHost } from './sync/engine-host.ts'
-import { createViewVersion, type ViewVersion } from './view-version.ts'
+import { createViewVersion, gateVersion, type ViewVersion } from './view-version.ts'
 
 export interface A11yPrefs {
   reduceMotion: boolean
@@ -90,12 +91,15 @@ export const useAnnouncer = (): Announcer => useApp().announcer
 export const useHaptics = (): Haptics => useApp().haptics
 
 /**
- * The engine's current view, re-rendering on every host notification (mutate, sync, discard).
- * The engine caches the view, so reading it per render is cheap.
+ * The engine's current view, re-rendering on every host notification (mutate, sync, discard)
+ * while the screen is on screen; a hidden screen holds still until it shows again. The engine
+ * caches the view, so reading it per render is cheap.
  */
 export function useView(): RowReader {
   const { host, viewVersion } = useApp()
-  useSyncExternalStore(viewVersion.subscribe, viewVersion.get)
+  const { onScreen } = useNav()
+  const gated = useMemo(() => gateVersion(viewVersion, onScreen), [viewVersion, onScreen])
+  useSyncExternalStore(gated.subscribe, gated.get)
   return host.engine.view()
 }
 

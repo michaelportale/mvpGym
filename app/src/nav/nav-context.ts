@@ -15,6 +15,11 @@ export interface Nav {
   switchTab(tab: TabId): void
   /** True when the tab bar is on screen (it then owns the bottom safe-area inset). */
   hasTabBar: boolean
+  /**
+   * False for a hidden entry (another tab, or under the top of its stack): its `useView` holds
+   * still until it shows again. Services and detached screens are always on screen.
+   */
+  onScreen: boolean
 }
 
 /** Outside a navigator (the login screen): no back, no gear, no tab bar. */
@@ -25,6 +30,7 @@ const DETACHED: Nav = {
   openSettings: null,
   switchTab: () => {},
   hasTabBar: false,
+  onScreen: true,
 }
 
 export const NavContext = createContext<Nav>(DETACHED)

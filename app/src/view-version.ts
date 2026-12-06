@@ -28,3 +28,16 @@ export function createViewVersion(host: {
     },
   }
 }
+
+const HIDDEN = -1
+
+/**
+ * The version as a screen sees it. A hidden screen (a visited tab, or an entry under the top of
+ * its stack) is never told of changes and holds one snapshot, so it does not re-render or
+ * recompute its models on every logged set; shown again, it reads the current version and
+ * renders once with the latest view.
+ */
+export function gateVersion(version: ViewVersion, onScreen: boolean): ViewVersion {
+  if (onScreen) return version
+  return { get: () => HIDDEN, subscribe: () => () => {} }
+}

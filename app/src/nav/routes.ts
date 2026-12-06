@@ -59,3 +59,13 @@ export function popStack<T>(stack: readonly T[]): T[] {
 export function popToRoot<T>(stack: readonly T[]): T[] {
   return stack.slice(0, 1)
 }
+
+/** True for the one stack entry on screen: the top of the current tab's stack. */
+export function onScreen<T extends string>(
+  stack: T,
+  current: T,
+  index: number,
+  length: number,
+): boolean {
+  return stack === current && index === length - 1
+}
