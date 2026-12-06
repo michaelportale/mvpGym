@@ -149,6 +149,10 @@ export function createAppHost(): EngineHost {
     now: () => Date.now(),
     random: () => randomBytes(10),
     setTimer: (fn, ms) => setTimeout(fn, ms),
+    lastSync: {
+      get: () => appDevicePrefs().get('lastSyncedAt'),
+      set: (iso) => appDevicePrefs().set('lastSyncedAt', iso),
+    },
   })
 }
 

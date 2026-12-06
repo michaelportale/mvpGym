@@ -36,13 +36,14 @@ import {
   weighInRow,
   yourLifts,
 } from '@gym-next/core'
+import { durationLabel, loadWords, repsWords } from '../../a11y/labels.ts'
 import type { DayValue } from '../charts/chart-model.ts'
 import { sessionDate } from '../exercises/exercise-detail-model.ts'
 import { words } from '../plan/custom-exercise-model.ts'
 import { planOf } from '../plan/schedule-model.ts'
 import { estimateText } from '../today/coverage-model.ts'
 import { durationText } from '../today/home-model.ts'
-import { loadText } from '../train/format.ts'
+import { displayLoad, loadText } from '../train/format.ts'
 import { lookupOf, routinesOf, workoutsOf } from '../train/session-model.ts'
 
 export const RANGES = ['1M', '3M', '1Y', 'All'] as const
@@ -121,6 +122,8 @@ export interface WorkoutLine {
   date: string
   /** "1 h · 12 working sets · 3400 kg". */
   detail: string
+  /** The detail in words for VoiceOver: "1 hour, 12 working sets, 3400 kilograms". */
+  spokenDetail: string
   /** "2 PRs" (exercises with a PR), or null. */
   prs: string | null
 }
@@ -361,6 +364,11 @@ function workoutLine(view: RowReader, summary: WorkoutSummary, unit: Unit): Work
       plural(summary.workingSets, 'working set'),
       `${summary.volumePartial ? 'at least ' : ''}${volume}`,
     ].join(' · '),
+    spokenDetail: [
+      durationLabel((summary.durationMinutes ?? 0) * 60_000),
+      plural(summary.workingSets, 'working set'),
+      `${summary.volumePartial ? 'at least ' : ''}${loadWords(displayLoad({ value: summary.volumeKg, unit: 'kg' }, unit), null)}`,
+    ].join(', '),
     prs: prExercises === 0 ? null : plural(prExercises, 'PR'),
   }
 }
@@ -518,7 +526,8 @@ export interface WorkoutDetail extends WorkoutLine {
   note: string | null
   /** "Barbell Full Squat: heaviest load". */
   prList: string[]
-  exercises: { exerciseId: string; name: string; sets: string[] }[]
+  /** `spokenSets` holds each set line in words for VoiceOver, in the same order. */
+  exercises: { exerciseId: string; name: string; sets: string[]; spokenSets: string[] }[]
 }
 
 function setLine(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
@@ -539,6 +548,22 @@ function setLine(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
   return `${kind}${load}${set.completedAt === null ? ' (not done)' : ''}`
 }
 
+/** A set line in words: "Warm-up, 40 kilograms, 5 reps, not done". */
+function setSpoken(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
+  const exercise = lookup(set.exerciseId)
+  const parts: string[] = []
+  if (set.kind === 'warmup' || set.kind === 'drop' || set.kind === 'burst')
+    parts.push(set.kind === 'warmup' ? 'Warm-up' : set.kind === 'drop' ? 'Drop' : 'Burst')
+  if (set.load === null) parts.push(repsWords(set.reps ?? 0))
+  else
+    parts.push(
+      `${loadWords(displayLoad(set.load, unit), exercise?.loadMeans ?? null)}${exercise?.loadKind === 'assisted' ? ' assist' : ''}`,
+      repsWords(set.reps ?? 0),
+    )
+  if (set.completedAt === null) parts.push('not done')
+  return parts.join(', ')
+}
+
 /** One finished or open workout, read-only. Null when it is gone. */
 export function workoutDetail(
   view: RowReader,
@@ -554,14 +579,16 @@ export function workoutDetail(
     lookup,
   ).find((s) => s.id === workoutId)
   if (workout === undefined || summary === undefined) return null
-  const exercises = new Map<string, { exerciseId: string; name: string; sets: string[] }>()
+  const exercises = new Map<string, WorkoutDetail['exercises'][number]>()
   for (const set of workout.sets) {
     const entry = exercises.get(set.exerciseId) ?? {
       exerciseId: set.exerciseId,
       name: lookup(set.exerciseId)?.name ?? 'A deleted exercise',
       sets: [],
+      spokenSets: [],
     }
     entry.sets.push(setLine(set, lookup, unit))
+    entry.spokenSets.push(setSpoken(set, lookup, unit))
     exercises.set(set.exerciseId, entry)
   }
   const prList = [

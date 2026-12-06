@@ -48,11 +48,13 @@ describe('view version', () => {
     host.notify()
     host.notify()
     expect(calls).toBe(0)
-    expect(hidden.get()).toBe(hidden.get())
+    const held = hidden.get()
+    host.notify()
+    expect(hidden.get()).toBe(held)
     off()
     // Shown again: it reads the current version, so it renders once with the latest view.
     const shown = gateVersion(version, true)
-    expect(shown.get()).toBe(2)
+    expect(shown.get()).toBe(3)
     expect(shown.get()).not.toBe(hidden.get())
     shown.subscribe(() => {
       calls += 1

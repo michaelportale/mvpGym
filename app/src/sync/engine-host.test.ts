@@ -5,7 +5,7 @@ import {
   type ReplicaStorage,
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
-import { createEngineHost, SYNC_DEBOUNCE_MS } from './engine-host.ts'
+import { createEngineHost, type LastSyncStore, SYNC_DEBOUNCE_MS } from './engine-host.ts'
 import { createSessionTokens, decodeSession, originOf } from './session-tokens.ts'
 import { syncLabel } from './sync-status.ts'
 
@@ -79,7 +79,9 @@ function fakeServer() {
   }
 }
 
-function setup(opts: { signedIn?: boolean; storage?: ReplicaStorage } = {}) {
+function setup(
+  opts: { signedIn?: boolean; storage?: ReplicaStorage; lastSync?: LastSyncStore } = {},
+) {
   const server = fakeServer()
   const storage = opts.storage ?? createMemoryReplicaStorage()
   let token: string | null = null
@@ -106,6 +108,7 @@ function setup(opts: { signedIn?: boolean; storage?: ReplicaStorage } = {}) {
     now: () => now,
     random,
     setTimer: (fn, ms) => timers.push({ fn, ms }),
+    ...(opts.lastSync ? { lastSync: opts.lastSync } : {}),
   })
   /** Fire every debounce timer and let the sync it starts finish; offline retries stay queued. */
   async function flush() {
@@ -241,6 +244,45 @@ describe('engine host', () => {
     expect(tokenStore.get()).toBeNull()
     expect(host.status()).toMatchObject({ state: 'signed_out', pending: 1 })
     expect(host.engine.pending()).toHaveLength(1)
+  })
+
+  it('a relaunch shows the last sync from before it, not never synced', async () => {
+    const saved: string[] = []
+    const lastSync: LastSyncStore = {
+      get: () => saved.at(-1) ?? null,
+      set: (iso) => {
+        saved.push(iso)
+      },
+    }
+    const first = setup({ lastSync })
+    expect(first.host.status().lastSyncedAt).toBeNull()
+    first.host.requestSync()
+    await first.flush()
+    expect(saved).toEqual(['2026-12-01T10:00:00.000Z'])
+    // An offline attempt keeps the stored time.
+    first.server.fail(() => 'network_error')
+    first.advance(60_000)
+    first.host.engine.mutate('startWorkout', workout(1))
+    await first.flush()
+    expect(saved).toEqual(['2026-12-01T10:00:00.000Z'])
+    const relaunched = setup({ storage: first.storage, lastSync })
+    expect(relaunched.host.status().lastSyncedAt).toBe('2026-12-01T10:00:00.000Z')
+  })
+
+  it('a broken last-sync store never fails a sync or the launch', async () => {
+    const broken: LastSyncStore = {
+      get: () => {
+        throw new Error('disk')
+      },
+      set: () => {
+        throw new Error('disk')
+      },
+    }
+    const { host, flush } = setup({ lastSync: broken })
+    expect(host.status().lastSyncedAt).toBeNull()
+    host.requestSync()
+    await flush()
+    expect(host.status()).toMatchObject({ state: 'idle', lastSyncedAt: '2026-12-01T10:00:00.000Z' })
   })
 
   it('offline sets state offline and keeps lastSyncedAt', async () => {

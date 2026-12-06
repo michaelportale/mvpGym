@@ -1,8 +1,8 @@
 // Settings that belong to this phone only (never synced, so no contract change): the server
-// address override (D23) and local reminders (D24).
+// address override (D23), local reminders (D24) and the last successful sync time (the badge).
 import type { SqlDb } from './sql-db.ts'
 
-export type DevicePrefKey = 'serverUrl' | 'reminders'
+export type DevicePrefKey = 'serverUrl' | 'reminders' | 'lastSyncedAt'
 
 export interface DevicePrefs {
   get(key: DevicePrefKey): string | null

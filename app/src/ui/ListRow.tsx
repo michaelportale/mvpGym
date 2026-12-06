@@ -1,4 +1,5 @@
 import { StyleSheet, View } from 'react-native'
+import { listRowLabel } from '../a11y/labels.ts'
 import { colors, MIN_TARGET, spacing } from '../theme/tokens.ts'
 import { CheckIcon, ChevronRightIcon } from './icons.tsx'
 import { Tap } from './Tap.tsx'
@@ -10,6 +11,10 @@ export interface ListRowProps {
   detail?: string
   /** Right-aligned value, e.g. "kg" or a count. */
   value?: string
+  /** The value in words for VoiceOver ("100 kilograms, 5 reps" for "100 kg × 5"). */
+  valueLabel?: string
+  /** The detail in words for VoiceOver, when it shows figures or unit shorthand. */
+  detailLabel?: string
   /** Shows a tick (not colour alone) and reports the selected state. */
   selected?: boolean
   /** Tappable rows show a chevron unless they are a choice (`selected` given). */
@@ -17,16 +22,18 @@ export interface ListRowProps {
   accessibilityHint?: string
 }
 
-/** One VoiceOver stop per row: its label is the title, detail and value in order. */
+/** One VoiceOver stop per row: title, detail and value in order, in their spoken forms. */
 export function ListRow({
   title,
   detail,
   value,
+  valueLabel,
+  detailLabel,
   selected,
   onPress,
   accessibilityHint,
 }: ListRowProps) {
-  const label = [title, detail, value].filter((part) => part !== undefined).join(', ')
+  const label = listRowLabel({ title, detail, value, detailLabel, valueLabel })
   const body = (
     <>
       <View style={styles.text}>

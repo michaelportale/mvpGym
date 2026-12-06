@@ -33,9 +33,9 @@ const HIDDEN = -1
 
 /**
  * The version as a screen sees it. A hidden screen (a visited tab, or an entry under the top of
- * its stack) is never told of changes and holds one snapshot, so it does not re-render or
- * recompute its models on every logged set; shown again, it reads the current version and
- * renders once with the latest view.
+ * its stack) is not subscribed and its snapshot never changes, so host changes do not re-render
+ * it or recompute its models. A render for another reason (its own state, a navigator change)
+ * still reads the current view; shown again, it reads the current version and renders once.
  */
 export function gateVersion(version: ViewVersion, onScreen: boolean): ViewVersion {
   if (onScreen) return version

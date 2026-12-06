@@ -44,6 +44,15 @@ export interface EngineHost {
   signOut(): void
 }
 
+/**
+ * Where the last successful sync time is kept on this phone (beside the replica, never synced),
+ * so the badge shows it after a relaunch instead of "never synced".
+ */
+export interface LastSyncStore {
+  get(): string | null
+  set(iso: string): void
+}
+
 export const SYNC_DEBOUNCE_MS = 2000
 /** Retry delays after an offline sync: 15 s, doubling, at most 5 minutes. */
 export const RETRY_BASE_MS = 15_000
@@ -61,6 +70,7 @@ export function createEngineHost(deps: {
   now: () => number
   random: () => Uint8Array
   setTimer: (fn: () => void, ms: number) => unknown
+  lastSync?: LastSyncStore
 }): EngineHost {
   const { storage, tokenStore } = deps
   const baseUrl = typeof deps.baseUrl === 'string' ? () => deps.baseUrl as string : deps.baseUrl
@@ -76,7 +86,7 @@ export function createEngineHost(deps: {
   }
   const inner = createSyncEngine({ storage, transport, now: deps.now, random: deps.random })
   const listeners = new Set<() => void>()
-  let lastSyncedAt: string | null = null
+  let lastSyncedAt: string | null = readLastSync(deps.lastSync)
   let lastOutcome: 'synced' | 'offline' | null = null
   let lastAttemptMs: number | null = null
   let blocked = 0
@@ -118,6 +128,11 @@ export function createEngineHost(deps: {
       if (report.outcome === 'synced') {
         lastOutcome = 'synced'
         lastSyncedAt = new Date(deps.now()).toISOString()
+        try {
+          deps.lastSync?.set(lastSyncedAt)
+        } catch {
+          // Only the badge's relaunch text depends on it; the sync itself succeeded.
+        }
         failures = 0
       } else if (report.outcome === 'offline') {
         lastOutcome = 'offline'
@@ -263,5 +278,14 @@ export function createEngineHost(deps: {
       tokenStore.set(null)
       notify()
     },
+  }
+}
+
+/** The stored last sync time; a store that fails to read means none, never a failed launch. */
+function readLastSync(store: LastSyncStore | undefined): string | null {
+  try {
+    return store?.get() ?? null
+  } catch {
+    return null
   }
 }

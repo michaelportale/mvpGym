@@ -220,6 +220,7 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
       title: 'Before',
       date: '1 Dec 2026',
       detail: '1 h · 2 working sets · 1050 kg',
+      spokenDetail: '1 hour, 2 working sets, 1050 kilograms',
       prs: '1 PR',
     })
     expect(list.recent[1]?.prs).toBeNull()
@@ -344,11 +345,22 @@ describe('workout detail (read-only)', () => {
       title: 'Before',
       date: '1 Dec 2026',
       detail: '1 h · 2 working sets · 1190 kg',
+      spokenDetail: '1 hour, 2 working sets, 1190 kilograms',
       note: null,
     })
     expect(detail.exercises).toEqual([
-      { exerciseId: SQUAT, name: 'Barbell Full Squat', sets: ['110 kg × 5'] },
-      { exerciseId: BENCH, name: 'Barbell Bench Press - Medium Grip', sets: ['80 kg × 8'] },
+      {
+        exerciseId: SQUAT,
+        name: 'Barbell Full Squat',
+        sets: ['110 kg × 5'],
+        spokenSets: ['110 kilograms, 5 reps'],
+      },
+      {
+        exerciseId: BENCH,
+        name: 'Barbell Bench Press - Medium Grip',
+        sets: ['80 kg × 8'],
+        spokenSets: ['80 kilograms, 8 reps'],
+      },
     ])
     expect(detail.prList).toContain('Barbell Full Squat: heaviest load')
     expect(workoutDetail(engine.view(), newId(), 'kg')).toBeNull()

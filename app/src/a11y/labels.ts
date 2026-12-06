@@ -134,7 +134,7 @@ export function friendCodeLabel(code: string): string {
 
 /** The session clock: "Elapsed 4 minutes 5 seconds". */
 export function elapsedLabel(ms: number): string {
-  return `Elapsed ${durationWords(Math.floor(Math.max(0, ms) / 1000) * 1000)}`
+  return `Elapsed ${durationLabel(ms)}`
 }
 
 /** A keypad load chip: "Minus 2.5 kilograms", "Plus 10 pounds". */
@@ -159,4 +159,50 @@ export function doneLabel(input: {
 export function warmupLabel(sets: readonly { load: Load | null; reps: number | null }[]): string {
   const each = sets.map((set) => `${loadWords(set.load, null)} for ${repsWords(set.reps)}`)
   return `Warm up first: ${each.join(', then ')}`
+}
+
+/** A duration in words: "1 hour 2 minutes 3 seconds", "1 hour". */
+export function durationLabel(ms: number): string {
+  return durationWords(Math.floor(Math.max(0, ms) / 1000) * 1000)
+}
+
+/** A logged load and reps: "100 kilograms, 5 reps", "20 pounds each, 1 rep". */
+export function performanceLabel(
+  load: Load | null,
+  loadMeans: LoadMeans | null,
+  reps: number | null,
+): string {
+  return `${loadWords(load, loadMeans)}, ${repsWords(reps)}`
+}
+
+/**
+ * A list row's one VoiceOver stop: title, detail, value, each in its spoken form when given, else
+ * the shown text made speakable (units and "×" in words, " · " as a pause).
+ */
+/**
+ * Shown text with its unit shorthand and symbols in words: "100 kg × 5" reads "100 kilograms,
+ * 5 reps", "1 h 5 min" reads "1 hour 5 minutes", " · " reads as a pause. A safety net for rows
+ * built from display text; screens that know the figures pass words from the builders above.
+ */
+export function speakable(shown: string): string {
+  const plural = (n: string, one: string, many: string) => `${n} ${Number(n) === 1 ? one : many}`
+  return shown
+    .replaceAll(' · ', ', ')
+    .replace(/(\d+(?:\.\d+)?) kg\b/g, (_, n: string) => plural(n, 'kilogram', 'kilograms'))
+    .replace(/(\d+(?:\.\d+)?) lbs?\b/g, (_, n: string) => plural(n, 'pound', 'pounds'))
+    .replace(/ × (\d+)/g, (_, n: string) => `, ${plural(n, 'rep', 'reps')}`)
+    .replace(/(\d+) h\b/g, (_, n: string) => plural(n, 'hour', 'hours'))
+    .replace(/(\d+) min\b/g, (_, n: string) => plural(n, 'minute', 'minutes'))
+}
+
+export function listRowLabel(row: {
+  title: string
+  detail?: string | undefined
+  value?: string | undefined
+  detailLabel?: string | undefined
+  valueLabel?: string | undefined
+}): string {
+  const detail = row.detailLabel ?? (row.detail === undefined ? undefined : speakable(row.detail))
+  const value = row.valueLabel ?? (row.value === undefined ? undefined : speakable(row.value))
+  return [speakable(row.title), detail, value].filter((part) => part !== undefined).join(', ')
 }

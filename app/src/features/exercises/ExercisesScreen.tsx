@@ -32,7 +32,7 @@ export function ExercisesScreen() {
     />
   )
   return (
-    <Screen title="Exercises" scroll={false}>
+    <Screen title="Exercises" sync scroll={false}>
       <TextField
         label="Search exercises"
         value={text}

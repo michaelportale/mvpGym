@@ -214,6 +214,7 @@ function HistoryCard({ history }: { history: ProgressView['history'] }) {
             key={w.id}
             title={w.title}
             detail={`${w.date} · ${w.detail}`}
+            detailLabel={`${w.date}, ${w.spokenDetail}`}
             {...(w.prs === null ? {} : { value: w.prs })}
             onPress={() => nav.push(<WorkoutDetailScreen workoutId={w.id} />)}
           />

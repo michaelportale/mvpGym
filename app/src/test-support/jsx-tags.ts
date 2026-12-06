@@ -6,6 +6,10 @@ export interface JsxTag {
   name: string
   /** The opening tag's attribute text, from after the name to before `>` or `/>`. */
   attrs: string
+  /** Offset of `<` in the source. */
+  index: number
+  /** `<Name ... />`: it wraps nothing. */
+  selfClosing: boolean
 }
 
 /**
@@ -20,7 +24,13 @@ export function jsxTags(path: string, text: string, names: readonly string[]): J
     const end = tagEnd(text, start)
     if (end === -1) continue
     const line = text.slice(0, match.index).split('\n').length
-    tags.push({ at: `${path}:${line}`, name: match[1] ?? '', attrs: text.slice(start, end) })
+    tags.push({
+      at: `${path}:${line}`,
+      name: match[1] ?? '',
+      attrs: text.slice(start, end),
+      index: match.index,
+      selfClosing: text[end] === '/',
+    })
   }
   return tags
 }

@@ -12,7 +12,7 @@ const SYMBOL = /[×−–—·⌫+]/
 /** Unit shorthand in spoken text: "kg", "lb", "lbs", or a unit interpolated as-is. */
 const SHORTHAND = /\b(kg|lbs?)\b|\$\{unit\}/
 /** Display text with units or symbols built by a formatter, never spoken as words. */
-const FORMATTED = /\b(loadText|plateText|clockText)\(/
+const FORMATTED = /\b(loadText|plateText|clockText|setRowText|durationText)\(/
 
 /** Symbols written in the text itself, not inside an interpolated `${...}` expression. */
 const literalSymbol = (text: string) => SYMBOL.test(text.replace(/\$\{[^}]*\}/g, ''))
@@ -37,7 +37,9 @@ describe('a11y bar (F4)', () => {
   it('every tappable has a spoken label', () => {
     const missing = screens()
       .flatMap((f) => jsxTags(f.path, f.text, ['Tap']))
-      .filter((tag) => attr(tag, 'accessibilityLabel') === null && attr(tag, 'accessible') === null)
+      .filter(
+        (tag) => attr(tag, 'accessibilityLabel') === null && attr(tag, 'accessible') !== 'false',
+      )
       .map((tag) => tag.at)
     expect(missing).toEqual([])
   })
@@ -69,6 +71,24 @@ describe('a11y bar (F4)', () => {
     expect(offenders).toEqual([])
   })
 
+  it('a list row showing figures with symbols or units speaks them through its spoken prop', () => {
+    // ListRow builds its label from title, detail and value; a shown "100 kg × 5" needs
+    // valueLabel (or detailLabel) in words. A " · " separator is worded by ListRow itself.
+    const shownFigures = (text: string) =>
+      literalSymbol(text.replaceAll('·', '')) || SHORTHAND.test(text) || FORMATTED.test(text)
+    const offenders = screens()
+      .flatMap((f) => jsxTags(f.path, f.text, ['ListRow']))
+      .flatMap((tag) =>
+        (['title', 'detail', 'value'] as const).flatMap((prop) => {
+          const shown = attr(tag, prop)
+          return shown !== null && shownFigures(shown) && attr(tag, `${prop}Label`) === null
+            ? [`${tag.at} ${prop}`]
+            : []
+        }),
+      )
+    expect(offenders).toEqual([])
+  })
+
   it('text shown with symbols or units carries a spoken label in words', () => {
     // A Text whose children are formatted loads ("40 kg × 5") must say them as words.
     const offenders = screens().flatMap((f) =>
@@ -82,8 +102,9 @@ describe('a11y bar (F4)', () => {
           return []
         // Inside a labelled Tap the row label is spoken instead (checked above).
         const before = f.text.slice(0, m.index)
-        const openTap = before.lastIndexOf('<Tap')
-        if (openTap > before.lastIndexOf('</Tap>')) return []
+        // Only an unclosed, not self-closing <Tap> wraps this text.
+        const open = jsxTags(f.path, before, ['Tap']).at(-1)
+        if (open && !open.selfClosing && open.index > before.lastIndexOf('</Tap>')) return []
         return [`${f.path}:${before.split('\n').length}`]
       }),
     )

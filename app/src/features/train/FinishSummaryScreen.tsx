@@ -1,13 +1,14 @@
 import { fromKg, type PrMetric, type RuleId, sessionOffsetMinutes } from '@gym-next/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
+import { durationLabel, loadWords, performanceLabel } from '../../a11y/labels.ts'
 import { useView } from '../../app-context.tsx'
 import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Empty, ListRow, Screen, Text } from '../../ui/index.ts'
 import { ExportCard } from '../diagnostics/DiagnosticsScreen.tsx'
-import { clockText, loadText, wallTime } from './format.ts'
+import { clockText, displayLoad, loadText, wallTime } from './format.ts'
 import { nextTimeLines, nextTimeReason } from './next-time.ts'
 import { finishSummary } from './session-model.ts'
 import { useUnit } from './use-train.ts'
@@ -35,6 +36,10 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
   }
   const offset = sessionOffsetMinutes(summary.startedAt)
   const volume = Math.round(fromKg(summary.volume.kg, unit))
+  const atLeast = summary.volume.partial ? 'at least ' : ''
+  const span = summary.endedAt
+    ? `, ${wallTime(summary.startedAt, offset)} to ${wallTime(summary.endedAt, offset)}`
+    : ''
   return (
     <Screen title="Workout done">
       <Card>
@@ -43,16 +48,14 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
         </Text>
         <ListRow
           title="Time"
-          value={`${clockText(summary.durationMs)}${
-            summary.endedAt
-              ? `, ${wallTime(summary.startedAt, offset)} to ${wallTime(summary.endedAt, offset)}`
-              : ''
-          }`}
+          value={`${clockText(summary.durationMs)}${span}`}
+          valueLabel={`${durationLabel(summary.durationMs)}${span}`}
         />
         <ListRow title="Sets done" value={String(summary.setsDone)} />
         <ListRow
           title="Volume"
-          value={`${summary.volume.partial ? 'at least ' : ''}${volume} ${unit}`}
+          value={`${atLeast}${volume} ${unit}`}
+          valueLabel={`${atLeast}${loadWords({ value: volume, unit }, null)}`}
         />
       </Card>
       {summary.prs.length > 0 && (
@@ -66,6 +69,7 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
               title={pr.exerciseName}
               detail={METRIC[pr.metric]}
               value={`${loadText(pr.load, unit)} × ${pr.reps}`}
+              valueLabel={performanceLabel(displayLoad(pr.load, unit), null, pr.reps)}
             />
           ))}
         </Card>
@@ -100,6 +104,7 @@ function NextTime({
           <ListRow
             title={line.exerciseName}
             value={`${loadText(line.load, unit)} × ${line.reps}`}
+            valueLabel={performanceLabel(displayLoad(line.load, unit), null, line.reps)}
             detail={nextTimeReason(line)}
           />
           <WhyLink

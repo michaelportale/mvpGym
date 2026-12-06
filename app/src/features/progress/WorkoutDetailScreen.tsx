@@ -23,7 +23,7 @@ export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
   return (
     <Screen title={detail.title}>
       <Card>
-        <ListRow title={detail.date} detail={detail.detail} />
+        <ListRow title={detail.date} detail={detail.detail} detailLabel={detail.spokenDetail} />
         {detail.note !== null && <Text tone="secondary">{detail.note}</Text>}
       </Card>
       {detail.prList.length > 0 && (
@@ -44,7 +44,7 @@ export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
           </Text>
           {exercise.sets.map((set, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: sets are listed in logged order
-            <Text key={i} variant="number">
+            <Text key={i} variant="number" accessibilityLabel={exercise.spokenSets[i]}>
               {set}
             </Text>
           ))}

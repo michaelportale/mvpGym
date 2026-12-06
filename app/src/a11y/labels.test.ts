@@ -1,21 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import {
   doneLabel,
+  durationLabel,
   elapsedLabel,
   exerciseStillsLabel,
   friendCodeLabel,
+  listRowLabel,
   loadStepLabel,
   loadWords,
   movedAnnouncement,
   moveLabel,
   moveRefusedAnnouncement,
   NOT_SET,
+  performanceLabel,
   pyramidLoadLabel,
   repsWords,
   restLabel,
   rirChipLabel,
   rirWords,
   setRowLabel,
+  speakable,
   warmupLabel,
 } from './labels.ts'
 
@@ -173,5 +177,48 @@ describe('a11y labels', () => {
     expect(elapsedLabel(245_000)).toBe('Elapsed 4 minutes 5 seconds')
     expect(elapsedLabel(3_725_000)).toBe('Elapsed 1 hour 2 minutes 5 seconds')
     expect(elapsedLabel(0)).toBe('Elapsed 0 seconds')
+  })
+
+  it('durations and a logged load read in words', () => {
+    expect(durationLabel(3_723_000)).toBe('1 hour 2 minutes 3 seconds')
+    expect(durationLabel(3_600_000)).toBe('1 hour')
+    expect(performanceLabel({ value: 100, unit: 'kg' }, null, 5)).toBe('100 kilograms, 5 reps')
+    expect(performanceLabel({ value: 20, unit: 'lb' }, 'each', 1)).toBe('20 pounds each, 1 rep')
+  })
+
+  it('a list row is one stop: title, detail, value, with spoken forms in place of the shown ones', () => {
+    expect(listRowLabel({ title: 'Sets done', value: '12' })).toBe('Sets done, 12')
+    expect(
+      listRowLabel({
+        title: 'Bench Press',
+        detail: 'Heaviest',
+        value: '100 kg × 5',
+        valueLabel: '100 kilograms, 5 reps',
+      }),
+    ).toBe('Bench Press, Heaviest, 100 kilograms, 5 reps')
+    // A dot separator in the shown detail reads as a pause.
+    expect(listRowLabel({ title: 'Push', detail: '1 Dec · 5 sets' })).toBe('Push, 1 Dec, 5 sets')
+    expect(
+      listRowLabel({
+        title: 'Push',
+        detail: '1 h · 1050 kg',
+        detailLabel: '1 hour, 1050 kilograms',
+      }),
+    ).toBe('Push, 1 hour, 1050 kilograms')
+  })
+
+  it('shown figures read as words when a row has no spoken form of its own', () => {
+    expect(speakable('100 kg × 5')).toBe('100 kilograms, 5 reps')
+    expect(speakable('1 kg × 1')).toBe('1 kilogram, 1 rep')
+    expect(speakable('22.5 lb each × 8')).toBe('22.5 pounds each, 8 reps')
+    expect(speakable('1 h 5 min · 12 working sets · 3400 kg')).toBe(
+      '1 hour 5 minutes, 12 working sets, 3400 kilograms',
+    )
+    expect(speakable('45 min')).toBe('45 minutes')
+    // Words and times of day are left alone.
+    expect(speakable('Push day, 21:47')).toBe('Push day, 21:47')
+    expect(listRowLabel({ title: 'Best set', value: '80 kg × 3' })).toBe(
+      'Best set, 80 kilograms, 3 reps',
+    )
   })
 })
