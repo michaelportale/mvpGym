@@ -4,6 +4,7 @@ import { MAX_ITEM_SETS, type ProgressionRule, type Routine, type RoutineItem } f
 import { REGISTER, type Register, ruleValue } from './science.ts'
 import { defaultProgression } from './suggestions.ts'
 import type { Unit } from './units.ts'
+import { isDone, type Workout } from './workout.ts'
 
 const COPY_SUFFIX = / \(Copy(?: (\d+))?\)$/
 
@@ -124,15 +125,23 @@ export const PROGRESSION_KINDS: readonly ProgressionKind[] = [
 
 /**
  * The rules offered for an item. Triple (reps, then sets, then load) needs a load to raise, so a
- * bodyweight exercise is not offered it; an item already on Triple keeps it.
+ * bodyweight exercise logged with no load is not offered it; one with a done set carrying load
+ * (weighted dips, pull-ups) is. An item already on Triple keeps it.
  */
 export function ruleChoices(
-  exercise: Pick<Exercise, 'loadKind'>,
+  exercise: Pick<Exercise, 'id' | 'loadKind'>,
   current: ProgressionKind,
+  workouts: readonly Workout[],
 ): ProgressionKind[] {
-  return PROGRESSION_KINDS.filter(
-    (kind) => kind !== 'triple' || exercise.loadKind !== 'bodyweight' || current === 'triple',
-  )
+  const loaded =
+    exercise.loadKind !== 'bodyweight' ||
+    workouts.some((workout) =>
+      workout.sets.some(
+        (set) =>
+          set.exerciseId === exercise.id && isDone(set) && set.load !== null && set.load.value > 0,
+      ),
+    )
+  return PROGRESSION_KINDS.filter((kind) => kind !== 'triple' || loaded || current === 'triple')
 }
 
 /**

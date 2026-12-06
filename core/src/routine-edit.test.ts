@@ -13,6 +13,7 @@ import {
   withRule,
 } from './routine-edit.ts'
 import { trainingMutations } from './training-mutations.ts'
+import type { Workout } from './workout.ts'
 
 let counter = 0
 const newId = () => uuidv7(1_700_000_000_000 + counter++, new Uint8Array(10))
@@ -156,23 +157,33 @@ describe('routine edit helpers', () => {
     expect(tripleCeiling(4, 4)).toBe(6)
   })
 
-  it('ruleChoices hides triple for a bodyweight exercise unless the item already uses it', () => {
-    const pushup = { loadKind: 'bodyweight' as const }
-    expect(ruleChoices(bench, 'double')).toEqual([
-      'none',
-      'linear',
-      'double',
-      'triple',
-      'greyskull',
-    ])
-    expect(ruleChoices(pushup, 'double')).toEqual(['none', 'linear', 'double', 'greyskull'])
-    expect(ruleChoices(pushup, 'triple')).toEqual([
-      'none',
-      'linear',
-      'double',
-      'triple',
-      'greyskull',
-    ])
+  it('ruleChoices hides triple for bodyweight logged with no load, unless the item uses it', () => {
+    const dips = { id: 'Dips', loadKind: 'bodyweight' as const }
+    const all = ['none', 'linear', 'double', 'triple', 'greyskull']
+    const session = (load: number | null): Workout => ({
+      id: 'w',
+      routineId: null,
+      startedAt: '2026-12-01T10:00:00Z',
+      endedAt: '2026-12-01T11:00:00Z',
+      name: null,
+      note: null,
+      sets: [
+        {
+          id: 's',
+          exerciseId: 'Dips',
+          kind: 'working',
+          load: load === null ? null : { value: load, unit: 'kg' },
+          reps: 8,
+          rir: null,
+          completedAt: '2026-12-01T10:10:00Z',
+        },
+      ],
+    })
+    expect(ruleChoices(bench, 'double', [])).toEqual(all)
+    expect(ruleChoices(dips, 'double', [])).toEqual(['none', 'linear', 'double', 'greyskull'])
+    expect(ruleChoices(dips, 'double', [session(null), session(0)])).not.toContain('triple')
+    expect(ruleChoices(dips, 'double', [session(10)])).toEqual(all)
+    expect(ruleChoices(dips, 'triple', [])).toEqual(all)
   })
 
   it('withRule keeps the step, writes the triple ceiling and the greyskull reset default', () => {

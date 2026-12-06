@@ -62,6 +62,25 @@ storeConformance('memory replica storage', () => {
 replicaConformance('memory replica storage', createMemoryReplicaStorage)
 
 describe('replica', () => {
+  it('readArchived resolves a deleted row so history keeps its name; read does not', () => {
+    const storage = createMemoryReplicaStorage()
+    const station = {
+      id: id(5),
+      name: 'Rack 1',
+      maker: null,
+      model: null,
+      equipment: 'barbell',
+      exerciseIds: [],
+      loadConvention: 'total',
+    }
+    storage.applyChange({ id: id(5), op: 'put', table: 'stations', row: station })
+    storage.enqueue({ ...logSet(), id: 'm2', name: 'deleteStation', args: { id: id(5) } })
+    const { view } = buildView(storage, NOW)
+    expect(view.read('stations', id(5))).toBeUndefined()
+    expect(view.readArchived('stations', id(5))?.name).toBe('Rack 1')
+    expect(view.readArchived('stations', id(6))).toBeUndefined()
+  })
+
   it('queued logSet is visible in view, not in base', () => {
     const storage = seeded()
     storage.enqueue(logSet())
