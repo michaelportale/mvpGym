@@ -9,6 +9,7 @@ import {
   deletePhoto,
   gallery,
   MAX_PHOTOS_PER_WORKOUT,
+  orphanPhotos,
   photoExtension,
 } from './photo-model.ts'
 import { createPhotoStore } from './photo-store.ts'
@@ -123,8 +124,8 @@ describe('progress photos (D19, phone only)', () => {
     files.next = picked('pick.PNG')
     const added = await addPhoto(engine.view(), w, deps)
     if (added.status !== 'added') throw new Error('not added')
-    expect(added.photo.path.endsWith('.png')).toBe(true)
-    expect(files.files.has(added.photo.path)).toBe(true)
+    expect(added.photo.file).toBe(`${added.photo.id}.png`)
+    expect(files.files.has(added.photo.file)).toBe(true)
     deletePhoto(added.photo.id, deps)
     expect(files.files.size).toBe(0)
     expect(deps.store.list()).toEqual([])
@@ -153,11 +154,79 @@ describe('progress photos (D19, phone only)', () => {
       id: 'p1',
       workoutId: 'w1',
       day: '2026-12-01',
-      path: 'file:///x.jpg',
+      file: 'x.jpg',
       ...DIMS,
       addedAtMs: 5,
     })
     expect(createPhotoStore(db).list()).toHaveLength(1)
+  })
+
+  it('keeps only the file name, so a moved app container still finds and deletes the file', async () => {
+    const { engine, files, deps } = setup()
+    const w = history(engine, null, [], '2026-12-02')
+    files.next = picked()
+    const added = await addPhoto(engine.view(), w, deps)
+    if (added.status !== 'added') throw new Error('not added')
+    expect(added.photo.file).not.toContain('/')
+    expect(deps.store.get(added.photo.id)?.file).toBe(added.photo.file)
+    // The container moves: the same name now resolves under a new documents folder.
+    files.root = 'file:///moved-container/progress-photos/'
+    expect(files.uriOf(added.photo.file)).toBe(
+      `file:///moved-container/progress-photos/${added.photo.file}`,
+    )
+    deletePhoto(added.photo.id, deps)
+    expect(files.files.size).toBe(0)
+  })
+
+  it('migrates rows that stored an absolute URI to the bare file name', () => {
+    const db = nodeSqlDb(':memory:')
+    createPhotoStore(db)
+    db.run(
+      'INSERT INTO local_photos (id, workout_id, day, path, width, height, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'p1',
+      'w1',
+      '2026-12-01',
+      'file:///var/mobile/Containers/Data/Application/OLD/Documents/progress-photos/p1.jpg',
+      w,
+      h,
+      5,
+    )
+    const store = createPhotoStore(db)
+    expect(store.get('p1')?.file).toBe('p1.jpg')
+    expect(createPhotoStore(db).get('p1')?.file).toBe('p1.jpg')
+  })
+
+  it("deletes the picker's temporary copy once the photo is kept, refused or failed", async () => {
+    const { engine, files, deps } = setup()
+    const w = history(engine, null, [], '2026-12-02')
+    files.next = picked('a.jpg')
+    await addPhoto(engine.view(), w, deps)
+    files.next = picked('b.heic')
+    await addPhoto(engine.view(), w, deps)
+    files.next = picked('c.jpg')
+    files.failKeep = true
+    await addPhoto(engine.view(), w, deps)
+    expect([...files.discarded]).toEqual([
+      'file:///tmp/a.jpg',
+      'file:///tmp/b.heic',
+      'file:///tmp/c.jpg',
+    ])
+  })
+
+  it('lists photos whose workout was deleted, so they can still be removed', async () => {
+    const { engine, files, deps } = setup()
+    const kept = history(engine, null, [], '2026-12-01')
+    const gone = history(engine, null, [], '2026-12-02')
+    files.next = picked()
+    await addPhoto(engine.view(), kept, deps)
+    await addPhoto(engine.view(), gone, deps)
+    expect(orphanPhotos(engine.view(), deps.store.list())).toEqual([])
+    engine.mutate('deleteWorkout', { id: gone })
+    const orphans = orphanPhotos(engine.view(), deps.store.list())
+    expect(orphans.map((p) => p.workoutId)).toEqual([gone])
+    for (const p of orphans) deletePhoto(p.id, deps)
+    expect(files.files.size).toBe(1)
+    expect(deps.store.list().map((p) => p.workoutId)).toEqual([kept])
   })
 
   it('accepts only re-encoded stills: jpeg, png and gif', () => {

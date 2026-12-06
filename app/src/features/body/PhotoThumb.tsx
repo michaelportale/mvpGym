@@ -2,6 +2,7 @@ import { Image, StyleSheet } from 'react-native'
 import { colors, radii, sizes } from '../../theme/tokens.ts'
 import { Tap } from '../../ui/index.ts'
 import type { Photo } from './photo-store.ts'
+import { photoUri } from './use-photos.ts'
 
 /** A tappable photo thumbnail; selection is marked by an outline and spoken, never colour alone. */
 export function PhotoThumb({
@@ -23,7 +24,7 @@ export function PhotoThumb({
       accessibilityState={selected === undefined ? {} : { selected }}
       style={[styles.thumb, selected === true && styles.selected]}
     >
-      <Image source={{ uri: photo.path }} style={styles.image} accessible={false} />
+      <Image source={{ uri: photoUri(photo) }} style={styles.image} accessible={false} />
     </Tap>
   )
 }

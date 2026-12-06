@@ -104,20 +104,23 @@ export async function addPhoto(
       status: 'refused',
       reason: `A workout holds at most ${MAX_PHOTOS_PER_WORKOUT} photos.`,
     }
-  let path: string | null = null
+  let file: string | null = null
+  let picked: Awaited<ReturnType<PhotoFiles['pick']>> = null
   try {
-    const picked = await deps.files.pick()
+    picked = await deps.files.pick()
     if (picked === null) return { status: 'cancelled' }
     const extension = photoExtension(picked.uri)
     if (extension === null)
       return { status: 'refused', reason: 'That file type is not supported. Pick a photo.' }
     const id = deps.newId()
-    path = await deps.files.keep(picked.uri, `${id}.${extension}`)
+    const name = `${id}.${extension}`
+    file = name
+    await deps.files.keep(picked.uri, name)
     const photo: Photo = {
       id,
       workoutId,
       day: localDay(workout.startedAt),
-      path,
+      file: name,
       width: picked.width,
       height: picked.height,
       addedAtMs: deps.nowMs(),
@@ -125,17 +128,29 @@ export async function addPhoto(
     deps.store.add(photo)
     return { status: 'added', photo }
   } catch (error) {
-    if (path !== null) deps.files.remove(path)
+    if (file !== null) deps.files.remove(file)
     return { status: 'failed', error }
+  } finally {
+    if (picked !== null) deps.files.discard(picked.uri)
   }
 }
 
-/** Removes the photo and deletes its file from the phone. */
+/** Removes the photo and deletes its file from the phone (resolved by name, so it is found). */
 export function deletePhoto(id: string, deps: Pick<PhotoDeps, 'files' | 'store'>): void {
   const photo = deps.store.get(id)
   if (photo === null) return
+  deps.files.remove(photo.file)
   deps.store.remove(id)
-  deps.files.remove(photo.path)
+}
+
+/**
+ * Photos whose workout no longer exists (deleted here or by an agent; undo recreates a workout
+ * under new ids, so they never re-link). The gallery hides them; this lists them for removal.
+ */
+export function orphanPhotos(view: RowReader, photos: readonly Photo[]): Photo[] {
+  return photos
+    .filter((p) => view.read('workouts', p.workoutId) === undefined)
+    .sort((a, b) => b.addedAtMs - a.addedAtMs)
 }
 
 /** A workout's photos, oldest first. */

@@ -7,8 +7,11 @@ export interface Photo {
   workoutId: string
   /** The workout's local day. */
   day: string
-  /** The kept file's local URI. */
-  path: string
+  /**
+   * The kept file's name inside the photo folder (never a URI: the app's container path can
+   * change between installs). Resolve it with PhotoFiles.uriOf.
+   */
+  file: string
   width: number
   height: number
   addedAtMs: number
@@ -35,7 +38,7 @@ const fromRecord = (r: PhotoRecord): Photo => ({
   id: r.id,
   workoutId: r.workout_id,
   day: r.day,
-  path: r.path,
+  file: r.path,
   width: r.width,
   height: r.height,
   addedAtMs: r.added_at,
@@ -51,6 +54,16 @@ export function createPhotoStore(db: SqlDb): PhotoStore {
     height INTEGER NOT NULL,
     added_at INTEGER NOT NULL
   )`)
+  // Rows from before names-only stored an absolute file URI; keep just its last segment. The
+  // column keeps its name so the table needs no rebuild.
+  for (const r of db.all<{ id: string; path: string }>(
+    "SELECT id, path FROM local_photos WHERE path LIKE '%/%'",
+  ))
+    db.run(
+      'UPDATE local_photos SET path = ? WHERE id = ?',
+      r.path.slice(r.path.lastIndexOf('/') + 1),
+      r.id,
+    )
   return {
     list: () => db.all<PhotoRecord>('SELECT * FROM local_photos ORDER BY added_at').map(fromRecord),
     add(p) {
@@ -59,7 +72,7 @@ export function createPhotoStore(db: SqlDb): PhotoStore {
         p.id,
         p.workoutId,
         p.day,
-        p.path,
+        p.file,
         p.width,
         p.height,
         p.addedAtMs,

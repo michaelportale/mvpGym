@@ -11,6 +11,7 @@ import { colors, sizes, spacing } from '../../theme/tokens.ts'
 import { Screen, Text } from '../../ui/index.ts'
 import { compareView } from './photo-model.ts'
 import type { Photo } from './photo-store.ts'
+import { photoUri } from './use-photos.ts'
 
 const STEP = 0.1
 
@@ -65,13 +66,13 @@ export function CompareScreen({ a, b }: { a: Photo; b: Photo }) {
         {...responder.panHandlers}
       >
         <Image
-          source={{ uri: view.after.path }}
+          source={{ uri: photoUri(view.after) }}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
         />
         <View style={[styles.before, { width: `${percent}%` }]}>
           <Image
-            source={{ uri: view.before.path }}
+            source={{ uri: photoUri(view.before) }}
             style={[styles.beforeImage, { width: frameWidth }]}
             resizeMode="cover"
           />

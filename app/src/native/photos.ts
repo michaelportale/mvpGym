@@ -12,15 +12,26 @@ export interface PickedPhoto {
 export interface PhotoFiles {
   /** Shows the system photo picker; null when the user cancels. Rejects when it fails. */
   pick(): Promise<PickedPhoto | null>
-  /** Copies a picked file into the app's own photo folder as `name`; resolves its local URI. */
-  keep(sourceUri: string, name: string): Promise<string>
-  /** Deletes a kept file. A missing file is not an error. */
-  remove(uri: string): void
+  /** Copies a picked file into the app's own photo folder as `name`. */
+  keep(sourceUri: string, name: string): Promise<void>
+  /**
+   * The current URI of a kept file. Resolved on every read: iOS can move the app's container on
+   * an update or reinstall, so only the file name is ever stored.
+   */
+  uriOf(name: string): string
+  /** Deletes a kept file by name. A missing file is not an error. */
+  remove(name: string): void
+  /** Deletes the picker's temporary copy. A missing file is not an error; never throws. */
+  discard(sourceUri: string): void
 }
 
 export interface FakePhotoFiles extends PhotoFiles {
-  /** Kept files by URI. */
+  /** Kept files by name. */
   files: Set<string>
+  /** Picker temp copies deleted, in order. */
+  discarded: string[]
+  /** Where kept files resolve; a test moves it to stand in for a moved app container. */
+  root: string
   /** The next pick's answer: a photo, null (cancelled) or an Error (picker failed). */
   next: PickedPhoto | null | Error
   failKeep: boolean
@@ -29,6 +40,8 @@ export interface FakePhotoFiles extends PhotoFiles {
 export function createMemoryPhotoFiles(): FakePhotoFiles {
   const fake: FakePhotoFiles = {
     files: new Set(),
+    discarded: [],
+    root: 'file:///documents/progress-photos/',
     next: null,
     failKeep: false,
     async pick() {
@@ -37,12 +50,14 @@ export function createMemoryPhotoFiles(): FakePhotoFiles {
     },
     async keep(_sourceUri, name) {
       if (fake.failKeep) throw new Error('disk full')
-      const uri = `file:///documents/progress-photos/${name}`
-      fake.files.add(uri)
-      return uri
+      fake.files.add(name)
     },
-    remove(uri) {
-      fake.files.delete(uri)
+    uriOf: (name) => `${fake.root}${name}`,
+    remove(name) {
+      fake.files.delete(name)
+    },
+    discard(sourceUri) {
+      fake.discarded.push(sourceUri)
     },
   }
   return fake

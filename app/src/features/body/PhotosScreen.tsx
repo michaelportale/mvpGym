@@ -6,7 +6,7 @@ import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, confirm, Empty, Screen, Text } from '../../ui/index.ts'
 import { CompareScreen } from './CompareScreen.tsx'
 import { PhotoThumb } from './PhotoThumb.tsx'
-import { gallery } from './photo-model.ts'
+import { gallery, orphanPhotos } from './photo-model.ts'
 import { usePhotos } from './use-photos.ts'
 
 /**
@@ -19,7 +19,8 @@ export function PhotosScreen() {
   const { photos, remove } = usePhotos()
   const [picked, setPicked] = useState<string[]>([])
   const groups = gallery(view, photos)
-  const live = new Set(groups.flatMap((g) => g.photos.map((p) => p.id)))
+  const orphans = orphanPhotos(view, photos)
+  const live = new Set([...groups.flatMap((g) => g.photos), ...orphans].map((p) => p.id))
   const chosen = picked.filter((id) => live.has(id))
   const byId = new Map(photos.map((p) => [p.id, p]))
 
@@ -27,7 +28,7 @@ export function PhotosScreen() {
     setPicked(chosen.includes(id) ? chosen.filter((p) => p !== id) : [...chosen, id].slice(-2))
   }
 
-  if (groups.length === 0)
+  if (groups.length === 0 && orphans.length === 0)
     return (
       <Screen title="Photos">
         <Empty
@@ -59,6 +60,25 @@ export function PhotosScreen() {
           </View>
         </Card>
       ))}
+      {orphans.length > 0 && (
+        <Card>
+          <Text variant="headline" accessibilityRole="header">
+            Photos without a workout
+          </Text>
+          <Text tone="secondary">Their workout was deleted. Pick them to delete them too.</Text>
+          <View style={styles.grid}>
+            {orphans.map((photo, i) => (
+              <PhotoThumb
+                key={photo.id}
+                photo={photo}
+                label={`Photo ${i + 1} without a workout`}
+                selected={chosen.includes(photo.id)}
+                onPress={() => toggle(photo.id)}
+              />
+            ))}
+          </View>
+        </Card>
+      )}
       {first !== undefined && second !== undefined && (
         <Button title="Compare" onPress={() => nav.push(<CompareScreen a={first} b={second} />)} />
       )}

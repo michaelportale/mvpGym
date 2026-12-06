@@ -35,11 +35,19 @@ export function createExpoPhotoFiles(): PhotoFiles {
       dir.create({ intermediates: true, idempotent: true })
       const target = new File(dir, name)
       await new File(sourceUri).copy(target)
-      return target.uri
     },
-    remove(uri) {
-      const file = new File(uri)
+    uriOf: (name) => new File(dir, name).uri,
+    remove(name) {
+      const file = new File(dir, name)
       if (file.exists) file.delete()
+    },
+    discard(sourceUri) {
+      try {
+        const file = new File(sourceUri)
+        if (file.exists) file.delete()
+      } catch {
+        // The picker's cache copy; iOS clears the cache folder eventually anyway.
+      }
     },
   }
 }

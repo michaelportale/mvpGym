@@ -18,6 +18,11 @@ function photoDeps(): PhotoDeps {
   return deps
 }
 
+/** A photo's file URI under the current documents folder (resolved on each read, never stored). */
+export function photoUri(photo: Photo): string {
+  return photoDeps().files.uriOf(photo.file)
+}
+
 export function usePhotos(): {
   photos: Photo[]
   add(workoutId: string): Promise<AddPhoto>
