@@ -64,3 +64,14 @@ export function PlanIcon({ color, size = sizes.icon }: IconProps) {
     </Svg>
   )
 }
+
+/** The Exercises tab: a magnifier over a list. */
+export function ExercisesIcon({ color, size = sizes.icon }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+      <Path d="M4 6h8M4 11h5M4 16h4" stroke={color} {...stroke} />
+      <Circle cx={15.5} cy={13.5} r={4.5} stroke={color} {...stroke} />
+      <Path d="M19 17l2.5 2.5" stroke={color} {...stroke} />
+    </Svg>
+  )
+}

@@ -1,0 +1,78 @@
+import { MUSCLES, NO_FILTERS } from '@gym-next/core'
+import { describe, expect, it } from 'vitest'
+import { blankForm, ownExercises, saveCustom } from '../plan/custom-exercise-model.ts'
+import { newId, onDb } from '../train/train-fixtures.ts'
+import { chooseChip, exerciseList } from './exercises-model.ts'
+
+function withCustom(name: string) {
+  const { engine } = onDb()
+  const saved = saveCustom(
+    engine,
+    { ...blankForm(), name, equipment: 'machine', primary: ['quads'] },
+    null,
+    { newId },
+  )
+  if (saved.status !== 'saved') throw new Error('not saved')
+  return { own: ownExercises(engine.view()), id: saved.id }
+}
+
+describe('exercises list model (P5)', () => {
+  it('own exercises come first and a row reads primary muscle · equipment with a Yours tag', () => {
+    const { own, id } = withCustom('Zz Belt Squat')
+    const all = exerciseList(own, { text: '', filters: NO_FILTERS })
+    expect(all.rows[0]).toEqual({
+      id,
+      name: 'Zz Belt Squat',
+      detail: 'Quads · Machine',
+      tag: 'Yours',
+    })
+    expect(all.rows.length).toBeGreaterThan(600)
+    const squats = exerciseList(own, { text: 'squat', filters: NO_FILTERS })
+    expect(squats.rows[0]?.id).toBe(id)
+    expect(squats.rows.find((r) => r.id === 'Barbell_Full_Squat')).toEqual({
+      id: 'Barbell_Full_Squat',
+      name: 'Barbell Full Squat',
+      detail: 'Quads · Barbell',
+      tag: null,
+    })
+    expect(squats.noMatch).toBeNull()
+  })
+
+  it('no match says so and offers up to five close matches, none for nonsense', () => {
+    const typo = exerciseList([], { text: 'zottman curlz press', filters: NO_FILTERS })
+    expect(typo.rows).toEqual([])
+    expect(typo.noMatch).toBe("No exercise matches 'zottman curlz press'")
+    const near = exerciseList([], { text: 'benchpres declinee', filters: NO_FILTERS })
+    expect(near.didYouMean.length).toBeLessThanOrEqual(5)
+    const nonsense = exerciseList([], { text: 'qwxzv', filters: NO_FILTERS })
+    expect(nonsense.noMatch).toBe("No exercise matches 'qwxzv'")
+    expect(nonsense.didYouMean).toEqual([])
+  })
+
+  it('similar exercises never repeat a result', () => {
+    const list = exerciseList([], { text: 'hammer curl', filters: NO_FILTERS })
+    expect(list.rows.length).toBeGreaterThan(0)
+    const shown = new Set(list.rows.map((r) => r.id))
+    for (const row of list.similar) expect(shown.has(row.id)).toBe(false)
+    expect(list.similar.length).toBeLessThanOrEqual(5)
+    expect(exerciseList([], { text: '', filters: NO_FILTERS }).similar).toEqual([])
+  })
+
+  it('muscle chips are All and the 17 muscles; equipment chips only list what is left', () => {
+    const list = exerciseList([], { text: '', filters: NO_FILTERS })
+    expect(list.chips.muscle).toEqual([null, ...MUSCLES])
+    const neck = exerciseList([], { text: '', filters: { ...NO_FILTERS, muscle: 'neck' } })
+    expect(neck.rows.every((r) => r.detail.startsWith('Neck'))).toBe(true)
+    for (const equipment of neck.chips.equipment)
+      expect(neck.rows.some((r) => r.detail.endsWith(equipment.label))).toBe(true)
+  })
+
+  it('choosing a chosen chip clears it, and All clears the muscle', () => {
+    let filters = chooseChip(NO_FILTERS, 'muscle', 'chest')
+    filters = chooseChip(filters, 'equipment', 'dumbbell')
+    expect(filters).toEqual({ muscle: 'chest', equipment: 'dumbbell', mechanic: null })
+    expect(chooseChip(filters, 'equipment', 'dumbbell').equipment).toBeNull()
+    expect(chooseChip(filters, 'muscle', null).muscle).toBeNull()
+    expect(chooseChip(filters, 'muscle', 'chest').muscle).toBeNull()
+  })
+})

@@ -43,9 +43,20 @@ export const sizes = {
   iconSmall: 20,
   border: 1,
   syncBadgeMaxWidth: 220,
+  /** Line charts (Exercises history, Progress). */
+  chartHeight: 160,
+  /** Exercise stills are 3:2 photos. */
+  stillAspectRatio: 1.5,
+  /** The front-and-back muscle map's height; its width follows the viewBox. */
+  muscleMapHeight: 220,
 } as const
 
-export const opacity = { pressed: 0.6, disabled: 0.4 } as const
+export const opacity = {
+  pressed: 0.6,
+  disabled: 0.4,
+  /** A muscle worked secondarily on the muscle map (primary is full accent). */
+  secondaryMuscle: 0.45,
+} as const
 
 /** Roughly iOS's largest accessibility text size (AX5) as React Native reports it. */
 export const MAX_FONT_SCALE = 3.12
@@ -91,6 +102,8 @@ export const timing = {
   holdRepeatDelay: 400,
   /** ...then steps about 8 times a second. */
   holdRepeatInterval: 125,
+  /** Exercise stills alternate start and end positions about once a second (§5.3). */
+  stillFrame: 1000,
 } as const
 
 const MOTION = { quick: 120, standard: 220, slow: 320 } as const

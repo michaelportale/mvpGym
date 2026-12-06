@@ -1,5 +1,6 @@
 export { Button, type ButtonProps, type ButtonVariant } from './Button.tsx'
 export { Card } from './Card.tsx'
+export { Chip, type ChipProps } from './Chip.tsx'
 export { type ConfirmOptions, confirm } from './confirm.ts'
 export { Empty, type EmptyProps } from './Empty.tsx'
 export { ErrorBoundary } from './ErrorBoundary.tsx'
@@ -9,6 +10,7 @@ export {
   ChevronLeftIcon,
   ChevronRightIcon,
   DumbbellIcon,
+  ExercisesIcon,
   GearIcon,
   PlanIcon,
 } from './icons.tsx'

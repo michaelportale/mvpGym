@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  exerciseStillsLabel,
   loadWords,
   movedAnnouncement,
   moveLabel,
@@ -124,5 +125,14 @@ describe('a11y labels', () => {
   it('pyramid set weight label names the set, unit in words and that it is optional', () => {
     expect(pyramidLoadLabel(1, 'kg')).toBe('Set 2 weight in kilograms, optional')
     expect(pyramidLoadLabel(0, 'lb')).toBe('Set 1 weight in pounds, optional')
+  })
+
+  it('exercise stills name the exercise and which position shows', () => {
+    expect(exerciseStillsLabel('Barbell Curl', 0)).toBe(
+      'Barbell Curl, photos of the start and end positions, showing the start',
+    )
+    expect(exerciseStillsLabel('Barbell Curl', 1)).toBe(
+      'Barbell Curl, photos of the start and end positions, showing the end',
+    )
   })
 })

@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import type { TabId } from '../nav/routes.ts'
-import { DumbbellIcon, PlanIcon } from '../ui/index.ts'
+import { DumbbellIcon, ExercisesIcon, PlanIcon } from '../ui/index.ts'
+import { ExercisesScreen } from './exercises/ExercisesScreen.tsx'
 import { PlanScreen } from './plan/PlanScreen.tsx'
 import { RestAlertsService } from './train/RestAlertsService.tsx'
 import { TrainRoot } from './train/TrainRoot.tsx'
@@ -27,4 +28,5 @@ export interface TabDef {
 export const TABS: readonly TabDef[] = [
   { id: 'plan', title: 'Plan', Icon: PlanIcon, Root: PlanScreen },
   { id: 'train', title: 'Train', Icon: DumbbellIcon, Root: TrainRoot, Service: RestAlertsService },
+  { id: 'exercises', title: 'Exercises', Icon: ExercisesIcon, Root: ExercisesScreen },
 ]

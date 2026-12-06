@@ -3,7 +3,9 @@ import type { FetchLike } from '@gym-next/core'
 import Constants from 'expo-constants'
 import { deleteItemAsync, getItem, setItemAsync } from 'expo-secure-store'
 import { serverUrlFrom } from './config.ts'
+import { createStills, type Stills } from './features/exercises/stills-model.ts'
 import { createSessionStore, type SessionStore } from './features/train/session-store.ts'
+import { createExpoStillFiles } from './native/expo-stills.ts'
 import { randomBytes } from './random.ts'
 import { openExpoSqlDb } from './storage/expo-sql-db.ts'
 import type { SqlDb } from './storage/sql-db.ts'
@@ -31,6 +33,14 @@ function secureTokenStore(): TokenStore {
   }
 }
 
+let tokens: TokenStore | null = null
+
+/** The one keychain-backed token store, shared by sync and the stills cache. */
+function appTokenStore(): TokenStore {
+  tokens ??= secureTokenStore()
+  return tokens
+}
+
 const fetchLike: FetchLike = (url, init) => fetch(url, init)
 
 /** The server base URL this build talks to (app.json `expo.extra.serverUrl`). */
@@ -55,10 +65,19 @@ export function createAppHost(): EngineHost {
   return createEngineHost({
     storage: createSqliteReplica(appSqlDb()),
     baseUrl: appServerUrl(),
-    tokenStore: secureTokenStore(),
+    tokenStore: appTokenStore(),
     fetch: fetchLike,
     now: () => Date.now(),
     random: () => randomBytes(10),
     setTimer: (fn, ms) => setTimeout(fn, ms),
+  })
+}
+
+/** Exercise stills cached on the phone, fetched with the signed-in session's token. */
+export function createAppStills(): Stills {
+  const tokenStore = appTokenStore()
+  return createStills(createExpoStillFiles(), {
+    baseUrl: appServerUrl(),
+    token: () => tokenStore.get(),
   })
 }

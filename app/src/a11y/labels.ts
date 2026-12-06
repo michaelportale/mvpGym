@@ -113,3 +113,11 @@ export function restLabel(phase: 'running' | 'paused' | 'over', remainingMs: num
 export function pyramidLoadLabel(index: number, unit: 'kg' | 'lb'): string {
   return `Set ${index + 1} weight in ${unit === 'kg' ? 'kilograms' : 'pounds'}, optional`
 }
+
+/** The exercise stills block: "Barbell Curl, photos of the start and end positions, showing the start". */
+export function exerciseStillsLabel(name: string, frame: number): string {
+  return `${name}, photos of the start and end positions, showing the ${frame === 0 ? 'start' : 'end'}`
+}
+
+/** Hint on the stills under Reduce Motion, where a tap swaps the frame. */
+export const STILLS_TOGGLE_HINT = 'Shows the other position'
