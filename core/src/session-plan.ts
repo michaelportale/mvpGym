@@ -182,7 +182,7 @@ export function startSessionMutations(
     },
   ]
   let position = 0
-  for (const { sets } of plan) {
+  for (const { item, sets } of plan) {
     const ids: string[] = []
     for (const set of sets) {
       const id = opts.newId()
@@ -202,6 +202,8 @@ export function startSessionMutations(
           parentId: set.parentIndex === null ? null : (ids[set.parentIndex] ?? null),
           side: set.side,
           group: set.group,
+          // C1: history keeps the station each set was done on.
+          stationId: item.stationId ?? null,
         },
       })
     }

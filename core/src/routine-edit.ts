@@ -1,5 +1,6 @@
 import type { Exercise } from './exercise.ts'
-import { MAX_ITEM_SETS, type Routine, type RoutineItem } from './routine.ts'
+import { defaultStep } from './increments.ts'
+import { MAX_ITEM_SETS, type ProgressionRule, type Routine, type RoutineItem } from './routine.ts'
 import { REGISTER, type Register, ruleValue } from './science.ts'
 import { defaultProgression } from './suggestions.ts'
 import type { Unit } from './units.ts'
@@ -108,4 +109,69 @@ export function tripleCeiling(
     MAX_ITEM_SETS,
     targetSets + ruleValue('triple-progression', 'defaultExtraSets', register),
   )
+}
+
+export type ProgressionKind = ProgressionRule['kind']
+
+/** The rule picker's options, in order. */
+export const PROGRESSION_KINDS: readonly ProgressionKind[] = [
+  'none',
+  'linear',
+  'double',
+  'triple',
+  'greyskull',
+]
+
+/**
+ * The rules offered for an item. Triple (reps, then sets, then load) needs a load to raise, so a
+ * bodyweight exercise is not offered it; an item already on Triple keeps it.
+ */
+export function ruleChoices(
+  exercise: Pick<Exercise, 'loadKind'>,
+  current: ProgressionKind,
+): ProgressionKind[] {
+  return PROGRESSION_KINDS.filter(
+    (kind) => kind !== 'triple' || exercise.loadKind !== 'bodyweight' || current === 'triple',
+  )
+}
+
+/**
+ * The item on another progression rule; nothing else changes. The step and deload carry over
+ * (the default step when there was none); Triple writes its ceiling (`tripleCeiling`), Greyskull
+ * its reset default when there is no deload. A pyramid item is returned unchanged: pyramids are
+ * never progressed.
+ */
+export function withRule<Item extends RoutineItem>(
+  item: Item,
+  kind: ProgressionKind,
+  exercise: Pick<Exercise, 'primary'>,
+  unit: Unit,
+  register: Register = REGISTER,
+): Item {
+  if (item.pyramid) return item
+  const current = item.progression
+  if (kind === 'none') return { ...item, progression: { kind: 'none' } }
+  const step = current.kind === 'none' ? defaultStep(exercise, unit, register) : current.step
+  const deload = current.kind === 'none' ? null : current.deload
+  let progression: ProgressionRule
+  if (kind === 'triple') {
+    const maxSets = tripleCeiling(
+      item.targetSets,
+      current.kind === 'triple' ? current.maxSets : null,
+      register,
+    )
+    progression = { kind, step, deload, maxSets }
+  } else if (kind === 'greyskull') {
+    progression = {
+      kind,
+      step,
+      deload: deload ?? {
+        afterMisses: ruleValue('greyskull-progression', 'resetAfterMisses', register),
+        factor: ruleValue('greyskull-progression', 'resetPercent', register) / 100,
+      },
+    }
+  } else {
+    progression = { kind, step, deload }
+  }
+  return { ...item, progression }
 }

@@ -7,8 +7,10 @@ import {
   defaultItem,
   duplicateRoutine,
   reorderPositions,
+  ruleChoices,
   sortRoutines,
   tripleCeiling,
+  withRule,
 } from './routine-edit.ts'
 import { trainingMutations } from './training-mutations.ts'
 
@@ -152,5 +154,64 @@ describe('routine edit helpers', () => {
     expect(tripleCeiling(10, null)).toBeNull()
     expect(tripleCeiling(3, 8)).toBe(8)
     expect(tripleCeiling(4, 4)).toBe(6)
+  })
+
+  it('ruleChoices hides triple for a bodyweight exercise unless the item already uses it', () => {
+    const pushup = { loadKind: 'bodyweight' as const }
+    expect(ruleChoices(bench, 'double')).toEqual([
+      'none',
+      'linear',
+      'double',
+      'triple',
+      'greyskull',
+    ])
+    expect(ruleChoices(pushup, 'double')).toEqual(['none', 'linear', 'double', 'greyskull'])
+    expect(ruleChoices(pushup, 'triple')).toEqual([
+      'none',
+      'linear',
+      'double',
+      'triple',
+      'greyskull',
+    ])
+  })
+
+  it('withRule keeps the step, writes the triple ceiling and the greyskull reset default', () => {
+    const item = { ...defaultItem(bench, 'kg'), id: 'i' }
+    const step = { value: 2.5, unit: 'kg' as const }
+    expect(withRule(item, 'triple', bench, 'kg').progression).toEqual({
+      kind: 'triple',
+      step,
+      deload: null,
+      maxSets: 5,
+    })
+    expect(withRule({ ...item, targetSets: 10 }, 'triple', bench, 'kg').progression).toMatchObject({
+      maxSets: null,
+    })
+    expect(withRule(item, 'greyskull', bench, 'kg').progression).toEqual({
+      kind: 'greyskull',
+      step,
+      deload: { afterMisses: 1, factor: 0.9 },
+    })
+    const none = withRule(item, 'none', bench, 'kg')
+    expect(none.progression).toEqual({ kind: 'none' })
+    expect(withRule(none, 'linear', bench, 'lb').progression).toEqual({
+      kind: 'linear',
+      step: { value: 5, unit: 'lb' },
+      deload: null,
+    })
+    const { progression: _a, ...rest } = withRule(item, 'linear', bench, 'kg')
+    const { progression: _b, ...before } = item
+    expect(rest).toEqual(before)
+  })
+
+  it('withRule leaves a pyramid item alone: pyramids are never progressed', () => {
+    const item = {
+      ...defaultItem(bench, 'kg'),
+      id: 'i',
+      targetSets: 1,
+      progression: { kind: 'none' as const },
+      pyramid: [{ reps: 5, load: null, restSeconds: null }],
+    }
+    expect(withRule(item, 'double', bench, 'kg')).toBe(item)
   })
 })

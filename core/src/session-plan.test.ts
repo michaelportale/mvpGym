@@ -300,6 +300,21 @@ describe('startSessionMutations', () => {
       expect(() => definition?.args.parse(args)).not.toThrow()
     }
   })
+  it('startSessionMutations stamps the item station on every planned set', () => {
+    const stationId = newId()
+    const routine = mkRoutine([mkItem({ stationId }), mkItem({ targetSets: 1 })])
+    const out = startSessionMutations(routine, planSession(routine, lookup, []), {
+      workoutId: newId(),
+      startedAt: '2026-12-01T09:00:00Z',
+      newId,
+    })
+    expect(out.slice(1).map((m) => m.args.stationId)).toEqual([
+      stationId,
+      stationId,
+      stationId,
+      null,
+    ])
+  })
 })
 
 describe('fillForwardPatches', () => {
