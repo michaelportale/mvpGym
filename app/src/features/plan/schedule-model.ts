@@ -42,7 +42,8 @@ export function planOf(view: RowReader): Plan | null {
   return row === undefined ? null : planRow.parse(row)
 }
 
-function write(
+/** One updatePlan from a patch builder; refused until the plan row has synced. */
+export function writePlan(
   engine: SyncEngine,
   patch: (plan: Plan) => PlanPatch | ScheduleWrite,
 ): ScheduleWrite {
@@ -192,12 +193,12 @@ export function setMode(
   if (plan !== null && plan.mode === mode) return { status: 'saved' }
   if (plan !== null && switchMode(plan, mode).confirm && !opts.confirmed)
     return { status: 'confirm' }
-  return write(engine, (p) => switchMode(p, mode).patch)
+  return writePlan(engine, (p) => switchMode(p, mode).patch)
 }
 
 /** Saves the loop in order; a first save starts the pass at the start of today. */
 export function saveLoop(engine: SyncEngine, routineIds: readonly string[], ctx: ScheduleCtx) {
-  return write(engine, (plan) =>
+  return writePlan(engine, (plan) =>
     coreSaveLoop(plan, routineIds, {
       routines: planRoutines(engine.view()),
       workouts: workoutsOf(engine.view()),
@@ -244,7 +245,7 @@ export function moveInLoop(engine: SyncEngine, routineId: string, delta: number,
 
 /** "Start the loop over": a new pass from now; nothing earlier today counts. */
 export function restartLoop(engine: SyncEngine, ctx: ScheduleCtx): ScheduleWrite {
-  return write(engine, (plan) => {
+  return writePlan(engine, (plan) => {
     const result = startOver(plan, {
       nowIso: ctx.nowIso,
       activeWorkoutId: activeWorkoutId(engine.view()),
@@ -256,7 +257,7 @@ export function restartLoop(engine: SyncEngine, ctx: ScheduleCtx): ScheduleWrite
 }
 
 export function setWeekdayRoutine(engine: SyncEngine, day: Weekday, routineId: string | null) {
-  return write(engine, (plan) => setWeekday(plan, day, routineId))
+  return writePlan(engine, (plan) => setWeekday(plan, day, routineId))
 }
 
 /** A day in the next 14: a routine, rest, or back to as planned (null). */
@@ -266,7 +267,7 @@ export function setDay(
   value: string | 'rest' | null,
   ctx: ScheduleCtx,
 ): ScheduleWrite {
-  return write(engine, (plan) => {
+  return writePlan(engine, (plan) => {
     const result = setOverride(plan, date, value, ctx.today)
     return result.ok
       ? result.patch

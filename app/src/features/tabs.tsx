@@ -1,8 +1,9 @@
 import type { ComponentType } from 'react'
 import type { TabId } from '../nav/routes.ts'
-import { DumbbellIcon, ExercisesIcon, PlanIcon } from '../ui/index.ts'
+import { DumbbellIcon, ExercisesIcon, PlanIcon, TodayIcon } from '../ui/index.ts'
 import { ExercisesScreen } from './exercises/ExercisesScreen.tsx'
 import { PlanScreen } from './plan/PlanScreen.tsx'
+import { TodayScreen } from './today/TodayScreen.tsx'
 import { RestAlertsService } from './train/RestAlertsService.tsx'
 import { TrainRoot } from './train/TrainRoot.tsx'
 
@@ -26,6 +27,7 @@ export interface TabDef {
  * leaves out any tab not listed here. With none, Settings is the root and there is no tab bar.
  */
 export const TABS: readonly TabDef[] = [
+  { id: 'today', title: 'Today', Icon: TodayIcon, Root: TodayScreen },
   { id: 'plan', title: 'Plan', Icon: PlanIcon, Root: PlanScreen },
   { id: 'train', title: 'Train', Icon: DumbbellIcon, Root: TrainRoot, Service: RestAlertsService },
   { id: 'exercises', title: 'Exercises', Icon: ExercisesIcon, Root: ExercisesScreen },

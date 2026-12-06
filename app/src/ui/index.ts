@@ -13,6 +13,7 @@ export {
   ExercisesIcon,
   GearIcon,
   PlanIcon,
+  TodayIcon,
 } from './icons.tsx'
 export { ListRow, type ListRowProps } from './ListRow.tsx'
 export { Screen, type ScreenProps } from './Screen.tsx'

@@ -4,6 +4,7 @@ import Constants from 'expo-constants'
 import { deleteItemAsync, getItem, setItemAsync } from 'expo-secure-store'
 import { serverUrlFrom } from './config.ts'
 import { createStills, type Stills } from './features/exercises/stills-model.ts'
+import { type AgentChange, fetchAgentChanges } from './features/today/agent-model.ts'
 import { createSessionStore, type SessionStore } from './features/train/session-store.ts'
 import { createExpoStillFiles } from './native/expo-stills.ts'
 import { randomBytes } from './random.ts'
@@ -79,5 +80,15 @@ export function createAppStills(): Stills {
   return createStills(createExpoStillFiles(), {
     baseUrl: appServerUrl(),
     token: () => tokenStore.get(),
+  })
+}
+
+/** Today's agent-change banner: the newest agent writes, read with the session token. */
+export function fetchAppAgentChanges(): Promise<AgentChange[] | null> {
+  const tokenStore = appTokenStore()
+  return fetchAgentChanges({
+    baseUrl: appServerUrl(),
+    token: () => tokenStore.get(),
+    fetch: fetchLike,
   })
 }
