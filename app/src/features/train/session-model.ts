@@ -16,7 +16,6 @@ import {
   type Exercise,
   type ExerciseLookup,
   exerciseLookup,
-  exerciseRow,
   fillForwardPatches,
   findPrEvents,
   freezeState,
@@ -103,11 +102,6 @@ export type Saved = { status: 'saved'; undo: UndoToken }
 
 export function workoutsOf(view: RowReader): Workout[] {
   return assembleWorkouts(view.list('workouts'), view.list('sets'))
-}
-
-/** The live custom exercises, for search. */
-export function customExercises(view: RowReader): Exercise[] {
-  return view.list('exercises').map((row) => exerciseRow.parse(row))
 }
 
 export function lookupOf(view: RowReader): ExerciseLookup {

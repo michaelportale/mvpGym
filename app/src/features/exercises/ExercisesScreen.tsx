@@ -1,32 +1,15 @@
 import { NO_FILTERS, type SearchFilters } from '@gym-next/core'
-import { type ReactNode, useMemo, useState } from 'react'
-import { FlatList, ScrollView, StyleSheet, View } from 'react-native'
+import { useMemo, useState } from 'react'
+import { FlatList, StyleSheet, View } from 'react-native'
 import { useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
-import { Button, Chip, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
+import { Button, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
 import { CustomExercisesScreen } from '../plan/CustomExercisesScreen.tsx'
 import { ownExercises } from '../plan/custom-exercise-model.ts'
 import { ExerciseDetailScreen } from './ExerciseDetailScreen.tsx'
-import {
-  chooseChip,
-  type ExerciseListRow,
-  exerciseList,
-  muscleChipLabel,
-} from './exercises-model.ts'
-
-function ChipRow({ children }: { children: ReactNode }) {
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={styles.chips}
-    >
-      {children}
-    </ScrollView>
-  )
-}
+import { ExerciseChips, ExtraMatches } from './ExerciseSearch.tsx'
+import { type ExerciseListRow, exerciseList } from './exercises-model.ts'
 
 /** The Exercises tab: search with chip filters over the catalogue and your own exercises. */
 export function ExercisesScreen() {
@@ -59,42 +42,7 @@ export function ExercisesScreen() {
         returnKeyType="search"
         clearButtonMode="while-editing"
       />
-      <View style={styles.chipRows}>
-        <ChipRow>
-          {list.chips.muscle.map((muscle) => (
-            <Chip
-              key={muscle ?? 'all'}
-              label={muscleChipLabel(muscle)}
-              selected={filters.muscle === muscle}
-              onPress={() => setFilters(chooseChip(filters, 'muscle', muscle))}
-            />
-          ))}
-        </ChipRow>
-        {list.chips.equipment.length > 0 && (
-          <ChipRow>
-            {list.chips.equipment.map((chip) => (
-              <Chip
-                key={chip.value}
-                label={chip.label}
-                selected={filters.equipment === chip.value}
-                onPress={() => setFilters(chooseChip(filters, 'equipment', chip.value))}
-              />
-            ))}
-          </ChipRow>
-        )}
-        {list.chips.mechanic.length > 0 && (
-          <ChipRow>
-            {list.chips.mechanic.map((chip) => (
-              <Chip
-                key={chip.value}
-                label={chip.label}
-                selected={filters.mechanic === chip.value}
-                onPress={() => setFilters(chooseChip(filters, 'mechanic', chip.value))}
-              />
-            ))}
-          </ChipRow>
-        )}
-      </View>
+      <ExerciseChips chips={list.chips} filters={filters} onFilters={setFilters} />
       <FlatList
         style={styles.list}
         data={list.rows}
@@ -116,26 +64,12 @@ export function ExercisesScreen() {
           list.noMatch === null ? undefined : (
             <View style={styles.section}>
               <Text tone="secondary">{list.noMatch}</Text>
-              {list.didYouMean.length > 0 && (
-                <>
-                  <Text variant="headline" accessibilityRole="header">
-                    Did you mean
-                  </Text>
-                  {list.didYouMean.map(row)}
-                </>
-              )}
+              <ExtraMatches title="Did you mean" rows={list.didYouMean} renderRow={row} />
             </View>
           )
         }
         ListFooterComponent={
-          list.similar.length === 0 ? undefined : (
-            <View style={styles.section}>
-              <Text variant="headline" accessibilityRole="header">
-                Similar exercises
-              </Text>
-              {list.similar.map(row)}
-            </View>
-          )
+          <ExtraMatches title="Similar exercises" rows={list.similar} renderRow={row} />
         }
       />
     </Screen>
@@ -143,8 +77,6 @@ export function ExercisesScreen() {
 }
 
 const styles = StyleSheet.create({
-  chipRows: { gap: spacing.sm },
-  chips: { gap: spacing.sm },
   list: { flex: 1 },
   section: { gap: spacing.sm, paddingTop: spacing.md },
 })

@@ -98,3 +98,22 @@ export function chooseChip<Kind extends keyof SearchFilters>(
 ): SearchFilters {
   return { ...filters, [kind]: filters[kind] === value ? null : value }
 }
+
+/** Rows a picker sheet shows at once; the sheet is not virtualised, so the rest are counted. */
+export const PICKER_LIMIT = 40
+
+/**
+ * Picker mode (Add exercise, Swap, station exercises): the same ranked list, chips, "Did you mean"
+ * and similar exercises, capped at PICKER_LIMIT rows with `hidden` counting the rest.
+ */
+export function pickerList(
+  own: readonly Exercise[],
+  query: ListQuery,
+): ExerciseList & { hidden: number } {
+  const list = exerciseList(own, query)
+  return {
+    ...list,
+    rows: list.rows.slice(0, PICKER_LIMIT),
+    hidden: Math.max(0, list.rows.length - PICKER_LIMIT),
+  }
+}

@@ -1,4 +1,6 @@
+import { NO_FILTERS } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
+import { exerciseList } from '../exercises/exercises-model.ts'
 import { history, newId, onDb, SQUAT } from '../train/train-fixtures.ts'
 import {
   blankForm,
@@ -8,7 +10,6 @@ import {
   formOf,
   ownExercises,
   saveCustom,
-  searchTagged,
 } from './custom-exercise-model.ts'
 import { addExerciseItem, createRoutine, removeItem, routineOf } from './plan-model.ts'
 
@@ -89,7 +90,10 @@ describe('custom exercise model (P4)', () => {
   it('custom exercise appears in search tagged Yours', () => {
     const { engine } = onDb()
     created(engine, form({ name: 'Squat Machine Deep' }))
-    const hits = searchTagged(engine.view(), 'squat')
+    const hits = exerciseList(ownExercises(engine.view()), {
+      text: 'squat',
+      filters: NO_FILTERS,
+    }).rows
     expect(hits[0]).toMatchObject({ name: 'Squat Machine Deep', tag: 'Yours' })
     expect(hits.find((h) => h.id === SQUAT)?.tag).toBeNull()
   })

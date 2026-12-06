@@ -2,7 +2,7 @@ import { MUSCLES, NO_FILTERS } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { blankForm, ownExercises, saveCustom } from '../plan/custom-exercise-model.ts'
 import { newId, onDb } from '../train/train-fixtures.ts'
-import { chooseChip, exerciseList } from './exercises-model.ts'
+import { chooseChip, exerciseList, PICKER_LIMIT, pickerList } from './exercises-model.ts'
 
 function withCustom(name: string) {
   const { engine } = onDb()
@@ -74,5 +74,23 @@ describe('exercises list model (P5)', () => {
     expect(chooseChip(filters, 'equipment', 'dumbbell').equipment).toBeNull()
     expect(chooseChip(filters, 'muscle', null).muscle).toBeNull()
     expect(chooseChip(filters, 'muscle', 'chest').muscle).toBeNull()
+  })
+
+  it('picker mode is the same ranked list with chips and did you mean, capped with a count of the rest', () => {
+    const { own, id } = withCustom('Zz Belt Squat')
+    const query = { text: 'squat', filters: NO_FILTERS }
+    const full = exerciseList(own, query)
+    const picker = pickerList(own, query)
+    expect(picker.rows).toEqual(full.rows.slice(0, PICKER_LIMIT))
+    expect(picker.rows[0]?.id).toBe(id)
+    expect(picker.hidden).toBe(Math.max(0, full.rows.length - PICKER_LIMIT))
+    expect(picker.chips).toEqual(full.chips)
+    const everything = pickerList(own, { text: '', filters: NO_FILTERS })
+    expect(everything.rows).toHaveLength(PICKER_LIMIT)
+    expect(everything.hidden).toBe(
+      exerciseList(own, { text: '', filters: NO_FILTERS }).rows.length - PICKER_LIMIT,
+    )
+    const typo = pickerList([], { text: 'qwxzv', filters: NO_FILTERS })
+    expect(typo).toMatchObject({ rows: [], hidden: 0, noMatch: "No exercise matches 'qwxzv'" })
   })
 })

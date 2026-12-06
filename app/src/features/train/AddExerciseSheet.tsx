@@ -1,14 +1,13 @@
-import { type Exercise, searchExercises } from '@gym-next/core'
-import { useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import type { Exercise } from '@gym-next/core'
 import { useView } from '../../app-context.tsx'
-import { spacing } from '../../theme/tokens.ts'
-import { ListRow, Sheet, Text, TextField } from '../../ui/index.ts'
-import { customExercises, lookupOf, missingItems } from './session-model.ts'
+import { ListRow, Sheet, Text } from '../../ui/index.ts'
+import { ExercisePickerList } from '../exercises/ExerciseSearch.tsx'
+import { lookupOf, missingItems } from './session-model.ts'
 
-const LIMIT = 30
-
-/** Search your exercises and the catalogue; picking one adds it to the session. */
+/**
+ * The Exercises list in picker mode; picking one adds it to the session. With the search blank,
+ * the routine's exercises not yet in the session come first.
+ */
 export function AddExerciseSheet({
   visible,
   workoutId,
@@ -29,59 +28,38 @@ export function AddExerciseSheet({
         return exercise ? [{ item, exercise }] : []
       })
     : []
-  const [query, setQuery] = useState('')
-  const results = visible ? searchExercises(query, customExercises(view)).slice(0, LIMIT) : []
+  const fromRoutineHeader =
+    fromRoutine.length === 0 ? undefined : (
+      <>
+        <Text variant="headline" accessibilityRole="header">
+          From this routine
+        </Text>
+        {fromRoutine.map(({ item, exercise }) => (
+          <ListRow
+            key={item.id}
+            title={exercise.name}
+            detail={`${item.targetSets} sets, planned from your history`}
+            accessibilityHint="Adds it back after the current exercise"
+            onPress={() => onPick(exercise, item.id)}
+          />
+        ))}
+        <Text variant="headline" accessibilityRole="header">
+          All exercises
+        </Text>
+      </>
+    )
   return (
     <Sheet visible={visible} title="Add exercise" onClose={onClose}>
-      <View style={styles.body}>
-        <TextField
-          label="Search exercises"
-          value={query}
-          onChangeText={setQuery}
-          autoCorrect={false}
-          autoCapitalize="none"
-          returnKeyType="search"
+      {visible && (
+        <ExercisePickerList
+          rowHint="Adds it after the current exercise"
+          blankHeader={fromRoutineHeader}
+          onPick={(exerciseId) => {
+            const exercise = lookupOf(view)(exerciseId)
+            if (exercise !== undefined) onPick(exercise)
+          }}
         />
-        {fromRoutine.length > 0 && query.trim() === '' && (
-          <>
-            <Text variant="headline" accessibilityRole="header">
-              From this routine
-            </Text>
-            {fromRoutine.map(({ item, exercise }) => (
-              <ListRow
-                key={item.id}
-                title={exercise.name}
-                detail={`${item.targetSets} sets, planned from your history`}
-                accessibilityHint="Adds it back after the current exercise"
-                onPress={() => onPick(exercise, item.id)}
-              />
-            ))}
-            <Text variant="headline" accessibilityRole="header">
-              All exercises
-            </Text>
-          </>
-        )}
-        {results.length === 0 ? (
-          <Text tone="secondary">No exercise matches “{query}”.</Text>
-        ) : (
-          results.map((exercise) => (
-            <ListRow
-              key={exercise.id}
-              title={exercise.name}
-              detail={exercise.equipment}
-              accessibilityHint="Adds it after the current exercise"
-              onPress={() => {
-                onPick(exercise)
-                setQuery('')
-              }}
-            />
-          ))
-        )}
-      </View>
+      )}
     </Sheet>
   )
 }
-
-const styles = StyleSheet.create({
-  body: { gap: spacing.sm },
-})

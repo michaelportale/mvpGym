@@ -14,7 +14,6 @@ import {
   type Muscle,
   type RowReader,
   type SyncEngine,
-  searchExercises,
   TrainingStoreError,
 } from '@gym-next/core'
 import { planRoutines } from './plan-model.ts'
@@ -174,17 +173,6 @@ export function deleteCustom(
       return { status: 'in_use', message: inUseMessage(1) }
     return { status: 'failed', error }
   }
-}
-
-/** Search over your exercises and the catalogue; yours are tagged "Yours". */
-export function searchTagged(
-  view: RowReader,
-  query: string,
-  limit = 50,
-): (Exercise & { tag: 'Yours' | null })[] {
-  return searchExercises(query, ownExercises(view))
-    .slice(0, limit)
-    .map((exercise) => ({ ...exercise, tag: exercise.source === 'custom' ? 'Yours' : null }))
 }
 
 export const EQUIPMENT_NAMES: Readonly<Record<Equipment, string>> = {
