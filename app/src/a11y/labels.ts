@@ -108,3 +108,8 @@ export function restLabel(phase: 'running' | 'paused' | 'over', remainingMs: num
   if (phase === 'over') return 'Rest done'
   return `${phase === 'paused' ? 'Rest paused' : 'Rest'}, ${durationWords(remainingMs)} left`
 }
+
+/** A pyramid set's optional planned weight field: "Set 2 weight in kilograms, optional". */
+export function pyramidLoadLabel(index: number, unit: 'kg' | 'lb'): string {
+  return `Set ${index + 1} weight in ${unit === 'kg' ? 'kilograms' : 'pounds'}, optional`
+}

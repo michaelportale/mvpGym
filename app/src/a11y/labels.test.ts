@@ -5,6 +5,7 @@ import {
   moveLabel,
   moveRefusedAnnouncement,
   NOT_SET,
+  pyramidLoadLabel,
   repsWords,
   restLabel,
   rirChipLabel,
@@ -118,5 +119,10 @@ describe('a11y labels', () => {
   it('RIR chips name the value and the selection', () => {
     expect(rirChipLabel(0)).toBe('0 reps in reserve')
     expect(rirChipLabel('5+')).toBe('5 or more reps in reserve')
+  })
+
+  it('pyramid set weight label names the set, unit in words and that it is optional', () => {
+    expect(pyramidLoadLabel(1, 'kg')).toBe('Set 2 weight in kilograms, optional')
+    expect(pyramidLoadLabel(0, 'lb')).toBe('Set 1 weight in pounds, optional')
   })
 })

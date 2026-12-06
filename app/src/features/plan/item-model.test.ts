@@ -217,4 +217,50 @@ describe('item sheet model (P1, P2)', () => {
       { value: 60, unit: 'kg' },
     ])
   })
+
+  it('a preset with the same set count clears typed weights and their errors', () => {
+    let d = reduceItem(
+      openDraft(item({ targetSets: 4 }), 'kg'),
+      { type: 'pyramid', on: true },
+      ctx(),
+    )
+    d = reduceItem(d, { type: 'pyramidLoad', index: 0, text: '60' }, ctx())
+    d = reduceItem(d, { type: 'pyramidLoad', index: 1, text: 'x' }, ctx())
+    expect(canSave(d)).toBe(false)
+    d = reduceItem(d, { type: 'preset', id: 'ascending' }, ctx())
+    expect(d.loadTexts).toEqual(['', '', '', ''])
+    expect(d.item.pyramid?.map((s) => s.load)).toEqual([null, null, null, null])
+    expect(itemErrors(d)).toEqual({})
+    expect(canSave(d)).toBe(true)
+  })
+
+  it('adding and removing pyramid sets keeps typed weights and errors aligned', () => {
+    let d = reduceItem(openDraft(item(), 'kg'), { type: 'pyramid', on: true }, ctx())
+    d = reduceItem(d, { type: 'pyramidLoad', index: 0, text: 'x' }, ctx())
+    d = reduceItem(d, { type: 'pyramidLoad', index: 2, text: '50' }, ctx())
+    d = reduceItem(d, { type: 'pyramidAdd' }, ctx())
+    expect(d.loadTexts).toEqual(['x', '', '50', '50'])
+    expect(d.item.pyramid?.map((s) => s.load?.value ?? null)).toEqual([null, null, 50, 50])
+    expect(itemErrors(d).load).toBeDefined()
+    d = reduceItem(d, { type: 'pyramidRemove', index: 0 }, ctx())
+    expect(d.loadTexts).toEqual(['', '50', '50'])
+    expect(itemErrors(d)).toEqual({})
+    d = reduceItem(d, { type: 'pyramidLoad', index: 1, text: 'y' }, ctx())
+    d = reduceItem(d, { type: 'pyramidRemove', index: 2 }, ctx())
+    expect(d.loadTexts).toEqual(['', 'y'])
+    expect(canSave(d)).toBe(false)
+  })
+
+  it('a stored planned load opens as text in the user unit', () => {
+    const stored = item({
+      targetSets: 2,
+      progression: { kind: 'none' },
+      pyramid: [
+        { reps: 10, load: { value: 100, unit: 'lb' }, restSeconds: null },
+        { reps: 8, load: null, restSeconds: null },
+      ],
+    })
+    expect(openDraft(stored, 'lb').loadTexts).toEqual(['100', ''])
+    expect(openDraft(stored, 'kg').loadTexts).toEqual(['45.4', ''])
+  })
 })

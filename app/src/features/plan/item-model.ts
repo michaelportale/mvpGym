@@ -22,6 +22,7 @@ import {
   type Workout,
   withRule,
 } from '@gym-next/core'
+import { displayLoad } from '../train/format.ts'
 
 export interface ItemContext {
   exercise: Pick<Exercise, 'id' | 'primary' | 'loadKind'>
@@ -36,8 +37,8 @@ export interface ItemDraft {
   stepText: string
   /** The flat item before pyramid sets were switched on, so switching off gives it back. */
   flat: RoutineItem | null
-  /** Pyramid sets whose typed planned load is not a weight; saving waits until fixed. */
-  badLoads: number[]
+  /** Each pyramid set's planned load as typed (one per set, '' when none); the field shows it. */
+  loadTexts: string[]
 }
 
 export type ItemAction =
@@ -73,8 +74,29 @@ function stepTextOf(item: RoutineItem): string {
   return item.progression.kind === 'none' ? '' : String(item.progression.step.value)
 }
 
-export function openDraft(item: RoutineItem): ItemDraft {
-  return { item: normalized(item), stepText: stepTextOf(item), flat: null, badLoads: [] }
+/** The pyramid's planned loads as text, in `unit` when given (else each load's own unit). */
+function loadTextsOf(item: RoutineItem, unit?: Unit): string[] {
+  return (item.pyramid ?? []).map((set) => {
+    if (set.load === null) return ''
+    return String((unit === undefined ? set.load : displayLoad(set.load, unit))?.value ?? '')
+  })
+}
+
+export function openDraft(item: RoutineItem, unit?: Unit): ItemDraft {
+  return {
+    item: normalized(item),
+    stepText: stepTextOf(item),
+    flat: null,
+    loadTexts: loadTextsOf(item, unit),
+  }
+}
+
+/** A typed planned load: null for blank, a number of 0 or more, or undefined when invalid. */
+function parsedLoad(text: string): number | null | undefined {
+  const trimmed = text.trim()
+  if (trimmed === '') return null
+  const value = Number(trimmed)
+  return Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
 /** v2 fields absent on old rows read as null, so an untouched draft compares equal. */
@@ -206,7 +228,12 @@ function reduce(draft: ItemDraft, action: ItemAction, ctx: ItemContext): ItemDra
     case 'pyramid':
       if (action.on) {
         if (item.pyramid) return draft
-        return { ...draft, item: pyramidOn(item), flat: item, badLoads: [] }
+        return {
+          ...draft,
+          item: pyramidOn(item),
+          flat: item,
+          loadTexts: loadTextsOf(pyramidOn(item)),
+        }
       }
       if (!item.pyramid) return draft
       // Switching straight back gives the flat item back as it was, rule included.
@@ -216,11 +243,15 @@ function reduce(draft: ItemDraft, action: ItemAction, ctx: ItemContext): ItemDra
           item: draft.flat,
           stepText: stepTextOf(draft.flat),
           flat: null,
-          badLoads: [],
+          loadTexts: [],
         }
-      return { ...draft, item: pyramidOff(item), stepText: '', flat: null, badLoads: [] }
-    case 'preset':
-      return item.pyramid ? set(pyramidFromPreset(item, action.id)) : draft
+      return { ...draft, item: pyramidOff(item), stepText: '', flat: null, loadTexts: [] }
+    case 'preset': {
+      if (!item.pyramid) return draft
+      // A preset starts every set without a planned load, so the typed weights go too.
+      const next = pyramidFromPreset(item, action.id)
+      return { ...draft, item: next, loadTexts: loadTextsOf(next) }
+    }
     case 'pyramidReps':
       return set(
         onPyramid(item, (pyramid) =>
@@ -241,39 +272,42 @@ function reduce(draft: ItemDraft, action: ItemAction, ctx: ItemContext): ItemDra
       )
     case 'pyramidLoad': {
       if (!item.pyramid) return draft
-      const text = action.text.trim()
-      const value = Number(text)
-      const others = draft.badLoads.filter((i) => i !== action.index)
-      if (text !== '' && (!Number.isFinite(value) || value < 0))
-        return { ...draft, badLoads: [...others, action.index] }
-      const load = text === '' ? null : { value, unit: ctx.unit }
+      const loadTexts = draft.loadTexts.map((t, i) => (i === action.index ? action.text : t))
+      const value = parsedLoad(action.text)
+      if (value === undefined) return { ...draft, loadTexts }
+      const load = value === null ? null : { value, unit: ctx.unit }
       return {
         ...draft,
-        badLoads: others,
+        loadTexts,
         item: onPyramid(item, (pyramid) =>
           pyramid.map((s, i) => (i === action.index ? { ...s, load } : s)),
         ),
       }
     }
-    case 'pyramidAdd':
-      return set(
-        onPyramid(item, (pyramid) => {
-          const last = pyramid[pyramid.length - 1]
-          return pyramid.length >= MAX_ITEM_SETS || last === undefined
-            ? pyramid
-            : [...pyramid, { ...last }]
-        }),
-      )
-    case 'pyramidRemove':
-      // Typed loads are keyed by position, which shifts: start their checks afresh.
+    case 'pyramidAdd': {
+      const pyramid = item.pyramid
+      const last = pyramid?.[pyramid.length - 1]
+      if (!pyramid || last === undefined || pyramid.length >= MAX_ITEM_SETS) return draft
+      // The new set copies the last one, its typed weight included.
       return {
-        ...set(
-          onPyramid(item, (pyramid) =>
-            pyramid.length <= 1 ? pyramid : pyramid.filter((_, i) => i !== action.index),
-          ),
-        ),
-        badLoads: [],
+        ...draft,
+        item: { ...item, pyramid: [...pyramid, { ...last }], targetSets: pyramid.length + 1 },
+        loadTexts: [...draft.loadTexts, draft.loadTexts[pyramid.length - 1] ?? ''],
       }
+    }
+    case 'pyramidRemove': {
+      const pyramid = item.pyramid
+      if (!pyramid || pyramid.length <= 1) return draft
+      return {
+        ...draft,
+        item: {
+          ...item,
+          pyramid: pyramid.filter((_, i) => i !== action.index),
+          targetSets: pyramid.length - 1,
+        },
+        loadTexts: draft.loadTexts.filter((_, i) => i !== action.index),
+      }
+    }
     case 'intensifier':
       if (action.kind === 'none') return set({ ...item, intensifier: null })
       if (item.intensifier?.kind === action.kind) return draft
@@ -334,7 +368,7 @@ export function ruleOptions(draft: ItemDraft, ctx: ItemContext): ProgressionKind
 export const PYRAMID_RULE_NOTE = 'Pyramid sets follow your last session, not a progression rule.'
 
 export function itemErrors(draft: ItemDraft): { step?: string; load?: string; item?: string } {
-  if (draft.item.pyramid && draft.badLoads.length > 0)
+  if (draft.item.pyramid && draft.loadTexts.some((text) => parsedLoad(text) === undefined))
     return { load: 'Enter a weight of 0 or more, or leave it empty.' }
   if (draft.item.progression.kind !== 'none') {
     const value = Number(draft.stepText.trim())

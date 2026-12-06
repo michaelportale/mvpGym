@@ -7,6 +7,7 @@ import {
 } from '@gym-next/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
+import { pyramidLoadLabel } from '../../a11y/labels.ts'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
@@ -21,7 +22,6 @@ import {
   Text,
   TextField,
 } from '../../ui/index.ts'
-import { displayLoad } from '../train/format.ts'
 import { lookupOf, trainingSettings, workoutsOf } from '../train/session-model.ts'
 import { useUnit } from '../train/use-train.ts'
 import {
@@ -76,7 +76,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const unit = useUnit()
   const announcer = useAnnouncer()
   const haptics = useHaptics()
-  const [draft, setDraft] = useState<ItemDraft>(() => openDraft(engineItem))
+  const [draft, setDraft] = useState<ItemDraft>(() => openDraft(engineItem, unit))
   const [error, setError] = useState<string | null>(null)
   const workouts = workoutsOf(view)
   const ctx = { exercise, unit, workouts }
@@ -270,7 +270,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
             ))}
             {item.pyramid.map((set, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: pyramid sets are positions, not rows
-              <View key={`${index}-${item.pyramid?.length}`} style={styles.pyramidSet}>
+              <View key={index} style={styles.pyramidSet}>
                 <Stepper
                   label={`Set ${index + 1} reps`}
                   valueText={set.reps === null ? 'as many as possible' : String(set.reps)}
@@ -287,10 +287,8 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
                   }
                 />
                 <TextField
-                  label={`Set ${index + 1} weight, ${unit}, optional`}
-                  defaultValue={
-                    set.load === null ? '' : String(displayLoad(set.load, unit)?.value ?? '')
-                  }
+                  label={pyramidLoadLabel(index, unit)}
+                  value={draft.loadTexts[index] ?? ''}
                   keyboardType="decimal-pad"
                   onChangeText={(text) => act({ type: 'pyramidLoad', index, text })}
                 />
