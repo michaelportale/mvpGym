@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
-import { useView } from '../../app-context.tsx'
+import { useView, useViewVersion } from '../../app-context.tsx'
 import { onAlertTapped } from '../../native/expo-notifications.ts'
 import { useNav } from '../../nav/nav-context.ts'
 import { appNotifications, appReminderStore } from '../../platform.ts'
@@ -17,7 +17,14 @@ const offsetOn = (day: string) => deviceOffset(Date.parse(`${day}T12:00:00`))
  */
 export function RemindersService() {
   const view = useView()
+  // The cached view keeps its identity across a mutate; its version changes on every edit.
+  const viewVersion = useViewVersion()
+  // The navigator hands out a new nav each render; listeners read the latest through a ref.
   const nav = useNav()
+  const navRef = useRef(nav)
+  useEffect(() => {
+    navRef.current = nav
+  })
   const [version, setVersion] = useState(0)
 
   useEffect(() => appReminderStore().subscribe(() => setVersion((v) => v + 1)), [])
@@ -29,7 +36,7 @@ export function RemindersService() {
     let off = () => {}
     try {
       off = onAlertTapped((id) => {
-        if (id.startsWith('reminder:') || id.startsWith('nudge:')) nav.switchTab('today')
+        if (id.startsWith('reminder:') || id.startsWith('nudge:')) navRef.current.switchTab('today')
       })
     } catch {
       // No native module: nothing to listen to.
@@ -38,7 +45,7 @@ export function RemindersService() {
       sub.remove()
       off()
     }
-  }, [nav])
+  }, [])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: replan on data or settings changes
   useEffect(() => {
@@ -50,7 +57,7 @@ export function RemindersService() {
       })
     }, RESCHEDULE_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [view, version])
+  }, [view, viewVersion, version])
 
   return null
 }
