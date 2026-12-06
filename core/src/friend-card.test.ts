@@ -8,6 +8,7 @@ const mkExercise = (
   id: string,
   name: string,
   loadKind: Exercise['loadKind'] = 'external',
+  source: Exercise['source'] = 'catalogue',
 ): Exercise => ({
   id,
   name,
@@ -19,7 +20,7 @@ const mkExercise = (
   perSide: false,
   instructions: [],
   images: [],
-  source: 'custom',
+  source,
 })
 
 const squat = mkExercise('squat', 'Back Squat')
@@ -192,6 +193,35 @@ describe('buildFriendCard', () => {
     expect(serialized).not.toContain('Private note')
     expect(serialized).not.toContain('Private session name')
     expect(serialized).not.toContain('w1')
+  })
+
+  it('custom exercise PRs never carry their name to the card', () => {
+    const rehab = mkExercise(
+      '0190a1b2-custom',
+      'post-op left knee rehab press',
+      'external',
+      'custom',
+    )
+    const withCustom = new Map(map).set(rehab.id, rehab)
+    const workouts: Workout[] = [
+      mkWorkout('w1', '2026-11-04T10:00:00Z', [
+        mkSet('s1', rehab.id, kg(40), 5, '2026-11-04T10:10:00Z'),
+        mkSet('s2', 'squat', kg(100), 5, '2026-11-04T10:20:00Z'),
+      ]),
+      mkWorkout('w2', '2026-11-25T10:00:00Z', [
+        mkSet('s3', rehab.id, kg(50), 5, '2026-11-25T10:10:00Z'),
+        mkSet('s4', 'squat', kg(110), 5, '2026-11-25T10:20:00Z'),
+      ]),
+    ]
+    const card = buildFriendCard(workouts, (id) => withCustom.get(id), {
+      now: '2026-11-28T12:00:00Z',
+      mainLiftIds: ['squat', rehab.id],
+    })
+    expect(card.recentPrs.map((pr) => pr.exerciseId)).toEqual(['squat'])
+    expect(card.mainLifts.map((lift) => lift.exerciseId)).toEqual(['squat'])
+    const serialized = JSON.stringify(card)
+    expect(serialized).not.toContain('rehab')
+    expect(serialized).not.toContain(rehab.id)
   })
 
   it('preserves streak mid-week if last week had a workout, and resets when last week was missed', () => {

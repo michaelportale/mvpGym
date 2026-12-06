@@ -117,9 +117,15 @@ function computeWeeklyStreak(
 
 export function buildFriendCard(
   workouts: readonly Workout[],
-  lookupExercise: ExerciseLookup,
+  lookupAnyExercise: ExerciseLookup,
   options: FriendCardOptions,
 ): FriendCard {
+  // Only catalogue exercises reach a friend: a custom exercise's name is the owner's (or an
+  // agent's) free text, and its id is the owner's row id. Neither may leave the account.
+  const lookupExercise: ExerciseLookup = (id) => {
+    const exercise = lookupAnyExercise(id)
+    return exercise?.source === 'catalogue' ? exercise : undefined
+  }
   const nowMs = Date.parse(options.now)
   if (!Number.isFinite(nowMs)) {
     throw new RangeError(`now must be a valid ISO timestamp, got ${options.now}`)

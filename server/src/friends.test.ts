@@ -86,7 +86,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 
 async function workout(
   token: string,
-  sets: { load: number; kind?: string }[],
+  sets: { load: number; kind?: string; exerciseId?: string }[],
   startMs = Date.now() - DAY,
   finish = true,
 ) {
@@ -111,7 +111,7 @@ async function workout(
       id: setId,
       workoutId: id,
       position,
-      exerciseId: BENCH,
+      exerciseId: set.exerciseId ?? BENCH,
       kind: set.kind ?? 'working',
       load: { value: set.load, unit: 'kg' },
       reps: 5,
@@ -284,6 +284,31 @@ describe('F13 friends', () => {
     // Alice's own jump, logged in the app after its plausibility question, counts.
     await workout(alice, [{ load: 130 }], Date.now() - 5 * DAY)
     expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(130 * (1 + 5 / 30))
+  })
+
+  it("a friend's card never carries a custom exercise's name or id", async () => {
+    await befriend(alice, bob)
+    const customId = newId()
+    const created = await mutate(alice, 'createExercise', {
+      id: customId,
+      name: 'post-op left knee rehab press',
+      equipment: 'machine',
+      primary: ['quads'],
+      secondary: [],
+      mechanic: 'compound',
+      loadKind: 'external',
+      perSide: false,
+      instructions: [],
+      images: [],
+    })
+    expect(created.status).toBe(200)
+    await workout(alice, [{ load: 100 }, { load: 40, exerciseId: customId }], Date.now() - 3 * DAY)
+    await workout(alice, [{ load: 105 }, { load: 50, exerciseId: customId }], Date.now() - 2 * DAY)
+    const res = await call('GET', '/v1/friends/cards', bob)
+    const text = JSON.stringify(res.body)
+    expect(text).toContain(BENCH)
+    expect(text).not.toContain('rehab')
+    expect(text).not.toContain(customId)
   })
 
   it('undoing an agent change rebuilds the card', async () => {
