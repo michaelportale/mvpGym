@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — mvpGym app screens
+
+- App UI on the scaffold: theme tokens, UI kit, spoken labels and an own tab navigator; Train (sessions, rest timer and alerts, warm-ups, RIR, supersets, drop-sets, rest-pause, plates, per-side, Focus and List views), Plan (routines, item rules incl. pyramids, schedule, custom exercises, stations), Exercises (search, detail, history, muscle map, stills), Today (next session, weigh-in, coverage, adjust ahead, swaps with reasons), Progress (history, lifts, trends, balance as share of sets, body weight with goal line, weigh-ins, nutrition, measurements, phone-only photos), Settings (diagnostics, export, squawks, agent tokens and review, sessions, reminders, CSV import with remap).
+- Settings gain `goalWeight` (D17), stored in `users.preferences`; tokens without `body:read` pull it as null.
+- `GET /v1/exercise-images/:id/:n` and `npm run stills` serve verified exercise stills to signed-in clients.
+- Not yet done: the HealthKit bridge, standards-based balance scoring (D20 needs cited research), the launch screen (needs `expo-splash-screen`), image share of the friend card, and device acceptance.
+
 ## 2026-12-05 — Friends and share card (F13)
 
 - Schema v4 (contract v3 content): `friendships`, `friend_cards` and `friend_codes`. Routes `POST /v1/friends/codes`, `POST /v1/friends/accept`, `DELETE /v1/friends/:id` and `GET /v1/friends/cards`, for owner sessions only; agent tokens get no friends access. Codes are 50-bit, single use, valid 15 minutes and stored as hashes; five wrong codes lock an account out of accepting for 15 minutes.

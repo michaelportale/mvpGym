@@ -301,6 +301,21 @@ workflow will build the iOS app and upload it to TestFlight.
   debounced sync, sync status). Run `npm install` at the root first (Metro resolves `core`'s
   dependencies there), then `cd app && npm ci && npm run check`; `npx expo run:ios` needs
   `LANG=en_US.UTF-8` for CocoaPods.
+- App layout: `theme/` tokens (the only source of colours, sizes and durations), `ui/` kit
+  (the only place `Pressable` is used), `a11y/` spoken labels, a small hand-rolled `nav/` (tab
+  bar plus per-tab stacks; no navigation library), `native/` ports with fakes (haptics,
+  notifications, keep-awake, photos, files, Apple Health), and `features/<area>/` with a pure
+  `*-model.ts` per screen tested under Node. Tabs: Today, Plan, Train, Progress, Exercises;
+  Settings is pushed from the header gear.
+- The session token is stored with the origin that issued it and attached only to requests to
+  that origin (`tokenFor`); changing the server address checks `/health` and signs out first.
+- Phone-only data, never synced: session drafts and UI state, progress photos (stored by file
+  name), reminder settings, a server-address override and the last sync time.
+- Exercise stills: `npm run stills` fetches the catalogue's images at the pinned upstream commit
+  into the data directory (SHA-256 checked against a committed manifest); signed-in clients read
+  them from `GET /v1/exercise-images/:id/:n` and cache them on the phone.
+- Apple Health sync is logic behind a `HealthPort`; the HealthKit bridge waits for the
+  capability on the App ID.
 - Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases
