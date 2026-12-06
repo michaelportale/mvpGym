@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { restSecondsFor, restsAfterSet } from './rest-timer.ts'
 import {
+  cursorSet,
   moveWithGroups,
   nextSetAfter,
   normalizeGroups,
@@ -106,5 +107,41 @@ describe('supersets', () => {
     const moved = moveWithGroups(items, 'x', 1)
     expect(ids(moved)).toEqual(['a', 'b', 'x'])
     expect(moved.find((item) => item.id === 'x')?.group).toBeNull()
+  })
+
+  it('warm-ups in a superset come first, each on its own, and never join a round', () => {
+    const sets = [
+      row('wa', 'a', { group: 'g', kind: 'warmup' }),
+      row('a1', 'a', { group: 'g' }),
+      row('a2', 'a', { group: 'g' }),
+      row('wb', 'b', { group: 'g', kind: 'warmup' }),
+      row('b1', 'b', { group: 'g' }),
+      row('b2', 'b', { group: 'g' }),
+    ]
+    expect(rounds(sets).map(ids)).toEqual([['wa'], ['wb'], ['a1', 'b1'], ['a2', 'b2']])
+    expect(restsAfterSet(sets, 'wb')).toBe(false)
+  })
+})
+
+describe('session cursor (S1, S12, S17)', () => {
+  it('is the first undone set in round order', () => {
+    const sets = [
+      row('a1', 'a', { group: 'g', ...done }),
+      row('a2', 'a', { group: 'g' }),
+      row('b1', 'b', { group: 'g' }),
+      row('b2', 'b', { group: 'g' }),
+    ]
+    expect(cursorSet(sets)?.id).toBe('b1')
+    expect(cursorSet(sets.map((set) => ({ ...set, ...done })))).toBeNull()
+  })
+
+  it('a half-done per-side pair wins over an earlier untouched set', () => {
+    const sets = [
+      { ...row('s1l', 'x'), side: 'left' as const },
+      { ...row('s1r', 'x', { parentId: 's1l' }), side: 'right' as const },
+      { ...row('s2l', 'x', done), side: 'left' as const },
+      { ...row('s2r', 'x', { parentId: 's2l' }), side: 'right' as const },
+    ]
+    expect(cursorSet(sets)?.id).toBe('s2r')
   })
 })

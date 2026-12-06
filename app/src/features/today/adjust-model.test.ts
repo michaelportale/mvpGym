@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest'
+import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
+import { planOf, saveLoop, setMode, setWeekdayRoutine } from '../plan/schedule-model.ts'
+import { BENCH, CURL, history, onDb, routine, SQUAT, start } from '../train/train-fixtures.ts'
+import {
+  acceptPreview,
+  adjustInit,
+  adjustPreview,
+  markPastDay,
+  pastDays,
+  reduceAdjust,
+  undoAccepted,
+} from './adjust-model.ts'
+
+const ctx = { nowIso: NOW, today: TODAY }
+
+function loop() {
+  const s = withPlan(onDb())
+  const a = routine(s.engine, [{ exerciseId: SQUAT }], 'Push').routineId
+  const b = routine(s.engine, [{ exerciseId: BENCH }], 'Pull').routineId
+  const c = routine(s.engine, [{ exerciseId: CURL }], 'Legs').routineId
+  setMode(s.engine, 'rotation', { confirmed: false })
+  saveLoop(s.engine, [a, b, c], ctx)
+  history(s.engine, a, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], TODAY)
+  return { ...s, a, b, c }
+}
+
+describe('adjust ahead (§9)', () => {
+  it('preview edits do not write until accept', () => {
+    const { engine, b, c } = loop()
+    let draft = adjustInit()
+    expect(draft.budgetMin).toBe(75)
+    draft = reduceAdjust(draft, { kind: 'date', date: '2026-12-07' })
+    draft = reduceAdjust(draft, { kind: 'budget', minutes: 60 })
+    let preview = adjustPreview(engine.view(), draft, ctx)
+    // Push is done this pass (cycle credit); one date for two routines defers the second.
+    expect(preview?.rows.map((r) => [r.date, r.routineId])).toEqual([['2026-12-07', b]])
+    expect(preview?.deferred).toEqual([{ routineId: c, name: 'Legs' }])
+    // Choosing to drop Pull instead puts Legs on the date.
+    draft = reduceAdjust(draft, { kind: 'skip', routineId: b })
+    preview = adjustPreview(engine.view(), draft, ctx)
+    expect(preview?.rows.map((r) => r.routineId)).toEqual([c])
+    expect(preview?.deferred).toEqual([])
+    expect(planOf(engine.view())?.overrides).toEqual({})
+    if (preview === null || preview === undefined) throw new Error('no preview')
+    expect(acceptPreview(engine, preview, ctx).status).toBe('saved')
+    expect(planOf(engine.view())?.overrides).toEqual({ '2026-12-07': c })
+    expect(undoAccepted(engine).status).toBe('saved')
+    expect(planOf(engine.view())?.overrides).toEqual({})
+  })
+
+  it('dropping every remaining routine proposes nothing and never a routine already done', () => {
+    const { engine, b, c } = loop()
+    let draft = reduceAdjust(adjustInit(), { kind: 'date', date: '2026-12-07' })
+    draft = reduceAdjust(draft, { kind: 'skip', routineId: b })
+    draft = reduceAdjust(draft, { kind: 'skip', routineId: c })
+    const preview = adjustPreview(engine.view(), draft, ctx)
+    expect(preview?.rows).toEqual([])
+    expect(preview?.deferred).toEqual([])
+    expect(preview?.remaining.map((r) => [r.routineId, r.skipped])).toEqual([
+      [b, true],
+      [c, true],
+    ])
+  })
+
+  it('accept is refused while a workout is open', () => {
+    const { engine, b } = loop()
+    const draft = reduceAdjust(adjustInit(), { kind: 'date', date: '2026-12-07' })
+    const preview = adjustPreview(engine.view(), draft, ctx)
+    if (preview === null) throw new Error('no preview')
+    start(engine, b, NOW)
+    expect(acceptPreview(engine, preview, ctx)).toEqual({
+      status: 'refused',
+      reason: 'Finish or discard the open workout first.',
+    })
+  })
+
+  it('each session shows its estimate parts', () => {
+    const { engine } = loop()
+    const draft = reduceAdjust(adjustInit(), { kind: 'date', date: '2026-12-07' })
+    const row = adjustPreview(engine.view(), draft, ctx)?.rows[0]
+    expect(row?.estimate).toBe('About 4 min')
+    expect(row?.parts).toBe('Sets 2 min · Rest 2 min · Changes 0 min · Warm-up 0 min')
+  })
+
+  it('day marks save on tap and clear on reset', () => {
+    const s = withPlan(onDb())
+    const a = routine(s.engine, [{ exerciseId: SQUAT }], 'Push').routineId
+    setMode(s.engine, 'week', { confirmed: false })
+    setWeekdayRoutine(s.engine, 'mon', a)
+    // A planned past day with no log is listed but never assumed missed.
+    expect(pastDays(s.engine.view(), ctx)).toEqual([
+      { date: '2026-11-30', label: 'Mon 30 Nov', name: 'Push', mark: null },
+    ])
+    expect(markPastDay(s.engine, '2026-11-30', 'missed', ctx).status).toBe('saved')
+    expect(pastDays(s.engine.view(), ctx)[0]?.mark).toBe('missed')
+    expect(markPastDay(s.engine, '2026-11-30', null, ctx).status).toBe('saved')
+    expect(planOf(s.engine.view())?.dayMarks).toEqual({})
+  })
+})

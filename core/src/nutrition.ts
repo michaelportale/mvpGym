@@ -186,3 +186,22 @@ export function guessDayType(
   )
   return trained ? 'training' : 'rest'
 }
+
+/** The longest supplement name (the `supplements` row's limit). */
+export const MAX_SUPPLEMENT_NAME = 80
+
+/**
+ * Why a new supplement name is refused, or null when it can be added: blank, too long, or the
+ * same as a live supplement ignoring case and surrounding spaces.
+ */
+export function supplementNameError(
+  name: string,
+  live: readonly { name: string }[],
+): string | null {
+  const trimmed = name.trim()
+  if (trimmed === '') return 'Enter a name.'
+  if (trimmed.length > MAX_SUPPLEMENT_NAME) return `Use at most ${MAX_SUPPLEMENT_NAME} characters.`
+  const key = trimmed.toLowerCase()
+  const same = live.find((s) => s.name.trim().toLowerCase() === key)
+  return same === undefined ? null : `${same.name.trim()} is already on your list.`
+}

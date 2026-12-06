@@ -88,6 +88,7 @@ const settingsDefaults = {
     training: { kcal: null, proteinG: null, fiberG: null },
     rest: { kcal: null, proteinG: null, fiberG: null },
   },
+  goalWeight: null,
 }
 
 /** Runs the shared training-mutation scenarios against any `TrainingTx` implementation. */

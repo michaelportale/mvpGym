@@ -6,14 +6,19 @@ import {
   login,
   type ReplicaStorage,
   type SyncEngine,
+  type SyncTransport,
 } from '@gym-next/core'
+import { originOf } from './session-tokens.ts'
 import type { SyncStatus } from './sync-status.ts'
 
 export type { SyncStatus } from './sync-status.ts'
 
 export interface TokenStore {
   get(): string | null
-  set(token: string | null): void
+  /** `origin`: the server the token came from (the login's own address). */
+  set(token: string | null, origin?: string): void
+  /** The token for a request to `url` only; stores without it use `get`. */
+  tokenFor?(url: string): string | null
 }
 
 export interface EngineHost {
@@ -24,6 +29,12 @@ export interface EngineHost {
   subscribe(listener: () => void): () => void
   /** Debounced 2 s, never awaited by UI. A no-op while signed out. */
   requestSync(): void
+  /** The app came to the foreground: sync unless the last attempt was under a minute ago. */
+  foreground(): void
+  /** Diagnostics' "Sync now": runs at once; resolves when that sync ends. */
+  syncNow(): Promise<void>
+  /** The history-reset notice was shown; it is not shown again. */
+  acknowledgeHistoryReset(): void
   /** `other_account`: this phone's data belongs to another login; it is never pushed under this one. */
   signIn(
     login: string,
@@ -33,31 +44,59 @@ export interface EngineHost {
   signOut(): void
 }
 
+/**
+ * Where the last successful sync time is kept on this phone (beside the replica, never synced),
+ * so the badge shows it after a relaunch instead of "never synced".
+ */
+export interface LastSyncStore {
+  get(): string | null
+  set(iso: string): void
+  /** Sign-out or another account: the stored time belongs to a session that is gone. */
+  clear(): void
+}
+
 export const SYNC_DEBOUNCE_MS = 2000
 /** Retry delays after an offline sync: 15 s, doubling, at most 5 minutes. */
 export const RETRY_BASE_MS = 15_000
 export const RETRY_MAX_MS = 5 * 60_000
+/** A return to the foreground syncs only when the last attempt is at least this old. */
+export const FOREGROUND_SYNC_MS = 60_000
 const DEVICE = 'iPhone'
 
 export function createEngineHost(deps: {
   storage: ReplicaStorage
-  baseUrl: string
+  /** The server address; a getter follows a change made in Settings (D23) without a relaunch. */
+  baseUrl: string | (() => string)
   tokenStore: TokenStore
   fetch: FetchLike
   now: () => number
   random: () => Uint8Array
   setTimer: (fn: () => void, ms: number) => unknown
+  lastSync?: LastSyncStore
 }): EngineHost {
   const { storage, tokenStore } = deps
-  const transport = createHttpTransport({
-    baseUrl: deps.baseUrl,
-    token: () => tokenStore.get(),
-    fetch: deps.fetch,
-  })
+  const baseUrl = typeof deps.baseUrl === 'string' ? () => deps.baseUrl as string : deps.baseUrl
+  // Every request asks for the token for its own destination (the session-tokens choke point).
+  // A refusal (null) from tokenFor means no token: never fall back to get().
+  const tokenAt = (url: string) => () =>
+    tokenStore.tokenFor ? tokenStore.tokenFor(url) : tokenStore.get()
+  const httpAt = (url: string) =>
+    createHttpTransport({ baseUrl: url, token: tokenAt(url), fetch: deps.fetch })
+  // Each bind captures the address (and token) current at that moment, like the session.
+  const transport: SyncTransport = {
+    bindSession: () => httpAt(baseUrl()).bindSession?.() ?? httpAt(baseUrl()),
+    push: (batch) => httpAt(baseUrl()).push(batch),
+    pull: (cursor, limit) => httpAt(baseUrl()).pull(cursor, limit),
+  }
   const inner = createSyncEngine({ storage, transport, now: deps.now, random: deps.random })
   const listeners = new Set<() => void>()
-  let lastSyncedAt: string | null = null
+  let lastSyncedAt: string | null = readLastSync(deps.lastSync)
   let lastOutcome: 'synced' | 'offline' | null = null
+  let lastAttemptMs: number | null = null
+  let blocked = 0
+  let historyResetAt: string | null = null
+  /** A sign-in found this phone's data belongs to another account; cleared by a good sign-in. */
+  let unbound = false
   let timerPending = false
   let running = false
   let rerun = false
@@ -66,6 +105,15 @@ export function createEngineHost(deps: {
 
   const notify = () => {
     for (const listener of [...listeners]) listener()
+  }
+
+  function forgetLastSync(): void {
+    lastSyncedAt = null
+    try {
+      deps.lastSync?.clear()
+    } catch {
+      // Only the badge's relaunch text depends on it.
+    }
   }
 
   // A stored token is only kept with the account the replica is bound to; signIn guarantees it.
@@ -81,18 +129,34 @@ export function createEngineHost(deps: {
       return
     }
     running = true
+    lastAttemptMs = deps.now()
     notify()
+    const historyBefore = storage.historyId()
+    // An unauthorized answer speaks only for the token this run started with.
+    const tokenAtStart = tokenStore.get()
     try {
       const report = await inner.sync()
+      blocked = report.blocked.length
+      const historyAfter = storage.historyId()
+      if (historyBefore !== null && historyAfter !== null && historyAfter !== historyBefore)
+        historyResetAt = new Date(deps.now()).toISOString()
       if (report.outcome === 'synced') {
         lastOutcome = 'synced'
         lastSyncedAt = new Date(deps.now()).toISOString()
+        try {
+          deps.lastSync?.set(lastSyncedAt)
+        } catch {
+          // Only the badge's relaunch text depends on it; the sync itself succeeded.
+        }
         failures = 0
       } else if (report.outcome === 'offline') {
         lastOutcome = 'offline'
         failures += 1
       } else if (report.outcome === 'unauthorized') {
-        tokenStore.set(null)
+        if (tokenStore.get() === tokenAtStart) {
+          tokenStore.set(null)
+          forgetLastSync()
+        }
       }
     } catch {
       lastOutcome = 'offline' // storage or engine failure: keep the queue, try again later
@@ -120,7 +184,7 @@ export function createEngineHost(deps: {
   }
 
   function requestSync(): void {
-    if (timerPending || tokenStore.get() === null) return
+    if (timerPending || unbound || tokenStore.get() === null) return
     timerPending = true
     deps.setTimer(() => {
       timerPending = false
@@ -151,8 +215,9 @@ export function createEngineHost(deps: {
     engine,
     status() {
       const pending = inner.pending()
-      const state: SyncStatus['state'] =
-        tokenStore.get() === null
+      const state: SyncStatus['state'] = unbound
+        ? 'unbound'
+        : tokenStore.get() === null
           ? 'signed_out'
           : running
             ? 'syncing'
@@ -163,7 +228,13 @@ export function createEngineHost(deps: {
         state,
         lastSyncedAt,
         pending: pending.filter((m) => m.state !== 'quarantined').length,
+        queued: pending.filter((m) => m.state === 'queued').length,
+        acked: pending.filter((m) => m.state === 'acked').length,
         quarantined: pending.filter((m) => m.state === 'quarantined'),
+        blocked,
+        lastAttemptAt: lastAttemptMs === null ? null : new Date(lastAttemptMs).toISOString(),
+        historyId: storage.historyId(),
+        historyResetAt,
       }
     },
     subscribe(listener) {
@@ -173,11 +244,27 @@ export function createEngineHost(deps: {
       }
     },
     requestSync,
+    foreground() {
+      if (lastAttemptMs !== null && deps.now() - lastAttemptMs < FOREGROUND_SYNC_MS) return
+      requestSync()
+    },
+    async syncNow() {
+      if (unbound || tokenStore.get() === null) return
+      await runSync()
+    },
+    acknowledgeHistoryReset() {
+      if (historyResetAt === null) return
+      historyResetAt = null
+      notify()
+    },
     async signIn(loginName, password) {
       let session: { token: string; userId: string }
+      // The address the password actually goes to; the token is bound to it, not to whatever
+      // address is current when the answer arrives.
+      const loginUrl = baseUrl()
       try {
         session = await login({
-          baseUrl: deps.baseUrl,
+          baseUrl: loginUrl,
           fetch: deps.fetch,
           login: loginName,
           password,
@@ -191,13 +278,16 @@ export function createEngineHost(deps: {
         return refused ? 'bad_credentials' : 'offline'
       }
       // The transport binds the token current at bindUser time, so store it first.
-      tokenStore.set(session.token)
+      tokenStore.set(session.token, originOf(loginUrl))
       if (inner.bindUser(session.userId) === 'mismatch') {
         // This replica's queue belongs to another account; never push it under this login.
         tokenStore.set(null)
+        unbound = true
+        forgetLastSync()
         notify()
         return 'other_account'
       }
+      unbound = false
       lastOutcome = null
       notify()
       requestSync()
@@ -205,7 +295,17 @@ export function createEngineHost(deps: {
     },
     signOut() {
       tokenStore.set(null)
+      forgetLastSync()
       notify()
     },
+  }
+}
+
+/** The stored last sync time; a store that fails to read means none, never a failed launch. */
+function readLastSync(store: LastSyncStore | undefined): string | null {
+  try {
+    return store?.get() ?? null
+  } catch {
+    return null
   }
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import http, { type IncomingMessage } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import { CATALOGUE, trainingMutations, type Unit } from '@gym-next/core'
@@ -6,12 +7,15 @@ import { z } from 'zod'
 import { createAgentReview } from './agent-review.ts'
 import { listAudit } from './audit.ts'
 import { createAuth, OWNER_ACTIONS, requireAction } from './auth.ts'
+import { createFriends } from './friends.ts'
 import { HttpError, readJson, sendJson } from './http.ts'
 import { openApi } from './openapi.ts'
 import { createPasskeys } from './passkeys.ts'
+import { stillFile } from './stills.ts'
 import { pullChanges, pushMutations } from './sync.ts'
 import { createTokens } from './tokens.ts'
 import {
+  acceptFriendBody,
   auditPageLimit,
   createTokenBody,
   defaultPage,
@@ -27,6 +31,8 @@ export interface AppOptions {
   db: DatabaseSync
   version: string
   passkeys?: { rpId: string; origin: string }
+  /** Where scripts/fetch-stills.ts put the exercise stills; absent means none are served. */
+  stillsDir?: string
 }
 
 /** The one ID segment of `/v1/<collection>/<id>[/<action>]`, or null when the path differs. */
@@ -53,11 +59,26 @@ function pageNumber(params: URLSearchParams, name: string, fallback: number): nu
   return Number(values[0])
 }
 
-export function createApp({ db, version, passkeys: config }: AppOptions): http.Server {
+async function sendStill(res: http.ServerResponse, file: string | null): Promise<void> {
+  let body: Buffer
+  try {
+    if (file === null) throw new HttpError(404, 'not_found')
+    body = await readFile(file)
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, 'not_found')
+    throw error
+  }
+  res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': body.length })
+  res.end(body)
+}
+
+export function createApp({ db, version, passkeys: config, stillsDir }: AppOptions): http.Server {
   const historyId = randomUUID()
   const auth = createAuth(db)
   const tokens = createTokens(db)
   const review = createAgentReview(db)
+  const friends = createFriends(db)
   const passkeys = config && createPasskeys(db, auth, config)
   const spec = openApi(Boolean(passkeys))
   const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
@@ -123,6 +144,16 @@ export function createApp({ db, version, passkeys: config }: AppOptions): http.S
       const [receipt] = pushMutations(db, actorFor(req), [{ ...body, name }])
       return sendJson(res, 200, receipt)
     }
+    if (req.method === 'GET' && pathname.startsWith('/v1/exercise-images/')) {
+      actorFor(req, 'training:read')
+      const match = /^\/v1\/exercise-images\/([A-Za-z0-9_-]{1,64})\/(\d)$/.exec(pathname)
+      const [, id, frame] = match ?? []
+      const file =
+        stillsDir === undefined || id === undefined || frame === undefined
+          ? null
+          : stillFile(stillsDir, id, frame)
+      return sendStill(res, file)
+    }
     switch (path) {
       case 'GET /v1/me': {
         const actor = actorFor(req)
@@ -148,6 +179,15 @@ export function createApp({ db, version, passkeys: config }: AppOptions): http.S
         const limit = pageLimit(searchParams, 50, auditPageLimit)
         return sendJson(res, 200, { mutations: review.list(actor, limit) })
       }
+      case 'POST /v1/friends/codes':
+        return sendJson(res, 201, friends.createCode(actorFor(req, 'friends:manage')))
+      case 'POST /v1/friends/accept': {
+        actorFor(req, 'friends:manage')
+        const { code } = acceptFriendBody.parse(await readJson(req))
+        return sendJson(res, 200, friends.accept(actorFor(req, 'friends:manage'), code))
+      }
+      case 'GET /v1/friends/cards':
+        return sendJson(res, 200, { friends: friends.cards(actorFor(req, 'friends:manage')) })
       case 'GET /v1/audit': {
         const actor = actorFor(req, 'audit:read')
         const limit = pageLimit(searchParams, 50, auditPageLimit)
@@ -163,6 +203,12 @@ export function createApp({ db, version, passkeys: config }: AppOptions): http.S
     if (req.method === 'DELETE' && pathname.startsWith('/v1/tokens/')) {
       const actor = actorFor(req, 'tokens:manage')
       tokens.revoke(actor, pathId(pathname, 'tokens') ?? '')
+      res.writeHead(204).end()
+      return
+    }
+    if (req.method === 'DELETE' && pathname.startsWith('/v1/friends/')) {
+      const actor = actorFor(req, 'friends:manage')
+      friends.end(actor, pathId(pathname, 'friends') ?? '')
       res.writeHead(204).end()
       return
     }

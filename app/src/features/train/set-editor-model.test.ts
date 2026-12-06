@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest'
+import {
+  editorBlocker,
+  editorEntry,
+  editorReducer,
+  initialEditor,
+  shownLoadText,
+} from './set-editor-model.ts'
+
+const set = {
+  kind: 'working' as const,
+  side: null,
+  load: { value: 100, unit: 'kg' as const },
+  reps: 5,
+  rir: null,
+  draft: null,
+}
+
+describe('set editor state (S9, S11)', () => {
+  it('opening Why? from the keypad keeps typed values', () => {
+    let state = initialEditor(set, 'kg')
+    state = editorReducer(state, { type: 'openKeypad', field: 'load' })
+    for (const key of ['1', '0', '2', '.', '5'] as const)
+      state = editorReducer(state, { type: 'key', key })
+    state = editorReducer(state, { type: 'reps', value: 4 })
+    state = editorReducer(state, { type: 'rir', chip: 2 })
+    const typed = editorEntry(state, set, 'kg')
+    state = editorReducer(state, { type: 'why', id: 'effort-gate' })
+    expect(state.why).toBe('effort-gate')
+    state = editorReducer(state, { type: 'closeWhy' })
+    expect(state.why).toBeNull()
+    expect(shownLoadText(state)).toBe('102.5')
+    expect(editorEntry(state, set, 'kg')).toEqual(typed)
+    expect(typed).toEqual({ load: { value: 102.5, unit: 'kg' }, reps: 4, rir: 2 })
+  })
+
+  it('RIR untouched is left out; a chip writes it; the selected chip clears it to null', () => {
+    let state = initialEditor({ ...set, rir: 3 }, 'kg')
+    expect(state.rirChip).toBe(3)
+    expect('rir' in editorEntry(state, set, 'kg')).toBe(false)
+    state = editorReducer(state, { type: 'rir', chip: 3 })
+    expect(state.rirChip).toBeNull()
+    expect(editorEntry(state, set, 'kg')).toMatchObject({ rir: null })
+    state = editorReducer(state, { type: 'rir', chip: '5+' })
+    expect(editorEntry(state, set, 'kg')).toMatchObject({ rir: 5 })
+    state = editorReducer(state, { type: 'rir', chip: 0 })
+    expect(editorEntry(state, set, 'kg')).toMatchObject({ rir: 0 })
+  })
+
+  it('a stored 7 shows the 5+ chip, and the far-from-failure note shows from 4', () => {
+    const state = initialEditor({ ...set, rir: 7 }, 'kg')
+    expect(state.rirChip).toBe('5+')
+    expect(state.farFromFailure).toBe(true)
+    expect(editorReducer(state, { type: 'rir', chip: 3 }).farFromFailure).toBe(false)
+  })
+
+  it('no RIR row on a warm-up or on the first side of a pair', () => {
+    expect(initialEditor({ ...set, kind: 'warmup' }, 'kg').rirShown).toBe(false)
+    expect(initialEditor({ ...set, side: 'left' }, 'kg').rirShown).toBe(false)
+    expect(initialEditor({ ...set, side: 'right' }, 'kg').rirShown).toBe(true)
+  })
+})
+
+describe('keypad and steppers (S16)', () => {
+  const type = (field: 'load' | 'reps', keys: string[], from = initialEditor(set, 'kg')) => {
+    let state = editorReducer(from, { type: 'openKeypad', field })
+    for (const key of keys)
+      state = editorReducer(state, { type: 'key', key: key as '0' | '.' | 'backspace' })
+    return state
+  }
+
+  it('typing replaces first', () => {
+    expect(type('load', ['8']).load).toBe(8)
+    expect(type('reps', ['1', '2']).reps).toBe(12)
+  })
+
+  it('one decimal only', () => {
+    expect(shownLoadText(type('load', ['6', '2', '.', '5', '.']))).toBe('62.5')
+  })
+
+  it('reps stay whole', () => {
+    expect(type('reps', ['8', '.', '5']).reps).toBe(85)
+  })
+
+  it('6 character limit', () => {
+    expect(shownLoadText(type('load', ['1', '2', '3', '.', '4', '5', '6']))).toBe('123.45')
+  })
+
+  it('backspace to empty leaves no load, and Complete waits for it', () => {
+    const state = type('load', ['backspace'])
+    expect(state.load).toBeNull()
+    expect(editorBlocker(state, 'external')).toBe('load')
+  })
+
+  it('Complete is blocked until load then reps', () => {
+    const empty = initialEditor({ ...set, load: null, reps: null }, 'kg')
+    expect(editorBlocker(empty, 'external')).toBe('load')
+    expect(editorBlocker(empty, 'bodyweight')).toBe('reps')
+    const loaded = type('load', ['6', '0'], empty)
+    expect(editorBlocker(loaded, 'external')).toBe('reps')
+    expect(editorBlocker(type('reps', ['5'], loaded), 'external')).toBeNull()
+  })
+
+  it('chips step by one and two load steps without floating-point noise, then typing replaces', () => {
+    let state = editorReducer(initialEditor({ ...set, load: { value: 0.1, unit: 'kg' } }, 'kg'), {
+      type: 'openKeypad',
+      field: 'load',
+    })
+    state = editorReducer(state, { type: 'chip', step: 0.2, steps: 1 })
+    expect(state.load).toBe(0.3)
+    state = editorReducer(state, { type: 'chip', step: 2.5, steps: -2 })
+    expect(state.load).toBe(0)
+    expect(editorReducer(state, { type: 'key', key: '7' }).load).toBe(7)
+  })
+})

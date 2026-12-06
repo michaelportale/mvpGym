@@ -56,6 +56,8 @@ export interface ReplicaStorage extends RowBackend {
 
 export interface RowReader {
   read(table: TrainingTable, id: string): TrainingRow | undefined
+  /** Like read, but also resolves a deleted (archived) row: history keeps its name. */
+  readArchived(table: TrainingTable, id: string): TrainingRow | undefined
   list(table: TrainingTable): TrainingRow[]
 }
 
@@ -160,6 +162,7 @@ export function buildView(
         const state = built.get(table, id)
         return state && state.deletedAt === null ? state.row : undefined
       },
+      readArchived: (table, id) => built.get(table, id)?.row,
       list: (table) => built.list(table),
     },
     tx: createTrainingTx(built, now),

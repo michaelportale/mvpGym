@@ -1,0 +1,326 @@
+import { defaultStep, type Exercise, type Load, RIR_CHIPS, type RirChip } from '@gym-next/core'
+import { useEffect, useReducer } from 'react'
+import { StyleSheet, View } from 'react-native'
+import { loadWords, repsWords, rirChipLabel } from '../../a11y/labels.ts'
+import { WhyLink, WhyThisInline } from '../../components/WhyThis.tsx'
+import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
+import { Button, CheckIcon, Stepper, Tap, Text } from '../../ui/index.ts'
+import { loadText } from './format.ts'
+import { Keypad } from './Keypad.tsx'
+import type { SessionSet, SetEdit } from './session-model.ts'
+import {
+  editorBlocker,
+  editorEntry,
+  editorReducer,
+  initialEditor,
+  shownLoadText,
+} from './set-editor-model.ts'
+
+export interface EditorEntry {
+  load: Load | null
+  reps: number | null
+  /** Present only when a RIR chip was touched (S9). */
+  rir?: number | null
+}
+
+/**
+ * Load, reps and (on working sets) RIR for one set, in the settings unit: steppers to nudge (hold
+ * to repeat), the keypad to type (S16), RIR chips. It starts from the set's draft when it has
+ * one. An undone set can be logged (Done waits for a load, then reps) or kept as a draft (never
+ * synced); a done set can be corrected or marked not done. Why? opens inside the editor, so typed
+ * values are kept (S11). A half-done per-side pair locks what is shared (S17).
+ */
+export function SetEditor({
+  set,
+  targetRir,
+  exercise,
+  unit,
+  steppers,
+  plates,
+  loadHint = null,
+  onChange,
+  onComplete,
+  onKeepDraft,
+  onSave,
+  onDelete,
+  onAddDrop,
+  onAddBurst,
+  onSkip,
+  large = false,
+  message = null,
+}: {
+  set: SessionSet
+  /** The routine item's target RIR, shown as a hint only (never as the selected chip). */
+  targetRir: number | null
+  exercise: Exercise | null
+  unit: 'kg' | 'lb'
+  /** S16 device setting: show the minus and plus keys. */
+  steppers: boolean
+  /** S15: the plate line for a load, or null (not a barbell, or a finished workout). */
+  plates: (load: Load | null) => string | null
+  /** S20: "Last on Barbell Bench Press: 80 kg" when the load is empty for want of comparable history. */
+  loadHint?: string | null
+  /** Every change, so leaving the app can keep the typed values as a draft (S1). */
+  onChange: (entry: EditorEntry) => void
+  onComplete: (entry: EditorEntry) => void
+  onKeepDraft: (entry: EditorEntry) => void
+  onSave: (edit: SetEdit, label: string) => void
+  onDelete: () => void
+  /** S13 "+ Drop", when this set can take one. */
+  onAddDrop?: () => void
+  /** S14 "+ Burst", when this set can take one. */
+  onAddBurst?: () => void
+  /** S19 Focus: move on without logging. */
+  onSkip?: () => void
+  /** S19 Focus: large load and reps. */
+  large?: boolean
+  /** A refusal or failure from this editor's last action, shown here rather than behind the sheet. */
+  message?: string | null
+}) {
+  const [state, dispatch] = useReducer(editorReducer, set, (s) =>
+    initialEditor({ ...s, targetRir }, unit),
+  )
+  const step = defaultStep(exercise ?? { primary: [] }, unit).value
+  const loadMeans = exercise?.loadMeans ?? null
+  const entry = (): EditorEntry => editorEntry(state, set, unit)
+  const blocker = editorBlocker(state, exercise?.loadKind ?? 'external')
+  const shownLoad = state.load === null ? null : { value: state.load, unit }
+  const typedText = shownLoadText(state)
+  const plateLine = set.done ? null : plates(shownLoad)
+  const otherSide = set.side === 'left' ? 'right' : 'left'
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: report the values whenever they change
+  useEffect(() => onChange(entry()), [state.load, state.reps, state.rir])
+
+  if (state.why !== null)
+    return <WhyThisInline id={state.why} onBack={() => dispatch({ type: 'closeWhy' })} />
+
+  return (
+    <View style={styles.editor}>
+      {message !== null && (
+        <Text tone="danger" accessibilityLiveRegion="polite">
+          {message}
+        </Text>
+      )}
+      {set.draft?.notSaved === true && (
+        <Text tone="danger">These values were not saved. Log the set again to retry.</Text>
+      )}
+      {set.locked.load ? (
+        <View style={styles.locked} accessible>
+          <Text variant="number" accessibilityLabel={`Weight, ${loadWords(shownLoad, loadMeans)}`}>
+            {`Weight ${loadText(shownLoad, unit, loadMeans)}`}
+          </Text>
+          <Text variant="secondary" tone="secondary">
+            {set.locked.reps
+              ? 'This side is logged. To change it, mark this side not done.'
+              : `Same weight as the ${otherSide} side, which is logged. To change it, mark the ${otherSide} side not done.`}
+          </Text>
+        </View>
+      ) : (
+        <Stepper
+          label="Weight"
+          valueText={loadWords(shownLoad, loadMeans)}
+          display={
+            typedText === ''
+              ? 'No weight'
+              : `${typedText} ${unit}${loadMeans === 'each' ? ' each' : ''}`
+          }
+          buttons={steppers}
+          large={large}
+          onIncrement={() => dispatch({ type: 'step', step, direction: 1 })}
+          onDecrement={() => dispatch({ type: 'step', step, direction: -1 })}
+          onPressValue={() => dispatch({ type: 'openKeypad', field: 'load' })}
+          valueHint="Double tap to type the weight"
+        />
+      )}
+      {plateLine !== null && (
+        <Text variant="secondary" accessibilityLiveRegion="polite">
+          {plateLine}
+        </Text>
+      )}
+      {loadHint !== null && shownLoad === null && (
+        <Text variant="secondary" tone="secondary">
+          {`${loadHint}. Enter today's weight; it is not copied across.`}
+        </Text>
+      )}
+      {state.keypad?.field === 'load' && (
+        <Keypad
+          mode="load"
+          step={step}
+          unit={unit}
+          onKey={(key) => dispatch({ type: 'key', key })}
+          onChip={(steps) => dispatch({ type: 'chip', step, steps })}
+          onClose={() => dispatch({ type: 'closeKeypad' })}
+        />
+      )}
+      {!set.locked.load && (
+        <WhyLink
+          title={`About load steps (${step} ${unit})`}
+          onPress={() => dispatch({ type: 'why', id: 'load-increments' })}
+        />
+      )}
+      {set.locked.reps ? (
+        <Text variant="number">{`Reps ${state.reps ?? '–'}`}</Text>
+      ) : (
+        <Stepper
+          label="Reps"
+          valueText={repsWords(state.reps)}
+          display={state.reps === null ? 'Not set' : String(state.reps)}
+          buttons={steppers}
+          large={large}
+          onIncrement={() => dispatch({ type: 'stepReps', direction: 1 })}
+          onDecrement={() => dispatch({ type: 'stepReps', direction: -1 })}
+          onPressValue={() => dispatch({ type: 'openKeypad', field: 'reps' })}
+          valueHint="Double tap to type the reps"
+        />
+      )}
+      {state.keypad?.field === 'reps' && (
+        <Keypad
+          mode="reps"
+          step={step}
+          unit={unit}
+          onKey={(key) => dispatch({ type: 'key', key })}
+          onChip={() => undefined}
+          onClose={() => dispatch({ type: 'closeKeypad' })}
+        />
+      )}
+      {state.rirShown && (
+        <View style={styles.rir}>
+          <Text variant="secondary" tone="secondary">
+            Reps in reserve (optional)
+            {state.rirTarget === null ? '' : `, target ${state.rirTarget}`}
+          </Text>
+          <View style={styles.chips} accessibilityRole="radiogroup">
+            {RIR_CHIPS.map((chip) => (
+              <RirChipButton
+                key={String(chip)}
+                chip={chip}
+                selected={state.rirChip === chip}
+                onPress={() => dispatch({ type: 'rir', chip })}
+              />
+            ))}
+          </View>
+          <WhyLink
+            title="Why reps in reserve?"
+            onPress={() => dispatch({ type: 'why', id: 'effort-gate' })}
+          />
+          {state.farFromFailure && (
+            <View style={styles.note} accessibilityLiveRegion="polite">
+              <Text variant="secondary">This looks far from failure.</Text>
+              <WhyLink
+                title="What this means"
+                onPress={() => dispatch({ type: 'why', id: 'effort-proximity' })}
+              />
+            </View>
+          )}
+        </View>
+      )}
+      {set.done ? (
+        <>
+          <Button
+            title="Save"
+            disabled={blocker === 'load' && !set.locked.load}
+            onPress={() => onSave(entry(), 'saved')}
+          />
+          <Button
+            variant="secondary"
+            title="Mark not done"
+            onPress={() => onSave({ ...entry(), done: false }, 'marked not done')}
+          />
+        </>
+      ) : (
+        <>
+          <Button
+            title={
+              blocker === 'load'
+                ? 'Enter the weight'
+                : blocker === 'reps'
+                  ? 'Enter the reps'
+                  : 'Done'
+            }
+            disabled={blocker !== null}
+            accessibilityHint={blocker === null ? undefined : 'Logs the set once it is entered'}
+            onPress={() => onComplete(entry())}
+          />
+          {onSkip && <Button variant="secondary" title="Skip" onPress={onSkip} />}
+          <Button
+            variant="secondary"
+            title="Keep as draft"
+            accessibilityHint="Keeps these values on this phone without logging the set"
+            onPress={() => onKeepDraft(entry())}
+          />
+        </>
+      )}
+      {(onAddDrop || onAddBurst) && (
+        <View style={styles.chips}>
+          {onAddDrop && (
+            <Button
+              variant="secondary"
+              title="+ Drop"
+              accessibilityLabel="Add a drop set"
+              onPress={onAddDrop}
+            />
+          )}
+          {onAddBurst && (
+            <Button
+              variant="secondary"
+              title="+ Burst"
+              accessibilityLabel="Add a rest-pause burst"
+              onPress={onAddBurst}
+            />
+          )}
+        </View>
+      )}
+      <Button variant="destructive" title="Delete set" onPress={onDelete} />
+    </View>
+  )
+}
+
+/** One RIR chip: selected shows a tick and a filled chip, not colour alone. */
+function RirChipButton({
+  chip,
+  selected,
+  onPress,
+}: {
+  chip: RirChip
+  selected: boolean
+  onPress: () => void
+}) {
+  return (
+    <Tap
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityLabel={rirChipLabel(chip)}
+      accessibilityState={{ selected, checked: selected }}
+      accessibilityHint={selected ? 'Clears it' : undefined}
+      style={[styles.chip, selected && styles.chipSelected]}
+    >
+      {selected && <CheckIcon color={colors.onAccent} size={sizes.iconSmall} />}
+      <Text variant="number" tone={selected ? 'onAccent' : 'primary'}>
+        {String(chip)}
+      </Text>
+    </Tap>
+  )
+}
+
+const styles = StyleSheet.create({
+  editor: { gap: spacing.md },
+  rir: { gap: spacing.sm },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  chip: {
+    minHeight: sizes.field,
+    minWidth: sizes.field,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xxs,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.sm,
+    borderWidth: sizes.border,
+    borderColor: colors.separator,
+    backgroundColor: colors.surfaceRaised,
+  },
+  chipSelected: { backgroundColor: colors.accent, borderColor: colors.accent },
+  note: { gap: spacing.xs },
+  locked: { gap: spacing.xxs },
+})

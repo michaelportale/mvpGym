@@ -171,6 +171,43 @@ it('stores v2 settings fields in preferences and keeps the v1 columns in step', 
   }
 })
 
+it('a user from the previous schema keeps their settings and syncs a goal weight (D17)', () => {
+  const file = path()
+  seedV1(file)
+  const db = openDatabase(file)
+  try {
+    const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+    const settingsOf = () => {
+      const change = pullChanges(db, actor, 0, 250).changes.findLast(
+        ({ table }) => table === 'settings',
+      )
+      return change?.op === 'put' ? change : undefined
+    }
+    expect(settingsRow.parse(settingsOf()?.row)).toMatchObject({
+      displayName: 'First',
+      unit: 'kg',
+      goalWeight: null,
+    })
+    pushMutations(db, actor, [
+      {
+        id: uid(31),
+        name: 'updateSettings',
+        args: { id: uid(1), patch: { goalWeight: { value: 78, unit: 'kg' } } },
+      },
+    ])
+    expect(settingsOf()).toMatchObject({
+      op: 'put',
+      row: { displayName: 'First', goalWeight: { value: 78, unit: 'kg' } },
+    })
+    pushMutations(db, actor, [
+      { id: uid(32), name: 'updateSettings', args: { id: uid(1), patch: { goalWeight: null } } },
+    ])
+    expect(settingsOf()?.row).toMatchObject({ goalWeight: null })
+  } finally {
+    db.close()
+  }
+})
+
 it('allows one live row per owner and day in the per-day tables', () => {
   const db = openDatabase(path())
   try {
@@ -218,7 +255,7 @@ it('migration v2 to v3 keeps every existing row and adds the agent, audit and va
 
   const db = openDatabase(file)
   try {
-    expect(schemaVersion(db)).toBe(3)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(db.prepare('SELECT count(*) AS n FROM sets WHERE owner_id=?').get(uid(1))?.n).toBe(1)
     expect(db.prepare('SELECT disabled_at FROM users WHERE id=?').get(uid(1))).toEqual({
@@ -241,6 +278,43 @@ it('migration v2 to v3 keeps every existing row and adds the agent, audit and va
       expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n).toBe(0)
     expect(() =>
       db.prepare('UPDATE mutations SET actor_kind=? WHERE id=?').run('robot', uid(40)),
+    ).toThrow(/CHECK/)
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v3 to v4 keeps every existing row and adds the friends tables', () => {
+  const file = path()
+  seedV1(file)
+  const v3 = new DatabaseSync(file)
+  v3.exec('PRAGMA foreign_keys = ON')
+  transaction(v3, () => migrate(v3, 3))
+  v3.prepare(
+    'INSERT INTO api_tokens(id,token_hash,user_id,name,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?)',
+  ).run(uid(50), 'h'.repeat(64), uid(1), 'coach', '["training:read"]', T, '2027-01-01T00:00:00Z')
+  v3.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(4)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(db.prepare('SELECT count(*) AS n FROM sets WHERE owner_id=?').get(uid(1))?.n).toBe(1)
+    expect(db.prepare('SELECT name FROM api_tokens').get()).toEqual({ name: 'coach' })
+    for (const table of ['friendships', 'friend_cards', 'friend_codes'])
+      expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n).toBe(0)
+    const friendship = db.prepare(
+      'INSERT INTO friendships(id,user_a,user_b,created_at) VALUES(?,?,?,?)',
+    )
+    // One row per pair, stored low id first, never with yourself.
+    expect(() => friendship.run(uid(60), uid(2), uid(1), T)).toThrow(/CHECK/)
+    expect(() => friendship.run(uid(60), uid(1), uid(1), T)).toThrow(/CHECK/)
+    friendship.run(uid(60), uid(1), uid(2), T)
+    expect(() => friendship.run(uid(61), uid(1), uid(2), T)).toThrow(/UNIQUE/)
+    expect(() =>
+      db
+        .prepare('INSERT INTO friend_cards(user_id,card,computed_at) VALUES(?,?,?)')
+        .run(uid(1), 'x', T),
     ).toThrow(/CHECK/)
   } finally {
     db.close()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { routineItemRow } from './training-schemas.ts'
+import { routineItemRow, settingsRow } from './training-schemas.ts'
 
 const item = {
   id: '018f693a-db81-7f20-b82c-000000000003',
@@ -83,5 +83,26 @@ describe('routineItemRow pyramid', () => {
     expect(at([])).toBe(false)
     expect(at(flat(11))).toBe(false)
     expect(at([{ reps: 0, load: null, restSeconds: null }])).toBe(false)
+  })
+})
+
+describe('settingsRow goal weight (D17)', () => {
+  const old = { id: '018f693a-db81-7f20-b82c-000000000001', displayName: 'Tester', unit: 'kg' }
+
+  it('an old settings row parses with goalWeight null', () => {
+    expect(settingsRow.parse(old).goalWeight).toBeNull()
+  })
+
+  it('accepts a body-weight goal and refuses zero, negative or over 1000 lb', () => {
+    expect(settingsRow.parse({ ...old, goalWeight: { value: 78, unit: 'kg' } }).goalWeight).toEqual(
+      { value: 78, unit: 'kg' },
+    )
+    for (const goalWeight of [
+      { value: 0, unit: 'kg' },
+      { value: -5, unit: 'kg' },
+      { value: 1001, unit: 'lb' },
+      { value: 460, unit: 'kg' },
+    ])
+      expect(settingsRow.safeParse({ ...old, goalWeight }).success).toBe(false)
   })
 })

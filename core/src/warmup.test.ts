@@ -164,6 +164,60 @@ describe('warmupPromptFor', () => {
     expect(warmupPromptFor(done, 'bench', lookup)).toBeNull()
   })
 
+  it('a bar weight from synced settings is the barbell floor (D4)', () => {
+    const sets = [set('bench', L(60))]
+    // 40% of 60 = 24 rounds to 22.5, raised to the 25 kg bar; 80% = 47.5.
+    expect(warmupPromptFor(sets, 'bench', lookup, undefined, null, undefined, L(25))).toEqual([
+      { load: L(25), reps: 6 },
+      { load: L(47.5), reps: 6 },
+    ])
+    // A bar in the other unit is converted and rounded up to the step: 45 lb is 22.5 kg here.
+    expect(
+      warmupPromptFor(
+        [set('bench', L(20))],
+        'bench',
+        lookup,
+        undefined,
+        null,
+        undefined,
+        L(45, 'lb'),
+      ),
+    ).toBeNull()
+    expect(
+      warmupPromptFor(
+        [set('bench', L(50))],
+        'bench',
+        lookup,
+        undefined,
+        null,
+        undefined,
+        L(45, 'lb'),
+      ),
+    ).toEqual([
+      { load: L(22.5), reps: 6 },
+      { load: L(40), reps: 6 },
+    ])
+    // Rounded up, never down: a 45 lb bar (20.4 kg) is never floored to 20 kg.
+    expect(
+      warmupPromptFor(
+        [set('bench', L(22.5))],
+        'bench',
+        lookup,
+        undefined,
+        null,
+        undefined,
+        L(45, 'lb'),
+      ),
+    ).toBeNull()
+    // Dumbbells have no bar floor whatever the setting.
+    expect(
+      warmupPromptFor([set('fly', L(20))], 'fly', lookup, undefined, null, undefined, L(25)),
+    ).toEqual([
+      { load: L(7.5), reps: 6 },
+      { load: L(15), reps: 6 },
+    ])
+  })
+
   it('a routine item step in the same unit wins over the default', () => {
     expect(warmupPromptFor([set('bench', L(100))], 'bench', lookup, undefined, L(5))).toEqual([
       { load: L(40), reps: 6 },

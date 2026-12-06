@@ -50,6 +50,8 @@ export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
   'tokens:manage',
   'agents:review',
   'audit:read',
+  'friends:manage',
+  'friend_card:read',
 ])
 
 /** Deleting workouts or sets also needs `workouts:delete`, which a token holds only if granted. */
@@ -111,9 +113,25 @@ export function label(value: string, maxBytes: number): string {
   return trimmed
 }
 
-/** The one permission check. A token never reaches another owner or a session-only action. */
-export function can(actor: Actor | null, action: string, ownerId: string): boolean {
-  if (!actor || actor.userId !== ownerId) return false
+/** How the actor relates to the owner, looked up by the caller (only friendship exists). */
+export interface Relation {
+  readonly friend: boolean
+}
+
+/**
+ * The one permission check. A token never reaches another owner or a session-only action. The
+ * only path to another person is a session reading a friend's precomputed card (F13); a
+ * friendship opens nothing else, never workouts, sets or any other row.
+ */
+export function can(
+  actor: Actor | null,
+  action: string,
+  ownerId: string,
+  relation?: Relation,
+): boolean {
+  if (!actor) return false
+  if (actor.userId !== ownerId)
+    return action === 'friend_card:read' && actor.kind === 'session' && relation?.friend === true
   if (actor.kind === 'session') return OWNER_ACTIONS.has(action)
   return TOKEN_SCOPE_SET.has(action) && actor.scopes.includes(action)
 }

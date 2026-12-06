@@ -330,8 +330,31 @@ describe('OpenAPI', () => {
         '/v1/agent-mutations/{id}/revert',
         '/v1/audit',
         '/v1/me',
+        '/v1/exercise-images/{id}/{frame}',
+        '/v1/friends/codes',
+        '/v1/friends/accept',
+        '/v1/friends/{id}',
+        '/v1/friends/cards',
       ].sort(),
     )
+  })
+
+  it('documents the exercise stills route as a protected JPEG download', () => {
+    const still = openApi(false).paths['/v1/exercise-images/{id}/{frame}']?.get
+    expect(still).toMatchObject({
+      operationId: 'getExerciseImage',
+      security: secure,
+      responses: {
+        200: { content: { 'image/jpeg': { schema: { type: 'string' } } } },
+        401: expect.anything(),
+        403: expect.anything(),
+        404: expect.anything(),
+      },
+    })
+    expect(still?.parameters?.map((p) => [p.name, p.in, p.required])).toEqual([
+      ['id', 'path', true],
+      ['frame', 'path', true],
+    ])
   })
 
   it('documents agent tokens, review, sessions and audit as protected operations', () => {
@@ -388,5 +411,33 @@ describe('OpenAPI', () => {
     expect(op('/v1/audit', 'get').responses[200]?.content?.[json]?.schema).toMatchObject({
       properties: { events: { items: { $ref: '#/components/schemas/AuditEvent' } } },
     })
+  })
+  it('documents the friends routes as protected operations that return only cards', () => {
+    const doc = openApi(false)
+    const paths = doc.paths as Record<
+      string,
+      Record<
+        string,
+        { security: unknown; responses: Record<number, unknown>; parameters?: unknown[] }
+      >
+    >
+    for (const [path, method, ok] of [
+      ['/v1/friends/codes', 'post', 201],
+      ['/v1/friends/accept', 'post', 200],
+      ['/v1/friends/{id}', 'delete', 204],
+      ['/v1/friends/cards', 'get', 200],
+    ] as const) {
+      const op = paths[path]?.[method]
+      expect(op?.security, path).toEqual(secure)
+      for (const status of [ok, 401, 403])
+        expect(op?.responses[status], `${path} ${status}`).toBeDefined()
+    }
+    expect(paths['/v1/friends/accept']?.post?.responses[429]).toBeDefined()
+    expect(paths['/v1/friends/{id}']?.delete?.parameters).toEqual([
+      expect.objectContaining({ name: 'id', in: 'path', required: true }),
+    ])
+    const friend = doc.components.schemas.Friend as { properties: Record<string, unknown> }
+    expect(Object.keys(friend.properties).sort()).toEqual(['card', 'displayName', 'id', 'since'])
+    expect(JSON.stringify(doc.components.schemas.FriendCard)).not.toMatch(/workoutId|"sets"/)
   })
 })

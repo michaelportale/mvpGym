@@ -12,6 +12,8 @@ export type AuditKind =
   | 'mutation.reverted'
   | 'account.disabled'
   | 'account.enabled'
+  | 'friend.added'
+  | 'friend.removed'
   | 'pruned'
 
 export interface AuditEvent {

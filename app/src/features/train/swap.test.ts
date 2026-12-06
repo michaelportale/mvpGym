@@ -1,0 +1,279 @@
+import { describe, expect, it } from 'vitest'
+import {
+  acceptPlanSwap,
+  addDrop,
+  completeSet,
+  editSet,
+  loadHint,
+  previewPlanSwap,
+  setStation,
+  swapInWorkout,
+  undo,
+} from './session-model.ts'
+import {
+  BENCH,
+  history,
+  newId,
+  onDb,
+  perSideExercise,
+  relaunch,
+  routine,
+  start,
+  view,
+} from './train-fixtures.ts'
+
+const DB_BENCH = 'Dumbbell_Bench_Press'
+const now = '2026-12-05T18:40:00.000+01:00'
+
+function benchSession(sets = 3) {
+  const s = onDb()
+  const { routineId, itemIds } = routine(s.engine, [{ exerciseId: BENCH, sets }], 'Push')
+  history(s.engine, routineId, [{ exerciseId: BENCH, kg: 80, reps: 5 }])
+  const workoutId = start(s.engine, routineId)
+  return { ...s, routineId, itemIds, workoutId }
+}
+
+const rows = (s: ReturnType<typeof benchSession>) =>
+  s.engine
+    .view()
+    .list('sets')
+    .filter((row) => row.workoutId === s.workoutId)
+    .sort((a, b) => Number(a.position) - Number(b.position))
+
+describe('explained replacements in a workout (§10)', () => {
+  it('this-workout swap changes only uncompleted sets and keeps logged ones', () => {
+    const s = benchSession()
+    const first = view(s.engine, s.workoutId).groups[0]?.sets[0]?.id ?? ''
+    expect(completeSet(s.engine, first, 'as_prescribed', { now, confirmed: true }).status).toBe(
+      'logged',
+    )
+    const result = swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    expect(result.status).toBe('saved')
+    const after = rows(s)
+    expect(after.map((row) => row.exerciseId)).toEqual([BENCH, DB_BENCH, DB_BENCH])
+    expect(after[0]?.load).toEqual({ value: 80, unit: 'kg' })
+    // S20: no comparable history for the new exercise, so its loads open empty.
+    expect(after.slice(1).map((row) => row.load)).toEqual([null, null])
+    // The routine is untouched.
+    expect(
+      s.engine
+        .view()
+        .list('routine_items')
+        .map((item) => item.exerciseId),
+    ).toEqual([BENCH])
+  })
+
+  it('an open drop under a logged set refuses the swap with its reason and changes nothing', () => {
+    const s = benchSession()
+    const first = rows(s)[0]?.id ?? ''
+    expect(completeSet(s.engine, first, 'as_prescribed', { now, confirmed: true }).status).toBe(
+      'logged',
+    )
+    expect(addDrop(s.engine, first, { newId }, { now }).status).toBe('saved')
+    const before = rows(s)
+    expect(swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'half_logged',
+    })
+    expect(rows(s)).toEqual(before)
+  })
+
+  it('the open side of a half-logged pair refuses the swap with its reason', () => {
+    const s = onDb()
+    const split = perSideExercise(s.engine)
+    const other = perSideExercise(s.engine)
+    const { routineId } = routine(s.engine, [{ exerciseId: split, sets: 2 }])
+    const workoutId = start(s.engine, routineId)
+    const pair = s.engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === workoutId)
+      .sort((a, b) => Number(a.position) - Number(b.position))
+    const left = String(pair[0]?.id)
+    expect(pair[1]?.parentId).toBe(left)
+    expect(
+      completeSet(
+        s.engine,
+        left,
+        { load: { value: 20, unit: 'kg' }, reps: 8 },
+        { now, confirmed: true },
+      ).status,
+    ).toBe('logged')
+    expect(swapInWorkout(s.engine, workoutId, split, other, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'half_logged',
+    })
+  })
+
+  it('a logged drop under an open set refuses the swap with its reason and changes nothing', () => {
+    const s = benchSession(2)
+    const first = rows(s)[0]?.id ?? ''
+    expect(addDrop(s.engine, first, { newId }, { now }).status).toBe('saved')
+    const drop = String(rows(s).find((row) => row.parentId === first)?.id)
+    expect(
+      completeSet(
+        s.engine,
+        drop,
+        { load: { value: 60, unit: 'kg' }, reps: 8 },
+        { now, confirmed: true },
+      ).status,
+    ).toBe('logged')
+    const before = rows(s)
+    expect(swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'half_logged',
+    })
+    expect(rows(s)).toEqual(before)
+  })
+
+  it('a logged right side under an open left side refuses the swap with its reason', () => {
+    const s = onDb()
+    const split = perSideExercise(s.engine)
+    const other = perSideExercise(s.engine)
+    const { routineId } = routine(s.engine, [{ exerciseId: split, sets: 2 }])
+    const workoutId = start(s.engine, routineId)
+    const pair = s.engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === workoutId)
+      .sort((a, b) => Number(a.position) - Number(b.position))
+    const right = String(pair[1]?.id)
+    expect(pair[1]?.parentId).toBe(pair[0]?.id)
+    expect(
+      completeSet(
+        s.engine,
+        right,
+        { load: { value: 20, unit: 'kg' }, reps: 8 },
+        { now, confirmed: true },
+      ).status,
+    ).toBe('logged')
+    expect(swapInWorkout(s.engine, workoutId, split, other, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'half_logged',
+    })
+  })
+
+  it('an open drop under an open set swaps along with it', () => {
+    const s = benchSession(2)
+    const first = rows(s)[0]?.id ?? ''
+    expect(addDrop(s.engine, first, { newId }, { now }).status).toBe('saved')
+    expect(
+      swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store }).status,
+    ).toBe('saved')
+    expect(rows(s).map((row) => row.exerciseId)).toEqual([DB_BENCH, DB_BENCH, DB_BENCH])
+  })
+
+  it('swapping an exercise for itself is refused and leaves its planned loads alone', () => {
+    const s = benchSession()
+    const before = rows(s)
+    expect(swapInWorkout(s.engine, s.workoutId, BENCH, BENCH, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'same_exercise',
+    })
+    expect(rows(s)).toEqual(before)
+  })
+
+  it('a swapped exercise opens with an empty load and a hint from the old one', () => {
+    const s = benchSession()
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const setId = String(rows(s)[0]?.id)
+    expect(loadHint(s.engine.view(), setId, s.store, 'kg')).toBe(
+      'Last on Barbell Bench Press - Medium Grip: 80 kg',
+    )
+    // The hint survives a relaunch (device-local swap record) and the guard is the empty load.
+    const again = relaunch(s)
+    expect(loadHint(again.engine.view(), setId, again.store, 'kg')).toBe(
+      'Last on Barbell Bench Press - Medium Grip: 80 kg',
+    )
+    expect(completeSet(again.engine, setId, 'as_prescribed', { now, confirmed: true }).status).toBe(
+      'blocked',
+    )
+  })
+
+  it('a swap with comparable history pre-fills that load and shows no hint', () => {
+    const s = benchSession()
+    history(s.engine, null, [{ exerciseId: DB_BENCH, kg: 30, reps: 8 }], '2026-12-02')
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const swapped = rows(s)
+    expect(swapped.map((row) => row.load)).toEqual([
+      { value: 30, unit: 'kg' },
+      { value: 30, unit: 'kg' },
+      { value: 30, unit: 'kg' },
+    ])
+    expect(loadHint(s.engine.view(), String(swapped[0]?.id), s.store, 'kg')).toBeNull()
+  })
+
+  it('undo of a swap restores every touched set', () => {
+    const s = benchSession()
+    const before = rows(s)
+    const result = swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    if (result.status !== 'saved') throw new Error(result.status)
+    expect(undo(s.engine, result.undo, { newId }, { now }).status).toBe('saved')
+    expect(rows(s)).toEqual(before)
+  })
+
+  it('plan preview cancel leaves the routine unchanged and the workout swap in place', () => {
+    const s = benchSession()
+    const itemBefore = s.engine.view().read('routine_items', s.itemIds[0] ?? '')
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const preview = previewPlanSwap(s.engine.view(), s.itemIds[0] ?? '', DB_BENCH, null)
+    expect(preview?.item).toMatchObject({
+      exerciseId: DB_BENCH,
+      targetSets: 3,
+      reps: { min: 5, max: 5 },
+      restSeconds: 120,
+      progression: { kind: 'none' },
+    })
+    expect(preview?.startLoad).toBeNull()
+    // Cancel: nothing is written.
+    expect(s.engine.view().read('routine_items', s.itemIds[0] ?? '')).toEqual(itemBefore)
+    expect(rows(s).every((row) => row.exerciseId === DB_BENCH)).toBe(true)
+  })
+
+  it('plan accept updates only the chosen item', () => {
+    const s = onDb()
+    const { routineId, itemIds } = routine(
+      s.engine,
+      [{ exerciseId: BENCH }, { exerciseId: BENCH }],
+      'Push',
+    )
+    history(s.engine, null, [{ exerciseId: DB_BENCH, kg: 30, reps: 8 }], '2026-12-02')
+    const preview = previewPlanSwap(s.engine.view(), itemIds[1] ?? '', DB_BENCH, null)
+    expect(preview?.startLoad).toEqual({ value: 30, unit: 'kg' })
+    if (preview === null) throw new Error('no preview')
+    expect(acceptPlanSwap(s.engine, preview).status).toBe('saved')
+    const items = s.engine
+      .view()
+      .list('routine_items')
+      .filter((item) => item.routineId === routineId)
+      .sort((a, b) => Number(a.position) - Number(b.position))
+    expect(items.map((item) => item.exerciseId)).toEqual([BENCH, DB_BENCH])
+  })
+})
+
+describe('stations in a workout (§7)', () => {
+  it('station is locked after the first logged set', () => {
+    const s = benchSession()
+    const stationId = newId()
+    s.engine.mutate('createStation', {
+      id: stationId,
+      name: 'Flat bench #2',
+      maker: null,
+      model: null,
+      equipment: 'barbell',
+      exerciseIds: [BENCH],
+      loadConvention: 'total',
+    })
+    const [first] = view(s.engine, s.workoutId).groups[0]?.sets ?? []
+    if (first === undefined) throw new Error('no set')
+    // Before any set is logged the station can change.
+    expect(setStation(s.engine, s.workoutId, first.id, stationId, { now }).status).toBe('saved')
+    expect(rows(s).map((row) => row.stationId)).toEqual([stationId, stationId, stationId])
+    completeSet(s.engine, first.id, 'as_prescribed', { now, confirmed: true })
+    expect(setStation(s.engine, s.workoutId, first.id, null, { now }).status).toBe('locked')
+    expect(rows(s).map((row) => row.stationId)).toEqual([stationId, stationId, stationId])
+    // A load edit never moves the station either; changing it needs a swap.
+    editSet(s.engine, first.id, { reps: 4 }, { now })
+    expect(rows(s)[0]?.stationId).toBe(stationId)
+  })
+})

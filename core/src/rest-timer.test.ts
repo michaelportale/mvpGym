@@ -117,6 +117,13 @@ describe('rest timer', () => {
     expect(restAdjustMs(stubRegister('rest-defaults', 'adjustSeconds', 30))).toBe(30_000)
   })
 
+  it('a rest default from synced settings replaces the register default (D4)', () => {
+    expect(restSecondsFor(null, [], undefined, 150)).toBe(150)
+    expect(restSecondsFor({ restSeconds: 0 }, [], undefined, 150)).toBe(150)
+    expect(restSecondsFor({ restSeconds: 45 }, [], undefined, 150)).toBe(45)
+    expect(restSecondsFor({ restSeconds: null }, [], undefined, null)).toBe(90)
+  })
+
   it('a clock jump backward never makes remaining negative', () => {
     const rest = start()
     expect(remainingMs(rest, T0 - 1_000_000)).toBeGreaterThanOrEqual(0)

@@ -1,11 +1,24 @@
 import type { PendingMutation } from '@gym-next/core'
 
 export interface SyncStatus {
-  state: 'idle' | 'syncing' | 'offline' | 'signed_out'
+  /** `unbound`: this phone holds another account's data, so nothing syncs under this login. */
+  state: 'idle' | 'syncing' | 'offline' | 'signed_out' | 'unbound'
   lastSyncedAt: string | null
   /** Mutations not yet confirmed by a pull (queued or acked); quarantined ones are listed apart. */
   pending: number
+  /** Not yet pushed. */
+  queued: number
+  /** Pushed and acknowledged, not yet pulled back. */
+  acked: number
   quarantined: PendingMutation[]
+  /** Writes a safety-brake trip left unpushed in the last sync; they are pushed again next time. */
+  blocked: number
+  /** When the last sync attempt started, or null before the first. */
+  lastAttemptAt: string | null
+  /** The server history this phone follows. */
+  historyId: string | null
+  /** Set once when the server's history changed (restored); cleared when acknowledged. */
+  historyResetAt: string | null
 }
 
 const MINUTE = 60_000
@@ -24,6 +37,7 @@ function ago(lastSyncedAt: string | null, nowMs: number): string {
 /** One line for the sync badge: state (unless idle), pending count (unless 0), time since sync. */
 export function syncLabel(status: SyncStatus, nowMs: number): string {
   const parts: string[] = []
+  if (status.state === 'unbound') return "This phone holds another account's data"
   if (status.state !== 'idle')
     parts.push(status.state === 'signed_out' ? 'signed out' : status.state)
   if (status.pending > 0) parts.push(`${status.pending} pending`)

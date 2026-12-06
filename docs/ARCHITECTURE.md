@@ -51,11 +51,12 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v3)
+## Data model (schema v4)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
-agent, audit and vault tables below to the v2 training, body and nutrition tables.
+agent, audit and vault tables below to the v2 training, body and nutrition tables, and v4 the
+three friends tables (contract v3 content).
 
 | Table                        | Key columns                                                                                       |
 | ---------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -71,8 +72,9 @@ agent, audit and vault tables below to the v2 training, body and nutrition table
 | `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)            |
 | `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                     |
 | `supplements`                | owned supplement names (v2)                                                                       |
-| `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                                         |
-| `friend_cards`               | user_id, card JSON, computed_at                                                                   |
+| `friendships`                | id, user_a < user_b (one row per pair), status (`accepted`; `pending` reserved), created_at (v4)  |
+| `friend_cards`               | user_id, card JSON, computed_at; only for people with a friend (v4)                               |
+| `friend_codes`               | code hash (SHA-256), user_id, created/expires/used_at (v4)                                        |
 | `mutations`                  | id, user_id, name, args, applied_seq, result; actor_kind, token_id, applied_at, reverted_at       |
 | `mutation_effects`           | user_id, mutation_id, ord, table, row_id, before body (NULL = created), before deleted_at         |
 | `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                          |
@@ -238,7 +240,8 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
 
 `audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
 else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.revoked`,
-`mutation.reverted`, `account.disabled`, `account.enabled` and `pruned`. No passwords, login
+`mutation.reverted`, `account.disabled`, `account.enabled`, `friend.added`, `friend.removed`
+and `pruned`. No passwords, login
 names, IPs, user agents or device labels. Retention: 90 days or the newest 10,000 events,
 checked every 256 events; pruning records a `pruned` event and `seq` never reuses a number.
 People read only their own events (`GET /v1/audit`).
@@ -249,6 +252,22 @@ Mutual and opt-in: one person makes a short-lived code, the other accepts, eithe
 After every mutation that touches workouts, the server recomputes that user's `friend_cards`
 row with `core/` (main-lift e1RM, recent PRs, weekly streak, sessions per week). Friends can
 read cards and nothing else; `can()` has no path from a friendship to `workouts` or `sets`.
+
+- Routes (owner sessions only; `friends:manage` is never a token scope): `POST /v1/friends/codes`,
+  `POST /v1/friends/accept`, `DELETE /v1/friends/:id`, `GET /v1/friends/cards`.
+- Codes: 10 Crockford base32 symbols (50 random bits, shown `XXXXX-XXXXX`), valid 15 minutes,
+  single use, one live code per person, stored only as a SHA-256. Unknown, expired and used codes
+  all answer `invalid_code`; five wrong codes lock that account out of accepting for 15 minutes.
+- `can(actor, 'friend_card:read', owner, { friend })` is the only cross-owner path: a session
+  whose caller looked up the friendship. The card's main lifts are the four catalogue barbell
+  lifts (`FRIEND_CARD_MAIN_LIFTS`).
+- `friendCardWorkouts` drops warm-ups and unconfirmed implausible sets. A set counts as
+  confirmed when the person wrote it (the app asks before logging a flagged set). A set whose
+  latest write came from an agent token, not since undone, is unconfirmed and is dropped when
+  `checkSet` flags it against the kept history. An undo also rebuilds the card.
+- A card older than an hour is rebuilt when read, so the weekly streak never goes stale. The
+  server has no time zone, so weeks are UTC weeks.
+- The share card is drawn on the phone from its own replica and never touches the server.
 
 ## Operations
 
@@ -282,6 +301,21 @@ workflow will build the iOS app and upload it to TestFlight.
   debounced sync, sync status). Run `npm install` at the root first (Metro resolves `core`'s
   dependencies there), then `cd app && npm ci && npm run check`; `npx expo run:ios` needs
   `LANG=en_US.UTF-8` for CocoaPods.
+- App layout: `theme/` tokens (the only source of colours, sizes and durations), `ui/` kit
+  (the only place `Pressable` is used), `a11y/` spoken labels, a small hand-rolled `nav/` (tab
+  bar plus per-tab stacks; no navigation library), `native/` ports with fakes (haptics,
+  notifications, keep-awake, photos, files, Apple Health), and `features/<area>/` with a pure
+  `*-model.ts` per screen tested under Node. Tabs: Today, Plan, Train, Progress, Exercises;
+  Settings is pushed from the header gear.
+- The session token is stored with the origin that issued it and attached only to requests to
+  that origin (`tokenFor`); changing the server address checks `/health` and signs out first.
+- Phone-only data, never synced: session drafts and UI state, progress photos (stored by file
+  name), reminder settings, a server-address override and the last sync time.
+- Exercise stills: `npm run stills` fetches the catalogue's images at the pinned upstream commit
+  into the data directory (SHA-256 checked against a committed manifest); signed-in clients read
+  them from `GET /v1/exercise-images/:id/:n` and cache them on the phone.
+- Apple Health sync is logic behind a `HealthPort`; the HealthKit bridge waits for the
+  capability on the App ID.
 - Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases

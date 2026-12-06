@@ -1,3 +1,6 @@
+import type { Exercise } from './exercise.ts'
+import { defaultStep } from './increments.ts'
+import { planDrops, splitTotalReps } from './intensifiers.ts'
 import type { ExerciseLookup } from './prs.ts'
 import type { PyramidSet, Routine, RoutineItem } from './routine.ts'
 import { type NextTimeRecommendation, recommendNextTime } from './suggestions.ts'
@@ -13,17 +16,20 @@ import {
 
 export interface PlannedSet {
   exerciseId: string
-  kind: 'working'
+  /** A drop (S13) or burst (S14) hangs off the working set at `parentIndex`. */
+  kind: 'working' | 'drop' | 'burst'
   load: Load | null
   /** Null for an AMRAP set: the reps are left for the lifter to fill in. */
   reps: number | null
-  rir: number | null
   /** As many reps as possible. */
   amrap: boolean
   /** The item's superset group. */
   group: string | null
   side: Side | null
-  /** Index in the same exercise's `sets` of the row this one hangs off (a pair's left row). */
+  /**
+   * Index in the same exercise's `sets` of the row this one hangs off: a pair's left row, or the
+   * main set of a drop or burst.
+   */
   parentIndex: number | null
 }
 
@@ -35,10 +41,11 @@ interface PlannedTarget {
 
 function plannedRows(
   item: RoutineItem,
-  perSide: boolean,
+  exercise: Exercise,
   targets: readonly PlannedTarget[],
 ): PlannedSet[] {
   const rows: PlannedSet[] = []
+  const intensifier = item.intensifier ?? null
   for (const { load, reps } of targets) {
     const row = {
       exerciseId: item.exerciseId,
@@ -48,14 +55,36 @@ function plannedRows(
       amrap: reps === null,
       group: item.group ?? null,
     }
-    if (!perSide) {
-      rows.push({ ...row, rir: item.targetRir, side: null, parentIndex: null })
+    // No RIR on planned rows: a set's rir is observed effort only (S9, S10). The item's
+    // targetRir stays on the routine item, for display.
+    if (exercise.perSide) {
+      // A per-side set is a left and a right row; drops and bursts are not planned on pairs.
+      const left = rows.length
+      rows.push({ ...row, side: 'left', parentIndex: null })
+      rows.push({ ...row, side: 'right', parentIndex: left })
       continue
     }
-    // RIR goes on the second side only (S9, S17).
-    const left = rows.length
-    rows.push({ ...row, rir: null, side: 'left', parentIndex: null })
-    rows.push({ ...row, rir: item.targetRir, side: 'right', parentIndex: left })
+    const main = rows.length
+    rows.push({ ...row, side: null, parentIndex: null })
+    if (intensifier?.kind === 'drop') {
+      const step =
+        'step' in item.progression
+          ? item.progression.step
+          : defaultStep(exercise, load?.unit ?? 'kg')
+      for (const drop of planDrops({ load, reps }, intensifier, step)) {
+        rows.push({ ...row, ...drop, kind: 'drop', amrap: false, side: null, parentIndex: main })
+      }
+    }
+  }
+  if (intensifier?.kind === 'restPause' && !exercise.perSide) {
+    // S14: one activation set, then bursts of the rest of the split total, at the same load.
+    const [activation, ...bursts] = splitTotalReps(intensifier.totalReps)
+    const head = rows[0]
+    if (head === undefined) return rows
+    const out: PlannedSet[] = [{ ...head, reps: activation ?? null, amrap: false }]
+    for (const reps of bursts)
+      out.push({ ...head, kind: 'burst', reps, amrap: false, parentIndex: 0 })
+    return out
   }
   return rows
 }
@@ -93,6 +122,29 @@ function pyramidTargets(pyramid: readonly PyramidSet[], last: readonly SetLog[])
   })
 }
 
+/**
+ * One item's planned sets (S3: also used for an exercise added mid-session from a routine item).
+ * `context` places it in a routine: pyramids read their loads from the same routine's last
+ * workout, starting `offset` sets in (a repeated exercise reads its own slice). Without a
+ * routine a pyramid takes the item's own loads.
+ */
+export function planItem(
+  item: RoutineItem,
+  exercise: Exercise,
+  workouts: readonly Workout[],
+  context: { routineId: string | null; offset: number } = { routineId: null, offset: 0 },
+): PlannedExercise {
+  const recommendation = recommendNextTime(item, exercise, workouts)
+  const last =
+    context.routineId === null
+      ? []
+      : lastRoutineSets(context.routineId, item.exerciseId, workouts).slice(context.offset)
+  const targets = item.pyramid
+    ? pyramidTargets(item.pyramid, last)
+    : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
+  return { item, recommendation, sets: plannedRows(item, exercise, targets) }
+}
+
 export function planSession(
   routine: Routine,
   exercises: ExerciseLookup,
@@ -106,14 +158,7 @@ export function planSession(
     seen.set(item.exerciseId, offset + item.targetSets)
     const exercise = exercises(item.exerciseId)
     if (exercise === undefined) continue
-    const recommendation = recommendNextTime(item, exercise, workouts)
-    const targets = item.pyramid
-      ? pyramidTargets(
-          item.pyramid,
-          lastRoutineSets(routine.id, item.exerciseId, workouts).slice(offset),
-        )
-      : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
-    plan.push({ item, recommendation, sets: plannedRows(item, exercise.perSide, targets) })
+    plan.push(planItem(item, exercise, workouts, { routineId: routine.id, offset }))
   }
   return plan
 }
@@ -137,7 +182,7 @@ export function startSessionMutations(
     },
   ]
   let position = 0
-  for (const { sets } of plan) {
+  for (const { item, sets } of plan) {
     const ids: string[] = []
     for (const set of sets) {
       const id = opts.newId()
@@ -149,14 +194,16 @@ export function startSessionMutations(
           workoutId: opts.workoutId,
           position: position++,
           exerciseId: set.exerciseId,
-          kind: 'working',
+          kind: set.kind,
           load: set.load,
           reps: set.reps,
-          rir: set.rir,
+          rir: null,
           completedAt: null,
           parentId: set.parentIndex === null ? null : (ids[set.parentIndex] ?? null),
           side: set.side,
           group: set.group,
+          // C1: history keeps the station each set was done on.
+          stationId: item.stationId ?? null,
         },
       })
     }
@@ -169,12 +216,14 @@ export function fillForwardPatches(
   completed: SetLog,
 ): { id: string; patch: { load?: Load; reps?: number } }[] {
   const completedPosition = sets.find((set) => set.id === completed.id)?.position
-  if (completedPosition === undefined) return []
+  // A warm-up's load is a ramp step, never the working load; only same-kind rows are filled.
+  if (completedPosition === undefined || completed.kind === 'warmup') return []
   const patches: { id: string; patch: { load?: Load; reps?: number } }[] = []
   for (const set of sets) {
     if (
       set.id === completed.id ||
       set.exerciseId !== completed.exerciseId ||
+      set.kind !== completed.kind ||
       set.completedAt !== null ||
       set.position <= completedPosition
     ) {
@@ -186,4 +235,29 @@ export function fillForwardPatches(
     if (Object.keys(patch).length > 0) patches.push({ id: set.id, patch })
   }
   return patches
+}
+
+/**
+ * Positions for `count` new rows inserted after `afterId` (null: at the start), with the existing
+ * rows renumbered 0..n in their current order (position, then id). Only changed rows are patched.
+ */
+export function insertPositions(
+  sets: readonly { id: string; position: number }[],
+  afterId: string | null,
+  count: number,
+): { positions: number[]; patches: { id: string; position: number }[] } {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new RangeError(`count must be an integer >= 1, got ${count}`)
+  }
+  const ordered = [...sets].sort(
+    (a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )
+  const at = afterId === null ? 0 : ordered.findIndex((set) => set.id === afterId) + 1
+  if (at === 0 && afterId !== null) throw new RangeError(`no set ${afterId}`)
+  const patches: { id: string; position: number }[] = []
+  ordered.forEach((set, index) => {
+    const position = index < at ? index : index + count
+    if (position !== set.position) patches.push({ id: set.id, position })
+  })
+  return { positions: Array.from({ length: count }, (_, i) => at + i), patches }
 }

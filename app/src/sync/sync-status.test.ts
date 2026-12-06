@@ -6,7 +6,13 @@ const status = (over: Partial<SyncStatus>): SyncStatus => ({
   state: 'idle',
   lastSyncedAt: null,
   pending: 0,
+  queued: 0,
+  acked: 0,
   quarantined: [],
+  blocked: 0,
+  lastAttemptAt: null,
+  historyId: null,
+  historyResetAt: null,
   ...over,
 })
 

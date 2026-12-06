@@ -7,6 +7,7 @@ import {
   type NutritionTargets,
   type NutritionTotals,
   parseNutrient,
+  supplementNameError,
   weekBounds,
   weekSummary,
 } from './nutrition.ts'
@@ -172,5 +173,16 @@ describe('guessDayType', () => {
     expect(guessDayType('2026-12-06', [late])).toBe('rest')
     expect(guessDayType('2026-12-05', [{ endedAt: null }])).toBe('rest')
     expect(guessDayType('2026-12-05', [])).toBe('rest')
+  })
+})
+
+describe('supplementNameError', () => {
+  it('refuses blank and case-insensitive duplicate names', () => {
+    const live = [{ name: 'Creatine' }, { name: 'Fish oil' }]
+    expect(supplementNameError('   ', live)).toBe('Enter a name.')
+    expect(supplementNameError(' creatine ', live)).toBe('Creatine is already on your list.')
+    expect(supplementNameError('FISH OIL', live)).toBe('Fish oil is already on your list.')
+    expect(supplementNameError('Vitamin D', live)).toBeNull()
+    expect(supplementNameError('x'.repeat(81), live)).toBe('Use at most 80 characters.')
   })
 })

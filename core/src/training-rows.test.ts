@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { exerciseById } from './catalogue.ts'
 import { uuidv7 } from './ids.ts'
-import { assembleRoutine, assembleWorkouts } from './training-rows.ts'
+import { assembleRoutine, assembleWorkouts, exerciseLookup } from './training-rows.ts'
 
 const id = (n: number) => uuidv7(1_700_000_000_000 + n, new Uint8Array(10))
 const [w1, w2, s1, s2, s3, r1, i1, i2] = [1, 2, 3, 4, 5, 6, 7, 8].map(id) as [
@@ -74,5 +75,30 @@ describe('assembleRoutine', () => {
     expect(out.items.map((i) => i.id)).toEqual([i1, i2])
     expect(out.items[0]).not.toHaveProperty('routineId')
     expect(out.items[0]).not.toHaveProperty('position')
+  })
+})
+
+describe('exerciseLookup', () => {
+  const custom = {
+    id: id(50),
+    name: 'Cable Thing',
+    equipment: 'cable',
+    primary: ['chest'],
+    secondary: [],
+    mechanic: null,
+    loadKind: 'external',
+    perSide: false,
+    loadMeans: 'total',
+    role: null,
+    instructions: [],
+    images: [],
+    source: 'custom',
+  }
+
+  it('reads custom rows first, then the catalogue, else undefined', () => {
+    const lookup = exerciseLookup([custom])
+    expect(lookup(id(50))?.name).toBe('Cable Thing')
+    expect(lookup('Barbell_Full_Squat')).toEqual(exerciseById('Barbell_Full_Squat'))
+    expect(lookup(id(51))).toBeUndefined()
   })
 })

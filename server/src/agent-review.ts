@@ -10,6 +10,7 @@ import {
 import { recordAudit } from './audit.ts'
 import { type Actor, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
+import { refreshFriendCardAfter } from './friends.ts'
 import { HttpError } from './http.ts'
 import { sqliteBackend } from './training-store.ts'
 
@@ -176,6 +177,7 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
         throw error
       }
       markReverted.run(at, userId, id)
+      refreshFriendCardAfter(db, userId, Number(mutation.applied_seq), Date.parse(at))
       recordAudit(db, at, userId, 'mutation.reverted', {
         mutationId: id,
         name: String(mutation.name),

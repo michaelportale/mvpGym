@@ -5,7 +5,9 @@ import {
   type ReplicaStorage,
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
-import { createEngineHost, SYNC_DEBOUNCE_MS } from './engine-host.ts'
+import { createEngineHost, type LastSyncStore, SYNC_DEBOUNCE_MS } from './engine-host.ts'
+import { createSessionTokens, decodeSession, originOf } from './session-tokens.ts'
+import { syncLabel } from './sync-status.ts'
 
 const BASE = 'http://server.test'
 const T0 = Date.parse('2026-12-01T10:00:00Z')
@@ -27,9 +29,16 @@ function fakeServer() {
   const log: Change[] = []
   const calls: { method: string; url: string; body: unknown; auth: string | undefined }[] = []
   let override: ((url: string) => Reply | undefined) | null = null
+  let historyId = 'h1'
+  let gate: Promise<void> | null = null
   const fetch: FetchLike = async (url, init) => {
     const body = init.body === undefined ? undefined : JSON.parse(init.body)
     calls.push({ method: init.method, url, body, auth: init.headers.authorization })
+    if (gate !== null && url.endsWith('/v1/sync/push')) {
+      const held = gate
+      gate = null
+      await held
+    }
     const reply = override?.(url) ?? route(url, body)
     if (reply === 'network_error') throw new TypeError('Network request failed')
     return { status: reply.status, json: async () => reply.body }
@@ -50,13 +59,13 @@ function fakeServer() {
           log.push({ id: rowId, op: 'put', table: 'workouts', row: m.args })
         return { id: m.id, appliedSeq: log.length, result: { id: rowId } }
       })
-      return { status: 200, body: { historyId: 'h1', receipts } }
+      return { status: 200, body: { historyId, receipts } }
     }
     if (path.startsWith('/v1/sync/pull')) {
       const cursor = Number(new URL(url).searchParams.get('cursor'))
       return {
         status: 200,
-        body: { historyId: 'h1', cursor: log.length, hasMore: false, changes: log.slice(cursor) },
+        body: { historyId, cursor: log.length, hasMore: false, changes: log.slice(cursor) },
       }
     }
     return { status: 404, body: { error: 'not_found' } }
@@ -68,10 +77,25 @@ function fakeServer() {
     fail(reply: ((url: string) => Reply | undefined) | null) {
       override = reply
     },
+    /** The next push waits until the returned release is called. */
+    holdNextPush(): () => void {
+      let release = () => {}
+      gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return release
+    },
+    /** A restore from backup: a new history that has lost everything. */
+    restore() {
+      historyId = 'h2'
+      log.length = 0
+    },
   }
 }
 
-function setup(opts: { signedIn?: boolean; storage?: ReplicaStorage } = {}) {
+function setup(
+  opts: { signedIn?: boolean; storage?: ReplicaStorage; lastSync?: LastSyncStore } = {},
+) {
   const server = fakeServer()
   const storage = opts.storage ?? createMemoryReplicaStorage()
   let token: string | null = null
@@ -98,6 +122,7 @@ function setup(opts: { signedIn?: boolean; storage?: ReplicaStorage } = {}) {
     now: () => now,
     random,
     setTimer: (fn, ms) => timers.push({ fn, ms }),
+    ...(opts.lastSync ? { lastSync: opts.lastSync } : {}),
   })
   /** Fire every debounce timer and let the sync it starts finish; offline retries stay queued. */
   async function flush() {
@@ -235,6 +260,137 @@ describe('engine host', () => {
     expect(host.engine.pending()).toHaveLength(1)
   })
 
+  it('a store that refuses the token for a destination sends no token at all', async () => {
+    const server = fakeServer()
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId(USER)
+    const host = createEngineHost({
+      storage,
+      baseUrl: BASE,
+      // The choke point refuses this destination; get() still holds a token for somewhere else.
+      tokenStore: { get: () => 'tok-0', set: () => {}, tokenFor: () => null },
+      fetch: server.fetch,
+      now: () => T0,
+      random: () => new Uint8Array(10),
+      setTimer: () => {},
+    })
+    host.engine.mutate('startWorkout', workout(1))
+    await host.syncNow()
+    // Refused means no token: nothing goes out carrying one (the transport sends nothing at all).
+    expect(server.calls.filter((c) => c.auth !== undefined)).toEqual([])
+  })
+
+  it('a stale in-flight sync coming back unauthorized keeps a session signed in since', async () => {
+    const { host, server, flush, tokenStore } = setup()
+    host.engine.mutate('startWorkout', workout(1))
+    const release = server.holdNextPush()
+    server.fail((url) =>
+      url.endsWith('/v1/sync/push') ? { status: 401, body: { error: 'unauthorized' } } : undefined,
+    )
+    await flush() // the sync is now waiting on its push, sent with the old token
+    expect(host.status().state).toBe('syncing')
+    host.signOut()
+    expect(await host.signIn('lifter', 'right')).toBe('ok')
+    expect(tokenStore.get()).toBe('tok-1')
+    release()
+    await settle()
+    await settle()
+    expect(host.status().state).not.toBe('syncing')
+    expect(tokenStore.get()).toBe('tok-1')
+  })
+
+  it('an unauthorized answer to an old token never clears a token stored since', async () => {
+    const { host, server, flush, tokenStore } = setup()
+    host.engine.mutate('startWorkout', workout(1))
+    const release = server.holdNextPush()
+    server.fail((url) =>
+      url.endsWith('/v1/sync/push') ? { status: 401, body: { error: 'unauthorized' } } : undefined,
+    )
+    await flush()
+    // A new token arrives by a path that does not rebind the engine (the guard must not rely on it).
+    tokenStore.set('tok-2')
+    release()
+    await settle()
+    await settle()
+    expect(host.status().state).not.toBe('syncing')
+    expect(tokenStore.get()).toBe('tok-2')
+  })
+
+  it('a relaunch shows the last sync from before it, not never synced', async () => {
+    const saved: string[] = []
+    const lastSync: LastSyncStore = {
+      get: () => saved.at(-1) ?? null,
+      set: (iso) => {
+        saved.push(iso)
+      },
+      clear: () => {
+        saved.length = 0
+      },
+    }
+    const first = setup({ lastSync })
+    expect(first.host.status().lastSyncedAt).toBeNull()
+    first.host.requestSync()
+    await first.flush()
+    expect(saved).toEqual(['2026-12-01T10:00:00.000Z'])
+    // An offline attempt keeps the stored time.
+    first.server.fail(() => 'network_error')
+    first.advance(60_000)
+    first.host.engine.mutate('startWorkout', workout(1))
+    await first.flush()
+    expect(saved).toEqual(['2026-12-01T10:00:00.000Z'])
+    const relaunched = setup({ storage: first.storage, lastSync })
+    expect(relaunched.host.status().lastSyncedAt).toBe('2026-12-01T10:00:00.000Z')
+  })
+
+  it('signing out or finding another account forgets the last sync time', async () => {
+    const saved: (string | null)[] = []
+    const lastSync: LastSyncStore = {
+      get: () => saved.at(-1) ?? null,
+      set: (iso) => {
+        saved.push(iso)
+      },
+      clear: () => {
+        saved.push(null)
+      },
+    }
+    const first = setup({ lastSync })
+    first.host.requestSync()
+    await first.flush()
+    expect(first.host.status().lastSyncedAt).toBe('2026-12-01T10:00:00.000Z')
+    first.host.signOut()
+    expect(first.host.status().lastSyncedAt).toBeNull()
+    expect(lastSync.get()).toBeNull()
+    // Another account's sign-in on this replica: its time is not this account's either.
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId('someone-else')
+    saved.push('2026-11-30T10:00:00.000Z')
+    const other = setup({ signedIn: false, storage, lastSync })
+    expect(await other.host.signIn('lifter', 'right')).toBe('other_account')
+    expect(other.host.status().lastSyncedAt).toBeNull()
+    expect(lastSync.get()).toBeNull()
+  })
+
+  it('a broken last-sync store never fails a sync or the launch', async () => {
+    const broken: LastSyncStore = {
+      get: () => {
+        throw new Error('disk')
+      },
+      set: () => {
+        throw new Error('disk')
+      },
+      clear: () => {
+        throw new Error('disk')
+      },
+    }
+    const { host, flush } = setup({ lastSync: broken })
+    expect(host.status().lastSyncedAt).toBeNull()
+    host.requestSync()
+    await flush()
+    expect(host.status()).toMatchObject({ state: 'idle', lastSyncedAt: '2026-12-01T10:00:00.000Z' })
+    host.signOut()
+    expect(host.status()).toMatchObject({ state: 'signed_out', lastSyncedAt: null })
+  })
+
   it('offline sets state offline and keeps lastSyncedAt', async () => {
     const { host, server, flush, advance } = setup()
     host.requestSync()
@@ -359,5 +515,120 @@ describe('engine host', () => {
     host.engine.discard(mutationId)
     expect(notified).toBe(1)
     expect(host.status().quarantined).toEqual([])
+  })
+
+  it('status is offline not error when transport is unavailable', async () => {
+    const { host, server, flush } = setup()
+    server.fail(() => ({ status: 503, body: {} }))
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(host.status()).toMatchObject({ state: 'offline', pending: 1, quarantined: [] })
+    expect(host.status().lastAttemptAt).toBe('2026-12-01T10:00:00.000Z')
+  })
+
+  it('pending count equals queued plus unpulled acks, zero when queue empty', async () => {
+    const { host, server, flush } = setup()
+    expect(host.status()).toMatchObject({ pending: 0, queued: 0, acked: 0 })
+    // The push lands but the pull fails: one acked, not yet pulled; one more queued after it.
+    server.fail((url) => (url.includes('/v1/sync/pull') ? 'network_error' : undefined))
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    host.engine.mutate('startWorkout', workout(2))
+    expect(host.status()).toMatchObject({ pending: 2, queued: 1, acked: 1 })
+    server.fail(null)
+    host.requestSync()
+    await flush()
+    expect(host.status()).toMatchObject({ pending: 0, queued: 0, acked: 0 })
+  })
+
+  it('unbound outcome surfaces as another-account state and blocks sync', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId('user-b')
+    const { host, server, flush } = setup({ signedIn: false, storage })
+    expect(await host.signIn('lifter', 'right')).toBe('other_account')
+    expect(host.status().state).toBe('unbound')
+    host.engine.mutate('startWorkout', workout(1))
+    host.requestSync()
+    await flush()
+    expect(server.pushes()).toEqual([])
+    expect(syncLabel(host.status(), T0)).toContain("another account's data")
+  })
+
+  it('historyId change records a one-time reset notice and keeps queued writes', async () => {
+    const { host, server, flush, advance } = setup()
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(host.status().historyResetAt).toBeNull()
+    server.fail(() => 'network_error')
+    host.engine.mutate('startWorkout', workout(2))
+    await flush()
+    server.fail(null)
+    server.restore()
+    advance(60_000)
+    host.requestSync()
+    await flush()
+    expect(host.status().historyResetAt).toBe('2026-12-01T10:01:00.000Z')
+    // The write queued before the restore was pushed to the new history.
+    expect(host.engine.view().read('workouts', id(2))).toBeDefined()
+    host.acknowledgeHistoryReset()
+    expect(host.status().historyResetAt).toBeNull()
+    host.requestSync()
+    await flush()
+    expect(host.status().historyResetAt).toBeNull() // once, not on every sync
+  })
+
+  it('foreground sync skipped when last attempt under 60 s', async () => {
+    const { host, server, flush, advance } = setup()
+    host.requestSync()
+    await flush()
+    const before = server.calls.length
+    advance(59_000)
+    host.foreground()
+    await flush()
+    expect(server.calls.length).toBe(before)
+    advance(2_000)
+    host.foreground()
+    await flush()
+    expect(server.calls.length).toBeGreaterThan(before)
+  })
+
+  it('sync now runs at once, without the debounce', async () => {
+    const { host, server } = setup()
+    await host.syncNow()
+    expect(server.calls.some((c) => c.url.includes('/v1/sync/pull'))).toBe(true)
+    expect(host.status().lastSyncedAt).toBe('2026-12-01T10:00:00.000Z')
+  })
+
+  it('a server change during an in-flight sign-in binds the token to the address the login went to', async () => {
+    const OTHER = 'http://other.test'
+    let url = BASE
+    const raw = {
+      value: null as string | null,
+      get: () => raw.value,
+      set: (v: string | null) => {
+        raw.value = v
+      },
+    }
+    const tokens = createSessionTokens(raw, () => url, BASE)
+    const server = fakeServer()
+    const calls: { url: string; auth: string | undefined }[] = []
+    const host = createEngineHost({
+      storage: createMemoryReplicaStorage(),
+      baseUrl: () => url,
+      tokenStore: tokens,
+      fetch: async (u, init) => {
+        calls.push({ url: u, auth: init.headers.authorization })
+        if (u.endsWith('/v1/auth/login')) url = OTHER // the address changes mid-login
+        return server.fetch(u.replace(OTHER, BASE), init)
+      },
+      now: () => T0,
+      random: () => new Uint8Array(10),
+      setTimer: () => {},
+    })
+    await host.signIn('lifter', 'right')
+    expect(decodeSession(raw.value, BASE)?.origin).toBe(originOf(BASE))
+    expect(tokens.get()).toBeNull() // bound to the old host, so never used for the new one
+    await host.syncNow()
+    expect(calls.filter((c) => c.url.startsWith(OTHER) && c.auth !== undefined)).toEqual([])
   })
 })

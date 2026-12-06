@@ -134,6 +134,8 @@ function latestFinishedId(workouts: readonly ScheduleWorkout[]): string | null {
  * Lays the routines not yet done in the current loop pass onto the available dates (today to
  * today + 13, earliest first) in loop order: one routine per date, the rest listed as deferred.
  * A session over the time budget defers its trailing items, keeping at least the first.
+ * `skip` drops routines from this proposal only: they are neither laid out nor deferred, and the
+ * pass is not treated as finished because of them.
  */
 export function proposeAdjustment(input: {
   plan: Plan
@@ -145,6 +147,7 @@ export function proposeAdjustment(input: {
   nowIso: string
   lookup: MechanicLookup
   duration?: DurationOptions
+  skip?: readonly string[]
 }): Proposal {
   const from = dayIndex(input.today)
   if (from === null) throw new RangeError(`invalid day: ${input.today}`)
@@ -155,7 +158,10 @@ export function proposeAdjustment(input: {
     })
     .sort()
   const pass = currentPass(input.plan, input.routines, input.workouts, input.nowIso)
-  const remaining = pass.loop.filter((routineId) => !pass.done.has(routineId))
+  const skipped = new Set(input.skip ?? [])
+  const remaining = pass.loop.filter(
+    (routineId) => !pass.done.has(routineId) && !skipped.has(routineId),
+  )
   const byId = new Map(input.routines.map((routine) => [routine.id, routine]))
   const budgetS = input.budgetMin * 60
   const assignments = remaining.slice(0, dates.length).map((routineId, i): Assignment => {

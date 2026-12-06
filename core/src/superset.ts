@@ -44,13 +44,18 @@ export function rounds<T extends SupersetSet>(sets: readonly T[]): T[][] {
       i = end
       continue
     }
+    // A member's warm-ups come before the rounds, each on its own: a ramp is not a round.
     const members = new Map<string, T[]>()
     for (const set of heads.slice(i, end)) {
+      if (set.kind === 'warmup') {
+        out.push(withChildren(set))
+        continue
+      }
       const list = members.get(set.exerciseId) ?? []
       list.push(set)
       members.set(set.exerciseId, list)
     }
-    const depth = Math.max(...[...members.values()].map((list) => list.length))
+    const depth = Math.max(0, ...[...members.values()].map((list) => list.length))
     for (let k = 0; k < depth; k++) {
       out.push(
         [...members.values()].flatMap((list) => {
@@ -73,6 +78,26 @@ export function nextSetAfter<T extends SupersetSet>(
   const at = order.findIndex((set) => set.id === completedId)
   const undone = (set: T) => set.completedAt === null && set.id !== completedId
   return order.slice(at + 1).find(undone) ?? order.find(undone) ?? null
+}
+
+/**
+ * Where the session cursor sits (S1, S12, S17): the open side of a half-done per-side pair when
+ * there is one, else the first undone set in round order; null when every set is done.
+ */
+export function cursorSet<T extends SupersetSet & { side?: 'left' | 'right' | null }>(
+  sets: readonly T[],
+): T | null {
+  const byId = new Map(sets.map((set) => [set.id, set]))
+  const order = rounds(sets).flat()
+  const half = order.find((set) => {
+    if (set.completedAt !== null || set.side == null) return false
+    const partner =
+      set.side === 'right'
+        ? byId.get(set.parentId ?? '')
+        : sets.find((other) => other.side === 'right' && other.parentId === set.id)
+    return partner !== undefined && partner.completedAt !== null
+  })
+  return half ?? order.find((set) => set.completedAt === null) ?? null
 }
 
 /**

@@ -12,15 +12,16 @@ See [the architecture and phase plan](docs/ARCHITECTURE.md).
 
 ## Commands
 
-| Task                                        | Command                                                      |
-| ------------------------------------------- | ------------------------------------------------------------ |
-| Install                                     | `npm install`                                                |
-| Everything CI runs (typecheck, lint, tests) | `npm run check`                                              |
-| Tests                                       | `npm test`                                                   |
-| Typecheck                                   | `npm run typecheck`                                          |
-| Lint                                        | `npm run lint`                                               |
-| Format (writes files)                       | `npm run format`                                             |
-| Start the server                            | `npm start -w server` (env: `HOST`, `PORT`, `DATABASE_PATH`) |
+| Task                                        | Command                                                          |
+| ------------------------------------------- | ---------------------------------------------------------------- |
+| Install                                     | `npm install`                                                    |
+| Everything CI runs (typecheck, lint, tests) | `npm run check`                                                  |
+| Tests                                       | `npm test`                                                       |
+| Typecheck                                   | `npm run typecheck`                                              |
+| Lint                                        | `npm run lint`                                                   |
+| Format (writes files)                       | `npm run format`                                                 |
+| Start the server                            | `npm start -w server` (env: `HOST`, `PORT`, `DATABASE_PATH`)     |
+| Fetch the exercise stills (network, ~80 MB) | `npm run stills` (env: `DATABASE_PATH` or `EXERCISE_STILLS_DIR`) |
 
 ## Private testing
 
@@ -54,6 +55,9 @@ process defaults to `127.0.0.1`.
 - `GET /openapi.json` lists the operations and exact input shapes for the running configuration.
 - `GET /v1/catalogue` returns the shared exercises. Use the original catalogue ID or a UUIDv7
   for an exercise you create.
+- `GET /v1/exercise-images/<id>/<0|1>` returns a catalogue exercise's start or end still (JPEG)
+  to any signed-in session or `training:read` token. Run `npm run stills` first; the stills go in
+  `exercise-stills/` beside the database (or `EXERCISE_STILLS_DIR`) and are never committed.
 - `POST /v1/mutations/<name>` accepts `{ "id": "<mutation UUIDv7>", "args": { ... } }`.
   The mutation ID identifies the request. An entity's ID goes in its arguments.
 - `POST /v1/sync/push` accepts a `mutations` array of 1–100 objects with `id`, `name`, and

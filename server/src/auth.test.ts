@@ -194,7 +194,14 @@ describe('session authorization', () => {
       scopes: ['training:read'],
     } as const
     const everything = { ...reader, scopes: TOKEN_SCOPES }
-    const sessionOnly = ['session:manage', 'passkeys:manage', 'tokens:manage', 'agents:review']
+    const sessionOnly = [
+      'session:manage',
+      'passkeys:manage',
+      'tokens:manage',
+      'agents:review',
+      'friends:manage',
+      'friend_card:read',
+    ]
     expect([...OWNER_ACTIONS].sort()).toEqual(
       [...TOKEN_SCOPES, ...sessionOnly, 'audit:read'].sort(),
     )

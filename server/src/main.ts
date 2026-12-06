@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createApp } from './app.ts'
 import { openDatabase } from './db.ts'
+import { stillsDirFrom } from './stills.ts'
 
 const port = Number(process.env.PORT ?? 3000)
 const host = process.env.HOST ?? '127.0.0.1'
@@ -18,7 +19,12 @@ if (Boolean(rpId) !== Boolean(origin)) {
   throw new Error('Set PASSKEY_RP_ID and PASSKEY_ORIGIN together')
 }
 const db = openDatabase(databasePath)
-const server = createApp({ db, version, passkeys: rpId && origin ? { rpId, origin } : undefined })
+const server = createApp({
+  db,
+  version,
+  passkeys: rpId && origin ? { rpId, origin } : undefined,
+  stillsDir: stillsDirFrom(process.env),
+})
 
 server.listen({ port, host }, () => {
   const address = server.address()

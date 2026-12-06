@@ -4,7 +4,9 @@ import { uuidv7 } from './ids.ts'
 import type { Routine, RoutineItem } from './routine.ts'
 import {
   fillForwardPatches,
+  insertPositions,
   type PlannedExercise,
+  planItem,
   planSession,
   startSessionMutations,
 } from './session-plan.ts'
@@ -77,7 +79,6 @@ describe('planSession', () => {
       kind: 'working',
       load: null,
       reps: 5,
-      rir: 2,
       amrap: false,
       group: null,
       side: null,
@@ -124,6 +125,72 @@ describe('planSession', () => {
     ])
   })
 
+  it('planned drops follow each working set, percent lighter, with its reps', () => {
+    const history = [finished([doneSet(100, 5), doneSet(100, 5)])]
+    const item = mkItem({
+      targetSets: 2,
+      progression: { kind: 'none' },
+      intensifier: { kind: 'drop', count: 2, percent: 20 },
+    })
+    const [planned] = planSession(mkRoutine([item]), lookup, history)
+    expect(
+      planned?.sets.map((s) => [s.kind, s.load?.value ?? null, s.reps, s.parentIndex]),
+    ).toEqual([
+      ['working', 100, 5, null],
+      ['drop', 80, 5, 0],
+      ['drop', 60, 5, 0],
+      ['working', 100, 5, null],
+      ['drop', 80, 5, 3],
+      ['drop', 60, 5, 3],
+    ])
+  })
+
+  it('rest-pause plans one activation set and bursts from the split total', () => {
+    const item = mkItem({
+      targetSets: 3,
+      progression: { kind: 'none' },
+      intensifier: { kind: 'restPause', totalReps: 12, restSeconds: 15 },
+    })
+    const [planned] = planSession(mkRoutine([item]), lookup, [])
+    expect(planned?.sets.map((s) => [s.kind, s.reps, s.parentIndex])).toEqual([
+      ['working', 6, null],
+      ['burst', 3, 0],
+      ['burst', 2, 0],
+      ['burst', 1, 0],
+    ])
+  })
+
+  it('startSessionMutations writes drops as drop rows pointing at their main set', () => {
+    const item = mkItem({
+      targetSets: 1,
+      progression: { kind: 'none' },
+      intensifier: { kind: 'drop', count: 1, percent: 20 },
+    })
+    const routine = mkRoutine([item])
+    const writes = startSessionMutations(routine, planSession(routine, lookup, []), {
+      workoutId: 'w',
+      startedAt: '2026-12-05T10:00:00Z',
+      newId,
+    })
+    const [main, drop] = writes.slice(1).map((w) => w.args)
+    expect(main?.kind).toBe('working')
+    expect(drop?.kind).toBe('drop')
+    expect(drop?.parentId).toBe(main?.id)
+  })
+
+  it('a per-side item gets no drops or bursts: one pair per set', () => {
+    const perSide = (id: string) => (id === SQUAT ? { ...squat, perSide: true } : undefined)
+    const item = mkItem({
+      targetSets: 1,
+      intensifier: { kind: 'drop', count: 2, percent: 20 },
+    })
+    const [planned] = planSession(mkRoutine([item]), perSide, [])
+    expect(planned?.sets.map((s) => [s.kind, s.side])).toEqual([
+      ['working', 'left'],
+      ['working', 'right'],
+    ])
+  })
+
   it('planSession carries the item group onto sets', () => {
     const plan = planSession(
       mkRoutine([mkItem({ group: 'a' }), mkItem({ group: 'a' }), mkItem()]),
@@ -142,11 +209,11 @@ describe('planSession', () => {
     const both = (id: string) => (id === BENCH ? lunge : lookup(id))
     const routine = mkRoutine([mkItem({ exerciseId: BENCH, targetSets: 2 })])
     const plan = planSession(routine, both, [])
-    expect(plan[0]?.sets.map((s) => [s.side, s.parentIndex, s.rir, s.reps])).toEqual([
-      ['left', null, null, 5],
-      ['right', 0, 2, 5],
-      ['left', null, null, 5],
-      ['right', 2, 2, 5],
+    expect(plan[0]?.sets.map((s) => [s.side, s.parentIndex, s.reps])).toEqual([
+      ['left', null, 5],
+      ['right', 0, 5],
+      ['left', null, 5],
+      ['right', 2, 5],
     ])
     const out = startSessionMutations(routine, plan, {
       workoutId: newId(),
@@ -158,6 +225,8 @@ describe('planSession', () => {
     expect(rows[1]?.parentId).toBe(rows[0]?.id)
     expect(rows[3]?.parentId).toBe(rows[2]?.id)
     expect(rows[0]?.parentId).toBeNull()
+    // RIR is observed effort only (S9, S10): the item's target RIR is never written on a row.
+    expect(rows.map((r) => r.rir)).toEqual([null, null, null, null])
     for (const { name, args } of out) {
       expect(() => trainingMutations.find((m) => m.name === name)?.args.parse(args)).not.toThrow()
     }
@@ -166,6 +235,38 @@ describe('planSession', () => {
   it('skips items whose exercise is unknown', () => {
     const plan = planSession(mkRoutine([mkItem({ exerciseId: BENCH }), mkItem()]), lookup, [])
     expect(plan.map((p) => p.item.exerciseId)).toEqual([SQUAT])
+  })
+})
+
+describe('planItem', () => {
+  it('planItem matches planSession for a single item', () => {
+    const history = [finished([doneSet(100, 5), doneSet(100, 5), doneSet(100, 5)])]
+    for (const item of [
+      mkItem(),
+      mkItem({ progression: { kind: 'none' } }),
+      mkItem({ reps: { min: 8, max: 10 }, targetSets: 2 }),
+    ]) {
+      const routine = mkRoutine([item])
+      const [fromSession] = planSession(routine, lookup, history)
+      expect(planItem(item, squat, history, { routineId: routine.id, offset: 0 })).toEqual(
+        fromSession,
+      )
+    }
+  })
+
+  it('a pyramid with no routine context takes the item loads', () => {
+    const item = mkItem({
+      targetSets: 2,
+      progression: { kind: 'none' },
+      pyramid: [
+        { reps: 8, load: { value: 60, unit: 'kg' }, restSeconds: null },
+        { reps: 5, load: { value: 70, unit: 'kg' }, restSeconds: null },
+      ],
+    })
+    expect(planItem(item, squat, []).sets.map((s) => [s.load?.value, s.reps])).toEqual([
+      [60, 8],
+      [70, 5],
+    ])
   })
 })
 
@@ -198,6 +299,21 @@ describe('startSessionMutations', () => {
       expect(definition).toBeDefined()
       expect(() => definition?.args.parse(args)).not.toThrow()
     }
+  })
+  it('startSessionMutations stamps the item station on every planned set', () => {
+    const stationId = newId()
+    const routine = mkRoutine([mkItem({ stationId }), mkItem({ targetSets: 1 })])
+    const out = startSessionMutations(routine, planSession(routine, lookup, []), {
+      workoutId: newId(),
+      startedAt: '2026-12-01T09:00:00Z',
+      newId,
+    })
+    expect(out.slice(1).map((m) => m.args.stationId)).toEqual([
+      stationId,
+      stationId,
+      stationId,
+      null,
+    ])
   })
 })
 
@@ -239,5 +355,60 @@ describe('fillForwardPatches', () => {
   it('returns [] when nothing to patch', () => {
     const first = mk('a', 0, { completedAt: 'x' })
     expect(fillForwardPatches([first, mk('b', 1)], first)).toEqual([])
+  })
+
+  it('a completed warm-up never fills working sets, and a working set never fills warm-ups', () => {
+    const warm = mk('w', 0, {
+      kind: 'warmup',
+      load: { value: 40, unit: 'kg' },
+      reps: 6,
+      completedAt: 'x',
+    })
+    const work = mk('a', 2, { load: { value: 60, unit: 'kg' }, reps: 8, completedAt: 'x' })
+    const sets = [warm, mk('w2', 1, { kind: 'warmup' }), work, mk('b', 3)]
+    expect(fillForwardPatches(sets, warm)).toEqual([])
+    expect(fillForwardPatches([work, mk('w3', 3, { kind: 'warmup' }), mk('b', 4)], work)).toEqual([
+      { id: 'b', patch: { load: { value: 60, unit: 'kg' }, reps: 8 } },
+    ])
+  })
+})
+
+describe('insertPositions', () => {
+  const rows = (...pairs: [string, number][]) => pairs.map(([id, position]) => ({ id, position }))
+
+  it('insertPositions keeps positions contiguous and order stable', () => {
+    // Gapped and tied positions: order is position, then id.
+    const sets = rows(['c', 4], ['a', 0], ['b', 0], ['d', 9])
+    const out = insertPositions(sets, 'b', 2)
+    expect(out.positions).toEqual([2, 3])
+    expect(out.patches).toEqual([
+      { id: 'b', position: 1 },
+      { id: 'd', position: 5 },
+    ])
+    const after = new Map(sets.map((s) => [s.id, s.position]))
+    for (const p of out.patches) after.set(p.id, p.position)
+    const all = [...after.values(), ...out.positions].sort((x, y) => x - y)
+    expect(all).toEqual([0, 1, 2, 3, 4, 5])
+    expect([...after].sort((x, y) => x[1] - y[1]).map(([id]) => id)).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('inserts at the start with afterId null and at the end after the last row', () => {
+    expect(insertPositions(rows(['a', 0], ['b', 1]), null, 1)).toEqual({
+      positions: [0],
+      patches: [
+        { id: 'a', position: 1 },
+        { id: 'b', position: 2 },
+      ],
+    })
+    expect(insertPositions(rows(['a', 0], ['b', 1]), 'b', 1)).toEqual({
+      positions: [2],
+      patches: [],
+    })
+    expect(insertPositions([], null, 2)).toEqual({ positions: [0, 1], patches: [] })
+  })
+
+  it('throws RangeError for an unknown afterId or a count below 1', () => {
+    expect(() => insertPositions(rows(['a', 0]), 'zz', 1)).toThrow(RangeError)
+    expect(() => insertPositions(rows(['a', 0]), 'a', 0)).toThrow(RangeError)
   })
 })

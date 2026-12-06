@@ -33,7 +33,8 @@ const sessionSchema = z.looseObject({
  * to bisect and quarantine. Anything else (a route-level not_found from a wrong base URL or a
  * proxy, an unreadable body, 403, 429, 5xx) is transient and must never quarantine.
  */
-const MUTATION_ERRORS: Readonly<Record<number, readonly string[]>> = {
+/** Per-mutation rejection codes the server can send, by status; anything else is "unavailable". */
+export const MUTATION_ERRORS: Readonly<Record<number, readonly string[]>> = {
   400: ['invalid_input', 'invalid_json', 'unknown_mutation'],
   404: ['row_not_found'],
   409: ['mutation_conflict', 'id_taken', 'in_use'],

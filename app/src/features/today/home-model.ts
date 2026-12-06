@@ -1,0 +1,247 @@
+// The Today tab (plan-and-exercises §6): resume or next session, loop chips, today's summary, the
+// week tally and the coverage glance (§8). Every rule is core's; this module only reads and words.
+// Starting reuses Train's start path (startFromRoutine), so Today and Train never disagree.
+import {
+  type Aims,
+  type Coverage,
+  coverage,
+  coverageGlance,
+  currentPass,
+  estimateDuration,
+  type GlanceRow,
+  nextSession,
+  nextSessionLine,
+  offsetMinutesOf,
+  type Plan,
+  plannedCoverage,
+  type RowReader,
+  type SyncEngine,
+  tallyLine,
+  todaySummary,
+  weekTally,
+} from '@gym-next/core'
+import { words } from '../plan/custom-exercise-model.ts'
+import { planOf } from '../plan/schedule-model.ts'
+import { loadText, wallTime } from '../train/format.ts'
+import {
+  activeWorkout,
+  activeWorkoutId,
+  lookupOf,
+  routinesOf,
+  startFromRoutine,
+  workoutsOf,
+} from '../train/session-model.ts'
+import { adjustOffered } from './adjust-model.ts'
+import { type HomeCtx, minutesText } from './today-text.ts'
+
+export type { HomeCtx } from './today-text.ts'
+export { minutesText } from './today-text.ts'
+
+export type NextCard =
+  | { kind: 'start'; routineId: string; title: string; detail: string; estimate: string | null }
+  | { kind: 'rest'; title: string }
+  | { kind: 'first'; title: string }
+  | { kind: 'nothing'; title: string }
+
+export interface LoopChip {
+  routineId: string
+  name: string
+  done: boolean
+  next: boolean
+}
+
+export type SummaryCard =
+  | { kind: 'none'; title: string }
+  | { kind: 'done'; title: string; lines: string[]; prs: string[] }
+
+export interface GlanceLine {
+  muscle: GlanceRow['muscle']
+  /** "Chest · ≈3 sets · 1 of 2 days" */
+  text: string
+}
+
+export interface GlanceCard {
+  rows: GlanceLine[]
+  /** "On aim: chest, lats", or null when none are. */
+  onAim: string | null
+}
+
+export interface HomeView {
+  /** An open workout wins over everything else. */
+  resume: { workoutId: string; title: string } | null
+  next: NextCard | null
+  chips: LoopChip[]
+  summary: SummaryCard
+  tally: string | null
+  glance: GlanceCard | null
+  /** Show the Adjust entry: a loop to lay out, or past planned days to mark. */
+  adjust: boolean
+}
+
+/** "45 min", "1 h", "1 h 5 min". */
+export function durationText(seconds: number): string {
+  const minutes = Math.round(Math.max(0, seconds) / 60)
+  if (minutes < 60) return `${minutes} min`
+  const rest = minutes % 60
+  return `${Math.floor(minutes / 60)} h${rest === 0 ? '' : ` ${rest} min`}`
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+function resumeOf(view: RowReader) {
+  const workout = activeWorkout(view)
+  if (workout === null) return null
+  const name =
+    workout.name ??
+    (workout.routineId === null
+      ? null
+      : routinesOf(view).find((r) => r.id === workout.routineId)?.name) ??
+    'Session'
+  const done = workout.sets.filter((set) => set.completedAt !== null).length
+  const started = wallTime(workout.startedAt, offsetMinutesOf(workout.startedAt) ?? 0)
+  return {
+    workoutId: workout.id,
+    title: `${name} · started ${started} · ${done} of ${plural(workout.sets.length, 'set')}`,
+  }
+}
+
+function nextOf(view: RowReader, plan: Plan | null, ctx: HomeCtx): NextCard {
+  const routines = routinesOf(view)
+  if (routines.length === 0) return { kind: 'first', title: 'Make your first routine' }
+  const next =
+    plan === null
+      ? null
+      : nextSession(plan, routines, workoutsOf(view), {
+          today: ctx.today,
+          nowIso: ctx.nowIso,
+          activeWorkoutId: null,
+        })
+  const line = nextSessionLine(next, {
+    today: ctx.today,
+    nameOf: (id) => routines.find((r) => r.id === id)?.name,
+    hasRoutines: true,
+  })
+  if (next === null) return { kind: 'nothing', title: line.title }
+  if (next.reason === 'rest') return { kind: 'rest', title: line.title }
+  const routine = routines.find((r) => r.id === next.routineId)
+  const lookup = lookupOf(view)
+  const estimate =
+    routine === undefined || routine.items.length === 0
+      ? null
+      : minutesText(estimateDuration(routine, (id) => lookup(id)).totalS)
+  return { kind: 'start', routineId: next.routineId, ...line, estimate }
+}
+
+function chipsOf(view: RowReader, plan: Plan | null, ctx: HomeCtx): LoopChip[] {
+  if (plan === null || plan.mode !== 'rotation') return []
+  const routines = routinesOf(view)
+  const pass = currentPass(plan, routines, workoutsOf(view), ctx.nowIso, activeWorkoutId(view))
+  return pass.loop.map((routineId) => ({
+    routineId,
+    name: routines.find((r) => r.id === routineId)?.name ?? 'Untitled routine',
+    done: pass.done.has(routineId),
+    next: routineId === pass.next,
+  }))
+}
+
+function unitOf(view: RowReader): 'kg' | 'lb' {
+  return view.list('settings')[0]?.unit === 'lb' ? 'lb' : 'kg'
+}
+
+function summaryOf(view: RowReader, ctx: HomeCtx): SummaryCard {
+  const lookup = lookupOf(view)
+  const summary = todaySummary(workoutsOf(view), ctx.today, lookup)
+  if (summary === null) return { kind: 'none', title: 'Nothing logged today' }
+  const routines = routinesOf(view)
+  const names = summary.workouts.map(
+    (w) =>
+      w.name ??
+      (w.routineId === null ? null : routines.find((r) => r.id === w.routineId)?.name) ??
+      'Session',
+  )
+  const seconds = summary.workouts.reduce((sum, w) => sum + w.durationS, 0)
+  const volume = loadText({ value: summary.volumeKg, unit: 'kg' }, unitOf(view))
+  return {
+    kind: 'done',
+    title: names.join(', '),
+    lines: [
+      `${durationText(seconds)} · ${plural(summary.workingSets, 'working set')} · ${summary.volumePartial ? 'at least ' : ''}${volume}`,
+    ],
+    prs: [...new Set(summary.prs.map((pr) => lookup(pr.exerciseId)?.name ?? 'Unknown exercise'))],
+  }
+}
+
+function tallyOf(view: RowReader, plan: Plan | null, ctx: HomeCtx): string | null {
+  if (plan === null) return null
+  const weekStart = view.list('settings')[0]?.weekStart === 'sunday' ? 'sunday' : 'monday'
+  return tallyLine(
+    weekTally(plan, routinesOf(view), workoutsOf(view), {
+      today: ctx.today,
+      nowIso: ctx.nowIso,
+      weekStart,
+    }),
+  )
+}
+
+/** Done (trailing 7 days) and planned (next 7) coverage, as core counts them. */
+export function coverageOf(
+  view: RowReader,
+  ctx: HomeCtx,
+): { actual: Coverage; planned: Coverage; aims: Aims } {
+  const plan = planOf(view)
+  const lookup = lookupOf(view)
+  const actual = coverage(workoutsOf(view), lookup, { nowIso: ctx.nowIso, days: 7 })
+  const planned =
+    plan === null
+      ? { muscles: {}, unknown: { sets: 0, exerciseIds: [] } }
+      : plannedCoverage(plan, routinesOf(view), lookup, { today: ctx.today, days: 7 })
+  return { actual, planned, aims: plan?.aims ?? {} }
+}
+
+/** "Chest · ≈3 sets · 1 of 2 days · 6 planned" */
+export function glanceText(row: GlanceRow): string {
+  const parts = [words(row.muscle), `${row.approx ? '≈' : ''}${plural(row.sets, 'set')}`]
+  if (row.aimDays !== null) parts.push(`${row.directDays} of ${plural(row.aimDays, 'day')}`)
+  if (row.setAim !== null) parts.push(`aim ${row.setAim} sets`)
+  if (row.plannedSets > 0) parts.push(`${row.plannedApprox ? '≈' : ''}${row.plannedSets} planned`)
+  return parts.join(' · ')
+}
+
+function glanceOf(view: RowReader, ctx: HomeCtx): GlanceCard | null {
+  const { actual, planned, aims } = coverageOf(view, ctx)
+  const glance = coverageGlance(actual, planned, aims)
+  if (glance.hidden) return null
+  return {
+    rows: glance.rows.map((row) => ({ muscle: row.muscle, text: glanceText(row) })),
+    onAim:
+      glance.onAim.length === 0
+        ? null
+        : `On aim: ${glance.onAim.map((m) => words(m).toLowerCase()).join(', ')}`,
+  }
+}
+
+export function homeView(view: RowReader, ctx: HomeCtx): HomeView {
+  const plan = planOf(view)
+  const resume = resumeOf(view)
+  return {
+    resume,
+    next: resume === null ? nextOf(view, plan, ctx) : null,
+    chips: resume === null ? chipsOf(view, plan, ctx) : [],
+    summary: summaryOf(view, ctx),
+    tally: tallyOf(view, plan, ctx),
+    glance: glanceOf(view, ctx),
+    adjust: adjustOffered(view, ctx),
+  }
+}
+
+/** A loop chip: an undone one starts its routine (Train's start path); a done one does nothing. */
+export function tapChip(
+  engine: SyncEngine,
+  home: Pick<HomeView, 'chips'>,
+  routineId: string,
+  deps: { now: () => string; newId: () => string },
+): { status: 'started'; workoutId: string } | { status: 'ignored' } {
+  const chip = home.chips.find((c) => c.routineId === routineId)
+  if (chip === undefined || chip.done) return { status: 'ignored' }
+  return { status: 'started', workoutId: startFromRoutine(engine, routineId, deps) }
+}

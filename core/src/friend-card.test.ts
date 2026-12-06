@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { estimate1RM } from './e1rm.ts'
 import type { Exercise } from './exercise.ts'
-import { buildFriendCard } from './friend-card.ts'
+import { buildFriendCard, FRIEND_CARD_MAIN_LIFTS, friendCardWorkouts } from './friend-card.ts'
 import type { Load, SetLog, Workout } from './workout.ts'
 
 const mkExercise = (
   id: string,
   name: string,
   loadKind: Exercise['loadKind'] = 'external',
+  source: Exercise['source'] = 'catalogue',
 ): Exercise => ({
   id,
   name,
@@ -19,7 +20,7 @@ const mkExercise = (
   perSide: false,
   instructions: [],
   images: [],
-  source: 'custom',
+  source,
 })
 
 const squat = mkExercise('squat', 'Back Squat')
@@ -194,6 +195,35 @@ describe('buildFriendCard', () => {
     expect(serialized).not.toContain('w1')
   })
 
+  it('custom exercise PRs never carry their name to the card', () => {
+    const rehab = mkExercise(
+      '0190a1b2-custom',
+      'post-op left knee rehab press',
+      'external',
+      'custom',
+    )
+    const withCustom = new Map(map).set(rehab.id, rehab)
+    const workouts: Workout[] = [
+      mkWorkout('w1', '2026-11-04T10:00:00Z', [
+        mkSet('s1', rehab.id, kg(40), 5, '2026-11-04T10:10:00Z'),
+        mkSet('s2', 'squat', kg(100), 5, '2026-11-04T10:20:00Z'),
+      ]),
+      mkWorkout('w2', '2026-11-25T10:00:00Z', [
+        mkSet('s3', rehab.id, kg(50), 5, '2026-11-25T10:10:00Z'),
+        mkSet('s4', 'squat', kg(110), 5, '2026-11-25T10:20:00Z'),
+      ]),
+    ]
+    const card = buildFriendCard(workouts, (id) => withCustom.get(id), {
+      now: '2026-11-28T12:00:00Z',
+      mainLiftIds: ['squat', rehab.id],
+    })
+    expect(card.recentPrs.map((pr) => pr.exerciseId)).toEqual(['squat'])
+    expect(card.mainLifts.map((lift) => lift.exerciseId)).toEqual(['squat'])
+    const serialized = JSON.stringify(card)
+    expect(serialized).not.toContain('rehab')
+    expect(serialized).not.toContain(rehab.id)
+  })
+
   it('preserves streak mid-week if last week had a workout, and resets when last week was missed', () => {
     const wPrev1 = mkWorkout('w1', '2026-11-12T10:00:00Z', []) // week of Nov 9
     const wPrev2 = mkWorkout('w2', '2026-11-19T10:00:00Z', []) // week of Nov 16
@@ -289,5 +319,59 @@ describe('buildFriendCard', () => {
         utcOffsetMinutes: 900,
       }),
     ).toThrow(RangeError)
+  })
+})
+
+describe('friendCardWorkouts', () => {
+  const day = (n: number) => `2026-11-${String(n).padStart(2, '0')}T10:00:00Z`
+  const history = [
+    mkWorkout('w1', day(2), [mkSet('a1', 'bench', kg(100), 5, day(2))]),
+    mkWorkout('w2', day(9), [mkSet('a2', 'bench', kg(100), 5, day(9))]),
+  ]
+
+  it('drops warm-up sets', () => {
+    const warm = { ...mkSet('warm', 'bench', kg(60), 5, day(16)), kind: 'warmup' as const }
+    const kept = friendCardWorkouts(
+      [...history, mkWorkout('w3', day(16), [warm, mkSet('work', 'bench', kg(100), 5, day(16))])],
+      () => false,
+    )
+    expect(kept.find((w) => w.id === 'w3')?.sets.map((s) => s.id)).toEqual(['work'])
+  })
+
+  it('drops an implausible set that nobody confirmed, judged against earlier kept history', () => {
+    const typo = mkSet('typo', 'bench', kg(1000), 5, day(16))
+    const workouts = [...history, mkWorkout('w3', day(16), [typo])]
+    const unconfirmed = friendCardWorkouts(workouts, (id) => id === 'typo')
+    expect(unconfirmed.find((w) => w.id === 'w3')?.sets).toEqual([])
+    // The same set confirmed by the person (logged through the app) stays.
+    const confirmed = friendCardWorkouts(workouts, () => false)
+    expect(confirmed.find((w) => w.id === 'w3')?.sets.map((s) => s.id)).toEqual(['typo'])
+    // A plausible unconfirmed set stays.
+    const fine = friendCardWorkouts(
+      [...history, mkWorkout('w3', day(16), [mkSet('ok', 'bench', kg(102.5), 5, day(16))])],
+      () => true,
+    )
+    expect(fine.find((w) => w.id === 'w3')?.sets.map((s) => s.id)).toEqual(['ok'])
+  })
+
+  it('a dropped set never becomes the baseline for later sets', () => {
+    const workouts = [
+      ...history,
+      mkWorkout('w3', day(16), [mkSet('typo', 'bench', kg(1000), 5, day(16))]),
+      mkWorkout('w4', day(23), [mkSet('next', 'bench', kg(1000), 5, day(23))]),
+    ]
+    const kept = friendCardWorkouts(workouts, () => true)
+    expect(kept.flatMap((w) => w.sets.map((s) => s.id))).toEqual(['a1', 'a2'])
+    const card = buildFriendCard(kept, lookup, { now: day(28), mainLiftIds: ['bench'] })
+    expect(card.mainLifts[0]?.e1rmKg).toBeLessThan(200)
+  })
+
+  it('names the four main barbell lifts from the catalogue', () => {
+    expect(FRIEND_CARD_MAIN_LIFTS).toEqual([
+      'Barbell_Squat',
+      'Barbell_Bench_Press_-_Medium_Grip',
+      'Barbell_Deadlift',
+      'Standing_Military_Press',
+    ])
   })
 })

@@ -7,10 +7,13 @@ import {
   defaultItem,
   duplicateRoutine,
   reorderPositions,
+  ruleChoices,
   sortRoutines,
   tripleCeiling,
+  withRule,
 } from './routine-edit.ts'
 import { trainingMutations } from './training-mutations.ts'
+import type { Workout } from './workout.ts'
 
 let counter = 0
 const newId = () => uuidv7(1_700_000_000_000 + counter++, new Uint8Array(10))
@@ -152,5 +155,74 @@ describe('routine edit helpers', () => {
     expect(tripleCeiling(10, null)).toBeNull()
     expect(tripleCeiling(3, 8)).toBe(8)
     expect(tripleCeiling(4, 4)).toBe(6)
+  })
+
+  it('ruleChoices hides triple for bodyweight logged with no load, unless the item uses it', () => {
+    const dips = { id: 'Dips', loadKind: 'bodyweight' as const }
+    const all = ['none', 'linear', 'double', 'triple', 'greyskull']
+    const session = (load: number | null): Workout => ({
+      id: 'w',
+      routineId: null,
+      startedAt: '2026-12-01T10:00:00Z',
+      endedAt: '2026-12-01T11:00:00Z',
+      name: null,
+      note: null,
+      sets: [
+        {
+          id: 's',
+          exerciseId: 'Dips',
+          kind: 'working',
+          load: load === null ? null : { value: load, unit: 'kg' },
+          reps: 8,
+          rir: null,
+          completedAt: '2026-12-01T10:10:00Z',
+        },
+      ],
+    })
+    expect(ruleChoices(bench, 'double', [])).toEqual(all)
+    expect(ruleChoices(dips, 'double', [])).toEqual(['none', 'linear', 'double', 'greyskull'])
+    expect(ruleChoices(dips, 'double', [session(null), session(0)])).not.toContain('triple')
+    expect(ruleChoices(dips, 'double', [session(10)])).toEqual(all)
+    expect(ruleChoices(dips, 'triple', [])).toEqual(all)
+  })
+
+  it('withRule keeps the step, writes the triple ceiling and the greyskull reset default', () => {
+    const item = { ...defaultItem(bench, 'kg'), id: 'i' }
+    const step = { value: 2.5, unit: 'kg' as const }
+    expect(withRule(item, 'triple', bench, 'kg').progression).toEqual({
+      kind: 'triple',
+      step,
+      deload: null,
+      maxSets: 5,
+    })
+    expect(withRule({ ...item, targetSets: 10 }, 'triple', bench, 'kg').progression).toMatchObject({
+      maxSets: null,
+    })
+    expect(withRule(item, 'greyskull', bench, 'kg').progression).toEqual({
+      kind: 'greyskull',
+      step,
+      deload: { afterMisses: 1, factor: 0.9 },
+    })
+    const none = withRule(item, 'none', bench, 'kg')
+    expect(none.progression).toEqual({ kind: 'none' })
+    expect(withRule(none, 'linear', bench, 'lb').progression).toEqual({
+      kind: 'linear',
+      step: { value: 5, unit: 'lb' },
+      deload: null,
+    })
+    const { progression: _a, ...rest } = withRule(item, 'linear', bench, 'kg')
+    const { progression: _b, ...before } = item
+    expect(rest).toEqual(before)
+  })
+
+  it('withRule leaves a pyramid item alone: pyramids are never progressed', () => {
+    const item = {
+      ...defaultItem(bench, 'kg'),
+      id: 'i',
+      targetSets: 1,
+      progression: { kind: 'none' as const },
+      pyramid: [{ reps: 5, load: null, restSeconds: null }],
+    }
+    expect(withRule(item, 'double', bench, 'kg')).toBe(item)
   })
 })
