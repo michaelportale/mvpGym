@@ -170,7 +170,11 @@ export function perSideExercise(engine: SyncEngine): string {
 /** Seeds the synced settings row as a pull would (D4 defaults live there), then relaunches. */
 export function withSettings(
   s: Session,
-  fields: { restSeconds?: number | null; bar?: { value: number; unit: 'kg' | 'lb' } | null },
+  fields: {
+    restSeconds?: number | null
+    bar?: { value: number; unit: 'kg' | 'lb' } | null
+    [field: string]: unknown
+  },
 ): Session {
   const id = newId()
   createSqliteReplica(s.db).applyChange({

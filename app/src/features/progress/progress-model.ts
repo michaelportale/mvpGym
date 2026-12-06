@@ -48,7 +48,7 @@ import { lookupOf, routinesOf, workoutsOf } from '../train/session-model.ts'
 export const RANGES = ['1M', '3M', '1Y', 'All'] as const
 export type Range = (typeof RANGES)[number]
 export const DEFAULT_RANGE: Range = '3M'
-const RANGE_DAYS: Readonly<Record<Range, number | null>> = {
+export const RANGE_DAYS: Readonly<Record<Range, number | null>> = {
   '1M': 30,
   '3M': 90,
   '1Y': 365,
