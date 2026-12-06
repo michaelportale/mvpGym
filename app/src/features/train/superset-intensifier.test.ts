@@ -6,6 +6,7 @@ import {
   addWarmups,
   completeSet,
   deleteSet,
+  editSet,
   leaveSuperset,
   moveExercise,
   removeExercise,
@@ -18,6 +19,7 @@ import {
   at,
   BENCH,
   CURL,
+  history,
   type ItemSpec,
   newId,
   onDb,
@@ -296,5 +298,55 @@ describe('rest-pause (S14)', () => {
     expect(completeSet(s.engine, b1, 'as_prescribed', opts(s))).toMatchObject({ rest: null })
     const last = completeSet(s.engine, b2, 'as_prescribed', opts(s))
     expect(last.status === 'logged' && last.rest !== null).toBe(true)
+  })
+})
+
+describe('children follow a changed main load (S13, S14, S16)', () => {
+  const withHistory = (spec: ItemSpec, kgDone: number) => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ ...spec, progression: { kind: 'none' } }])
+    history(s.engine, routineId, [{ exerciseId: CURL, kg: kgDone, reps: 6 }])
+    return { ...s, workoutId: start(s.engine, routineId) }
+  }
+
+  it('bursts planned at the activation load move with it when the activation is logged heavier', () => {
+    const s = withHistory(
+      {
+        exerciseId: CURL,
+        sets: 1,
+        intensifier: { kind: 'restPause', totalReps: 12, restSeconds: 15 },
+      },
+      30,
+    )
+    expect(rowsOf(s).map((r) => r[4])).toEqual([30, 30, 30, 30])
+    const [activation, , b2] = idsOf(s, CURL) as [string, string, string]
+    // A burst the user changed by hand is left alone.
+    s.engine.mutate('updateSet', { id: b2, patch: { load: kg(25) } })
+    completeSet(s.engine, activation, { load: kg(32.5), reps: 6 }, opts(s))
+    expect(rowsOf(s).map((r) => r[4])).toEqual([32.5, 32.5, 25, 32.5])
+  })
+
+  it('planned drops are re-derived when the main set is logged or edited at another load', () => {
+    const s = withHistory(
+      { exerciseId: CURL, sets: 1, intensifier: { kind: 'drop', count: 2, percent: 20 } },
+      100,
+    )
+    expect(rowsOf(s).map((r) => r[4])).toEqual([100, 80, 62.5])
+    const [main] = idsOf(s, CURL) as [string]
+    expect(editSet(s.engine, main, { load: kg(110) }, opts(s)).status).toBe('saved')
+    expect(rowsOf(s).map((r) => r[4])).toEqual([110, 87.5, 70])
+    completeSet(s.engine, main, { load: kg(100), reps: 6 }, opts(s))
+    expect(rowsOf(s).map((r) => r[4])).toEqual([100, 80, 62.5])
+  })
+
+  it('a drop the user edited keeps its load, and so does the drop planned from it', () => {
+    const s = withHistory(
+      { exerciseId: CURL, sets: 1, intensifier: { kind: 'drop', count: 2, percent: 20 } },
+      100,
+    )
+    const [main, d1] = idsOf(s, CURL) as [string, string]
+    s.engine.mutate('updateSet', { id: d1, patch: { load: kg(85) } })
+    completeSet(s.engine, main, { load: kg(110), reps: 6 }, opts(s))
+    expect(rowsOf(s).map((r) => r[4])).toEqual([110, 85, 62.5])
   })
 })

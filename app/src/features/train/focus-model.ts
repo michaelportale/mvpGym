@@ -45,3 +45,14 @@ export function advanceAfter(session: SessionView, completedId: string): string 
   const undone = (id: string) => !done.has(id) && id !== completedId
   return session.order.slice(at + 1).find(undone) ?? session.order.find(undone) ?? null
 }
+
+/**
+ * Focus moves on by itself only when the set it shows turns done (a log), never when the pager
+ * lands on a set that is already done.
+ */
+export function shouldAdvance(
+  previous: { setId: string; done: boolean } | null,
+  next: { setId: string; done: boolean },
+): boolean {
+  return previous !== null && previous.setId === next.setId && !previous.done && next.done
+}

@@ -700,6 +700,17 @@ function transact(
   }
 }
 
+/**
+ * S19: the set an undo puts back to not done (undoing a log), so the List marker returns to it;
+ * null for any other undo, which leaves the cursor rule in charge.
+ */
+export function undoneLogOf(token: UndoToken): string | null {
+  for (const op of token.ops)
+    if (op.kind === 'update' && 'completedAt' in op.before && op.before.completedAt === null)
+      return op.id
+  return null
+}
+
 /** Undo one action: refused while frozen, and all-or-nothing like the action itself. */
 export function undo(
   engine: SyncEngine,
@@ -819,40 +830,51 @@ function carried(rows: readonly SetRowData[], changed: SetRowData, previous: Loa
   )
 }
 
+const sameLoad = (a: Load | null, b: Load | null) =>
+  a === null || b === null ? a === b : a.unit === b.unit && a.value === b.value
+
 /**
- * S13, S14: drops and bursts planned without a load (no history yet) take theirs once their main
- * set has one: a drop is planned lighter than the row before it, a burst repeats the main load.
- * Covers the completed set and every later set fill-forward just gave a load.
+ * S13, S14, S16: a main set's undone drops and bursts follow a change of its load. A child that
+ * is empty (planned without history) or still holds the value derived from the main set's old
+ * load is re-derived from the new one: a burst repeats the main load, a drop is planned lighter
+ * than the row before it. A child the user changed by hand (and a drop planned from it) is left
+ * alone. `changes` are the new loads of main sets; `rows` still hold the old ones.
  */
 function childLoadPatches(
   view: RowReader,
   rows: readonly SetRowData[],
-  completed: SetRowData,
-  fills: readonly { id: string; patch: { load?: Load } }[],
+  changes: readonly { id: string; patch: { load?: Load } }[],
 ): { id: string; patch: { load: Load } }[] {
-  const mainLoads = new Map<string, Load>()
-  if (completed.load !== null) mainLoads.set(completed.id, completed.load)
-  for (const { id, patch } of fills) if (patch.load) mainLoads.set(id, patch.load)
   const out: { id: string; patch: { load: Load } }[] = []
-  for (const [mainId, mainLoad] of mainLoads) {
-    const main = rows.find((row) => row.id === mainId)
-    if (main === undefined || main.kind !== 'working') continue
-    let previous: Load | null = mainLoad
-    for (const child of rows.filter((row) => row.parentId === mainId)) {
+  for (const { id, patch } of changes) {
+    const next = patch.load
+    const main = rows.find((row) => row.id === id)
+    if (next === undefined || main === undefined || main.kind !== 'working') continue
+    const derive = (child: SetRowData, mainLoad: Load | null, before: Load | null) => {
+      if (child.kind === 'burst') return mainLoad
+      if (before === null) return null
+      return (
+        planDrops(
+          { load: before, reps: null },
+          dropPlan(view, rows, main),
+          stepFor(view, rows, main, before.unit),
+        )[0]?.load ?? null
+      )
+    }
+    let oldBefore: Load | null = main.load
+    let newBefore: Load | null = next
+    for (const child of rows.filter((row) => row.parentId === id)) {
       if (child.kind !== 'drop' && child.kind !== 'burst') continue
+      const expected = derive(child, main.load, oldBefore)
+      const value = derive(child, next, newBefore)
       let load = child.load
-      if (load === null && child.completedAt === null && previous !== null) {
-        load =
-          child.kind === 'burst'
-            ? mainLoad
-            : (planDrops(
-                { load: previous, reps: null },
-                dropPlan(view, rows, main),
-                stepFor(view, rows, main, previous.unit),
-              )[0]?.load ?? null)
-        if (load !== null) out.push({ id: child.id, patch: { load } })
+      const inherited = load === null || (expected !== null && sameLoad(load, expected))
+      if (child.completedAt === null && inherited && value !== null && !sameLoad(load, value)) {
+        load = value
+        out.push({ id: child.id, patch: { load } })
       }
-      previous = load
+      oldBefore = child.load
+      newBefore = load
     }
   }
   return out
@@ -950,7 +972,12 @@ export function completeSet(
         ? [{ id: partner.id, patch: { load: values.load } }]
         : [],
     )
-    patches.push(...childLoadPatches(view, rows, completed, patches))
+    patches.push(
+      ...childLoadPatches(view, rows, [
+        ...(values.load === null ? [] : [{ id: setId, patch: { load: values.load } }]),
+        ...patches,
+      ]),
+    )
     const result = transact(engine, set.workoutId, (w) => {
       w.updateSet(setId, {
         load: values.load,
@@ -1011,7 +1038,7 @@ export function editSet(
   const set = readSet(engine, setId)
   const rows = setRowsOf(engine.view(), set.workoutId)
   const lock = sideLock(rows, set)
-  const changes = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
+  const changes = (a: Load | null, b: Load | null) => !sameLoad(a, b)
   if (
     (edit.load !== undefined && lock.load && changes(edit.load, set.load)) ||
     (edit.reps !== undefined && lock.reps && edit.reps !== set.reps)
@@ -1024,10 +1051,18 @@ export function editSet(
   if (edit.done === false) patch.completedAt = null
   if (Object.keys(patch).length === 0)
     return { status: 'saved', undo: { workoutId: set.workoutId, ops: [] } }
-  const carry =
-    edit.load !== undefined && changes(edit.load, set.load)
-      ? carried(rows, { ...set, load: edit.load }, set.load)
-      : []
+  const loadChange = edit.load !== undefined && changes(edit.load, set.load) ? edit.load : undefined
+  const carriedLoads =
+    loadChange === undefined ? [] : carried(rows, { ...set, load: loadChange }, set.load)
+  const carry = [
+    ...carriedLoads,
+    ...(loadChange == null
+      ? []
+      : childLoadPatches(engine.view(), rows, [
+          { id: setId, patch: { load: loadChange } },
+          ...carriedLoads,
+        ])),
+  ]
   return guarded(engine, set.workoutId, opts, () => {
     const result = transact(engine, set.workoutId, (w) => {
       w.updateSet(setId, patch)

@@ -8,14 +8,16 @@ import {
   focusStart,
   focusStep,
   sessionLayout,
+  shouldAdvance,
 } from './focus-model.ts'
-import { completeSet, primaryAction, sessionView } from './session-model.ts'
+import { completeSet, primaryAction, sessionView, undo, undoneLogOf } from './session-model.ts'
 import { createSessionStore } from './session-store.ts'
 import {
   at,
   BENCH,
   CURL,
   type ItemSpec,
+  newId,
   onDb,
   routine,
   type Session,
@@ -134,5 +136,45 @@ describe('List view (S19)', () => {
     expect(advanceAfter(view(s.engine, s.workoutId), b2)).toBe(a1)
     // A pointer at a done set is ignored.
     expect(sessionView(s.engine.view(), s.workoutId, [], b1)?.currentSetId).toBe(a1)
+  })
+})
+
+describe('Focus advance (S19)', () => {
+  it('advances only when the shown set turns done, never on paging onto a done set', () => {
+    expect(shouldAdvance({ setId: 'a', done: false }, { setId: 'a', done: true })).toBe(true)
+    // Paging from an undone set onto a done one is not a log.
+    expect(shouldAdvance({ setId: 'a', done: false }, { setId: 'b', done: true })).toBe(false)
+    expect(shouldAdvance(null, { setId: 'b', done: true })).toBe(false)
+    expect(shouldAdvance({ setId: 'b', done: true }, { setId: 'b', done: true })).toBe(false)
+    expect(shouldAdvance({ setId: 'b', done: true }, { setId: 'b', done: false })).toBe(false)
+  })
+})
+
+describe('List marker and Undo (S19)', () => {
+  it('undoing a log puts the marker back on the undone set', () => {
+    const s = session([
+      { exerciseId: SQUAT, sets: 2 },
+      { exerciseId: BENCH, sets: 1 },
+    ])
+    const [a1, a2] = ids(s, SQUAT) as [string, string]
+    const logged = log(s, a1)
+    if (logged.status !== 'logged') throw new Error(logged.status)
+    const advanced = advanceAfter(view(s.engine, s.workoutId), a1)
+    expect(advanced).toBe(a2)
+    expect(
+      undo(s.engine, logged.undo, { newId }, { now: at('18:36:00'), store: s.store }).status,
+    ).toBe('saved')
+    // The advanced marker alone would keep offering a2; Undo moves it back to a1.
+    expect(sessionView(s.engine.view(), s.workoutId, [], advanced)?.currentSetId).toBe(a2)
+    const back = undoneLogOf(logged.undo)
+    expect(back).toBe(a1)
+    expect(primaryAction(s.engine.view(), s.workoutId, [], back)).toEqual({
+      kind: 'done',
+      setId: a1,
+    })
+  })
+
+  it('an undo that was not a log gives no marker, so the cursor rule applies', () => {
+    expect(undoneLogOf({ workoutId: 'w', ops: [] })).toBeNull()
   })
 })

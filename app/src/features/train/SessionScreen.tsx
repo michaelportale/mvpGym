@@ -35,6 +35,7 @@ import {
   focusStart,
   focusStep,
   sessionLayout,
+  shouldAdvance,
 } from './focus-model.ts'
 import {
   clockText,
@@ -87,6 +88,7 @@ import {
   supersetWithNext,
   type UndoToken,
   undo,
+  undoneLogOf,
   type WriteOpts,
   warmupPrompt,
 } from './session-model.ts'
@@ -537,7 +539,11 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
             accessibilityHint={`Undoes: ${last.label}`}
             onPress={() => {
               const result = undo(engine, last.token, { newId: newRowId }, opts())
-              if (settle(result, `Undone: ${last.label}`)) setLast(null)
+              if (settle(result, `Undone: ${last.label}`)) {
+                setLast(null)
+                // The marker goes back to the set the undo reopened (or to the cursor rule).
+                setPointer(undoneLogOf(last.token))
+              }
             }}
           />
         </View>
@@ -1109,7 +1115,7 @@ function FocusView({
           onPress={() => setPointer(focusStep(session, set.id, 1))}
         />
       </View>
-      <FocusAdvance session={session} setId={set.id} onMove={setPointer} />
+      <FocusAdvance key={set.id} session={session} setId={set.id} onMove={setPointer} />
       {editor(target, controls)}
       <View style={styles.actions}>
         <Button
@@ -1140,13 +1146,15 @@ function FocusAdvance({
   onMove: (setId: string) => void
 }) {
   const done = findSet(session, setId)?.set.done === true
-  const wasDone = useRef(done)
+  // Keyed by set, so paging onto a done set starts from its own state and never moves on.
+  const previous = useRef<{ setId: string; done: boolean }>({ setId, done })
   useEffect(() => {
-    if (done && !wasDone.current) {
+    const now = { setId, done }
+    if (shouldAdvance(previous.current, now)) {
       const next = advanceAfter(session, setId)
       if (next !== null) onMove(next)
     }
-    wasDone.current = done
+    previous.current = now
   }, [done, session, setId, onMove])
   return null
 }
