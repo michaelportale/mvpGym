@@ -190,10 +190,16 @@ function reduce(draft: ItemDraft, action: ItemAction, ctx: ItemContext): ItemDra
         onRule(item, (rule) => ({
           ...rule,
           deload: action.on
-            ? (rule.deload ?? {
-                afterMisses: ruleValue('deload-after-misses', 'reviewAfterMisses'),
-                factor: ruleValue('triple-progression', 'deloadPercent') / 100,
-              })
+            ? (rule.deload ??
+              (rule.kind === 'greyskull'
+                ? {
+                    afterMisses: ruleValue('greyskull-progression', 'resetAfterMisses'),
+                    factor: ruleValue('greyskull-progression', 'resetPercent') / 100,
+                  }
+                : {
+                    afterMisses: ruleValue('deload-after-misses', 'reviewAfterMisses'),
+                    factor: ruleValue('triple-progression', 'deloadPercent') / 100,
+                  }))
             : null,
         })),
       )

@@ -174,6 +174,14 @@ describe('item sheet model (P1, P2)', () => {
     expect(last?.args).toEqual({ id: stored.id, patch: { targetRir: 2 } })
   })
 
+  it("turning a Greyskull item's deload back on restores Greyskull's own default", () => {
+    let d = reduceItem(openDraft(item()), { type: 'rule', kind: 'greyskull' }, ctx())
+    d = reduceItem(d, { type: 'deload', on: false }, ctx())
+    expect(d.item.progression).toMatchObject({ kind: 'greyskull', deload: null })
+    d = reduceItem(d, { type: 'deload', on: true }, ctx())
+    expect(d.item.progression).toMatchObject({ deload: { afterMisses: 1, factor: 0.9 } })
+  })
+
   it('deload switch, intensifier and note', () => {
     let d = openDraft(item())
     d = reduceItem(d, { type: 'deload', on: true }, ctx())
