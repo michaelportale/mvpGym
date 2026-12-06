@@ -93,4 +93,11 @@ describe('exercises list model (P5)', () => {
     const typo = pickerList([], { text: 'qwxzv', filters: NO_FILTERS })
     expect(typo).toMatchObject({ rows: [], hidden: 0, noMatch: "No exercise matches 'qwxzv'" })
   })
+
+  it('picker mode can leave one exercise out (the one being swapped away)', () => {
+    const { own, id } = withCustom('Zz Belt Squat')
+    const query = { text: 'belt squat', filters: NO_FILTERS }
+    expect(pickerList(own, query).rows.map((r) => r.id)).toContain(id)
+    expect(pickerList(own, query, id).rows.map((r) => r.id)).not.toContain(id)
+  })
 })

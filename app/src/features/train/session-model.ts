@@ -1826,7 +1826,11 @@ export type SwapResult =
   | Saved
   | Refusal
   /** Nothing left to swap (every set is logged), or the exercise is not in this session. */
-  | { status: 'refused'; reason: 'nothing_left' | 'per_side' | 'unknown_exercise' }
+  /** `same_exercise`: swapping for itself would only overwrite the planned loads. */
+  | {
+      status: 'refused'
+      reason: 'nothing_left' | 'per_side' | 'unknown_exercise' | 'same_exercise'
+    }
 
 /**
  * C2 "This workout only": the not-yet-completed sets of `fromExerciseId` become `toExerciseId`
@@ -1841,6 +1845,7 @@ export function swapInWorkout(
   toExerciseId: string,
   opts: WriteOpts & { stationId?: string | null },
 ): SwapResult {
+  if (fromExerciseId === toExerciseId) return { status: 'refused', reason: 'same_exercise' }
   const view = engine.view()
   const lookup = lookupOf(view)
   const to = lookup(toExerciseId)

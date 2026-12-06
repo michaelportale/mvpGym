@@ -118,6 +118,7 @@ const SWAP_REFUSED = {
   nothing_left: 'Every set of this exercise is logged; there is nothing left to swap.',
   per_side: 'That exercise is logged one side at a time and this one is not, so it cannot swap in.',
   unknown_exercise: 'That exercise is no longer available.',
+  same_exercise: 'That is the exercise you are doing. Pick a different one to swap in.',
 } as const
 
 const REFUSED_TEXT = {

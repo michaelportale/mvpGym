@@ -54,6 +54,7 @@ export function ReplacementSheet({
           {tab === 'all' ? (
             <ExercisePickerList
               rowHint="Swaps to this exercise"
+              excludeId={source.exerciseId}
               onPick={(exerciseId) => pick(exerciseId, null)}
             />
           ) : (

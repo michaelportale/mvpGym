@@ -108,15 +108,18 @@ export function ExercisePickerList({
   onPick,
   rowHint,
   blankHeader,
+  excludeId,
 }: {
   onPick: (exerciseId: string) => void
   rowHint?: string
   blankHeader?: ReactNode
+  /** Left out of the list (the exercise a swap replaces). */
+  excludeId?: string
 }) {
   const view = useView()
   const [text, setText] = useState('')
   const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS)
-  const list = pickerList(ownExercises(view), { text, filters })
+  const list = pickerList(ownExercises(view), { text, filters }, excludeId)
   const blank = text.trim() === '' && filters === NO_FILTERS
   const row = (item: ExerciseListRow) => (
     <ListRow

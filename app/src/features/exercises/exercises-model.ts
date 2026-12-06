@@ -109,8 +109,13 @@ export const PICKER_LIMIT = 40
 export function pickerList(
   own: readonly Exercise[],
   query: ListQuery,
+  /** An exercise never offered (the one a swap replaces). */
+  excludeId?: string,
 ): ExerciseList & { hidden: number } {
-  const list = exerciseList(own, query)
+  const list = exerciseList(
+    excludeId === undefined ? own : own.filter((e) => e.id !== excludeId),
+    query,
+  )
   return {
     ...list,
     rows: list.rows.slice(0, PICKER_LIMIT),

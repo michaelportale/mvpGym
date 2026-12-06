@@ -52,6 +52,16 @@ describe('explained replacements in a workout (§10)', () => {
     ).toEqual([BENCH])
   })
 
+  it('swapping an exercise for itself is refused and leaves its planned loads alone', () => {
+    const s = benchSession()
+    const before = rows(s)
+    expect(swapInWorkout(s.engine, s.workoutId, BENCH, BENCH, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'same_exercise',
+    })
+    expect(rows(s)).toEqual(before)
+  })
+
   it('a swapped exercise opens with an empty load and a hint from the old one', () => {
     const s = benchSession()
     swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
