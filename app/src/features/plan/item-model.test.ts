@@ -1,0 +1,174 @@
+import { exerciseById, type RoutineItem } from '@gym-next/core'
+import { describe, expect, it } from 'vitest'
+import { BENCH, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
+import {
+  canSave,
+  type ItemContext,
+  itemErrors,
+  itemTargets,
+  openDraft,
+  reduceItem,
+  ruleOptions,
+  saveItem,
+} from './item-model.ts'
+import { routineOf } from './plan-model.ts'
+
+const exercise = (id: string) => {
+  const found = exerciseById(id)
+  if (found === undefined) throw new Error(id)
+  return found
+}
+const ctx = (id = BENCH): ItemContext => ({ exercise: exercise(id), unit: 'kg' })
+
+function item(over: Partial<RoutineItem> = {}): RoutineItem {
+  return {
+    id: newId(),
+    exerciseId: BENCH,
+    targetSets: 3,
+    reps: { min: 8, max: 12 },
+    targetRir: null,
+    restSeconds: null,
+    progression: { kind: 'double', step: { value: 2.5, unit: 'kg' }, deload: null },
+    note: null,
+    group: null,
+    intensifier: null,
+    stationId: null,
+    pyramid: null,
+    ...over,
+  }
+}
+
+describe('item sheet model (P1, P2)', () => {
+  it('rule picker hides triple for unloaded bodyweight but keeps an existing triple', () => {
+    const pushups = ctx('Pushups')
+    expect(ruleOptions(openDraft(item({ exerciseId: 'Pushups' })), pushups)).not.toContain('triple')
+    const onTriple = item({
+      exerciseId: 'Pushups',
+      progression: { kind: 'triple', step: { value: 2.5, unit: 'kg' }, deload: null, maxSets: 5 },
+    })
+    expect(ruleOptions(openDraft(onTriple), pushups)).toContain('triple')
+    expect(ruleOptions(openDraft(item()), ctx())).toContain('triple')
+  })
+
+  it('picking triple writes the default ceiling min(10, sets + 2)', () => {
+    const picked = reduceItem(openDraft(item()), { type: 'rule', kind: 'triple' }, ctx())
+    expect(picked.item.progression).toMatchObject({ kind: 'triple', maxSets: 5 })
+    const nine = reduceItem(
+      openDraft(item({ targetSets: 9 })),
+      { type: 'rule', kind: 'triple' },
+      ctx(),
+    )
+    expect(nine.item.progression).toMatchObject({ maxSets: 10 })
+    // More base sets moves the ceiling up so it stays above them.
+    const more = reduceItem(picked, { type: 'sets', delta: 3 }, ctx())
+    expect(more.item.targetSets).toBe(6)
+    expect(more.item.progression).toMatchObject({ maxSets: 8 })
+    expect(canSave(more)).toBe(true)
+  })
+
+  it('picking greyskull sets the amrap last set and default deload', () => {
+    const picked = reduceItem(openDraft(item()), { type: 'rule', kind: 'greyskull' }, ctx())
+    expect(picked.item.progression).toEqual({
+      kind: 'greyskull',
+      step: { value: 2.5, unit: 'kg' },
+      deload: { afterMisses: 1, factor: 0.9 },
+    })
+    expect(itemTargets(picked.item, exercise(BENCH), [])).toEqual({
+      text: '8 · 8 · max',
+      spoken: '8, 8, as many as possible',
+    })
+    expect(picked.item.reps).toEqual(item().reps)
+  })
+
+  it('save is disabled with an invalid step', () => {
+    const draft = openDraft(item())
+    expect(canSave(draft)).toBe(true)
+    for (const text of ['0', '-1', 'abc', '']) {
+      const bad = reduceItem(draft, { type: 'step', text }, ctx())
+      expect(itemErrors(bad).step).toBe('Enter a step above 0.')
+      expect(canSave(bad)).toBe(false)
+    }
+    const good = reduceItem(draft, { type: 'step', text: '1.25' }, ctx())
+    expect(good.item.progression).toMatchObject({ step: { value: 1.25, unit: 'kg' } })
+    expect(canSave(good)).toBe(true)
+  })
+
+  it('reps keep min at least 1 and max at least min; sets stay 1 to 10', () => {
+    let d = openDraft(item({ targetSets: 1, reps: { min: 1, max: 1 } }))
+    d = reduceItem(d, { type: 'sets', delta: -1 }, ctx())
+    d = reduceItem(d, { type: 'repsMin', delta: -1 }, ctx())
+    expect([d.item.targetSets, d.item.reps]).toEqual([1, { min: 1, max: 1 }])
+    d = reduceItem(d, { type: 'repsMin', delta: 3 }, ctx())
+    expect(d.item.reps).toEqual({ min: 4, max: 4 })
+    d = reduceItem(d, { type: 'repsMax', delta: -1 }, ctx())
+    expect(d.item.reps).toEqual({ min: 4, max: 4 })
+  })
+
+  it('pyramid toggle round trip leaves an unchanged item unchanged', () => {
+    const original = item()
+    const on = reduceItem(openDraft(original), { type: 'pyramid', on: true }, ctx())
+    expect(on.item.pyramid).toHaveLength(3)
+    expect(on.item.progression).toEqual({ kind: 'none' })
+    expect(ruleOptions(on, ctx())).toEqual([])
+    const off = reduceItem(on, { type: 'pyramid', on: false }, ctx())
+    expect(off.item).toEqual(original)
+  })
+
+  it('pyramid presets, per-set targets and the label', () => {
+    let d = reduceItem(openDraft(item()), { type: 'pyramid', on: true }, ctx())
+    d = reduceItem(d, { type: 'preset', id: 'ascendingBackOff' }, ctx())
+    expect(itemTargets(d.item, exercise(BENCH), []).text).toBe('12 · 10 · 8 · max')
+    d = reduceItem(d, { type: 'pyramidReps', index: 3, reps: 6 }, ctx())
+    d = reduceItem(d, { type: 'pyramidAdd' }, ctx())
+    expect(d.item.pyramid?.map((s) => s.reps)).toEqual([12, 10, 8, 6, 6])
+    expect(d.item.targetSets).toBe(5)
+    d = reduceItem(d, { type: 'pyramidRemove', index: 0 }, ctx())
+    expect(d.item.pyramid?.map((s) => s.reps)).toEqual([10, 8, 6, 6])
+    expect(d.item.targetSets).toBe(4)
+    expect(canSave(d)).toBe(true)
+  })
+
+  it('saving an unchanged pyramid writes no mutation', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    const stored = routineOf(engine.view(), routineId)?.items[0]
+    if (stored === undefined) throw new Error('no item')
+    let d = reduceItem(openDraft(stored), { type: 'pyramid', on: true }, ctx(SQUAT))
+    expect(saveItem(engine, stored, d).status).toBe('saved')
+    const saved = routineOf(engine.view(), routineId)?.items[0]
+    if (saved === undefined) throw new Error('no item')
+    expect(saved.pyramid).toHaveLength(2)
+    const before = engine.pending().length
+    d = openDraft(saved)
+    expect(saveItem(engine, saved, d)).toEqual({ status: 'unchanged' })
+    expect(engine.pending().length).toBe(before)
+  })
+
+  it('saving writes only the changed fields', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    const stored = routineOf(engine.view(), routineId)?.items[0]
+    if (stored === undefined) throw new Error('no item')
+    const d = reduceItem(openDraft(stored), { type: 'rir', value: 2 }, ctx(SQUAT))
+    expect(saveItem(engine, stored, d).status).toBe('saved')
+    const last = engine.pending().at(-1)
+    expect(last?.name).toBe('updateRoutineItem')
+    expect(last?.args).toEqual({ id: stored.id, patch: { targetRir: 2 } })
+  })
+
+  it('deload switch, intensifier and note', () => {
+    let d = openDraft(item())
+    d = reduceItem(d, { type: 'deload', on: true }, ctx())
+    expect(d.item.progression).toMatchObject({ deload: { afterMisses: 2, factor: 0.9 } })
+    d = reduceItem(d, { type: 'deload', on: false }, ctx())
+    expect(d.item.progression).toMatchObject({ deload: null })
+    d = reduceItem(d, { type: 'intensifier', kind: 'drop' }, ctx())
+    expect(d.item.intensifier).toEqual({ kind: 'drop', count: 1, percent: 20 })
+    d = reduceItem(d, { type: 'intensifier', kind: 'none' }, ctx())
+    expect(d.item.intensifier).toBeNull()
+    d = reduceItem(d, { type: 'note', text: '  slow down ' }, ctx())
+    expect(d.item.note).toBe('slow down')
+    d = reduceItem(d, { type: 'note', text: '   ' }, ctx())
+    expect(d.item.note).toBeNull()
+  })
+})

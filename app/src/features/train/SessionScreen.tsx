@@ -24,6 +24,7 @@ import {
   Text,
   TextField,
 } from '../../ui/index.ts'
+import { stationName } from '../plan/stations-model.ts'
 import { AddExerciseSheet } from './AddExerciseSheet.tsx'
 import { deviceNow } from './clock.ts'
 import { FinishSummaryScreen } from './FinishSummaryScreen.tsx'
@@ -821,6 +822,10 @@ function ExerciseCard({
   const finished = group.sets.every((set) => set.done)
   const [open, setOpen] = useState(false)
   const holdsCurrent = group.sets.some((set) => set.id === currentSetId)
+  // C1: the station planned for this exercise, stamped on its sets when the session started.
+  const view = useView()
+  const stationId = view.read('sets', group.sets[0]?.id ?? '')?.stationId
+  const station = stationName(view, typeof stationId === 'string' ? stationId : null)
   const nextUndone = group.sets.find((set) => !set.done)
   const superset =
     partners.length === 0 ? null : (
@@ -855,6 +860,11 @@ function ExerciseCard({
         {group.name}
       </Text>
       {superset}
+      {station !== null && (
+        <Text variant="caption" tone="secondary">
+          {`At ${station}`}
+        </Text>
+      )}
       {holdsCurrent && (
         <Text variant="caption" tone="accent">
           Current exercise

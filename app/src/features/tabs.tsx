@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import type { TabId } from '../nav/routes.ts'
-import { DumbbellIcon } from '../ui/index.ts'
+import { DumbbellIcon, PlanIcon } from '../ui/index.ts'
+import { PlanScreen } from './plan/PlanScreen.tsx'
 import { RestAlertsService } from './train/RestAlertsService.tsx'
 import { TrainRoot } from './train/TrainRoot.tsx'
 
@@ -24,5 +25,6 @@ export interface TabDef {
  * leaves out any tab not listed here. With none, Settings is the root and there is no tab bar.
  */
 export const TABS: readonly TabDef[] = [
+  { id: 'plan', title: 'Plan', Icon: PlanIcon, Root: PlanScreen },
   { id: 'train', title: 'Train', Icon: DumbbellIcon, Root: TrainRoot, Service: RestAlertsService },
 ]

@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest'
+import { nextUp, startFromRoutine, workoutOf } from '../train/session-model.ts'
+import { BENCH, CURL, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
+import { NOW, refusingEngine, TODAY, withPlan } from './plan-fixtures.ts'
+import {
+  addExerciseItem,
+  addItem,
+  createRoutine,
+  deleteRoutine,
+  duplicateRoutine,
+  heldPlanEdits,
+  moveItem,
+  moveRoutine,
+  planRoutines,
+  removeItem,
+  renameRoutine,
+  routineOf,
+} from './plan-model.ts'
+import { saveLoop, setMode } from './schedule-model.ts'
+
+const deps = { newId }
+
+describe('plan model: routines (P1)', () => {
+  it('createRoutine refuses a blank name', () => {
+    const { engine } = onDb()
+    expect(createRoutine(engine, '   ', deps)).toEqual({ status: 'refused', reason: 'blank' })
+    expect(engine.view().list('routines')).toEqual([])
+    const made = createRoutine(engine, '  Push A ', deps)
+    expect(made.status).toBe('saved')
+    expect(planRoutines(engine.view()).map((r) => r.name)).toEqual(['Push A'])
+    expect(renameRoutine(engine, made.status === 'saved' ? made.id : '', ' ')).toEqual({
+      status: 'refused',
+      reason: 'blank',
+    })
+  })
+
+  it('new routines are appended at the end of the list', () => {
+    const { engine } = onDb()
+    for (const name of ['A', 'B', 'C']) createRoutine(engine, name, deps)
+    expect(planRoutines(engine.view()).map((r) => [r.name, r.position])).toEqual([
+      ['A', 0],
+      ['B', 1],
+      ['C', 2],
+    ])
+  })
+
+  it('duplicate places the copy after the source and names it (Copy)', () => {
+    const { engine } = onDb()
+    const a = routine(engine, [{ exerciseId: SQUAT, sets: 3 }, { exerciseId: BENCH }], 'Push A')
+    routine(engine, [{ exerciseId: CURL }], 'Pull')
+    const copy = duplicateRoutine(engine, a.routineId, deps)
+    expect(copy.status).toBe('saved')
+    const list = planRoutines(engine.view())
+    expect(list.map((r) => r.name)).toEqual(['Push A', 'Push A (Copy)', 'Pull'])
+    expect(list.map((r) => r.position)).toEqual([0, 1, 2])
+    const [source, dup] = list
+    expect(dup?.items.map((i) => [i.exerciseId, i.targetSets])).toEqual([
+      [SQUAT, 3],
+      [BENCH, 2],
+    ])
+    expect(dup?.items.map((i) => i.id)).not.toEqual(source?.items.map((i) => i.id))
+    duplicateRoutine(engine, a.routineId, deps)
+    expect(planRoutines(engine.view()).map((r) => r.name)).toEqual([
+      'Push A',
+      'Push A (Copy 2)',
+      'Push A (Copy)',
+      'Pull',
+    ])
+  })
+
+  it('moving a routine rewrites contiguous positions and is a no-op at the edges', () => {
+    const { engine } = onDb()
+    for (const name of ['A', 'B', 'C']) createRoutine(engine, name, deps)
+    const [a, , c] = planRoutines(engine.view())
+    expect(moveRoutine(engine, c?.id ?? '', -1)).toEqual({ status: 'saved', position: 1 })
+    expect(planRoutines(engine.view()).map((r) => r.name)).toEqual(['A', 'C', 'B'])
+    const before = engine.pending().length
+    expect(moveRoutine(engine, a?.id ?? '', -1)).toEqual({ status: 'unchanged' })
+    expect(engine.pending().length).toBe(before)
+  })
+
+  it('deleteRoutine tombstones items and the schedule skips it', () => {
+    const s = withPlan(onDb())
+    const a = routine(s.engine, [{ exerciseId: SQUAT }], 'A')
+    const b = routine(s.engine, [{ exerciseId: BENCH }], 'B')
+    const ctx = { nowIso: NOW, today: TODAY }
+    setMode(s.engine, 'rotation', { confirmed: false })
+    expect(saveLoop(s.engine, [a.routineId, b.routineId], ctx).status).toBe('saved')
+    expect(nextUp(s.engine.view(), NOW)?.routineId).toBe(a.routineId)
+    expect(deleteRoutine(s.engine, a.routineId).status).toBe('saved')
+    const view = s.engine.view()
+    expect(view.list('routine_items').map((i) => i.routineId)).toEqual([b.routineId])
+    expect(routineOf(view, a.routineId)).toBeNull()
+    expect(nextUp(view, NOW)?.routineId).toBe(b.routineId)
+  })
+
+  it('addItem appends position', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }, { exerciseId: BENCH }])
+    const added = addExerciseItem(engine, routineId, CURL, 'kg', deps)
+    expect(added.status).toBe('saved')
+    const items = routineOf(engine.view(), routineId)?.items ?? []
+    expect(items.map((i) => i.exerciseId)).toEqual([SQUAT, BENCH, CURL])
+    expect(items[2]).toMatchObject({
+      targetSets: 3,
+      reps: { min: 8, max: 12 },
+      progression: { kind: 'double', step: { value: 2.5, unit: 'kg' }, deload: null },
+    })
+    const id = addItem(
+      engine,
+      routineId,
+      { ...items[0], exerciseId: SQUAT } as Omit<(typeof items)[0], 'id'>,
+      deps,
+    )
+    expect(engine.view().read('routine_items', id)?.position).toBe(3)
+  })
+
+  it('the same exercise may appear twice in a routine', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    addExerciseItem(engine, routineId, SQUAT, 'kg', deps)
+    expect(routineOf(engine.view(), routineId)?.items.map((i) => i.exerciseId)).toEqual([
+      SQUAT,
+      SQUAT,
+    ])
+  })
+
+  it('moveItem produces contiguous positions', () => {
+    const { engine } = onDb()
+    const { routineId, itemIds } = routine(engine, [
+      { exerciseId: SQUAT },
+      { exerciseId: BENCH },
+      { exerciseId: CURL },
+    ])
+    expect(moveItem(engine, itemIds[2] ?? '', 0).status).toBe('saved')
+    const items = routineOf(engine.view(), routineId)?.items ?? []
+    expect(items.map((i) => i.exerciseId)).toEqual([CURL, SQUAT, BENCH])
+    expect(
+      engine
+        .view()
+        .list('routine_items')
+        .map((i) => i.position)
+        .sort(),
+    ).toEqual([0, 1, 2])
+    expect(removeItem(engine, itemIds[0] ?? '').status).toBe('saved')
+    expect(routineOf(engine.view(), routineId)?.items.map((i) => i.exerciseId)).toEqual([
+      CURL,
+      BENCH,
+    ])
+  })
+
+  it('offline routine edit shows in planned session before sync', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT, sets: 2 }])
+    addExerciseItem(engine, routineId, BENCH, 'kg', deps)
+    const workoutId = startFromRoutine(engine, routineId, { now: () => NOW, newId })
+    const sets = workoutOf(engine.view(), workoutId)?.sets ?? []
+    expect(sets.filter((s) => s.exerciseId === BENCH)).toHaveLength(3)
+    expect(engine.pending().every((m) => m.state === 'queued')).toBe(true)
+  })
+
+  it('quarantined routine edit is listed on the plan tab with discard', async () => {
+    const engine = refusingEngine('mutation_conflict')
+    const made = createRoutine(engine, 'Legs', deps)
+    expect(made.status).toBe('saved')
+    await engine.sync()
+    const held = heldPlanEdits(engine)
+    expect(held).toEqual([
+      {
+        id: expect.any(String),
+        text: "Your change to Legs wasn't saved by the server: mutation_conflict",
+      },
+    ])
+    engine.discard(held[0]?.id ?? '')
+    expect(heldPlanEdits(engine)).toEqual([])
+  })
+})

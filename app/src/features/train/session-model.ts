@@ -51,6 +51,7 @@ import {
   type SetLog,
   type SyncEngine,
   setRow,
+  sortRoutines,
   startRest,
   startSessionMutations,
   type TrainingRow,
@@ -138,12 +139,10 @@ export function activeWorkout(view: RowReader): Workout | null {
   return id === null ? null : workoutOf(view, id)
 }
 
+/** Every live routine in the Plan tab's order (core sortRoutines). */
 export function routinesOf(view: RowReader): Routine[] {
   const items = view.list('routine_items')
-  return view
-    .list('routines')
-    .map((row) => assembleRoutine(row, items))
-    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.name.localeCompare(b.name))
+  return sortRoutines(view.list('routines').map((row) => assembleRoutine(row, items)))
 }
 
 /** The start screen's "next up" card, from the plan (core's nextSession); null when none. */

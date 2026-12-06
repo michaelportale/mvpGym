@@ -55,3 +55,12 @@ export function DumbbellIcon({ color, size = sizes.icon }: IconProps) {
     </Svg>
   )
 }
+
+/** The Plan tab: a list with a calendar tab. */
+export function PlanIcon({ color, size = sizes.icon }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+      <Path d="M5 5h14v15H5zM5 9h14M9 3v4M15 3v4M8 13h8M8 16.5h5" stroke={color} {...stroke} />
+    </Svg>
+  )
+}
