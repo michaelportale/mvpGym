@@ -173,6 +173,17 @@ describe('proposeAdjustment', () => {
     })
   })
 
+  it('dropped routines are skipped for this pass without completing it', () => {
+    const workouts = [done(A, '2026-12-03')]
+    const some = propose({ workouts, skip: [C] })
+    expect(some.assignments.map((a) => a.routineId)).toEqual([B, D])
+    expect(some.deferredRoutines).toEqual([])
+    // Dropping everything left proposes nothing: the pass is not treated as finished.
+    const all = propose({ workouts, skip: [B, C, D] })
+    expect(all.assignments).toEqual([])
+    expect(all.deferredRoutines).toEqual([])
+  })
+
   it('an over-budget session defers trailing items and never cuts rest', () => {
     const long = {
       id: A,
