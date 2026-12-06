@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { createAgentReview } from './agent-review.ts'
 import { listAudit } from './audit.ts'
 import { createAuth, OWNER_ACTIONS, requireAction } from './auth.ts'
+import { createFriends } from './friends.ts'
 import { HttpError, readJson, sendJson } from './http.ts'
 import { openApi } from './openapi.ts'
 import { createPasskeys } from './passkeys.ts'
@@ -14,6 +15,7 @@ import { stillFile } from './stills.ts'
 import { pullChanges, pushMutations } from './sync.ts'
 import { createTokens } from './tokens.ts'
 import {
+  acceptFriendBody,
   auditPageLimit,
   createTokenBody,
   defaultPage,
@@ -76,6 +78,7 @@ export function createApp({ db, version, passkeys: config, stillsDir }: AppOptio
   const auth = createAuth(db)
   const tokens = createTokens(db)
   const review = createAgentReview(db)
+  const friends = createFriends(db)
   const passkeys = config && createPasskeys(db, auth, config)
   const spec = openApi(Boolean(passkeys))
   const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
@@ -176,6 +179,15 @@ export function createApp({ db, version, passkeys: config, stillsDir }: AppOptio
         const limit = pageLimit(searchParams, 50, auditPageLimit)
         return sendJson(res, 200, { mutations: review.list(actor, limit) })
       }
+      case 'POST /v1/friends/codes':
+        return sendJson(res, 201, friends.createCode(actorFor(req, 'friends:manage')))
+      case 'POST /v1/friends/accept': {
+        actorFor(req, 'friends:manage')
+        const { code } = acceptFriendBody.parse(await readJson(req))
+        return sendJson(res, 200, friends.accept(actorFor(req, 'friends:manage'), code))
+      }
+      case 'GET /v1/friends/cards':
+        return sendJson(res, 200, { friends: friends.cards(actorFor(req, 'friends:manage')) })
       case 'GET /v1/audit': {
         const actor = actorFor(req, 'audit:read')
         const limit = pageLimit(searchParams, 50, auditPageLimit)
@@ -191,6 +203,12 @@ export function createApp({ db, version, passkeys: config, stillsDir }: AppOptio
     if (req.method === 'DELETE' && pathname.startsWith('/v1/tokens/')) {
       const actor = actorFor(req, 'tokens:manage')
       tokens.revoke(actor, pathId(pathname, 'tokens') ?? '')
+      res.writeHead(204).end()
+      return
+    }
+    if (req.method === 'DELETE' && pathname.startsWith('/v1/friends/')) {
+      const actor = actorFor(req, 'friends:manage')
+      friends.end(actor, pathId(pathname, 'friends') ?? '')
       res.writeHead(204).end()
       return
     }

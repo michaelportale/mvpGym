@@ -33,3 +33,4 @@ export const createTokenBody = z.strictObject({
   expiresInDays: z.int().min(1).max(maxTokenDays).default(defaultTokenDays),
 })
 export const auditPageLimit = 200
+export const acceptFriendBody = z.strictObject({ code: z.string().min(1).max(32) })

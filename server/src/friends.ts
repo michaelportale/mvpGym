@@ -1,0 +1,270 @@
+import { randomBytes } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import {
+  assembleWorkouts,
+  buildFriendCard,
+  exerciseLookup,
+  FRIEND_CARD_MAIN_LIFTS,
+  friendCardWorkouts,
+  uuidv7,
+} from '@gym-next/core'
+import { recordAudit } from './audit.ts'
+import { type Actor, can, requireAction } from './auth.ts'
+import { transaction } from './db.ts'
+import { HttpError } from './http.ts'
+import { tokenHash } from './secrets.ts'
+import { sqliteBackend } from './training-store.ts'
+
+/** A code lives this long, then it is refused. */
+export const FRIEND_CODE_TTL_MS = 15 * 60 * 1000
+/** Wrong codes an account may try per window before it is refused for the rest of it. */
+const MAX_FAILED_ACCEPTS = 5
+/** A card older than this is rebuilt when read, so the weekly streak never goes stale. */
+const CARD_MAX_AGE_MS = 60 * 60 * 1000
+/** Crockford base32: no I, L, O or U, so a code survives being read aloud or retyped. */
+const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const CODE_LENGTH = 10
+/** Rows that feed a card: a change to any of them rebuilds it. */
+const CARD_TABLES = ['workouts', 'sets', 'exercises']
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+/** 10 symbols from 10 random bytes (256 is a multiple of 32, so no bias): 50 bits. */
+function newCode(): string {
+  return [...randomBytes(CODE_LENGTH)].map((byte) => ALPHABET[byte & 31]).join('')
+}
+
+/** The canonical code, or null: case, spaces, dashes and Crockford look-alikes are forgiven. */
+function normalizeCode(raw: string): string | null {
+  const code = raw.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1')
+  return code.length === CODE_LENGTH && [...code].every((c) => ALPHABET.includes(c)) ? code : null
+}
+
+/** Set rows whose latest write came from an agent token not since undone: nobody confirmed them. */
+function agentWrittenSets(db: DatabaseSync, userId: string): Set<string> {
+  const rows = db
+    .prepare(`
+      SELECT DISTINCT e.row_id FROM mutation_effects e
+      JOIN mutations m ON m.user_id = e.user_id AND m.id = e.mutation_id
+      WHERE e.user_id = ? AND e.table_name = 'sets' AND m.reverted_at IS NULL
+        AND m.applied_seq >= (
+          SELECT MAX(c.seq) FROM changes c
+          WHERE c.user_id = e.user_id AND c.table_name = 'sets' AND c.row_id = e.row_id
+        )
+    `)
+    .all(userId)
+  return new Set(rows.map((row) => String(row.row_id)))
+}
+
+function hasFriends(db: DatabaseSync, userId: string): boolean {
+  return !!db
+    .prepare('SELECT 1 FROM friendships WHERE user_a = ? OR user_b = ?')
+    .get(userId, userId)
+}
+
+/**
+ * Rebuild the one card a friend can read, from the owner's live rows with core's rules. Only
+ * people with a friend keep a card; without one the stored card is removed.
+ */
+export function refreshFriendCard(db: DatabaseSync, userId: string, nowMs: number): void {
+  if (!hasFriends(db, userId)) {
+    db.prepare('DELETE FROM friend_cards WHERE user_id = ?').run(userId)
+    return
+  }
+  const backend = sqliteBackend(db, userId)
+  const unconfirmed = agentWrittenSets(db, userId)
+  const workouts = friendCardWorkouts(
+    assembleWorkouts(backend.list('workouts'), backend.list('sets')),
+    (setId) => unconfirmed.has(setId),
+  )
+  const at = iso(nowMs)
+  const card = buildFriendCard(workouts, exerciseLookup(backend.list('exercises')), {
+    now: at,
+    mainLiftIds: FRIEND_CARD_MAIN_LIFTS,
+  })
+  db.prepare(`
+    INSERT INTO friend_cards (user_id, card, computed_at) VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET card = excluded.card, computed_at = excluded.computed_at
+  `).run(userId, JSON.stringify(card), at)
+}
+
+/** Rebuild the card when anything a card reads changed after `sinceSeq` (run inside the write). */
+export function refreshFriendCardAfter(
+  db: DatabaseSync,
+  userId: string,
+  sinceSeq: number,
+  nowMs: number,
+): void {
+  const touched = db
+    .prepare(
+      `SELECT 1 FROM changes WHERE user_id = ? AND seq > ? AND table_name IN (${CARD_TABLES.map(() => '?').join(',')}) LIMIT 1`,
+    )
+    .get(userId, sinceSeq, ...CARD_TABLES)
+  if (touched) refreshFriendCard(db, userId, nowMs)
+}
+
+export function highSeq(db: DatabaseSync, userId: string): number {
+  return Number(
+    db.prepare('SELECT coalesce(MAX(seq), 0) AS seq FROM changes WHERE user_id = ?').get(userId)
+      ?.seq,
+  )
+}
+
+export interface FriendSummary {
+  id: string
+  displayName: string
+  since: string
+}
+
+/**
+ * Friends (F13), owner sessions only (`friends:manage` is never a token scope). A friend reaches
+ * the precomputed card and the display name, nothing else.
+ */
+export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
+  const failures = new Map<string, { count: number; until: number }>()
+
+  function guard(userId: string, t: number): void {
+    const entry = failures.get(userId)
+    if (entry && entry.until <= t) failures.delete(userId)
+    else if (entry && entry.count >= MAX_FAILED_ACCEPTS)
+      throw new HttpError(429, 'too_many_attempts')
+  }
+
+  function failed(userId: string, t: number): never {
+    const entry = failures.get(userId) ?? { count: 0, until: t + FRIEND_CODE_TTL_MS }
+    entry.count += 1
+    failures.set(userId, entry)
+    throw new HttpError(404, 'invalid_code')
+  }
+
+  function friendshipOf(id: string, userId: string) {
+    return db
+      .prepare(
+        'SELECT id, user_a, user_b FROM friendships WHERE id = ? AND (user_a = ? OR user_b = ?)',
+      )
+      .get(id, userId, userId)
+  }
+
+  function audit(
+    at: string,
+    users: readonly string[],
+    kind: 'friend.added' | 'friend.removed',
+    id: string,
+  ) {
+    for (const userId of users) recordAudit(db, at, userId, kind, { friendshipId: id })
+  }
+
+  return {
+    /** A new code; any older unused code of yours stops working. Only its hash is stored. */
+    createCode(actor: Actor): { code: string; expiresAt: string } {
+      requireAction(actor, 'friends:manage')
+      const t = now()
+      const code = newCode()
+      const expiresAt = iso(t + FRIEND_CODE_TTL_MS)
+      transaction(db, () => {
+        db.prepare(
+          'DELETE FROM friend_codes WHERE (user_id = ? AND used_at IS NULL) OR expires_at <= ?',
+        ).run(actor.userId, iso(t))
+        db.prepare(
+          'INSERT INTO friend_codes (code_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+        ).run(tokenHash(code), actor.userId, iso(t), expiresAt)
+      })
+      return { code: `${code.slice(0, 5)}-${code.slice(5)}`, expiresAt }
+    },
+
+    /** Unknown, expired and used codes read alike; wrong guesses lock the account out a while. */
+    accept(actor: Actor, raw: string): FriendSummary {
+      requireAction(actor, 'friends:manage')
+      const userId = actor.userId
+      const t = now()
+      guard(userId, t)
+      const code = normalizeCode(raw)
+      if (code === null) return failed(userId, t)
+      return transaction(db, () => {
+        const hash = tokenHash(code)
+        const row = db
+          .prepare('SELECT user_id, expires_at, used_at FROM friend_codes WHERE code_hash = ?')
+          .get(hash)
+        if (!row || row.used_at !== null || Date.parse(String(row.expires_at)) <= t)
+          return failed(userId, t)
+        const otherId = String(row.user_id)
+        if (otherId === userId) throw new HttpError(409, 'own_code')
+        const at = iso(t)
+        db.prepare('UPDATE friend_codes SET used_at = ? WHERE code_hash = ?').run(at, hash)
+        const [a, b] = userId < otherId ? [userId, otherId] : [otherId, userId]
+        const inserted = db
+          .prepare(`
+            INSERT INTO friendships (id, user_a, user_b, created_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_a, user_b) DO NOTHING
+          `)
+          .run(uuidv7(t, randomBytes(10)), a, b, at)
+        const friendship = db
+          .prepare('SELECT id, created_at FROM friendships WHERE user_a = ? AND user_b = ?')
+          .get(a, b)
+        const id = String(friendship?.id)
+        if (inserted.changes === 1) {
+          audit(at, [userId, otherId], 'friend.added', id)
+          refreshFriendCard(db, userId, t)
+          refreshFriendCard(db, otherId, t)
+        }
+        const name = db.prepare('SELECT display_name FROM users WHERE id = ?').get(otherId)
+        return {
+          id,
+          displayName: String(name?.display_name),
+          since: String(friendship?.created_at),
+        }
+      })
+    },
+
+    /** Either friend ends it; access to both cards stops at once. */
+    end(actor: Actor, id: string): void {
+      requireAction(actor, 'friends:manage')
+      transaction(db, () => {
+        const row = friendshipOf(id, actor.userId)
+        if (!row) throw new HttpError(404, 'not_found')
+        const t = now()
+        db.prepare('DELETE FROM friendships WHERE id = ?').run(id)
+        const users = [String(row.user_a), String(row.user_b)]
+        audit(iso(t), users, 'friend.removed', id)
+        for (const userId of users)
+          if (!hasFriends(db, userId))
+            db.prepare('DELETE FROM friend_cards WHERE user_id = ?').run(userId)
+      })
+    },
+
+    /** Your friends, each with their precomputed card (rebuilt here when older than an hour). */
+    cards(actor: Actor) {
+      requireAction(actor, 'friends:manage')
+      const t = now()
+      return transaction(db, () => {
+        const rows = db
+          .prepare(`
+            SELECT f.id, f.created_at, u.id AS friend_id, u.display_name FROM friendships f
+            JOIN users u ON u.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
+            WHERE f.user_a = ? OR f.user_b = ?
+            ORDER BY u.display_name, f.id
+          `)
+          .all(actor.userId, actor.userId, actor.userId)
+        return rows.flatMap((row) => {
+          const friendId = String(row.friend_id)
+          if (!can(actor, 'friend_card:read', friendId, { friend: true })) return []
+          const read = () =>
+            db.prepare('SELECT card, computed_at FROM friend_cards WHERE user_id = ?').get(friendId)
+          let stored = read()
+          if (!stored || t - Date.parse(String(stored.computed_at)) > CARD_MAX_AGE_MS) {
+            refreshFriendCard(db, friendId, t)
+            stored = read()
+          }
+          return [
+            {
+              id: String(row.id),
+              displayName: String(row.display_name),
+              since: String(row.created_at),
+              card: stored ? JSON.parse(String(stored.card)) : null,
+            },
+          ]
+        })
+      })
+    },
+  }
+}

@@ -13,6 +13,7 @@ import {
 } from '@gym-next/core'
 import { type Actor, can, mutationActions, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
+import { highSeq, refreshFriendCardAfter } from './friends.ts'
 import { HttpError } from './http.ts'
 import { sqliteBackend } from './training-store.ts'
 import { maxPage, pushBody } from './wire.ts'
@@ -87,7 +88,8 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
       INSERT INTO mutation_effects(user_id,mutation_id,ord,table_name,row_id,before_body,before_deleted_at)
       VALUES(?,?,?,?,?,?,?)
     `)
-    return mutations.map(({ id, name, args }) => {
+    const startSeq = highSeq(db, actor.userId)
+    const receipts = mutations.map(({ id, name, args }) => {
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
       for (const action of mutationActions(name, definition.scope)) requireAction(actor, action)
@@ -149,6 +151,9 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
         )
       return { id, appliedSeq, result: shown(result) }
     })
+    // F13: the friend card follows every write that touches workouts, sets or exercises.
+    refreshFriendCardAfter(db, actor.userId, startSeq, Date.parse(now))
+    return receipts
   })
 }
 

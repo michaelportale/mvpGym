@@ -201,7 +201,39 @@ function migrateToV3(db: DatabaseSync): void {
   `)
 }
 
-const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3]
+/**
+ * Contract v3, friends (F13): mutual friendships (one row per pair, low user id first), the
+ * precomputed card a friend may read, and short-lived single-use codes kept only as hashes.
+ */
+function migrateToV4(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE friendships (
+      id TEXT PRIMARY KEY,
+      user_a TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      user_b TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'accepted' CHECK(status IN ('pending', 'accepted')),
+      created_at TEXT NOT NULL,
+      CHECK(user_a < user_b),
+      UNIQUE(user_a, user_b)
+    ) STRICT;
+    CREATE INDEX friendships_by_b ON friendships(user_b);
+    CREATE TABLE friend_cards (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      card TEXT NOT NULL CHECK(json_valid(card) AND json_type(card) = 'object'),
+      computed_at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE friend_codes (
+      code_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT
+    ) STRICT;
+    CREATE INDEX friend_codes_by_user ON friend_codes(user_id);
+  `)
+}
+
+const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3, migrateToV4]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** Upgrade step by step to `target` (tests stop early to seed an older schema). */

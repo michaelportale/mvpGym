@@ -2,6 +2,7 @@ import { ARCHIVE_TABLES, SYNCED_TABLES, TABLE_ROWS, trainingMutations } from '@g
 import { z } from 'zod'
 import { TOKEN_SCOPES } from './auth.ts'
 import {
+  acceptFriendBody,
   auditPageLimit,
   createTokenBody,
   defaultPage,
@@ -198,6 +199,32 @@ export function openApi(passkeysEnabled: boolean) {
     at: dateTime,
     kind: string,
     detail: { type: 'object', description: 'Event fields; never secrets, IPs or user agents' },
+  })
+  const e1rmKg = { type: 'number', minimum: 0 } as const
+  const lift = { exerciseId: string, exerciseName: string, achievedAt: dateTime }
+  schemas.FriendCard = object({
+    computedAt: dateTime,
+    mainLifts: { type: 'array', items: object({ ...lift, e1rmKg }) },
+    recentPrs: {
+      type: 'array',
+      items: object({
+        ...lift,
+        metric: { type: 'string', enum: ['e1rm', 'load', 'reps', 'volume'] },
+        value: { type: 'number' },
+      }),
+    },
+    weeklyStreak: { type: 'integer', minimum: 0 },
+    sessionsPerWeek: { type: 'number', minimum: 0 },
+    totalWorkouts: { type: 'integer', minimum: 0 },
+  })
+  schemas.Friend = object({
+    id: { ...string, description: 'Friendship ID, for ending it' },
+    displayName: string,
+    since: dateTime,
+    card: {
+      ...nullable(ref('FriendCard')),
+      description: "The friend's precomputed card; never workouts, sets or other rows",
+    },
   })
   schemas.Session = object({ token: string, expiresAt: dateTime, userId: id })
   schemas.MutationReceipt = object({
@@ -488,6 +515,51 @@ export function openApi(passkeysEnabled: boolean) {
       ),
       parameters: limit(50),
     },
+  }
+
+  paths['/v1/friends/codes'] = {
+    post: operation(
+      'createFriendCode',
+      response(
+        'A single-use code, valid for 15 minutes; your older unused code stops working',
+        object({
+          code: { ...string, pattern: '^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$' },
+          expiresAt: dateTime,
+        }),
+      ),
+      { status: 201, errors: ownerOnly },
+    ),
+  }
+  paths['/v1/friends/accept'] = {
+    post: operation(
+      'acceptFriendCode',
+      response('You and the code owner are friends', ref('FriendSummary')),
+      {
+        request: inputSchema(acceptFriendBody),
+        // 404 invalid_code: unknown, expired or used; 409 own_code; 429 after wrong guesses.
+        errors: [...jsonErrors, ...ownerOnly, 404, 409, 429],
+      },
+    ),
+  }
+  schemas.FriendSummary = object({ id: string, displayName: string, since: dateTime })
+  paths['/v1/friends/{id}'] = {
+    delete: {
+      ...operation('endFriendship', response('Friendship ended for both people'), {
+        status: 204,
+        errors: [...ownerOnly, 404],
+      }),
+      parameters: pathId('Friendship ID'),
+    },
+  }
+  paths['/v1/friends/cards'] = {
+    get: operation(
+      'listFriendCards',
+      response(
+        'Your friends with their precomputed cards',
+        object({ friends: { type: 'array', items: ref('Friend') } }),
+      ),
+      { errors: ownerOnly },
+    ),
   }
 
   for (const { name } of trainingMutations) {
