@@ -6,6 +6,7 @@ import {
   MUSCLES,
   type Muscle,
   type MuscleAim,
+  muscleShades,
   type Plan,
   type RowReader,
   ruleValue,
@@ -39,6 +40,8 @@ export interface CoverageReport {
   unknown: string | null
   /** Shown instead of rows when nothing was counted. */
   empty: string | null
+  /** 0..1 per muscle for the muscle-load map: done fractional sets over the most-worked. */
+  shades: Record<Muscle, number>
 }
 
 const EMPTY =
@@ -86,7 +89,12 @@ export function coverageReport(view: RowReader, ctx: HomeCtx): CoverageReport {
       : `${plural(actual.unknown.sets, 'set')} not counted (muscles unknown): ${actual.unknown.exerciseIds
           .map((id) => lookup(id)?.name ?? 'a deleted exercise')
           .join(', ')}`
-  return { rows, unknown, empty: rows.length === 0 ? EMPTY : null }
+  return {
+    rows,
+    unknown,
+    empty: rows.length === 0 ? EMPTY : null,
+    shades: muscleShades(actual),
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

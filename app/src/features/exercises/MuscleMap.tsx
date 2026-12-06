@@ -1,10 +1,11 @@
-import type { Exercise } from '@gym-next/core'
+import type { Exercise, Muscle } from '@gym-next/core'
 import { StyleSheet, View } from 'react-native'
 import Svg, { Ellipse, Rect } from 'react-native-svg'
 import { colors, opacity, sizes, spacing } from '../../theme/tokens.ts'
 import { Text } from '../../ui/index.ts'
 import {
   BODY_SHAPES,
+  loadMapSummary,
   MAP_VIEWBOX,
   MUSCLE_REGIONS,
   muscleMapSummary,
@@ -82,6 +83,52 @@ export function MuscleMap({ exercise }: { exercise: Pick<Exercise, 'primary' | '
       </View>
       <Text variant="caption" tone="secondary">
         Bright: main muscles. Faded: also worked.
+      </Text>
+    </View>
+  )
+}
+
+/**
+ * §8 muscle-load view: each muscle shaded by its share of the last 7 days' fractional sets (core
+ * muscleShades). Not interactive; VoiceOver reads it as one image with a summary sentence.
+ */
+export function LoadMap({ shades }: { shades: Partial<Record<Muscle, number>> }) {
+  return (
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={loadMapSummary(shades)}
+      style={styles.wrap}
+    >
+      <Svg width="100%" height={sizes.muscleMapHeight} viewBox={MAP_VIEWBOX} accessible={false}>
+        {BODY_SHAPES.map((shape, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: fixed artwork, never reordered
+          <ShapeView key={`body-${i}`} shape={shape} fill={colors.surfaceRaised} />
+        ))}
+        {MUSCLE_REGIONS.map((region, i) => {
+          const shade = shades[region.muscle] ?? 0
+          if (shade <= 0) return null
+          return (
+            <ShapeView
+              // biome-ignore lint/suspicious/noArrayIndexKey: fixed artwork, never reordered
+              key={`muscle-${i}`}
+              shape={region.shape}
+              fill={colors.accent}
+              fillOpacity={opacity.loadMuscleMin + (1 - opacity.loadMuscleMin) * shade}
+            />
+          )
+        })}
+      </Svg>
+      <View style={styles.labels}>
+        <Text variant="caption" tone="secondary">
+          Front
+        </Text>
+        <Text variant="caption" tone="secondary">
+          Back
+        </Text>
+      </View>
+      <Text variant="caption" tone="secondary">
+        Brighter: more sets in the last 7 days (estimates).
       </Text>
     </View>
   )

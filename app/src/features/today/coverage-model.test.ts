@@ -58,6 +58,8 @@ describe('coverage report and aims (§8)', () => {
       estimate: '≈1.5',
       days: '0 of 2 days',
     })
+    expect(report.shades.chest).toBe(1)
+    expect(report.shades.triceps).toBe(0.5)
     expect(JSON.stringify(report)).not.toMatch(/sufficient|deficient|optimal/i)
   })
 })

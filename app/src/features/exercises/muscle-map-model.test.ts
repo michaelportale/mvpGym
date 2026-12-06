@@ -1,6 +1,11 @@
 import { CATALOGUE, MUSCLES } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
-import { MUSCLE_REGIONS, muscleMapSummary, muscleShades } from './muscle-map-model.ts'
+import {
+  loadMapSummary,
+  MUSCLE_REGIONS,
+  muscleMapSummary,
+  muscleShades,
+} from './muscle-map-model.ts'
 
 const squat = CATALOGUE.find((e) => e.id === 'Barbell_Full_Squat')
 if (squat === undefined) throw new Error('catalogue changed')
@@ -29,5 +34,14 @@ describe('muscle map model', () => {
     expect(muscleMapSummary({ primary: ['chest'], secondary: [] })).toBe(
       'Body diagram: works chest.',
     )
+  })
+})
+
+describe('muscle-load map (§8)', () => {
+  it('summarises the most-worked muscles in one sentence and says when nothing counted', () => {
+    expect(loadMapSummary({ chest: 1, triceps: 0.5, shoulders: 0.5, quads: 0 })).toBe(
+      'Body diagram of the last 7 days: most work on chest; also shoulders and triceps.',
+    )
+    expect(loadMapSummary({})).toBe('Body diagram of the last 7 days: nothing counted yet.')
   })
 })

@@ -113,3 +113,18 @@ export function muscleMapSummary(exercise: Pick<Exercise, 'primary' | 'secondary
   const main = `Body diagram: works ${list(exercise.primary)}`
   return also.length === 0 ? `${main}.` : `${main}; also ${list(also)}.`
 }
+
+/** A shade at or above this share of the most-worked muscle is named as "most work". */
+const MOST_WORK = 0.75
+
+/** The muscle-load map's VoiceOver label, from core's 0..1 shades (§8). */
+export function loadMapSummary(shades: Partial<Record<Muscle, number>>): string {
+  const worked = (Object.entries(shades) as [Muscle, number][])
+    .filter(([, shade]) => shade > 0)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+  if (worked.length === 0) return 'Body diagram of the last 7 days: nothing counted yet.'
+  const most = worked.filter(([, shade]) => shade >= MOST_WORK).map(([m]) => m)
+  const also = worked.filter(([, shade]) => shade < MOST_WORK).map(([m]) => m)
+  const main = `Body diagram of the last 7 days: most work on ${list(most)}`
+  return also.length === 0 ? `${main}.` : `${main}; also ${list(also)}.`
+}

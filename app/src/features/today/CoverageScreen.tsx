@@ -5,6 +5,7 @@ import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Screen, Stepper, Text } from '../../ui/index.ts'
+import { LoadMap } from '../exercises/MuscleMap.tsx'
 import { planOf } from '../plan/schedule-model.ts'
 import {
   type AimsDraft,
@@ -63,6 +64,7 @@ export function CoverageScreen() {
       <WhyLink title="How sets are counted" onPress={() => setWhy('coverage-counting')} />
       {message !== null && <Text accessibilityLiveRegion="polite">{message}</Text>}
       {report.empty !== null && <Text>{report.empty}</Text>}
+      {report.rows.length > 0 && <LoadMap shades={report.shades} />}
       {report.rows.map((row) => (
         <Card key={row.muscle}>
           <Text variant="headline" accessibilityRole="header">

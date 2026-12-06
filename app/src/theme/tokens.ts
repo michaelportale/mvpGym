@@ -56,6 +56,8 @@ export const opacity = {
   disabled: 0.4,
   /** A muscle worked secondarily on the muscle map (primary is full accent). */
   secondaryMuscle: 0.45,
+  /** The faintest worked muscle on the muscle-load map (the most worked is full accent). */
+  loadMuscleMin: 0.2,
 } as const
 
 /** Roughly iOS's largest accessibility text size (AX5) as React Native reports it. */
