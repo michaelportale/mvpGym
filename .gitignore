@@ -4,6 +4,8 @@ coverage/
 *.db
 *.db-wal
 *.db-shm
+# Exercise stills fetched by `npm run stills` (served by the server, never committed)
+exercise-stills/
 .DS_Store
 
 # Docs allowlist: only these may live in docs/

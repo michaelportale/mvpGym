@@ -330,8 +330,27 @@ describe('OpenAPI', () => {
         '/v1/agent-mutations/{id}/revert',
         '/v1/audit',
         '/v1/me',
+        '/v1/exercise-images/{id}/{frame}',
       ].sort(),
     )
+  })
+
+  it('documents the exercise stills route as a protected JPEG download', () => {
+    const still = openApi(false).paths['/v1/exercise-images/{id}/{frame}']?.get
+    expect(still).toMatchObject({
+      operationId: 'getExerciseImage',
+      security: secure,
+      responses: {
+        200: { content: { 'image/jpeg': { schema: { type: 'string' } } } },
+        401: expect.anything(),
+        403: expect.anything(),
+        404: expect.anything(),
+      },
+    })
+    expect(still?.parameters?.map((p) => [p.name, p.in, p.required])).toEqual([
+      ['id', 'path', true],
+      ['frame', 'path', true],
+    ])
   })
 
   it('documents agent tokens, review, sessions and audit as protected operations', () => {

@@ -434,6 +434,31 @@ export function openApi(passkeysEnabled: boolean) {
       parameters: pathId('Mutation ID'),
     },
   }
+  paths['/v1/exercise-images/{id}/{frame}'] = {
+    get: {
+      ...operation(
+        'getExerciseImage',
+        {
+          description: 'One still (JPEG) of a catalogue exercise: frame 0 starts, frame 1 ends',
+          headers: noStore,
+          // Response models JSON bodies; this one route answers with bytes.
+          content: {
+            'image/jpeg': { schema: { type: 'string', contentMediaType: 'image/jpeg' } },
+          } as unknown as ReturnType<typeof json>,
+        },
+        { errors: [401, 403, 404] },
+      ),
+      parameters: [
+        ...pathId('Catalogue exercise ID'),
+        {
+          name: 'frame',
+          in: 'path' as const,
+          required: true,
+          schema: { type: 'integer', minimum: 0, maximum: 1 },
+        },
+      ],
+    },
+  }
   paths['/v1/me'] = {
     get: operation(
       'getMe',
