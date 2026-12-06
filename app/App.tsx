@@ -16,7 +16,7 @@ export default function App() {
   useEffect(() => {
     host.requestSync()
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') host.requestSync()
+      if (state === 'active') host.foreground()
     })
     return () => sub.remove()
   }, [host])
@@ -25,7 +25,11 @@ export default function App() {
     <SafeAreaProvider>
       <AppProvider host={host}>
         <View style={styles.container}>
-          {status.state === 'signed_out' ? <LoginScreen /> : <Navigator />}
+          {status.state === 'signed_out' || status.state === 'unbound' ? (
+            <LoginScreen />
+          ) : (
+            <Navigator />
+          )}
         </View>
         <StatusBar style="light" />
       </AppProvider>

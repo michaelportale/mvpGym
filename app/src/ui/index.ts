@@ -14,6 +14,7 @@ export {
   GearIcon,
   PlanIcon,
   ProgressIcon,
+  SquawkIcon,
   TodayIcon,
 } from './icons.tsx'
 export { ListRow, type ListRowProps } from './ListRow.tsx'

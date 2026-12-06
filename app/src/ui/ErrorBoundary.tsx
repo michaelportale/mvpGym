@@ -9,16 +9,19 @@ interface Props {
   /** Given below a stack's root: the fallback also offers Back, a way out of a screen that
    * crashes on every render. */
   onBack?: () => void
+  /** F2: shares the local data, read straight from storage (resolves with a message, if any). */
+  onExport?: () => Promise<string | null>
 }
 
 interface State {
   failed: boolean
   attempt: number
+  exportMessage: string | null
 }
 
 /** A render crash shows a plain message, Retry (remounts the children) and Back when given (F2). */
 export class ErrorBoundary extends Component<Props, State> {
-  override state: State = { failed: false, attempt: 0 }
+  override state: State = { failed: false, attempt: 0, exportMessage: null }
 
   static getDerivedStateFromError(): Partial<State> {
     return { failed: true }
@@ -29,7 +32,11 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   retry = (): void => {
-    this.setState((prev) => ({ failed: false, attempt: prev.attempt + 1 }))
+    this.setState((prev) => ({ failed: false, attempt: prev.attempt + 1, exportMessage: null }))
+  }
+
+  export = (): void => {
+    void this.props.onExport?.().then((exportMessage) => this.setState({ exportMessage }))
   }
 
   override render(): ReactNode {
@@ -45,9 +52,15 @@ export class ErrorBoundary extends Component<Props, State> {
           This screen hit a problem
         </Text>
         <Text variant="secondary" tone="secondary">
-          Try again, or go back.
+          {`Your training on this phone is safe. Try again${this.props.onBack ? ', go back' : ''}${this.props.onExport ? ', or export it' : ''}.`}
         </Text>
         <Button title="Retry" onPress={this.retry} />
+        {this.props.onExport !== undefined && (
+          <Button variant="secondary" title="Export training" onPress={this.export} />
+        )}
+        {this.state.exportMessage !== null && (
+          <Text accessibilityLiveRegion="polite">{this.state.exportMessage}</Text>
+        )}
         {this.props.onBack !== undefined && (
           <Button variant="secondary" title="Back" onPress={this.props.onBack} />
         )}

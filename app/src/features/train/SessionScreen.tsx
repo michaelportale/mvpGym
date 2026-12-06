@@ -209,7 +209,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
 
   if (session === null) {
     return (
-      <Screen title="Train" sync>
+      <Screen title="Train" sync squawk="Train">
         <Empty title="This session is no longer here" message="It was finished or removed." />
       </Screen>
     )
@@ -496,7 +496,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   }
 
   return (
-    <Screen title={session.workout.name ?? 'Session'} sync scroll={false}>
+    <Screen title={session.workout.name ?? 'Session'} sync scroll={false} squawk="Session">
       <View style={styles.status}>
         <Elapsed startedAt={session.workout.startedAt} />
         <Button

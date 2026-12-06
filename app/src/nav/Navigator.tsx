@@ -2,6 +2,7 @@ import { type ReactElement, useCallback, useMemo, useRef, useState } from 'react
 import { StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useHost } from '../app-context.tsx'
+import { exportTraining } from '../features/diagnostics/DiagnosticsScreen.tsx'
 import { SettingsScreen } from '../features/settings/SettingsScreen.tsx'
 import { TABS, type TabDef } from '../features/tabs.tsx'
 import { colors, sizes, spacing } from '../theme/tokens.ts'
@@ -102,7 +103,10 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
                   key={entry.key}
                   style={[StyleSheet.absoluteFill, index !== stack.length - 1 && styles.hidden]}
                 >
-                  <ErrorBoundary onBack={nav.canGoBack ? nav.pop : undefined}>
+                  <ErrorBoundary
+                    onBack={nav.canGoBack ? nav.pop : undefined}
+                    onExport={exportTraining}
+                  >
                     <NavContext value={nav}>{entry.element}</NavContext>
                   </ErrorBoundary>
                 </View>

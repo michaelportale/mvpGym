@@ -1,10 +1,18 @@
 import { useEffect, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
-import { appServerUrl } from '../../platform.ts'
+import { parseServerUrl } from '../../config.ts'
+import { useNav } from '../../nav/nav-context.ts'
+import { appDevicePrefs, appServerUrl, buildServerUrl } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, confirm, Empty, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
+import { AgentAccessScreen } from '../agents/AgentAccessScreen.tsx'
+import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
+import { DiagnosticsScreen } from '../diagnostics/DiagnosticsScreen.tsx'
 import { HEALTH_UNAVAILABLE } from '../health/health-status.ts'
+import { ImportScreen } from '../import/ImportScreen.tsx'
+import { RemindersCard } from '../reminders/RemindersCard.tsx'
+import { SessionsScreen } from '../sessions/SessionsScreen.tsx'
 import { TrainPrefsCard } from '../train/TrainPrefsCard.tsx'
 import {
   type Account,
@@ -21,6 +29,7 @@ const UNITS = [
 
 export function SettingsScreen() {
   const host = useHost()
+  const nav = useNav()
   const view = useView()
   const account = accountFrom(view.list('settings'))
   return (
@@ -34,6 +43,37 @@ export function SettingsScreen() {
         </>
       )}
       <TrainPrefsCard />
+      <RemindersCard />
+      <Card>
+        <Text variant="headline" accessibilityRole="header">
+          Agents
+        </Text>
+        <ListRow
+          title="Agent access"
+          detail="Tokens for an agent such as an MCP coach"
+          onPress={() => nav.push(<AgentAccessScreen />)}
+        />
+        <ListRow
+          title="Agent changes"
+          detail="Review and undo what agents changed"
+          onPress={() => nav.push(<AgentChangesScreen />)}
+        />
+      </Card>
+      <Card>
+        <Text variant="headline" accessibilityRole="header">
+          Data
+        </Text>
+        <ListRow
+          title="Import workouts"
+          detail="From a Strong, Hevy, FitNotes or Gravl CSV"
+          onPress={() => nav.push(<ImportScreen />)}
+        />
+        <ListRow
+          title="Diagnostics"
+          detail="Sync, held changes, export, storage check, squawks"
+          onPress={() => nav.push(<DiagnosticsScreen />)}
+        />
+      </Card>
       <Card>
         <Text variant="headline" accessibilityRole="header">
           Apple Health
@@ -41,12 +81,12 @@ export function SettingsScreen() {
         <ListRow title="Apple Health" value="Unavailable" />
         <Text tone="secondary">{HEALTH_UNAVAILABLE}</Text>
       </Card>
-      <Card>
-        <Text variant="headline" accessibilityRole="header">
-          Server
-        </Text>
-        <ListRow title="Address" value={appServerUrl()} />
-      </Card>
+      <ServerCard />
+      <ListRow
+        title="Sessions and devices"
+        detail="Where you are signed in"
+        onPress={() => nav.push(<SessionsScreen />)}
+      />
       <Button
         variant="destructive"
         title="Sign out"
@@ -171,6 +211,73 @@ function GoalCard({ account }: { account: Account }) {
       <Text variant="caption" tone="secondary">
         Shown as a dashed line on the Progress body-weight chart. Leave blank for no goal.
       </Text>
+    </Card>
+  )
+}
+
+/** D23: the server address is editable (for the move to the Mac mini); it applies on next launch. */
+function ServerCard() {
+  const announcer = useAnnouncer()
+  const prefs = appDevicePrefs()
+  const [saved, setSaved] = useState(() => prefs.get('serverUrl'))
+  const [typed, setTyped] = useState(saved ?? appServerUrl())
+  const [error, setError] = useState<string | null>(null)
+  const inUse = appServerUrl()
+  const next = saved ?? buildServerUrl()
+
+  function save() {
+    const parsed = parseServerUrl(typed)
+    if (!parsed.ok) {
+      setError(parsed.reason)
+      announcer.failure(parsed.reason)
+      return
+    }
+    setError(null)
+    setTyped(parsed.url)
+    if (parsed.url === next) return
+    try {
+      if (parsed.url === buildServerUrl()) prefs.remove('serverUrl')
+      else prefs.set('serverUrl', parsed.url)
+      setSaved(parsed.url === buildServerUrl() ? null : parsed.url)
+      announcer.success('Server address saved. It is used the next time you open the app.')
+    } catch {
+      setError('Not saved. This phone could not store it.')
+    }
+  }
+
+  return (
+    <Card>
+      <Text variant="headline" accessibilityRole="header">
+        Server
+      </Text>
+      <TextField
+        label="Server address"
+        value={typed}
+        onChangeText={setTyped}
+        onEndEditing={save}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        returnKeyType="done"
+        error={error}
+      />
+      <Text variant="caption" tone="secondary">
+        {next === inUse
+          ? `In use: ${inUse}`
+          : `In use until you next open the app: ${inUse}. Then: ${next}.`}
+      </Text>
+      {saved !== null && (
+        <Button
+          variant="secondary"
+          title="Use the built-in address"
+          onPress={() => {
+            prefs.remove('serverUrl')
+            setSaved(null)
+            setTyped(buildServerUrl())
+            setError(null)
+          }}
+        />
+      )}
     </Card>
   )
 }

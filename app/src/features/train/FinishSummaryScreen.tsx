@@ -6,6 +6,7 @@ import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Empty, ListRow, Screen, Text } from '../../ui/index.ts'
+import { ExportCard } from '../diagnostics/DiagnosticsScreen.tsx'
 import { clockText, loadText, wallTime } from './format.ts'
 import { nextTimeLines, nextTimeReason } from './next-time.ts'
 import { finishSummary } from './session-model.ts'
@@ -70,6 +71,7 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
         </Card>
       )}
       <NextTime workoutId={workoutId} unit={unit} onWhy={setWhy} />
+      <ExportCard />
       <Button title="Done" onPress={nav.pop} />
       <WhyThisSheet id={why} onClose={() => setWhy(null)} />
     </Screen>

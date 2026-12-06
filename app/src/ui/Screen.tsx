@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { SquawkButton } from '../components/SquawkButton.tsx'
 import { SyncBadge } from '../components/SyncBadge.tsx'
 import { useNav } from '../nav/nav-context.ts'
 import { colors, MIN_TARGET, spacing } from '../theme/tokens.ts'
@@ -14,6 +15,8 @@ export interface ScreenProps {
   sync?: boolean
   /** Scrolls by default; pass false for a screen that lays out its own fixed regions. */
   scroll?: boolean
+  /** F3: show the squawk button (Train and Progress), naming this screen in the note. */
+  squawk?: string
   children: ReactNode
 }
 
@@ -21,7 +24,7 @@ export interface ScreenProps {
  * A screen inside the navigator: safe area, a header with Back below a stack's root and the
  * Settings gear on a tab root, a large title, then the content (scrolling, keyboard-aware).
  */
-export function Screen({ title, sync = false, scroll = true, children }: ScreenProps) {
+export function Screen({ title, sync = false, scroll = true, squawk, children }: ScreenProps) {
   const nav = useNav()
   const insets = useSafeAreaInsets()
   const bottom = nav.hasTabBar ? 0 : insets.bottom
@@ -46,6 +49,7 @@ export function Screen({ title, sync = false, scroll = true, children }: ScreenP
           </Tap>
         )}
         <View style={styles.fill} />
+        {squawk !== undefined && <SquawkButton screen={squawk} />}
         {sync && <SyncBadge />}
         {nav.openSettings !== null && (
           <Tap onPress={nav.openSettings} accessibilityLabel="Settings" style={styles.barButton}>

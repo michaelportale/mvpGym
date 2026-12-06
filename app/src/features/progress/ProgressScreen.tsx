@@ -43,7 +43,7 @@ export function ProgressScreen() {
   const [why, setWhy] = useState<RuleId | null>(null)
   const progress = model.build(view, { ...ctx, range, weeksBack })
   return (
-    <Screen title="Progress" sync>
+    <Screen title="Progress" sync squawk="Progress">
       <BodyCard body={progress.body} range={range} onRange={setRange} />
       <BodyLinksCard />
       <StrengthCard strength={progress.strength} onWhy={() => setWhy('e1rm-formula')} />

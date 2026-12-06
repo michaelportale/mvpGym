@@ -5,6 +5,7 @@ import { useNav } from '../../nav/nav-context.ts'
 import { fetchAppAgentChanges } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Chip, ListRow, Screen, Text } from '../../ui/index.ts'
+import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
 import { deviceNow } from '../train/clock.ts'
 import { newRowId, useSessionStore, useStartSession } from '../train/use-train.ts'
 import { AdjustScreen } from './AdjustScreen.tsx'
@@ -171,9 +172,10 @@ export function TodayScreen() {
   )
 }
 
-/** A read-only notice of agent changes not yet seen; review and revert come later. */
+/** A notice of agent changes not yet seen, linking to the review screen (F10). */
 function AgentBanner() {
   const store = useSessionStore()
+  const nav = useNav()
   const [changes, setChanges] = useState<AgentChange[]>([])
   const [seen, setSeen] = useState(() => store.agentSeenSeq())
   useEffect(() => {
@@ -190,6 +192,12 @@ function AgentBanner() {
   return (
     <Card>
       <Text accessibilityLiveRegion="polite">{banner.text}</Text>
+      <Button
+        variant="secondary"
+        title="Review changes"
+        accessibilityHint="Lists what agents changed, with Undo"
+        onPress={() => nav.push(<AgentChangesScreen />)}
+      />
       <Button
         variant="secondary"
         title="Got it"

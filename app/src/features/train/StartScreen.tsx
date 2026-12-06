@@ -26,7 +26,7 @@ export function StartScreen() {
   }
 
   return (
-    <Screen title="Train" sync>
+    <Screen title="Train" sync squawk="Train">
       {error !== null && (
         <Text tone="danger" accessibilityLiveRegion="polite">
           {error}

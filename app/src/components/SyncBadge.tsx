@@ -1,64 +1,33 @@
-import { useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { StyleSheet } from 'react-native'
 import { useHost, useNow } from '../app-context.tsx'
+import { DiagnosticsScreen } from '../features/diagnostics/DiagnosticsScreen.tsx'
+import { useNav } from '../nav/nav-context.ts'
 import { syncLabel } from '../sync/sync-status.ts'
 import { useSyncStatus } from '../sync/use-sync-status.ts'
 import { colors, radii, sizes, spacing } from '../theme/tokens.ts'
-import { Button, confirm, ListRow, Sheet, Tap, Text } from '../ui/index.ts'
+import { Tap, Text } from '../ui/index.ts'
 
-/** Sync state, pending count and time since the last sync; tap to see and discard held writes. */
+/** Sync state, pending count and time since the last sync; tap for Diagnostics (F1). */
 export function SyncBadge() {
   const host = useHost()
+  const nav = useNav()
   const status = useSyncStatus(host)
   const now = useNow(30_000)
-  const [open, setOpen] = useState(false)
-  const held = status.quarantined
-  const label = `${syncLabel(status, now)}${held.length > 0 ? ` · ${held.length} held` : ''}`
-
-  async function discard(id: string, name: string) {
-    const ok = await confirm({
-      title: `Discard ${name}?`,
-      message: 'The server refused this change. Discarding removes it from this phone.',
-      confirmLabel: 'Discard',
-      destructive: true,
-    })
-    if (ok) host.engine.discard(id)
-  }
+  const held = status.quarantined.length + status.blocked
+  const label = `${syncLabel(status, now)}${held > 0 ? ` · ${held} held` : ''}`
+  const attention = held > 0 || status.state === 'unbound'
 
   return (
-    <>
-      <Tap
-        onPress={() => setOpen(true)}
-        style={styles.badge}
-        accessibilityLabel={`Sync: ${label}`}
-        accessibilityHint="Shows sync details"
-      >
-        <Text variant="caption" tone={held.length > 0 ? 'danger' : 'secondary'} numberOfLines={1}>
-          {label}
-        </Text>
-      </Tap>
-      <Sheet visible={open} title="Sync" onClose={() => setOpen(false)}>
-        <View style={styles.sheet}>
-          <Text variant="body">{label}</Text>
-          {held.length === 0 ? (
-            <Text variant="secondary" tone="secondary">
-              Nothing is held back.
-            </Text>
-          ) : (
-            held.map((m) => (
-              <View key={m.id} style={styles.held}>
-                <ListRow title={m.name} detail={m.error ?? 'Refused by the server'} />
-                <Button
-                  variant="destructive"
-                  title={`Discard ${m.name}`}
-                  onPress={() => void discard(m.id, m.name)}
-                />
-              </View>
-            ))
-          )}
-        </View>
-      </Sheet>
-    </>
+    <Tap
+      onPress={() => nav.push(<DiagnosticsScreen />)}
+      style={styles.badge}
+      accessibilityLabel={`Sync: ${label}`}
+      accessibilityHint="Opens Diagnostics: sync details and held changes"
+    >
+      <Text variant="caption" tone={attention ? 'danger' : 'secondary'} numberOfLines={1}>
+        {label}
+      </Text>
+    </Tap>
   )
 }
 
@@ -70,6 +39,4 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: colors.surfaceRaised,
   },
-  sheet: { gap: spacing.md, paddingBottom: spacing.lg },
-  held: { gap: spacing.sm },
 })

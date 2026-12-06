@@ -23,6 +23,16 @@ export function GearIcon({ color, size = sizes.icon }: IconProps) {
   )
 }
 
+/** A speech bubble with an exclamation mark: the squawk button ("this annoyed me"). */
+export function SquawkIcon({ color, size = sizes.icon }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+      <Path d="M4 5h16v11H9l-5 4z" stroke={color} {...stroke} />
+      <Path d="M12 8v4M12 14.5v0.5" stroke={color} {...stroke} />
+    </Svg>
+  )
+}
+
 export function ChevronLeftIcon({ color, size = sizes.icon }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>

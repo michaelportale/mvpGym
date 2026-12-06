@@ -24,6 +24,12 @@ export interface EngineHost {
   subscribe(listener: () => void): () => void
   /** Debounced 2 s, never awaited by UI. A no-op while signed out. */
   requestSync(): void
+  /** The app came to the foreground: sync unless the last attempt was under a minute ago. */
+  foreground(): void
+  /** Diagnostics' "Sync now": runs at once; resolves when that sync ends. */
+  syncNow(): Promise<void>
+  /** The history-reset notice was shown; it is not shown again. */
+  acknowledgeHistoryReset(): void
   /** `other_account`: this phone's data belongs to another login; it is never pushed under this one. */
   signIn(
     login: string,
@@ -37,6 +43,8 @@ export const SYNC_DEBOUNCE_MS = 2000
 /** Retry delays after an offline sync: 15 s, doubling, at most 5 minutes. */
 export const RETRY_BASE_MS = 15_000
 export const RETRY_MAX_MS = 5 * 60_000
+/** A return to the foreground syncs only when the last attempt is at least this old. */
+export const FOREGROUND_SYNC_MS = 60_000
 const DEVICE = 'iPhone'
 
 export function createEngineHost(deps: {
@@ -58,6 +66,11 @@ export function createEngineHost(deps: {
   const listeners = new Set<() => void>()
   let lastSyncedAt: string | null = null
   let lastOutcome: 'synced' | 'offline' | null = null
+  let lastAttemptMs: number | null = null
+  let blocked = 0
+  let historyResetAt: string | null = null
+  /** A sign-in found this phone's data belongs to another account; cleared by a good sign-in. */
+  let unbound = false
   let timerPending = false
   let running = false
   let rerun = false
@@ -81,9 +94,15 @@ export function createEngineHost(deps: {
       return
     }
     running = true
+    lastAttemptMs = deps.now()
     notify()
+    const historyBefore = storage.historyId()
     try {
       const report = await inner.sync()
+      blocked = report.blocked.length
+      const historyAfter = storage.historyId()
+      if (historyBefore !== null && historyAfter !== null && historyAfter !== historyBefore)
+        historyResetAt = new Date(deps.now()).toISOString()
       if (report.outcome === 'synced') {
         lastOutcome = 'synced'
         lastSyncedAt = new Date(deps.now()).toISOString()
@@ -120,7 +139,7 @@ export function createEngineHost(deps: {
   }
 
   function requestSync(): void {
-    if (timerPending || tokenStore.get() === null) return
+    if (timerPending || unbound || tokenStore.get() === null) return
     timerPending = true
     deps.setTimer(() => {
       timerPending = false
@@ -151,8 +170,9 @@ export function createEngineHost(deps: {
     engine,
     status() {
       const pending = inner.pending()
-      const state: SyncStatus['state'] =
-        tokenStore.get() === null
+      const state: SyncStatus['state'] = unbound
+        ? 'unbound'
+        : tokenStore.get() === null
           ? 'signed_out'
           : running
             ? 'syncing'
@@ -163,7 +183,13 @@ export function createEngineHost(deps: {
         state,
         lastSyncedAt,
         pending: pending.filter((m) => m.state !== 'quarantined').length,
+        queued: pending.filter((m) => m.state === 'queued').length,
+        acked: pending.filter((m) => m.state === 'acked').length,
         quarantined: pending.filter((m) => m.state === 'quarantined'),
+        blocked,
+        lastAttemptAt: lastAttemptMs === null ? null : new Date(lastAttemptMs).toISOString(),
+        historyId: storage.historyId(),
+        historyResetAt,
       }
     },
     subscribe(listener) {
@@ -173,6 +199,19 @@ export function createEngineHost(deps: {
       }
     },
     requestSync,
+    foreground() {
+      if (lastAttemptMs !== null && deps.now() - lastAttemptMs < FOREGROUND_SYNC_MS) return
+      requestSync()
+    },
+    async syncNow() {
+      if (unbound || tokenStore.get() === null) return
+      await runSync()
+    },
+    acknowledgeHistoryReset() {
+      if (historyResetAt === null) return
+      historyResetAt = null
+      notify()
+    },
     async signIn(loginName, password) {
       let session: { token: string; userId: string }
       try {
@@ -195,9 +234,11 @@ export function createEngineHost(deps: {
       if (inner.bindUser(session.userId) === 'mismatch') {
         // This replica's queue belongs to another account; never push it under this login.
         tokenStore.set(null)
+        unbound = true
         notify()
         return 'other_account'
       }
+      unbound = false
       lastOutcome = null
       notify()
       requestSync()

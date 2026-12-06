@@ -19,12 +19,12 @@ export function HistoryScreen() {
   const { all } = model.build(view, { ...ctx, range: DEFAULT_RANGE, weeksBack: 0 }).history
   if (all.length === 0)
     return (
-      <Screen title="History">
+      <Screen title="History" squawk="History">
         <Empty title="No finished workouts yet." />
       </Screen>
     )
   return (
-    <Screen title="History">
+    <Screen title="History" squawk="History">
       <Card>
         {all.slice(0, count).map((w) => (
           <ListRow
