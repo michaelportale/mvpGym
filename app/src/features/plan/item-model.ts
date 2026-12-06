@@ -26,6 +26,8 @@ import {
 export interface ItemContext {
   exercise: Pick<Exercise, 'id' | 'primary' | 'loadKind'>
   unit: Unit
+  /** History, for the rule picker (Triple needs a bodyweight lift logged with load). */
+  workouts: readonly Workout[]
 }
 
 export interface ItemDraft {
@@ -34,6 +36,8 @@ export interface ItemDraft {
   stepText: string
   /** The flat item before pyramid sets were switched on, so switching off gives it back. */
   flat: RoutineItem | null
+  /** Pyramid sets whose typed planned load is not a weight; saving waits until fixed. */
+  badLoads: number[]
 }
 
 export type ItemAction =
@@ -52,6 +56,8 @@ export type ItemAction =
   | { type: 'preset'; id: PyramidPresetId }
   | { type: 'pyramidReps'; index: number; reps: number | null }
   | { type: 'pyramidRest'; index: number; restSeconds: number | null }
+  /** The set's optional planned load as typed, in the user's unit; blank clears it. */
+  | { type: 'pyramidLoad'; index: number; text: string }
   | { type: 'pyramidAdd' }
   | { type: 'pyramidRemove'; index: number }
   | { type: 'intensifier'; kind: 'none' | Intensifier['kind'] }
@@ -68,7 +74,7 @@ function stepTextOf(item: RoutineItem): string {
 }
 
 export function openDraft(item: RoutineItem): ItemDraft {
-  return { item: normalized(item), stepText: stepTextOf(item), flat: null }
+  return { item: normalized(item), stepText: stepTextOf(item), flat: null, badLoads: [] }
 }
 
 /** v2 fields absent on old rows read as null, so an untouched draft compares equal. */
@@ -200,13 +206,19 @@ function reduce(draft: ItemDraft, action: ItemAction, ctx: ItemContext): ItemDra
     case 'pyramid':
       if (action.on) {
         if (item.pyramid) return draft
-        return { ...draft, item: pyramidOn(item), flat: item }
+        return { ...draft, item: pyramidOn(item), flat: item, badLoads: [] }
       }
       if (!item.pyramid) return draft
       // Switching straight back gives the flat item back as it was, rule included.
       if (draft.flat !== null && samePyramid(pyramidOn(draft.flat), item))
-        return { ...draft, item: draft.flat, stepText: stepTextOf(draft.flat), flat: null }
-      return { ...draft, item: pyramidOff(item), stepText: '', flat: null }
+        return {
+          ...draft,
+          item: draft.flat,
+          stepText: stepTextOf(draft.flat),
+          flat: null,
+          badLoads: [],
+        }
+      return { ...draft, item: pyramidOff(item), stepText: '', flat: null, badLoads: [] }
     case 'preset':
       return item.pyramid ? set(pyramidFromPreset(item, action.id)) : draft
     case 'pyramidReps':
@@ -227,6 +239,22 @@ function reduce(draft: ItemDraft, action: ItemAction, ctx: ItemContext): ItemDra
           ),
         ),
       )
+    case 'pyramidLoad': {
+      if (!item.pyramid) return draft
+      const text = action.text.trim()
+      const value = Number(text)
+      const others = draft.badLoads.filter((i) => i !== action.index)
+      if (text !== '' && (!Number.isFinite(value) || value < 0))
+        return { ...draft, badLoads: [...others, action.index] }
+      const load = text === '' ? null : { value, unit: ctx.unit }
+      return {
+        ...draft,
+        badLoads: others,
+        item: onPyramid(item, (pyramid) =>
+          pyramid.map((s, i) => (i === action.index ? { ...s, load } : s)),
+        ),
+      }
+    }
     case 'pyramidAdd':
       return set(
         onPyramid(item, (pyramid) => {
@@ -237,11 +265,15 @@ function reduce(draft: ItemDraft, action: ItemAction, ctx: ItemContext): ItemDra
         }),
       )
     case 'pyramidRemove':
-      return set(
-        onPyramid(item, (pyramid) =>
-          pyramid.length <= 1 ? pyramid : pyramid.filter((_, i) => i !== action.index),
+      // Typed loads are keyed by position, which shifts: start their checks afresh.
+      return {
+        ...set(
+          onPyramid(item, (pyramid) =>
+            pyramid.length <= 1 ? pyramid : pyramid.filter((_, i) => i !== action.index),
+          ),
         ),
-      )
+        badLoads: [],
+      }
     case 'intensifier':
       if (action.kind === 'none') return set({ ...item, intensifier: null })
       if (item.intensifier?.kind === action.kind) return draft
@@ -296,12 +328,14 @@ export function reduceItem(draft: ItemDraft, action: ItemAction, ctx: ItemContex
 /** The rule picker's options; empty for a pyramid item (pyramids are never progressed). */
 export function ruleOptions(draft: ItemDraft, ctx: ItemContext): ProgressionKind[] {
   if (draft.item.pyramid) return []
-  return ruleChoices(ctx.exercise, draft.item.progression.kind)
+  return ruleChoices(ctx.exercise, draft.item.progression.kind, ctx.workouts)
 }
 
 export const PYRAMID_RULE_NOTE = 'Pyramid sets follow your last session, not a progression rule.'
 
-export function itemErrors(draft: ItemDraft): { step?: string; item?: string } {
+export function itemErrors(draft: ItemDraft): { step?: string; load?: string; item?: string } {
+  if (draft.item.pyramid && draft.badLoads.length > 0)
+    return { load: 'Enter a weight of 0 or more, or leave it empty.' }
   if (draft.item.progression.kind !== 'none') {
     const value = Number(draft.stepText.trim())
     if (draft.stepText.trim() === '' || !Number.isFinite(value) || value <= 0)

@@ -66,7 +66,7 @@ export function stationChoices(view: RowReader, exerciseId: string): Station[] {
 /** A station's name for display, including an archived one (history keeps it). */
 export function stationName(view: RowReader, id: string | null | undefined): string | null {
   if (id === null || id === undefined) return null
-  const row = view.read('stations', id)
+  const row = view.readArchived('stations', id)
   return typeof row?.name === 'string' ? row.name : null
 }
 

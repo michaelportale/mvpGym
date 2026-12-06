@@ -758,8 +758,18 @@ export function startFromRoutine(
 ): string {
   assertNoOpenWorkout(engine)
   const view = engine.view()
-  const routine = routineOf(view, routineId)
-  if (routine === null) throw new RangeError(`no routine ${routineId}`)
+  const stored = routineOf(view, routineId)
+  if (stored === null) throw new RangeError(`no routine ${routineId}`)
+  // C1: a deleted station still labels history, but a new session never links it (the store
+  // refuses new links to an archived station), so its sets start without one.
+  const routine = {
+    ...stored,
+    items: stored.items.map((item) =>
+      typeof item.stationId === 'string' && view.read('stations', item.stationId) === undefined
+        ? { ...item, stationId: null }
+        : item,
+    ),
+  }
   const plan = planSession(routine, lookupOf(view), workoutsOf(view))
   const workoutId = deps.newId()
   const writes = startSessionMutations(routine, plan, {

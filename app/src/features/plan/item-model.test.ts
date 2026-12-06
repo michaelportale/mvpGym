@@ -1,6 +1,7 @@
-import { exerciseById, type RoutineItem } from '@gym-next/core'
+import { exerciseById, type RoutineItem, type Workout } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
-import { BENCH, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
+import { startFromRoutine, workoutOf, workoutsOf } from '../train/session-model.ts'
+import { BENCH, history, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
 import {
   canSave,
   type ItemContext,
@@ -18,7 +19,11 @@ const exercise = (id: string) => {
   if (found === undefined) throw new Error(id)
   return found
 }
-const ctx = (id = BENCH): ItemContext => ({ exercise: exercise(id), unit: 'kg' })
+const ctx = (id = BENCH, workouts: Workout[] = []): ItemContext => ({
+  exercise: exercise(id),
+  unit: 'kg',
+  workouts,
+})
 
 function item(over: Partial<RoutineItem> = {}): RoutineItem {
   return {
@@ -48,6 +53,19 @@ describe('item sheet model (P1, P2)', () => {
     })
     expect(ruleOptions(openDraft(onTriple), pushups)).toContain('triple')
     expect(ruleOptions(openDraft(item()), ctx())).toContain('triple')
+  })
+
+  it('rule picker offers triple for a bodyweight exercise logged with load', () => {
+    const { engine } = onDb()
+    history(engine, null, [{ exerciseId: 'Pushups', kg: 10, reps: 8 }])
+    const weighted = ctx('Pushups', workoutsOf(engine.view()))
+    expect(ruleOptions(openDraft(item({ exerciseId: 'Pushups' })), weighted)).toContain('triple')
+    const { engine: bare } = onDb()
+    history(bare, null, [{ exerciseId: 'Pushups', kg: 0, reps: 8 }])
+    const unloaded = ctx('Pushups', workoutsOf(bare.view()))
+    expect(ruleOptions(openDraft(item({ exerciseId: 'Pushups' })), unloaded)).not.toContain(
+      'triple',
+    )
   })
 
   it('picking triple writes the default ceiling min(10, sets + 2)', () => {
@@ -170,5 +188,33 @@ describe('item sheet model (P1, P2)', () => {
     expect(d.item.note).toBe('slow down')
     d = reduceItem(d, { type: 'note', text: '   ' }, ctx())
     expect(d.item.note).toBeNull()
+  })
+
+  it('a pyramid set planned load is edited in the user unit, saved, and opens the session', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    const stored = routineOf(engine.view(), routineId)?.items[0]
+    if (stored === undefined) throw new Error('no item')
+    let d = reduceItem(openDraft(stored), { type: 'pyramid', on: true }, ctx(SQUAT))
+    d = reduceItem(d, { type: 'pyramidLoad', index: 1, text: '60' }, ctx(SQUAT))
+    expect(d.item.pyramid?.map((s) => s.load)).toEqual([null, { value: 60, unit: 'kg' }])
+    const bad = reduceItem(d, { type: 'pyramidLoad', index: 0, text: 'x' }, ctx(SQUAT))
+    expect(itemErrors(bad).load).toBe('Enter a weight of 0 or more, or leave it empty.')
+    expect(canSave(bad)).toBe(false)
+    const cleared = reduceItem(bad, { type: 'pyramidLoad', index: 0, text: ' ' }, ctx(SQUAT))
+    expect(canSave(cleared)).toBe(true)
+    expect(saveItem(engine, stored, cleared).status).toBe('saved')
+    expect(routineOf(engine.view(), routineId)?.items[0]?.pyramid?.[1]?.load).toEqual({
+      value: 60,
+      unit: 'kg',
+    })
+    const workoutId = startFromRoutine(engine, routineId, {
+      now: () => '2026-12-05T18:30:00.000+01:00',
+      newId,
+    })
+    expect(workoutOf(engine.view(), workoutId)?.sets.map((s) => s.load)).toEqual([
+      null,
+      { value: 60, unit: 'kg' },
+    ])
   })
 })

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { startFromRoutine, workoutOf } from '../train/session-model.ts'
 import { BENCH, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
 import { openDraft, reduceItem, saveItem } from './item-model.ts'
 import { routineOf } from './plan-model.ts'
@@ -8,6 +9,7 @@ import {
   deleteStation,
   saveStation,
   stationChoices,
+  stationName,
   stationsOf,
 } from './stations-model.ts'
 
@@ -60,11 +62,46 @@ describe('stations model (P7)', () => {
       {
         exercise: { id: SQUAT, primary: ['quads'], loadKind: 'external' },
         unit: 'kg',
+        workouts: [],
       },
     )
     expect(saveItem(engine, stored, draft).status).toBe('saved')
     expect(routineOf(engine.view(), routineId)?.items[0]?.stationId).toBe(saved.id)
     expect(deleteStation(engine, saved.id).status).toBe('saved')
     expect(stationsOf(engine.view())).toEqual([])
+  })
+
+  it('a deleted station still labels the item and history, and a new session skips it', () => {
+    const { engine } = onDb()
+    const saved = saveStation(
+      engine,
+      { ...blankStation(), name: 'Rack 1', equipment: 'barbell', exerciseIds: [SQUAT] },
+      null,
+      deps,
+    )
+    if (saved.status !== 'saved') throw new Error('station')
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    const stored = routineOf(engine.view(), routineId)?.items[0]
+    if (stored === undefined) throw new Error('item')
+    engine.mutate('updateRoutineItem', { id: stored.id, patch: { stationId: saved.id } })
+    const at = '2026-12-05T18:30:00.000+01:00'
+    const first = startFromRoutine(engine, routineId, { now: () => at, newId })
+    engine.mutate('updateWorkout', {
+      id: first,
+      patch: { endedAt: '2026-12-05T19:30:00.000+01:00' },
+    })
+    expect(deleteStation(engine, saved.id).status).toBe('saved')
+    const view = engine.view()
+    const historySet = workoutOf(view, first)?.sets[0]
+    expect(historySet?.stationId).toBe(saved.id)
+    expect(stationName(view, historySet?.stationId)).toBe('Rack 1')
+    expect(stationName(view, routineOf(view, routineId)?.items[0]?.stationId)).toBe('Rack 1')
+    // The next session no longer links the archived station (the store refuses new links to it).
+    const second = startFromRoutine(engine, routineId, {
+      now: () => '2026-12-05T20:00:00.000+01:00',
+      newId,
+    })
+    expect(workoutOf(engine.view(), second)?.sets.every((s) => s.stationId == null)).toBe(true)
+    expect(routineOf(engine.view(), routineId)?.items[0]?.stationId).toBe(saved.id)
   })
 })

@@ -21,6 +21,7 @@ import {
   Text,
   TextField,
 } from '../../ui/index.ts'
+import { displayLoad } from '../train/format.ts'
 import { lookupOf, trainingSettings, workoutsOf } from '../train/session-model.ts'
 import { useUnit } from '../train/use-train.ts'
 import {
@@ -77,7 +78,8 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const haptics = useHaptics()
   const [draft, setDraft] = useState<ItemDraft>(() => openDraft(engineItem))
   const [error, setError] = useState<string | null>(null)
-  const ctx = { exercise, unit }
+  const workouts = workoutsOf(view)
+  const ctx = { exercise, unit, workouts }
   const act = (action: ItemAction) => setDraft((d) => reduceItem(d, action, ctx))
   const item = draft.item
   const rule = item.progression
@@ -85,7 +87,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const rules = ruleOptions(draft, ctx)
   const stations = stationChoices(view, exercise.id)
   const currentStation = stationName(view, item.stationId)
-  const targets = itemTargets(item, exercise, workoutsOf(view))
+  const targets = itemTargets(item, exercise, workouts)
   const restDefault =
     trainingSettings(view).restSeconds ?? ruleValue('rest-defaults', 'restSeconds')
   const restStep = ruleValue('rest-defaults', 'adjustSeconds')
@@ -268,7 +270,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
             ))}
             {item.pyramid.map((set, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: pyramid sets are positions, not rows
-              <View key={index} style={styles.pyramidSet}>
+              <View key={`${index}-${item.pyramid?.length}`} style={styles.pyramidSet}>
                 <Stepper
                   label={`Set ${index + 1} reps`}
                   valueText={set.reps === null ? 'as many as possible' : String(set.reps)}
@@ -283,6 +285,14 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
                       reps: set.reps === null || set.reps <= 1 ? null : set.reps - 1,
                     })
                   }
+                />
+                <TextField
+                  label={`Set ${index + 1} weight, ${unit}, optional`}
+                  defaultValue={
+                    set.load === null ? '' : String(displayLoad(set.load, unit)?.value ?? '')
+                  }
+                  keyboardType="decimal-pad"
+                  onChangeText={(text) => act({ type: 'pyramidLoad', index, text })}
                 />
                 <Stepper
                   label={`Rest after set ${index + 1}`}
@@ -304,6 +314,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
                 )}
               </View>
             ))}
+            {errors.load !== undefined && <Text tone="danger">{errors.load}</Text>}
             {item.pyramid.length < MAX_ITEM_SETS && (
               <Button
                 variant="secondary"
@@ -380,8 +391,12 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
         ))}
         {item.stationId !== null && !stations.some((s) => s.id === item.stationId) && (
           <ListRow
-            title={currentStation ?? 'Removed station'}
-            detail="No longer lists this exercise"
+            title={currentStation ?? 'Station'}
+            detail={
+              view.read('stations', item.stationId ?? '') === undefined
+                ? 'Deleted; new sessions start without it'
+                : 'No longer lists this exercise'
+            }
             selected
           />
         )}
