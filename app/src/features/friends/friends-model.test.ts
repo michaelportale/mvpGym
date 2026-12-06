@@ -72,6 +72,10 @@ describe('friends codes', () => {
     expect(codeError('')).toBe('Enter the 10-character code your friend sent.')
     expect(codeError('ABC')).toBe('Enter the 10-character code your friend sent.')
     expect(codeError('ABCDE-1234!')).toBe('Enter the 10-character code your friend sent.')
+    // Codes never contain U, so one is a typo: refused here rather than spent as a wrong guess.
+    expect(codeError('ABCDU-12345')).toBe('Enter the 10-character code your friend sent.')
+    // O, I and L are read as 0 and 1 by the server, so they stay allowed.
+    expect(codeError('ABCDO-1IL45')).toBeNull()
   })
 
   it('accepting a code names the new friend; refusals are plain words', async () => {

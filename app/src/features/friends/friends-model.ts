@@ -31,7 +31,8 @@ export interface FriendEntry {
 type Failed = { kind: 'failed'; message: string }
 
 const CODE_LENGTH = 10
-const CODE_SYMBOLS = /^[0-9A-Z]+$/
+/** The server's alphabet (no U), plus O, I and L, which it reads as 0 and 1. */
+const CODE_SYMBOLS = /^[0-9A-TV-Z]+$/
 const CODE_HELP = 'Enter the 10-character code your friend sent.'
 
 /** Short names for the four main lifts; other exercises keep their own name. */
