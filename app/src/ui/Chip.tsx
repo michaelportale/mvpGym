@@ -8,14 +8,16 @@ export interface ChipProps {
   label: string
   selected: boolean
   onPress: () => void
+  /** Spoken instead of a terse label ("3 months" for "3M"). */
+  accessibilityLabel?: string
 }
 
 /** A filter choice: a tick and an outline mark the chosen one (never colour alone). */
-export function Chip({ label, selected, onPress }: ChipProps) {
+export function Chip({ label, selected, onPress, accessibilityLabel }: ChipProps) {
   return (
     <Tap
       onPress={onPress}
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected }}
       style={[styles.chip, selected && styles.selected]}
     >

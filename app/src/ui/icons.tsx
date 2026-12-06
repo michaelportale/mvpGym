@@ -89,3 +89,12 @@ export function TodayIcon({ color, size = sizes.icon }: IconProps) {
     </Svg>
   )
 }
+
+/** The Progress tab: a rising line over a baseline. */
+export function ProgressIcon({ color, size = sizes.icon }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+      <Path d="M4 20h16M5 16l4-5 4 3 6-8" stroke={color} {...stroke} />
+    </Svg>
+  )
+}

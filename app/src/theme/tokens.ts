@@ -49,6 +49,8 @@ export const sizes = {
   stillAspectRatio: 1.5,
   /** The front-and-back muscle map's height; its width follows the viewBox. */
   muscleMapHeight: 220,
+  /** Progress bars (weekly volume against the plan, muscle balance). */
+  bar: 6,
 } as const
 
 export const opacity = {
@@ -58,6 +60,8 @@ export const opacity = {
   secondaryMuscle: 0.45,
   /** The faintest worked muscle on the muscle-load map (the most worked is full accent). */
   loadMuscleMin: 0.2,
+  /** Single weigh-ins under the body-weight trend line (the line is full accent). */
+  chartDot: 0.45,
 } as const
 
 /** Roughly iOS's largest accessibility text size (AX5) as React Native reports it. */
