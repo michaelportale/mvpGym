@@ -1,8 +1,9 @@
 import { createMemoryReplicaStorage, type FetchLike } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { createEngineHost, type TokenStore } from '../../sync/engine-host.ts'
+import { createSessionTokens, originOf } from '../../sync/session-tokens.ts'
 import type { ServerCheck } from '../diagnostics/diagnostics-model.ts'
-import { changeServer, originBoundTokens, originOf } from './server-change.ts'
+import { changeServer } from './server-change.ts'
 
 const OLD = 'https://old.example.ts.net'
 const NEW = 'https://new.example.ts.net'
@@ -116,10 +117,9 @@ describe('server address change (D23, F15)', () => {
   it('a token is never attached to a request to a new origin', async () => {
     let url = OLD
     const raw = memory()
-    const origin = memory()
-    const tokens = originBoundTokens(raw, origin, () => url, OLD)
+    const tokens = createSessionTokens(raw, () => url, OLD)
     tokens.set('session-secret')
-    expect(origin.value).toBe(originOf(OLD))
+    expect(raw.value).toContain(originOf(OLD))
     const calls: { url: string; auth: string | undefined }[] = []
     const fetch: FetchLike = async (u, init) => {
       calls.push({ url: u, auth: init.headers.authorization })
@@ -145,8 +145,8 @@ describe('server address change (D23, F15)', () => {
     for (const fn of timers.splice(0)) fn()
     expect(calls.filter((c) => c.url.startsWith(NEW) && c.auth !== undefined)).toEqual([])
     expect(calls.filter((c) => c.auth !== undefined)).toEqual([])
-    // A legacy token with no recorded origin belongs to the build's own address only.
-    origin.value = null
+    // A legacy bare token belongs to the build's own address only.
+    raw.value = 'session-secret'
     url = OLD
     expect(tokens.get()).toBe('session-secret')
     url = NEW

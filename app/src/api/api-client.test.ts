@@ -62,4 +62,25 @@ describe('createApi', () => {
     expect(await api.post('/d')).toEqual({ kind: 'refused', status: 409, code: 'revert_conflict' })
     expect(await api.del('/e')).toEqual({ kind: 'ok', status: 204, body: null })
   })
+
+  it('asks for the token for the exact request address, reading the address per call', async () => {
+    const asked: string[] = []
+    let base = 'https://a.test'
+    const { fetch, calls } = fake(() => ({ status: 200, body: {} }))
+    const api = createApi({
+      baseUrl: () => base,
+      token: (url) => {
+        asked.push(url)
+        return url.startsWith('https://b.test/') ? 'tok-b' : null
+      },
+      fetch,
+    })
+    expect(await api.get('/v1/tokens')).toEqual({ kind: 'signed_out' })
+    base = 'https://b.test'
+    await api.get('/v1/tokens')
+    expect(asked).toEqual(['https://a.test/v1/tokens', 'https://b.test/v1/tokens'])
+    expect(calls.map((c) => [c.url, c.auth])).toEqual([
+      ['https://b.test/v1/tokens', 'Bearer tok-b'],
+    ])
+  })
 })

@@ -6,6 +6,7 @@ import {
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { createEngineHost, SYNC_DEBOUNCE_MS } from './engine-host.ts'
+import { createSessionTokens, decodeSession, originOf } from './session-tokens.ts'
 import { syncLabel } from './sync-status.ts'
 
 const BASE = 'http://server.test'
@@ -448,5 +449,38 @@ describe('engine host', () => {
     await host.syncNow()
     expect(server.calls.some((c) => c.url.includes('/v1/sync/pull'))).toBe(true)
     expect(host.status().lastSyncedAt).toBe('2026-12-01T10:00:00.000Z')
+  })
+
+  it('a server change during an in-flight sign-in binds the token to the address the login went to', async () => {
+    const OTHER = 'http://other.test'
+    let url = BASE
+    const raw = {
+      value: null as string | null,
+      get: () => raw.value,
+      set: (v: string | null) => {
+        raw.value = v
+      },
+    }
+    const tokens = createSessionTokens(raw, () => url, BASE)
+    const server = fakeServer()
+    const calls: { url: string; auth: string | undefined }[] = []
+    const host = createEngineHost({
+      storage: createMemoryReplicaStorage(),
+      baseUrl: () => url,
+      tokenStore: tokens,
+      fetch: async (u, init) => {
+        calls.push({ url: u, auth: init.headers.authorization })
+        if (u.endsWith('/v1/auth/login')) url = OTHER // the address changes mid-login
+        return server.fetch(u.replace(OTHER, BASE), init)
+      },
+      now: () => T0,
+      random: () => new Uint8Array(10),
+      setTimer: () => {},
+    })
+    await host.signIn('lifter', 'right')
+    expect(decodeSession(raw.value, BASE)?.origin).toBe(originOf(BASE))
+    expect(tokens.get()).toBeNull() // bound to the old host, so never used for the new one
+    await host.syncNow()
+    expect(calls.filter((c) => c.url.startsWith(OTHER) && c.auth !== undefined)).toEqual([])
   })
 })

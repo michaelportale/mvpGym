@@ -10,7 +10,6 @@ import { checkServer, type ServerCheck } from './features/diagnostics/diagnostic
 import { type StorageCheck, storageCheck } from './features/diagnostics/storage-check.ts'
 import { createStills, type Stills } from './features/exercises/stills-model.ts'
 import { createReminderStore, type ReminderStore } from './features/reminders/reminders-model.ts'
-import { originBoundTokens } from './features/settings/server-change.ts'
 import { type AgentChange, fetchAgentChanges } from './features/today/agent-model.ts'
 import { createSessionStore, type SessionStore } from './features/train/session-store.ts'
 import { createExpoNotifications } from './native/expo-notifications.ts'
@@ -23,43 +22,38 @@ import { createDevicePrefs, type DevicePrefs } from './storage/device-prefs.ts'
 import { openExpoSqlDb } from './storage/expo-sql-db.ts'
 import type { SqlDb } from './storage/sql-db.ts'
 import { createSqliteReplica } from './storage/sqlite-replica.ts'
-import { createEngineHost, type EngineHost, type TokenStore } from './sync/engine-host.ts'
+import { createEngineHost, type EngineHost } from './sync/engine-host.ts'
+import { createSessionTokens, type SessionTokens } from './sync/session-tokens.ts'
 
+/** One keychain value: the session token and the origin that issued it (sync/session-tokens). */
 const TOKEN_KEY = 'session_token'
-/** The server origin that issued the stored session token (D23: never sent anywhere else). */
-const TOKEN_ORIGIN_KEY = 'session_origin'
 
 /**
- * The session token in the keychain. Reads are served from memory so a sign-out takes effect at
- * once. Keychain writes run one after another and each stores the latest token, so a sign-out's
- * delete can never land after, and wipe, the token of a sign-in that followed it.
+ * One keychain value. Reads are served from memory so a sign-out takes effect at once. Keychain
+ * writes run one after another and each stores the latest value, so a sign-out's delete can
+ * never land after, and wipe, the session of a sign-in that followed it.
  */
-function secureTokenStore(key: string = TOKEN_KEY): TokenStore {
-  let token = getItem(key)
+function secureValue(key: string): { get(): string | null; set(value: string | null): void } {
+  let value = getItem(key)
   let writes: Promise<void> = Promise.resolve()
-  const persist = () => (token === null ? deleteItemAsync(key) : setItemAsync(key, token))
+  const persist = () => (value === null ? deleteItemAsync(key) : setItemAsync(key, value))
   return {
-    get: () => token,
+    get: () => value,
     set(next) {
-      token = next
+      value = next
       writes = writes.then(persist).catch(() => {}) // a failed write is retried by the next set
     },
   }
 }
 
-let tokens: TokenStore | null = null
+let tokens: SessionTokens | null = null
 
 /**
  * The one keychain-backed token store, shared by sync, the stills cache and the owner API. It
  * hands out the token only while the server that issued it is the current address.
  */
-function appTokenStore(): TokenStore {
-  tokens ??= originBoundTokens(
-    secureTokenStore(),
-    secureTokenStore(TOKEN_ORIGIN_KEY),
-    appServerUrl,
-    buildServerUrl(),
-  )
+function appTokenStore(): SessionTokens {
+  tokens ??= createSessionTokens(secureValue(TOKEN_KEY), appServerUrl, buildServerUrl())
   return tokens
 }
 
@@ -138,7 +132,7 @@ export function checkAppServer(): Promise<ServerCheck> {
 /** Owner-only HTTP calls (tokens, agent review, sessions) with the signed-in session's token. */
 export function appApi(): Api {
   const tokenStore = appTokenStore()
-  return createApi({ baseUrl: appServerUrl(), token: () => tokenStore.get(), fetch: apiFetch })
+  return createApi({ baseUrl: appServerUrl, token: tokenStore.tokenFor, fetch: apiFetch })
 }
 
 /** Train's device-local drafts and session UI state (never synced). */
@@ -162,8 +156,8 @@ export function createAppHost(): EngineHost {
 export function createAppStills(): Stills {
   const tokenStore = appTokenStore()
   return createStills(createExpoStillFiles(), {
-    baseUrl: appServerUrl(),
-    token: () => tokenStore.get(),
+    baseUrl: appServerUrl,
+    token: tokenStore.tokenFor,
   })
 }
 
@@ -171,8 +165,8 @@ export function createAppStills(): Stills {
 export function fetchAppAgentChanges(): Promise<AgentChange[] | null> {
   const tokenStore = appTokenStore()
   return fetchAgentChanges({
-    baseUrl: appServerUrl(),
-    token: () => tokenStore.get(),
+    baseUrl: appServerUrl,
+    token: tokenStore.tokenFor,
     fetch: fetchLike,
   })
 }

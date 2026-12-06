@@ -20,23 +20,27 @@ export interface Api {
 }
 
 export function createApi(deps: {
-  baseUrl: string
-  token: () => string | null
+  /** Read per call, so a server change applies at once. */
+  baseUrl: string | (() => string)
+  /** The token for this exact request address (the session-tokens choke point). */
+  token: (url: string) => string | null
   fetch: ApiFetch
 }): Api {
-  const base = deps.baseUrl.replace(/\/+$/, '')
+  const baseOf = () =>
+    (typeof deps.baseUrl === 'string' ? deps.baseUrl : deps.baseUrl()).replace(/\/+$/, '')
   async function call(
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     body?: unknown,
   ): Promise<ApiResult> {
-    const token = deps.token()
+    const url = `${baseOf()}${path}`
+    const token = deps.token(url)
     if (token === null) return { kind: 'signed_out' }
     const headers: Record<string, string> = { authorization: `Bearer ${token}` }
     if (body !== undefined) headers['content-type'] = 'application/json'
     let res: Awaited<ReturnType<ApiFetch>>
     try {
-      res = await deps.fetch(`${base}${path}`, {
+      res = await deps.fetch(url, {
         method,
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),

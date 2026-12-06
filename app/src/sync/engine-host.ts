@@ -8,13 +8,17 @@ import {
   type SyncEngine,
   type SyncTransport,
 } from '@gym-next/core'
+import { originOf } from './session-tokens.ts'
 import type { SyncStatus } from './sync-status.ts'
 
 export type { SyncStatus } from './sync-status.ts'
 
 export interface TokenStore {
   get(): string | null
-  set(token: string | null): void
+  /** `origin`: the server the token came from (the login's own address). */
+  set(token: string | null, origin?: string): void
+  /** The token for a request to `url` only; stores without it use `get`. */
+  tokenFor?(url: string): string | null
 }
 
 export interface EngineHost {
@@ -60,8 +64,10 @@ export function createEngineHost(deps: {
 }): EngineHost {
   const { storage, tokenStore } = deps
   const baseUrl = typeof deps.baseUrl === 'string' ? () => deps.baseUrl as string : deps.baseUrl
+  // Every request asks for the token for its own destination (the session-tokens choke point).
+  const tokenAt = (url: string) => () => tokenStore.tokenFor?.(url) ?? tokenStore.get()
   const httpAt = (url: string) =>
-    createHttpTransport({ baseUrl: url, token: () => tokenStore.get(), fetch: deps.fetch })
+    createHttpTransport({ baseUrl: url, token: tokenAt(url), fetch: deps.fetch })
   // Each bind captures the address (and token) current at that moment, like the session.
   const transport: SyncTransport = {
     bindSession: () => httpAt(baseUrl()).bindSession?.() ?? httpAt(baseUrl()),
@@ -220,9 +226,12 @@ export function createEngineHost(deps: {
     },
     async signIn(loginName, password) {
       let session: { token: string; userId: string }
+      // The address the password actually goes to; the token is bound to it, not to whatever
+      // address is current when the answer arrives.
+      const loginUrl = baseUrl()
       try {
         session = await login({
-          baseUrl: baseUrl(),
+          baseUrl: loginUrl,
           fetch: deps.fetch,
           login: loginName,
           password,
@@ -236,7 +245,7 @@ export function createEngineHost(deps: {
         return refused ? 'bad_credentials' : 'offline'
       }
       // The transport binds the token current at bindUser time, so store it first.
-      tokenStore.set(session.token)
+      tokenStore.set(session.token, originOf(loginUrl))
       if (inner.bindUser(session.userId) === 'mismatch') {
         // This replica's queue belongs to another account; never push it under this login.
         tokenStore.set(null)

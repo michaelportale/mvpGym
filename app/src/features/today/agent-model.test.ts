@@ -35,7 +35,7 @@ describe('agent-change banner (read-only)', () => {
   it('reads the change feed with the session token and reports offline as null', async () => {
     const calls: { url: string; auth: string | undefined }[] = []
     const ok = await fetchAgentChanges({
-      baseUrl: 'https://gym.example',
+      baseUrl: () => 'https://gym.example',
       token: () => 'tok',
       fetch: async (url, init) => {
         calls.push({ url, auth: (init?.headers as Record<string, string>)?.authorization })
@@ -49,7 +49,7 @@ describe('agent-change banner (read-only)', () => {
       { url: 'https://gym.example/v1/agent-mutations?limit=50', auth: 'Bearer tok' },
     ])
     const offline = await fetchAgentChanges({
-      baseUrl: 'https://gym.example',
+      baseUrl: () => 'https://gym.example',
       token: () => 'tok',
       fetch: async () => {
         throw new TypeError('network')
@@ -58,10 +58,29 @@ describe('agent-change banner (read-only)', () => {
     expect(offline).toBeNull()
     expect(
       await fetchAgentChanges({
-        baseUrl: 'x',
+        baseUrl: () => 'x',
         token: () => null,
         fetch: async () => new Response(),
       }),
     ).toBeNull()
+  })
+
+  it('asks for the token for the exact request address and sends none when refused', async () => {
+    const asked: string[] = []
+    const calls: (string | undefined)[] = []
+    const result = await fetchAgentChanges({
+      baseUrl: () => 'https://moved.example',
+      token: (url) => {
+        asked.push(url)
+        return null
+      },
+      fetch: async (_url, init) => {
+        calls.push((init?.headers as Record<string, string>)?.authorization)
+        return new Response('{}', { status: 200 })
+      },
+    })
+    expect(result).toBeNull()
+    expect(asked).toEqual(['https://moved.example/v1/agent-mutations?limit=50'])
+    expect(calls).toEqual([])
   })
 })

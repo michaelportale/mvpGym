@@ -27,7 +27,12 @@ export interface Stills {
 /** A failure never throws and caches nothing, so the next view tries again. */
 export function createStills(
   files: StillFiles,
-  deps: { baseUrl: string; token: () => string | null },
+  deps: {
+    /** Read per request, so a server change applies at once. */
+    baseUrl: () => string
+    /** The token for this exact request address (the session-tokens choke point). */
+    token: (url: string) => string | null
+  },
 ): Stills {
   const inFlight = new Map<string, Promise<string | null>>()
   return {
@@ -42,10 +47,11 @@ export function createStills(
       }
       const pending = inFlight.get(name)
       if (pending !== undefined) return pending
-      const token = deps.token()
+      const url = stillUrl(deps.baseUrl(), exerciseId, frame)
+      const token = deps.token(url)
       if (token === null) return null
       const download = files
-        .download(stillUrl(deps.baseUrl, exerciseId, frame), name, {
+        .download(url, name, {
           authorization: `Bearer ${token}`,
         })
         .catch(() => null)

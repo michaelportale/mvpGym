@@ -16,17 +16,20 @@ export const AGENT_FEED_LIMIT = 50
 
 /** The newest agent changes, or null when signed out, offline or refused. Never throws. */
 export async function fetchAgentChanges(deps: {
-  baseUrl: string
-  token: () => string | null
+  /** Read per request, so a server change applies at once. */
+  baseUrl: () => string
+  /** The token for this exact request address (the session-tokens choke point). */
+  token: (url: string) => string | null
   fetch: FetchLike
 }): Promise<AgentChange[] | null> {
-  const token = deps.token()
+  const url = `${deps.baseUrl().replace(/\/+$/, '')}/v1/agent-mutations?limit=${AGENT_FEED_LIMIT}`
+  const token = deps.token(url)
   if (token === null) return null
   try {
-    const res = await deps.fetch(
-      `${deps.baseUrl.replace(/\/$/, '')}/v1/agent-mutations?limit=${AGENT_FEED_LIMIT}`,
-      { method: 'GET', headers: { authorization: `Bearer ${token}` } },
-    )
+    const res = await deps.fetch(url, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${token}` },
+    })
     if (res.status !== 200) return null
     const body = (await res.json()) as { mutations?: unknown }
     if (!Array.isArray(body.mutations)) return null

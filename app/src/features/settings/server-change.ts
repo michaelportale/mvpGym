@@ -3,42 +3,9 @@
 // by the old server is never sent to the new one. Signing in again binds the replica (same account
 // on the moved server: its queue syncs; another account: refused, data kept).
 //
-// Defence in depth: the session token is stored with the origin that issued it, and is only ever
-// handed out while that origin is the current one.
+// Defence in depth: sync/session-tokens.ts hands the token only to its own origin.
 import { parseServerUrl } from '../../config.ts'
-import type { TokenStore } from '../../sync/engine-host.ts'
 import type { ServerCheck } from '../diagnostics/diagnostics-model.ts'
-
-/** "https://host:port", lowercased; the URL itself when it has no recognisable origin. */
-export function originOf(url: string): string {
-  const match = /^(https?:\/\/[^/?#]+)/i.exec(url.trim())
-  return (match?.[1] ?? url).toLowerCase()
-}
-
-/**
- * A token store bound to the server origin it was issued by. `origin` persists that origin next
- * to the token; a token saved before origins were recorded belongs to `legacyUrl` (the build's own
- * address, the only one older builds used).
- */
-export function originBoundTokens(
-  raw: TokenStore,
-  origin: { get(): string | null; set(value: string | null): void },
-  currentUrl: () => string,
-  legacyUrl: string,
-): TokenStore {
-  return {
-    get() {
-      const token = raw.get()
-      if (token === null) return null
-      const issuedBy = origin.get() ?? originOf(legacyUrl)
-      return issuedBy === originOf(currentUrl()) ? token : null
-    },
-    set(token) {
-      raw.set(token)
-      origin.set(token === null ? null : originOf(currentUrl()))
-    },
-  }
-}
 
 export type ServerChange =
   | { kind: 'changed'; url: string }
