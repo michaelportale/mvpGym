@@ -40,6 +40,34 @@ describe('catalogue', () => {
     }
   })
 
+  it('catalogue: dumbbell bilateral lifts default to each and the override list wins', () => {
+    // The committed single-dumbbell override list (scripts/build-catalogue.ts SINGLE_DUMBBELL).
+    const overrides = new Set([
+      'Bent-Arm_Dumbbell_Pullover',
+      'Calf_Raise_On_A_Dumbbell',
+      'Close-Grip_Dumbbell_Press',
+      'Concentration_Curls',
+      'Dumbbell_Lying_Pronation',
+      'Dumbbell_Lying_Supination',
+      'Dumbbell_Seated_One-Leg_Calf_Raise',
+      'Dumbbell_Side_Bend',
+      'External_Rotation',
+      'Plie_Dumbbell_Squat',
+      'Seated_Triceps_Press',
+      'Standing_Concentration_Curl',
+      'Standing_Dumbbell_Triceps_Extension',
+      'Straight-Arm_Dumbbell_Pullover',
+    ])
+    const dumbbells = CATALOGUE.filter((e) => e.equipment === 'dumbbell')
+    expect(dumbbells.length).toBeGreaterThan(0)
+    for (const e of dumbbells) {
+      const single = overrides.has(e.id) || /One[- ]Arm|Single/i.test(e.name)
+      expect([e.id, e.loadMeans]).toEqual([e.id, single ? 'total' : 'each'])
+    }
+    // Every override names a real catalogue dumbbell lift, so the list cannot go stale.
+    for (const id of overrides) expect(exerciseById(id)?.equipment).toBe('dumbbell')
+  })
+
   it('looks entries up by id', () => {
     expect(exerciseById('Barbell_Bench_Press_-_Medium_Grip')).toMatchObject({
       equipment: 'barbell',
