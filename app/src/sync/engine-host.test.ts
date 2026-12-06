@@ -280,7 +280,7 @@ describe('engine host', () => {
     expect(server.calls.filter((c) => c.auth !== undefined)).toEqual([])
   })
 
-  it('a stale in-flight sync coming back unauthorized keeps a session signed in since', async () => {
+  it('a sync cut off by a sign-out and sign-in ends unbound and leaves the new session alone', async () => {
     const { host, server, flush, tokenStore } = setup()
     host.engine.mutate('startWorkout', workout(1))
     const release = server.holdNextPush()
@@ -295,7 +295,9 @@ describe('engine host', () => {
     release()
     await settle()
     await settle()
-    expect(host.status().state).not.toBe('syncing')
+    // The rebind ended the old run as 'unbound' (not the token guard, covered by the next test):
+    // it is not 'unauthorized', so the new token stays, and it neither synced nor went offline.
+    expect(host.status().state).toBe('idle')
     expect(tokenStore.get()).toBe('tok-1')
   })
 
