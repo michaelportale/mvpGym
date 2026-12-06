@@ -282,7 +282,7 @@ describe('F13 friends', () => {
     try {
       const { id, setIds } = await workout(alice, [{ load: 100 }])
       expect(db.prepare('SELECT 1 FROM workouts WHERE id = ?').get(id)).toBeDefined()
-      expect(db.prepare('SELECT 1 FROM sets WHERE id = ?').get(setIds[0])).toBeDefined()
+      expect(db.prepare('SELECT 1 FROM sets WHERE id = ?').get(String(setIds[0]))).toBeDefined()
       expect(logged).toHaveBeenCalled()
       expect(JSON.stringify(logged.mock.calls)).not.toMatch(/Private/)
     } finally {
