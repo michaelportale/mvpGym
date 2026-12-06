@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   acceptPlanSwap,
+  addDrop,
   completeSet,
   editSet,
   loadHint,
@@ -9,7 +10,17 @@ import {
   swapInWorkout,
   undo,
 } from './session-model.ts'
-import { BENCH, history, newId, onDb, relaunch, routine, start, view } from './train-fixtures.ts'
+import {
+  BENCH,
+  history,
+  newId,
+  onDb,
+  perSideExercise,
+  relaunch,
+  routine,
+  start,
+  view,
+} from './train-fixtures.ts'
 
 const DB_BENCH = 'Dumbbell_Bench_Press'
 const now = '2026-12-05T18:40:00.000+01:00'
@@ -50,6 +61,58 @@ describe('explained replacements in a workout (§10)', () => {
         .list('routine_items')
         .map((item) => item.exerciseId),
     ).toEqual([BENCH])
+  })
+
+  it('an open drop under a logged set refuses the swap with its reason and changes nothing', () => {
+    const s = benchSession()
+    const first = rows(s)[0]?.id ?? ''
+    expect(completeSet(s.engine, first, 'as_prescribed', { now, confirmed: true }).status).toBe(
+      'logged',
+    )
+    expect(addDrop(s.engine, first, { newId }, { now }).status).toBe('saved')
+    const before = rows(s)
+    expect(swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'open_under_logged',
+    })
+    expect(rows(s)).toEqual(before)
+  })
+
+  it('the open side of a half-logged pair refuses the swap with its reason', () => {
+    const s = onDb()
+    const split = perSideExercise(s.engine)
+    const other = perSideExercise(s.engine)
+    const { routineId } = routine(s.engine, [{ exerciseId: split, sets: 2 }])
+    const workoutId = start(s.engine, routineId)
+    const pair = s.engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === workoutId)
+      .sort((a, b) => Number(a.position) - Number(b.position))
+    const left = String(pair[0]?.id)
+    expect(pair[1]?.parentId).toBe(left)
+    expect(
+      completeSet(
+        s.engine,
+        left,
+        { load: { value: 20, unit: 'kg' }, reps: 8 },
+        { now, confirmed: true },
+      ).status,
+    ).toBe('logged')
+    expect(swapInWorkout(s.engine, workoutId, split, other, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'open_under_logged',
+    })
+  })
+
+  it('an open drop under an open set swaps along with it', () => {
+    const s = benchSession(2)
+    const first = rows(s)[0]?.id ?? ''
+    expect(addDrop(s.engine, first, { newId }, { now }).status).toBe('saved')
+    expect(
+      swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store }).status,
+    ).toBe('saved')
+    expect(rows(s).map((row) => row.exerciseId)).toEqual([DB_BENCH, DB_BENCH, DB_BENCH])
   })
 
   it('swapping an exercise for itself is refused and leaves its planned loads alone', () => {
