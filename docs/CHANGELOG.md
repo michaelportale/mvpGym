@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — Friends and share card (F13)
+
+- Schema v4 (contract v3 content): `friendships`, `friend_cards` and `friend_codes`. Routes `POST /v1/friends/codes`, `POST /v1/friends/accept`, `DELETE /v1/friends/:id` and `GET /v1/friends/cards`, for owner sessions only; agent tokens get no friends access. Codes are 50-bit, single use, valid 15 minutes and stored as hashes; five wrong codes lock an account out of accepting for 15 minutes.
+- `can()` gains `friend_card:read`, the only cross-owner path. The server rebuilds a card after any write or undo that touches workouts, sets or exercises, without warm-ups or unconfirmed implausible agent-written sets (`friendCardWorkouts` in `core/`).
+- App: Settings > Friends (your card drawn with react-native-svg and shared as text, make and accept codes, end a friendship) and friend activity on Today.
+
 ## 2026-12-05 — Review fixes for the roadmap PR
 
 - A token with `body:write` or `nutrition:write` but not the matching read scope gets `result.id: null`, so a day-keyed upsert no longer reveals which days hold rows.
