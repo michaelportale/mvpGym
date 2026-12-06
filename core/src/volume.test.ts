@@ -59,6 +59,12 @@ describe('workoutVolumeKg', () => {
     expect(workoutVolumeKg(sets).kg).toBe(500)
   })
 
+  it('volume counts both sides', () => {
+    // A per-side set is a left and a right row; each row counts once (S17).
+    const sets = [vset(kg(20), 8), vset(kg(20), 7)]
+    expect(workoutVolumeKg(sets, () => vex('external', { perSide: true })).kg).toBe(300)
+  })
+
   it('an unloaded bodyweight set is not partial when the exercise is known', () => {
     expect(workoutVolumeKg([vset(null, 10)], () => vex('bodyweight'))).toEqual({
       kg: 0,
