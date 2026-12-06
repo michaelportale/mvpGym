@@ -1,8 +1,8 @@
 import { ZodError } from 'zod'
 import { createMemoryStore, type MemoryStore } from '../memory-store.ts'
-import { createTrainingTx, type RowState, TrainingStoreError } from '../store-rules.ts'
+import { createTrainingTx, type RowState, rejectionOf } from '../store-rules.ts'
 import type { PullResult, PushResult, SyncTransport } from '../sync-engine.ts'
-import type { Change } from '../sync-wire.ts'
+import { type Change, isArchiveTable } from '../sync-wire.ts'
 import { type TrainingRow, type TrainingTable, trainingMutations } from '../training-mutations.ts'
 
 /** Probabilities in [0, 1]. `unavailable`: the server does nothing. `dropResponse`: it does the work, the reply is lost. */
@@ -60,8 +60,13 @@ const rejected = (status: number, code: string): Rejected => ({ kind: 'rejected'
  * keyed by mutation id, and a seq change log pulled as the current row or tombstone per touched
  * (table, id). The memory store's change log is the seq log (seq = index + 1).
  */
-export function createFakeServer(): FakeServer {
-  let store: MemoryStore = createMemoryStore()
+export function createFakeServer(
+  account: { settings?: TrainingRow; plan?: TrainingRow } = {},
+): FakeServer {
+  let store: MemoryStore = createMemoryStore(account)
+  // Like the real server's account trigger: the per-account rows enter the change feed.
+  if (account.settings) store.recordChange('settings', account.settings.id, 'put')
+  if (account.plan) store.recordChange('plan', account.plan.id, 'put')
   let receipts = new Map<string, Receipt>()
   const rejections = new Map<string, string>()
   let generation = 1
@@ -104,11 +109,8 @@ export function createFakeServer(): FakeServer {
           undefined,
         )
       } catch (error) {
-        if (error instanceof TrainingStoreError)
-          return error.code === 'id_taken'
-            ? rejected(409, 'id_taken')
-            : rejected(404, 'row_not_found')
-        if (error instanceof ZodError) return rejected(400, 'invalid_input')
+        const rejection = rejectionOf(error)
+        if (rejection) return rejected(rejection.status, rejection.code)
         throw error
       }
       const appliedSeq = draft.changes().length
@@ -133,9 +135,15 @@ export function createFakeServer(): FakeServer {
     const state = store.get(table, id)
     if (!state) throw new Error('Change refers to a missing row')
     if (state.deletedAt === null) return { table, id, op: 'put', row: copy(state.row) }
-    if (table === 'exercises' || table === 'routines')
-      return { table, id, op: 'delete', deletedAt: state.deletedAt, archivedRow: copy(state.row) }
-    return { table, id, op: 'delete', deletedAt: state.deletedAt }
+    if (isArchiveTable(table))
+      return {
+        table,
+        id,
+        op: 'delete',
+        deletedAt: state.deletedAt,
+        archivedRow: copy(state.row),
+      } as Change
+    return { table, id, op: 'delete', deletedAt: state.deletedAt } as Change
   }
 
   function pull(cursor: number, limit: number): PullResult {

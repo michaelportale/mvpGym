@@ -36,7 +36,7 @@ const sessionSchema = z.looseObject({
 const MUTATION_ERRORS: Readonly<Record<number, readonly string[]>> = {
   400: ['invalid_input', 'invalid_json', 'unknown_mutation'],
   404: ['row_not_found'],
-  409: ['mutation_conflict', 'id_taken'],
+  409: ['mutation_conflict', 'id_taken', 'in_use'],
   413: ['payload_too_large'],
 }
 

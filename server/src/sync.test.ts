@@ -8,8 +8,8 @@ import { pullChanges, pushMutations } from './sync.ts'
 let db: DatabaseSync
 const time = '2026-11-30T12:00:00Z'
 const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
-const alice = { userId: id(201), sessionHash: 'a' }
-const bob = { userId: id(202), sessionHash: 'b' }
+const alice = { kind: 'session' as const, userId: id(201), sessionHash: 'a' }
+const bob = { kind: 'session' as const, userId: id(202), sessionHash: 'b' }
 const settings = (userId: string, displayName: string, unit = 'kg') => ({
   table: 'settings',
   id: userId,
@@ -34,7 +34,31 @@ const set = {
   reps: 5,
   rir: null,
   completedAt: time,
+  parentId: null,
+  side: null,
+  group: null,
+  stationId: null,
 }
+/** A settings row after an update, which writes every field with its default. */
+const updatedSettings = (userId: string, displayName: string, unit = 'kg') => {
+  const change = settings(userId, displayName, unit)
+  return {
+    ...change,
+    row: {
+      ...change.row,
+      weekStart: 'monday',
+      restSeconds: null,
+      burstRestSeconds: null,
+      bar: null,
+      plates: null,
+      nutritionTargets: {
+        training: { kcal: null, proteinG: null, fiberG: null },
+        rest: { kcal: null, proteinG: null, fiberG: null },
+      },
+    },
+  }
+}
+const plan = (userId: string) => ({ table: 'plan', id: userId, op: 'put', row: { id: userId } })
 const op = (n: number, name: string, args: object) => ({ id: id(n), name, args })
 const start = op(101, 'startWorkout', workout)
 const log = op(102, 'logSet', set)
@@ -55,7 +79,7 @@ beforeEach(() => {
 afterEach(() => db?.close())
 it('replays identical mutation receipts after reordered keys and rejects conflicting reuse', () => {
   const applied = pushMutations(db, alice, [start, log])
-  expect(applied.map((x) => x.appliedSeq)).toEqual([3, 4])
+  expect(applied.map((x) => x.appliedSeq)).toEqual([5, 6])
   expect(
     pushMutations(db, alice, [
       op(101, 'startWorkout', {
@@ -68,7 +92,7 @@ it('replays identical mutation receipts after reordered keys and rejects conflic
   expect(() =>
     pushMutations(db, alice, [op(101, 'startWorkout', { ...workout, note: 'different' })]),
   ).toThrow()
-  expect(pullChanges(db, alice, 0, 10).changes).toHaveLength(3)
+  expect(pullChanges(db, alice, 0, 10).changes).toHaveLength(4)
 })
 it('rejects a reused ID with a different operation before validating its arguments', () => {
   const applied = pushMutations(db, alice, [start])
@@ -83,25 +107,29 @@ it('rolls back an entire queue on late failure, including the cursor and receipt
     pushMutations(db, alice, [start, update, op(102, 'logSet', { ...set, exerciseId: id(77) })]),
   ).toThrow(expect.objectContaining({ status: 404, code: 'row_not_found' }))
   expect(pullChanges(db, alice, 0, 10)).toEqual({
-    cursor: 1,
+    cursor: 2,
     hasMore: false,
-    changes: [settings(alice.userId, 'Alice')],
+    changes: [settings(alice.userId, 'Alice'), plan(alice.userId)],
   })
   expect(
     pushMutations(db, alice, [start, update, log]).map(({ appliedSeq }) => appliedSeq),
-  ).toEqual([3, 4, 5])
+  ).toEqual([5, 6, 7])
   expect(pullChanges(db, alice, 0, 10).changes).toContainEqual(
-    settings(alice.userId, 'Alice', 'lb'),
+    updatedSettings(alice.userId, 'Alice', 'lb'),
   )
 })
 it('keeps users isolated for parent lookup, mutation replay and pull, including reused local IDs', () => {
   pushMutations(db, alice, [start])
   expect(() => pushMutations(db, bob, [log])).toThrow()
-  expect(pullChanges(db, bob, 0, 10).changes).toEqual([settings(bob.userId, 'Bob')])
+  expect(pullChanges(db, bob, 0, 10).changes).toEqual([
+    settings(bob.userId, 'Bob'),
+    plan(bob.userId),
+  ])
   pushMutations(db, bob, [op(101, 'startWorkout', { ...workout, note: 'B only' })])
   const page = pullChanges(db, alice, 0, 10)
   expect(page.changes).toMatchObject([
     settings(alice.userId, 'Alice'),
+    plan(alice.userId),
     { table: 'workouts', row: { id: workout.id, note: null } },
   ])
   expect(JSON.stringify(page)).not.toContain('B only')
@@ -124,27 +152,27 @@ it('paginates repeated touches, emits subtree tombstones, and prevents writes to
     log,
     op(103, 'updateWorkout', { id: workout.id, patch: { note: 'new note' } }),
   ])
-  const initial = pullChanges(db, alice, 0, 1)
+  const initial = pullChanges(db, alice, 0, 2)
   expect(initial).toEqual({
-    cursor: 1,
+    cursor: 2,
     hasMore: true,
-    changes: [settings(alice.userId, 'Alice')],
+    changes: [settings(alice.userId, 'Alice'), plan(alice.userId)],
   })
   const a = pullChanges(db, alice, initial.cursor, 1)
   expect(a).toMatchObject({
-    cursor: 3,
+    cursor: 5,
     hasMore: true,
     changes: [{ table: 'workouts', row: { note: 'new note' } }],
   })
   const b = pullChanges(db, alice, a.cursor, 1)
   expect(b).toMatchObject({
-    cursor: 4,
+    cursor: 6,
     hasMore: true,
     changes: [{ table: 'sets', row: { load: { value: 135, unit: 'lb' } } }],
   })
-  expect(pullChanges(db, alice, b.cursor, 1)).toMatchObject({ cursor: 5, hasMore: false })
+  expect(pullChanges(db, alice, b.cursor, 1)).toMatchObject({ cursor: 7, hasMore: false })
   pushMutations(db, alice, [op(104, 'deleteWorkout', { id: workout.id })])
-  expect(pullChanges(db, alice, 5, 10).changes).toEqual([
+  expect(pullChanges(db, alice, 7, 10).changes).toEqual([
     { op: 'delete', table: 'sets', id: set.id, deletedAt: expect.any(String) },
     { op: 'delete', table: 'workouts', id: workout.id, deletedAt: expect.any(String) },
   ])
@@ -162,21 +190,21 @@ it('syncs initial settings and owner patches without exposing auth data', () => 
   ).run('private-session-hash', alice.userId, 'Private device', '2026-12-30T12:00:00Z', time)
 
   const initial = pullChanges(db, alice, 0, 10)
-  expect(initial.changes).toEqual([settings(alice.userId, 'Alice')])
+  expect(initial.changes).toEqual([settings(alice.userId, 'Alice'), plan(alice.userId)])
   const changes = [
     op(120, 'updateSettings', { id: alice.userId, patch: { displayName: ' Alicia ' } }),
     op(121, 'updateSettings', { id: alice.userId, patch: { unit: 'lb' } }),
   ]
   const receipts = pushMutations(db, alice, changes)
   expect(receipts).toEqual([
-    { id: id(120), appliedSeq: 3, result: { id: alice.userId } },
-    { id: id(121), appliedSeq: 4, result: { id: alice.userId } },
+    { id: id(120), appliedSeq: 5, result: { id: alice.userId } },
+    { id: id(121), appliedSeq: 6, result: { id: alice.userId } },
   ])
   expect(pushMutations(db, alice, changes)).toEqual(receipts)
   expect(pullChanges(db, alice, initial.cursor, 10)).toEqual({
-    cursor: 4,
+    cursor: 6,
     hasMore: false,
-    changes: [settings(alice.userId, 'Alicia', 'lb')],
+    changes: [updatedSettings(alice.userId, 'Alicia', 'lb')],
   })
   expect(
     db
@@ -196,8 +224,14 @@ it('hides another account’s settings from updates and pull', () => {
       op(120, 'updateSettings', { id: bob.userId, patch: { unit: 'lb' } }),
     ]),
   ).toThrow(expect.objectContaining({ status: 404, code: 'row_not_found' }))
-  expect(pullChanges(db, alice, 0, 10).changes).toEqual([settings(alice.userId, 'Alice')])
-  expect(pullChanges(db, bob, 0, 10).changes).toEqual([settings(bob.userId, 'Bob')])
+  expect(pullChanges(db, alice, 0, 10).changes).toEqual([
+    settings(alice.userId, 'Alice'),
+    plan(alice.userId),
+  ])
+  expect(pullChanges(db, bob, 0, 10).changes).toEqual([
+    settings(bob.userId, 'Bob'),
+    plan(bob.userId),
+  ])
 })
 
 it('replays signed zeros irrespective of key order and detects different values', () => {
@@ -242,6 +276,8 @@ it('gives a fresh device archived references across owner-scoped pages', () => {
     mechanic: null,
     loadKind: 'external',
     perSide: false,
+    loadMeans: 'total',
+    role: null,
     instructions: ['Alice exercise instructions'],
     images: [],
   }
@@ -294,6 +330,7 @@ it('gives a fresh device archived references across owner-scoped pages', () => {
   }
   expect(aliceChanges).toEqual([
     settings(alice.userId, 'Alice'),
+    plan(alice.userId),
     archivedExercise,
     archivedRoutine,
     { op: 'put', table: 'workouts', id: workout.id, row: { ...workout, routineId: routine.id } },
@@ -326,7 +363,7 @@ it('limits change pages by serialized UTF-8 bytes and keeps every unreturned eve
     cursor = page.cursor
   }
   expect(pages).toBeGreaterThan(1)
-  expect(seen).toEqual([alice.userId, ...expectedIds])
+  expect(seen).toEqual([alice.userId, alice.userId, ...expectedIds])
 })
 
 it('returns an oversized first change alone and resumes with the next event', () => {
@@ -334,7 +371,7 @@ it('returns an oversized first change alone and resumes with the next event', ()
     op(140, 'startWorkout', { ...workout, id: id(40), note: 'x'.repeat(1024 * 1024) }),
     op(141, 'startWorkout', { ...workout, id: id(41) }),
   ])
-  const page = pullChanges(db, alice, 1, 250)
+  const page = pullChanges(db, alice, 2, 250)
   expect(page.cursor).toBe(large?.appliedSeq)
   expect(page.hasMore).toBe(true)
   expect(page.changes.map(({ id }) => id)).toEqual([id(40)])

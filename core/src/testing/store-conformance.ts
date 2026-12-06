@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ZodError } from 'zod'
 import {
   type TrainingRow,
   type TrainingTable,
@@ -60,6 +61,35 @@ const setLog = (n: number, workoutId: number, exerciseId = BENCH, position = 0) 
   completedAt: T,
 })
 
+const station = (n: number) => ({
+  id: id(n),
+  name: 'Rack 1',
+  maker: null,
+  model: null,
+  equipment: 'barbell',
+  exerciseIds: [BENCH],
+  loadConvention: 'total',
+})
+const weighIn = (n: number, day: string, value: number) => ({
+  id: id(n),
+  day,
+  load: { value, unit: 'kg' },
+  measuredAt: `${day}T07:00:00Z`,
+  source: 'manual',
+  healthSampleId: null,
+})
+const settingsDefaults = {
+  weekStart: 'monday',
+  restSeconds: null,
+  burstRestSeconds: null,
+  bar: null,
+  plates: null,
+  nutritionTargets: {
+    training: { kcal: null, proteinG: null, fiberG: null },
+    rest: { kcal: null, proteinG: null, fiberG: null },
+  },
+}
+
 /** Runs the shared training-mutation scenarios against any `TrainingTx` implementation. */
 export function storeConformance(name: string, makeTx: () => ConformanceHarness): void {
   describe(`store conformance: ${name}`, () => {
@@ -90,7 +120,9 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
     it('creates, updates and deletes exercises', () => {
       const { run, list, ids } = setup()
       run('createExercise', exercise(1))
-      expect(list('exercises')).toEqual([{ ...exercise(1), source: 'custom' }])
+      expect(list('exercises')).toEqual([
+        { ...exercise(1), loadMeans: 'total', role: null, source: 'custom' },
+      ])
       run('updateExercise', { id: id(1), patch: { name: 'Renamed' } })
       expect(list('exercises')[0]?.name).toBe('Renamed')
       run('deleteExercise', { id: id(1) })
@@ -173,12 +205,31 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
         expect(codeOf(mutation, { id: rowId, patch }), mutation).toBe('row_not_found')
     })
 
+    it('refuses to delete an exercise a live routine item uses', () => {
+      const { run, codeOf, ids } = setup()
+      run('createExercise', exercise(1))
+      run('createRoutine', routine(2))
+      run('addRoutineItem', item(3, 2, id(1)))
+      expect(codeOf('deleteExercise', { id: id(1) })).toBe('in_use')
+      expect(ids('exercises')).toEqual([id(1)])
+      run('deleteRoutineItem', { id: id(3) })
+      expect(codeOf('deleteExercise', { id: id(1) })).toBe('ok')
+    })
+
+    it('lets an exercise used only in workouts be archived and keeps the history row', () => {
+      const { run, codeOf, list } = setup()
+      run('createExercise', exercise(1))
+      run('startWorkout', { ...workout(2), endedAt: '2026-11-30T13:00:00Z' })
+      run('logSet', setLog(3, 2, id(1)))
+      expect(codeOf('deleteExercise', { id: id(1) })).toBe('ok')
+      expect(list('sets')[0]?.exerciseId).toBe(id(1))
+    })
+
     it('validates a changed exercise link on a routine item update', () => {
       const { run, codeOf, list } = setup()
       run('createExercise', exercise(1))
       run('createRoutine', routine(2))
       run('addRoutineItem', item(3, 2, id(1)))
-      run('deleteExercise', { id: id(1) })
       expect(codeOf('updateRoutineItem', { id: id(3), patch: { targetSets: 4 } })).toBe('ok')
       expect(codeOf('updateRoutineItem', { id: id(3), patch: { exerciseId: id(98) } })).toBe(
         'row_not_found',
@@ -288,7 +339,172 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       const [before] = list('settings')
       if (!before) throw new Error('store has no settings row')
       run('updateSettings', { id: before.id, patch: { displayName: 'Renamed', unit: 'lb' } })
-      expect(list('settings')).toEqual([{ id: before.id, displayName: 'Renamed', unit: 'lb' }])
+      expect(list('settings')).toEqual([
+        { ...settingsDefaults, id: before.id, displayName: 'Renamed', unit: 'lb' },
+      ])
+      run('updateSettings', { id: before.id, patch: { weekStart: 'sunday', restSeconds: 120 } })
+      expect(list('settings')[0]).toMatchObject({
+        unit: 'lb',
+        weekStart: 'sunday',
+        restSeconds: 120,
+      })
+    })
+
+    it('sets one nutrition target without touching the others', () => {
+      const { run, list } = setup()
+      const [before] = list('settings')
+      if (!before) throw new Error('store has no settings row')
+      run('setNutritionTarget', { id: before.id, dayType: 'training', field: 'kcal', value: 2500 })
+      run('setNutritionTarget', { id: before.id, dayType: 'rest', field: 'proteinG', value: 140 })
+      run('setNutritionTarget', { id: before.id, dayType: 'training', field: 'kcal', value: null })
+      expect(list('settings')[0]?.nutritionTargets).toEqual({
+        training: { kcal: null, proteinG: null, fiberG: null },
+        rest: { kcal: null, proteinG: 140, fiberG: null },
+      })
+    })
+
+    it('patches the plan row per field and keeps the rest', () => {
+      const { run, list } = setup()
+      const [plan] = list('plan')
+      if (!plan) throw new Error('store has no plan row')
+      run('createRoutine', routine(1))
+      run('updatePlan', {
+        id: plan.id,
+        patch: { mode: 'rotation', loop: { routineIds: [id(1)], passStartedAt: null } },
+      })
+      run('updatePlan', { id: plan.id, patch: { overrides: { '2026-12-02': 'rest' } } })
+      expect(list('plan')[0]).toMatchObject({
+        id: plan.id,
+        mode: 'rotation',
+        loop: { routineIds: [id(1)], passStartedAt: null },
+        overrides: { '2026-12-02': 'rest' },
+        week: { mon: null, sun: null },
+        aims: {},
+        dayMarks: {},
+        adjustment: null,
+      })
+      expect(() => run('updatePlan', { id: plan.id, patch: { mode: 'weekly' } })).toThrow(ZodError)
+    })
+
+    it('links sets and routine items only to live stations and keeps archived ones', () => {
+      const { run, codeOf, list } = setup()
+      run('createStation', station(1))
+      run('createRoutine', routine(2))
+      run('addRoutineItem', { ...item(3, 2), stationId: id(1) })
+      run('startWorkout', workout(4))
+      run('logSet', { ...setLog(5, 4), stationId: id(1) })
+      run('updateStation', { id: id(1), patch: { name: 'Rack 2' } })
+      expect(list('stations')[0]?.name).toBe('Rack 2')
+      run('deleteStation', { id: id(1) })
+      expect(list('stations')).toEqual([])
+      expect(list('sets')[0]?.stationId).toBe(id(1))
+      expect(codeOf('updateSet', { id: id(5), patch: { reps: 6 } })).toBe('ok')
+      expect(codeOf('logSet', { ...setLog(6, 4), stationId: id(1) })).toBe('row_not_found')
+      expect(codeOf('addRoutineItem', { ...item(7, 2), stationId: id(99) })).toBe('row_not_found')
+    })
+
+    it('hangs drops, bursts and right sides off a set of the same workout and exercise', () => {
+      const { run, codeOf } = setup()
+      run('startWorkout', workout(1))
+      run('startWorkout', workout(2))
+      run('logSet', setLog(3, 1))
+      expect(codeOf('logSet', { ...setLog(4, 1), kind: 'drop' })).toBe('row_not_found')
+      expect(codeOf('logSet', { ...setLog(4, 1), kind: 'drop', parentId: id(3) })).toBe('ok')
+      expect(codeOf('logSet', { ...setLog(5, 1), kind: 'burst', parentId: id(3) })).toBe('ok')
+      expect(codeOf('logSet', { ...setLog(6, 2), kind: 'drop', parentId: id(3) })).toBe(
+        'row_not_found',
+      )
+      expect(
+        codeOf('logSet', { ...setLog(7, 1, 'Barbell_Squat'), kind: 'drop', parentId: id(3) }),
+      ).toBe('row_not_found')
+      expect(codeOf('logSet', { ...setLog(8, 1), parentId: id(8) })).toBe('row_not_found')
+      run('logSet', { ...setLog(9, 1), side: 'left' })
+      expect(codeOf('logSet', { ...setLog(10, 1), side: 'right', parentId: id(9) })).toBe('ok')
+      expect(codeOf('updateSet', { id: id(4), patch: { reps: 3 } })).toBe('ok')
+      expect(codeOf('updateSet', { id: id(4), patch: { parentId: null } })).toBe('row_not_found')
+    })
+
+    it('keeps one weigh-in per day and lets a manual entry win over Health', () => {
+      const { run, list, codeOf } = setup()
+      run('setWeighIn', weighIn(1, '2026-11-29', 80))
+      run('setWeighIn', weighIn(2, '2026-11-29', 81))
+      expect(list('weigh_ins')).toEqual([{ ...weighIn(1, '2026-11-29', 81), id: id(1) }])
+      run('setWeighIn', { ...weighIn(3, '2026-11-29', 90), source: 'health', healthSampleId: 'h' })
+      expect(list('weigh_ins')[0]?.load).toEqual({ value: 81, unit: 'kg' })
+      run('removeWeighIn', { day: '2026-11-29', onlyHealthSampleId: 'h' })
+      expect(list('weigh_ins')).toHaveLength(1)
+      run('removeWeighIn', { day: '2026-11-29' })
+      expect(list('weigh_ins')).toEqual([])
+      expect(codeOf('removeWeighIn', { day: '2026-11-29' })).toBe('ok')
+      run('setWeighIn', { ...weighIn(4, '2026-11-29', 79), source: 'health', healthSampleId: 'h' })
+      run('setWeighIn', weighIn(5, '2026-11-29', 78))
+      expect(list('weigh_ins')).toEqual([
+        { ...weighIn(5, '2026-11-29', 78), id: id(4), healthSampleId: null },
+      ])
+      expect(codeOf('setWeighIn', weighIn(6, '2026-12-01', 80))).toBe('ok')
+      expect(codeOf('setWeighIn', weighIn(7, '2026-12-02', 80))).toBe('invalid_input')
+    })
+
+    it('merges measurement fields per day without drifting untouched values', () => {
+      const { run, list } = setup()
+      run('setMeasurement', { id: id(1), day: '2026-11-29', unit: 'in', values: { waist: 32.3 } })
+      run('setMeasurement', { id: id(2), day: '2026-11-29', unit: 'cm', values: { neck: 40 } })
+      run('setMeasurement', {
+        id: id(3),
+        day: '2026-11-29',
+        unit: 'in',
+        values: {},
+        bodyFatPercent: 18,
+      })
+      const [row] = list('measurements')
+      expect(row).toMatchObject({ id: id(1), unit: 'in', bodyFatPercent: 18 })
+      expect(row?.values).toMatchObject({ waist: 32.3, neck: 15.7, hips: null })
+      run('setMeasurement', { id: id(4), day: '2026-11-29', unit: 'in', values: { waist: null } })
+      expect(list('measurements')[0]?.values).toMatchObject({ waist: null, neck: 15.7 })
+      run('removeMeasurement', { day: '2026-11-29' })
+      expect(list('measurements')).toEqual([])
+    })
+
+    it('upserts nutrition days and merges supplement ticks', () => {
+      const { run, list, codeOf } = setup()
+      run('createSupplement', { id: id(1), name: 'Creatine' })
+      run('createSupplement', { id: id(2), name: 'Vitamin D' })
+      run('setSupplementTick', { id: id(3), day: '2026-11-29', supplementId: id(1), taken: true })
+      run('setSupplementTick', { id: id(4), day: '2026-11-29', supplementId: id(2), taken: true })
+      run('setNutritionDay', {
+        id: id(5),
+        day: '2026-11-29',
+        totals: { kcal: 2400, proteinG: 150, carbsG: 250, fatG: 80, fiberG: 30 },
+        dayType: 'training',
+        note: '  ok  ',
+      })
+      expect(list('nutrition_days')).toEqual([
+        {
+          id: id(3),
+          day: '2026-11-29',
+          totals: { kcal: 2400, proteinG: 150, carbsG: 250, fatG: 80, fiberG: 30 },
+          dayType: 'training',
+          note: 'ok',
+          supplementIds: [id(1), id(2)],
+        },
+      ])
+      run('setSupplementTick', { id: id(6), day: '2026-11-29', supplementId: id(1), taken: false })
+      run('clearNutritionDay', { day: '2026-11-29' })
+      expect(list('nutrition_days')[0]).toMatchObject({
+        totals: null,
+        note: null,
+        supplementIds: [id(2)],
+      })
+      run('deleteSupplement', { id: id(2) })
+      expect(list('nutrition_days')[0]?.supplementIds).toEqual([id(2)])
+      expect(
+        codeOf('setSupplementTick', {
+          id: id(7),
+          day: '2026-11-30',
+          supplementId: id(2),
+          taken: true,
+        }),
+      ).toBe('row_not_found')
     })
   })
 }

@@ -1,0 +1,188 @@
+import type { DatabaseSync } from 'node:sqlite'
+import {
+  createTrainingTx,
+  type RowBackend,
+  rejectionOf,
+  SYNCED_TABLES,
+  type TrainingEntityTable,
+  type TrainingTable,
+} from '@gym-next/core'
+import { recordAudit } from './audit.ts'
+import { type Actor, requireAction } from './auth.ts'
+import { transaction } from './db.ts'
+import { HttpError } from './http.ts'
+import { sqliteBackend } from './training-store.ts'
+
+const SINGLETONS: ReadonlySet<string> = new Set(['settings', 'plan'])
+const TABLES: ReadonlySet<string> = new Set(SYNCED_TABLES)
+const PARENTS: Readonly<Record<string, readonly [string, string]>> = {
+  sets: ['workouts', 'workoutId'],
+  routine_items: ['routines', 'routineId'],
+}
+
+function conflict(table: string, rowId: string): HttpError {
+  return new HttpError(409, 'revert_conflict', { table, rowId })
+}
+
+function isConstraintError(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    (error as { code?: unknown }).code === 'ERR_SQLITE_ERROR' &&
+    /constraint failed/i.test(error.message)
+  )
+}
+
+/**
+ * Owner review of agent (token) writes. A revert restores the before-values captured when the
+ * agent's mutation ran and appends them to the change feed, so every client pulls the result.
+ * It is refused if anything changed one of those rows since, or if undoing would touch a row the
+ * mutation did not (for example a set later logged into a workout the agent created).
+ */
+export function createAgentReview(db: DatabaseSync, now: () => number = Date.now) {
+  const listMutations = db.prepare(`
+    SELECT mutations.id, mutations.name, mutations.args, mutations.token_id, api_tokens.name AS token_name,
+      mutations.applied_at, mutations.applied_seq, mutations.reverted_at
+    FROM mutations LEFT JOIN api_tokens ON api_tokens.id = mutations.token_id
+    WHERE mutations.user_id = ? AND mutations.actor_kind = 'token'
+    ORDER BY mutations.applied_seq DESC, mutations.applied_at DESC, mutations.id DESC
+    LIMIT ?
+  `)
+  const effectsOf = db.prepare(`
+    SELECT table_name, row_id, before_body, before_deleted_at FROM mutation_effects
+    WHERE user_id = ? AND mutation_id = ? ORDER BY ord
+  `)
+  const findMutation = db.prepare(`
+    SELECT name, applied_seq, reverted_at FROM mutations
+    WHERE user_id = ? AND id = ? AND actor_kind = 'token'
+  `)
+  const laterChange = db.prepare(`
+    SELECT 1 AS later FROM changes
+    WHERE user_id = ? AND table_name = ? AND row_id = ? AND seq > ? LIMIT 1
+  `)
+  const markReverted = db.prepare(
+    'UPDATE mutations SET reverted_at = ? WHERE user_id = ? AND id = ?',
+  )
+  const highSeq = db.prepare('SELECT coalesce(MAX(seq), 0) AS seq FROM changes WHERE user_id = ?')
+
+  function list(actor: Actor, limit: number) {
+    requireAction(actor, 'agents:review')
+    return listMutations.all(actor.userId, limit).map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      args: JSON.parse(String(row.args)),
+      tokenId: String(row.token_id),
+      tokenName: row.token_name === null ? null : String(row.token_name),
+      appliedAt: row.applied_at === null ? null : String(row.applied_at),
+      appliedSeq: Number(row.applied_seq),
+      revertedAt: row.reverted_at === null ? null : String(row.reverted_at),
+      rows: effectsOf
+        .all(actor.userId, String(row.id))
+        .map((effect) => ({ table: String(effect.table_name), id: String(effect.row_id) })),
+    }))
+  }
+
+  /**
+   * A row coming back live must not point at a row deleted since: a routine item needs a live
+   * exercise and station, a drop or burst a live parent set (history keeps archived links).
+   */
+  function assertLinksLive(
+    backend: RowBackend,
+    table: TrainingTable,
+    row: Record<string, unknown>,
+  ) {
+    const live = (linked: TrainingTable, id: unknown) => {
+      if (typeof id !== 'string') return
+      const state = backend.get(linked, id)
+      if (!state || state.deletedAt !== null) throw conflict(linked, id)
+    }
+    if (table === 'routine_items') {
+      if (!backend.exerciseVisible(String(row.exerciseId)))
+        throw conflict('exercises', String(row.exerciseId))
+      live('stations', row.stationId)
+    }
+    if (table === 'sets') live('sets', row.parentId)
+  }
+
+  function restore(backend: RowBackend, userId: string, effect: Record<string, unknown>) {
+    const table = String(effect.table_name) as TrainingTable
+    const id = String(effect.row_id)
+    const row = JSON.parse(String(effect.before_body))
+    const deletedAt = effect.before_deleted_at === null ? null : String(effect.before_deleted_at)
+    if (SINGLETONS.has(table)) {
+      backend.write(table, row)
+      backend.recordChange(table, id, 'put')
+      return
+    }
+    const parent = PARENTS[table]
+    if (deletedAt === null && parent) {
+      const [parentTable, field] = parent
+      const state = backend.get(parentTable as TrainingTable, String(row[field]))
+      if (!state || state.deletedAt !== null) throw conflict(parentTable, String(row[field]))
+    }
+    if (deletedAt === null) assertLinksLive(backend, table, row)
+    db.prepare(`UPDATE ${table} SET body = ?, deleted_at = ? WHERE owner_id = ? AND id = ?`).run(
+      JSON.stringify(row),
+      deletedAt,
+      userId,
+      id,
+    )
+    backend.recordChange(table, id, deletedAt === null ? 'put' : 'delete')
+  }
+
+  function revert(actor: Actor, id: string) {
+    requireAction(actor, 'agents:review')
+    const userId = actor.userId
+    return transaction(db, () => {
+      const mutation = findMutation.get(userId, id)
+      if (!mutation) throw new HttpError(404, 'not_found')
+      if (mutation.reverted_at !== null) throw new HttpError(409, 'already_reverted')
+      const effects = effectsOf.all(userId, id)
+      for (const effect of effects) {
+        const table = String(effect.table_name)
+        const rowId = String(effect.row_id)
+        // Table names reach SQL text below, so only known synced tables pass.
+        if (!TABLES.has(table)) throw new Error('Unknown table in mutation effects')
+        if (laterChange.get(userId, table, rowId, Number(mutation.applied_seq)))
+          throw conflict(table, rowId)
+      }
+
+      const at = new Date(now()).toISOString()
+      const backend = sqliteBackend(db, userId)
+      const owned = new Set(effects.map((e) => `${e.table_name}:${e.row_id}`))
+      // Archiving a created row goes through the store rules; any cascade beyond the
+      // mutation's own rows means later work depends on it.
+      const guarded: RowBackend = {
+        ...backend,
+        recordChange(table, rowId, op) {
+          if (!owned.has(`${table}:${rowId}`)) throw conflict(table, rowId)
+          backend.recordChange(table, rowId, op)
+        },
+      }
+      const store = createTrainingTx(guarded, at)
+      try {
+        for (const effect of [...effects].reverse()) {
+          if (effect.before_body !== null) {
+            restore(backend, userId, effect)
+            continue
+          }
+          const table = String(effect.table_name) as TrainingEntityTable
+          const state = backend.get(table, String(effect.row_id))
+          if (state && state.deletedAt === null) store.remove(table, String(effect.row_id))
+        }
+      } catch (error) {
+        if (error instanceof HttpError) throw error
+        if (rejectionOf(error) || isConstraintError(error))
+          throw new HttpError(409, 'revert_conflict')
+        throw error
+      }
+      markReverted.run(at, userId, id)
+      recordAudit(db, at, userId, 'mutation.reverted', {
+        mutationId: id,
+        name: String(mutation.name),
+      })
+      return { id, revertedAt: at, appliedSeq: Number(highSeq.get(userId)?.seq) }
+    })
+  }
+
+  return { list, revert }
+}

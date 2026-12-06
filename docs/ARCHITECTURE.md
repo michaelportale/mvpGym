@@ -13,8 +13,10 @@ friends), with a public API and MCP server that AI agents use the same way the a
 3. **Private by construction.** A friend can only ever read a precomputed card, never your rows.
 4. **Boring to run.** One process, one SQLite file, private host behind Tailscale Serve, nightly snapshot backups.
 
-Non-goals for v1: web client, nutrition, body measurements, WHOOP/HealthKit, advanced
-progression schemes, horizontal scaling.
+Non-goals for v1: web client, horizontal scaling, agent access to WHOOP data, synced
+progress photos. Nutrition logging, body weight and measurements, and Triple, Greyskull and
+pyramid progressions are in v1 (owner decisions D8, D16, 2026-12-05); the WHOOP and Health
+bridges are later waves.
 
 ## System
 
@@ -49,23 +51,33 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (v1)
+## Data model (schema v3)
 
-All ids are client-generated (UUIDv7) so the phone can create rows offline.
+All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
+migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
+agent, audit and vault tables below to the v2 training, body and nutrition tables.
 
-| Table                        | Key columns                                                                                     |
-| ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `users`                      | id, display_name, unit (`kg`/`lb`), created_at                                                  |
-| `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                   |
-| `sessions`                   | token hash, user_id, device name, expires_at                                                    |
-| `api_tokens`                 | token hash, user_id, name, scopes (JSON), expires_at, revoked_at                                |
-| `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                     |
-| `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                        |
-| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.) |
-| `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                                       |
-| `friend_cards`               | user_id, card JSON, computed_at                                                                 |
-| `mutations`                  | id, user_id, name, args, applied_seq, result                                                    |
-| `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                        |
+| Table                        | Key columns                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------- |
+| `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3)  |
+| `settings` / `plan` (views)  | per-account synced rows over `users` (settings: week start, rest, bar, plates, nutrition targets) |
+| `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                     |
+| `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                   |
+| `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at                |
+| `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                       |
+| `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                          |
+| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.)   |
+| `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2)                                 |
+| `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)            |
+| `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                     |
+| `supplements`                | owned supplement names (v2)                                                                       |
+| `friendships`                | user_a, user_b, status (`pending`/`accepted`), created_at                                         |
+| `friend_cards`               | user_id, card JSON, computed_at                                                                   |
+| `mutations`                  | id, user_id, name, args, applied_seq, result; actor_kind, token_id, applied_at, reverted_at       |
+| `mutation_effects`           | user_id, mutation_id, ord, table, row_id, before body (NULL = created), before deleted_at         |
+| `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                          |
+| `audit_events`               | seq (AUTOINCREMENT, never reused), at, user_id, kind, detail JSON                                 |
+| `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at (empty vault; no behaviour yet)   |
 
 ## Mutations and sync
 
@@ -125,6 +137,16 @@ and `training-rows.ts` plan a session from a routine and fill forward first-set 
 `plausibility.ts` flags implausible sets before logging. `core/src/testing/` holds a store
 conformance suite, a fake server and a seeded simulator.
 
+**Rule modules (`core/`).** Pure and clock-free (callers pass `now`/`today`). Training numbers
+come from one register (`science.ts`, each value labelled Convention, Definition, Our inference
+or Evidence gap). Session rules: progression (linear, double, Triple, Greyskull, with an RIR
+gate on linear and double), pyramids, supersets, drop-sets and rest-pause (`intensifiers.ts`),
+per-side pairs, warm-ups, rest timer, plates and steppers. Planning: schedule (week or rotation
+loop, overrides, pass), coverage, future adjustments (a dated override queue only), roles,
+explained replacements, custom exercises and a Today summary. Body and nutrition: weigh-in
+trend, measurements, nutrition targets. `core/src/import/` parses workout CSV exports into
+deduplicated mutations for `scripts/import-history.ts`.
+
 **Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
 server before restoring a snapshot and start it again after restoration. Each server instance
 generates a fresh `historyId` and includes it on sync pull pages, push receipt envelopes and
@@ -146,11 +168,80 @@ app, the API and the agents cannot drift apart.
   sessions. Passkeys can be enrolled after login when the operator supplies a relying-party ID
   and exact HTTPS origin. Native iOS passkeys also require Associated Domains. The server stores
   only a digest of each session token. The planned iPhone client will keep the token in the keychain.
-- **Agents:** scoped API tokens a person creates in the app (a recognisable prefix, 256 random
-  bits, stored as SHA-256, expiry, revocable). Scopes are per category: `workouts`, `routines`,
-  `bodyweight`, each `read` or `write`. Both the HTTP API and MCP enforce the same token scopes.
-- **One permission check.** Every route and mutation calls `can(actor, action, resource)`. It
-  is the only authorization code and has its own test table.
+- **Session renewal:** authenticating a session with under 15 days left extends it to 30 days
+  from now with one guarded `UPDATE` (an expired or revoked session is never extended) and
+  records one `session.renewed` audit event. `last_used_at` is written at most once a minute.
+- **Agents:** a signed-in person creates named tokens (`POST /v1/tokens`; secret `gnt_` plus 256
+  random bits, shown once, stored as SHA-256). Every token expires: 1 to 365 days, default 90.
+  Tokens are listed (`GET /v1/tokens`) and revoked (`DELETE /v1/tokens/{id}`) at once; at most
+  20 live tokens per account. Both the HTTP API and MCP enforce the same token scopes.
+- **Scopes (final list, `TOKEN_SCOPES` in `server/src/auth.ts`):** `training:read` (catalogue
+  and the sync pull of training rows), `body:read` (weigh-ins, measurements), `nutrition:read`
+  (nutrition days, supplements and the nutrition targets in settings; without it they pull as
+  defaults; a `body:write` or `nutrition:write` receipt then answers `result.id: null`, so a
+  day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
+  `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
+  `settings:write`, `body:write`, `nutrition:write`. `deleteWorkout` and `deleteSet` need
+  `workouts:write` and `workouts:delete`; grant the delete scope deliberately. A coach preset
+  is `training:read` + `routines:write`. No scope grants WHOOP data, and none ever will without
+  the owner asking.
+- **`GET /v1/me`** tells any bearer who it is and which scopes it holds (MCP uses it to offer
+  only the tools its token may call).
+- **Session-only actions:** `session:manage` (logout, `GET /v1/sessions`,
+  `DELETE /v1/sessions/{id}`), `passkeys:manage`, `tokens:manage`, `agents:review` and
+  `audit:read`. A token can never hold these, whatever its stored scopes say.
+- **One permission check.** Every route and mutation calls `can(actor, action, ownerId)`. The
+  actor is a session (every owner action) or a token (only its scopes); neither reaches another
+  owner. A refusal is `403 {"error":"forbidden","scope":"<missing>"}`. `can()` has a test table.
+- **Disabled accounts** (`users.disabled_at`, set by the operator CLI) cannot log in by password
+  or passkey, and their sessions and tokens fail authentication.
+
+### Agent review and revert
+
+Agent writes apply directly and are attributed: each `mutations` row records `actor_kind` and
+`token_id`. For token mutations the server also stores, per touched row, its state before the
+mutation's first write (`mutation_effects`). The owner lists them (`GET /v1/agent-mutations`)
+and reverts one (`POST /v1/agent-mutations/{id}/revert`): updated or archived rows get their
+before-values back, created rows are archived through the store rules, and every restored row is
+appended to `changes`, so clients pull the revert like any other write. A revert is refused with
+`409 revert_conflict` (naming `table` and `rowId`) if a later change touched one of those rows or
+undoing would reach a row the mutation did not touch, and with `409 already_reverted` after the
+first. Revert is the one write that is not a registered mutation: it restores server-captured
+rows rather than accepting new input, and only an owner session can call it.
+
+### MCP
+
+`mcp/` is a thin stdio MCP server, spawned by the owner's agent client:
+`GYM_NEXT_URL=https://<host> GYM_NEXT_TOKEN=gnt_... node mcp/src/main.ts`. Configuration comes
+from the environment only; stdout carries protocol only, diagnostics go to stderr, and the token is
+never logged. It holds no database, file access or session secret (a test scans `mcp/src`
+imports). At start it calls `GET /v1/me` and offers only what the token allows:
+
+- **Read tools** (`training:read`): `list_routines`, `get_routine` (as stored),
+  `preview_next_session` (what the app will prescribe, each load, rep and set count labelled
+  `routine`, `history` or `progression`; without a routine id it takes the schedule's next),
+  `list_workouts` (newest first, duration, volume, PRs), `get_workout` (by id, or every id on a
+  local date; agents are told to write timestamps with the local offset, since a workout's day is
+  the date written in `startedAt`), `get_lift_stats` (PR table and e1RM trend), `get_muscle_balance` (working sets
+  only) and `get_schedule` (next 7 days). `get_body_weight` also needs `body:read`. `new_ids`
+  returns UUIDv7s for row ids. Reads pull into an in-memory replica (`createSyncEngine`) before
+  answering and use the same `core/` functions as the app; loads keep the entered unit plus kg.
+- **Write tools** are generated from `trainingMutations`: name, the `inputSchema()` JSON Schema
+  verbatim, and a generated description. A tool is offered iff the token holds every scope the
+  server checks (`mutationActions`). Each call posts `POST /v1/mutations/:name` with a mutation
+  id from `_meta.mutationId` or a fresh UUIDv7; the result echoes it, and a retry with the same
+  id returns the stored receipt. After a write the replica pulls so the next read sees it.
+- Failures (401, 403, validation, unreachable server) come back as tool errors with a JSON
+  `error` code; a revoked token fails every call without stopping the server.
+
+### Audit log
+
+`audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
+else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.revoked`,
+`mutation.reverted`, `account.disabled`, `account.enabled` and `pruned`. No passwords, login
+names, IPs, user agents or device labels. Retention: 90 days or the newest 10,000 events,
+checked every 256 events; pruning records a `pruned` event and `seq` never reuses a number.
+People read only their own events (`GET /v1/audit`).
 
 ## Friends
 
@@ -165,6 +256,12 @@ During personal testing, the Node server runs on the owner's MacBook, with the M
 next host. Bind Node to loopback and use Tailscale Serve for private HTTPS. Give this service
 its own SQLite database. Sync and agent requests require the host to be awake and reachable.
 
+Operator CLI (no admin screen): `DATABASE_PATH=<file> node scripts/gym-admin.ts` with `users`,
+`disable <login>` (signs out everywhere and blocks login), `enable <login>`,
+`revoke-tokens <login>`, `audit [count]` and `audit-prune`. It refuses a missing database file
+and prints login names and counts only, never display names, hashes or tokens. Accounts are
+still provisioned with `server/src/provision.ts`.
+
 Backups: a nightly `VACUUM INTO` snapshot is copied to iCloud Drive and checked by a restore
 test; Litestream is a possible later upgrade. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
 workflow will build the iOS app and upload it to TestFlight.
@@ -178,7 +275,13 @@ workflow will build the iOS app and upload it to TestFlight.
   exercises; see `NOTICE.md`).
 - In P3, build a new Expo iPhone app named mvpGym in `app/`, a standalone package (not a root
   npm workspace), with its own bundle ID and TestFlight listing. Its data layer uses `core/`,
-  local `expo-sqlite`, and push/pull sync.
+  local `expo-sqlite`, and push/pull sync. Built so far (Expo SDK 58, bundle ID
+  `com.mvpgym.app`): the scaffold, a SQLite `ReplicaStorage` behind a `SqlDb` port (expo-sqlite
+  on the phone, `node:sqlite` in Vitest; nestable savepoint transactions) that passes the core
+  conformance suites, and an engine host (login, token in the keychain via expo-secure-store,
+  debounced sync, sync status). Run `npm install` at the root first (Metro resolves `core`'s
+  dependencies there), then `cd app && npm ci && npm run check`; `npx expo run:ios` needs
+  `LANG=en_US.UTF-8` for CocoaPods.
 - Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases

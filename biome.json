@@ -12,7 +12,11 @@
       "!.serena",
       "!.superpowers",
       "!.work",
-      "!core/src/catalogue.json"
+      "!core/src/catalogue.json",
+      "!app/ios",
+      "!app/android",
+      "!app/.expo",
+      "!app/dist"
     ]
   }
 }

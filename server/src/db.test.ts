@@ -2,8 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { assembleWorkouts, planRow, settingsRow } from '@gym-next/core'
 import { afterEach, expect, it } from 'vitest'
-import { openDatabase, schemaVersion } from './db.ts'
+import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
+import { pullChanges, pushMutations } from './sync.ts'
 
 const dirs: string[] = []
 function path() {
@@ -22,7 +24,7 @@ it('upgrades a version-zero database once and preserves its rows on reopen', () 
   for (let i = 0; i < 2; i++) {
     const db = openDatabase(file)
     try {
-      expect(schemaVersion(db)).toBe(1)
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
       expect(db.prepare('SELECT value FROM sentinel').get()?.value).toBe('keep')
       expect(
         db.prepare('SELECT count(*) AS n FROM exercises WHERE owner_id IS NULL').get()?.n,
@@ -36,7 +38,7 @@ it('upgrades a version-zero database once and preserves its rows on reopen', () 
 it('refuses a database from a newer version', () => {
   const file = path()
   const old = new DatabaseSync(file)
-  old.exec('PRAGMA user_version=2')
+  old.exec(`PRAGMA user_version=${SCHEMA_VERSION + 1}`)
   old.close()
   expect(() => openDatabase(file)).toThrow(/version/i)
 })
@@ -54,5 +56,193 @@ it('rolls back the whole migration if a table already conflicts', () => {
     ])
   } finally {
     reopened.close()
+  }
+})
+
+const T = '2026-11-30T12:00:00Z'
+const uid = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
+const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
+
+/** A database left at schema v1 with rows in the v1 shapes. */
+function seedV1(file: string) {
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA foreign_keys = ON')
+  transaction(db, () => migrate(db, 1))
+  const user = db.prepare(
+    'INSERT INTO users(id,login,display_name,unit,created_at) VALUES(?,?,?,?,?)',
+  )
+  user.run(uid(1), 'first-login', 'First', 'kg', T)
+  user.run(uid(2), 'second-login', 'Second', 'lb', T)
+  const row = (table: string, owner: string, body: Record<string, unknown> & { id: string }) =>
+    db
+      .prepare(`INSERT INTO ${table}(owner_id,id,body) VALUES(?,?,?)`)
+      .run(owner, body.id, JSON.stringify(body))
+  row('routines', uid(1), { id: uid(10), name: 'Push', note: null })
+  row('routine_items', uid(1), {
+    id: uid(11),
+    routineId: uid(10),
+    position: 0,
+    exerciseId: BENCH,
+    targetSets: 3,
+    reps: { min: 5, max: 8 },
+    targetRir: null,
+    restSeconds: null,
+    progression: { kind: 'none' },
+    note: null,
+  })
+  row('workouts', uid(1), {
+    id: uid(12),
+    routineId: uid(10),
+    startedAt: T,
+    endedAt: null,
+    name: null,
+    note: null,
+  })
+  row('sets', uid(1), {
+    id: uid(13),
+    workoutId: uid(12),
+    position: 0,
+    exerciseId: BENCH,
+    kind: 'working',
+    load: { value: 100, unit: 'kg' },
+    reps: 5,
+    rir: null,
+    completedAt: T,
+  })
+  db.close()
+}
+
+it('migration v1 to v2 keeps every existing row and adds the v2 tables', () => {
+  const file = path()
+  seedV1(file)
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    const bodies = (table: string) =>
+      db
+        .prepare(`SELECT body FROM ${table} WHERE owner_id=? ORDER BY id`)
+        .all(uid(1))
+        .map(({ body }) => JSON.parse(String(body)))
+    const [workout] = assembleWorkouts(bodies('workouts'), bodies('sets'))
+    expect(workout?.sets[0]).toMatchObject({ reps: 5, parentId: null, side: null })
+    expect(bodies('routine_items')).toHaveLength(1)
+    expect(settingsRow.parse(bodies('settings')[0])).toMatchObject({
+      id: uid(1),
+      displayName: 'First',
+      unit: 'kg',
+      weekStart: 'monday',
+    })
+    expect(planRow.parse(bodies('plan')[0])).toMatchObject({ id: uid(1), mode: 'none' })
+    for (const table of ['stations', 'weigh_ins', 'measurements', 'nutrition_days', 'supplements'])
+      expect(bodies(table)).toEqual([])
+
+    // Both existing users get their plan row in the change feed, after their settings.
+    const actor = { kind: 'session' as const, userId: uid(2), sessionHash: 'test' }
+    const page = pullChanges(db, actor, 0, 250)
+    expect(page.changes.map(({ table }) => table)).toEqual(['settings', 'plan'])
+  } finally {
+    db.close()
+  }
+})
+
+it('stores v2 settings fields in preferences and keeps the v1 columns in step', () => {
+  const file = path()
+  seedV1(file)
+  const db = openDatabase(file)
+  try {
+    const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+    pushMutations(db, actor, [
+      {
+        id: uid(30),
+        name: 'updateSettings',
+        args: { id: uid(1), patch: { unit: 'lb', weekStart: 'sunday' } },
+      },
+    ])
+    expect(db.prepare('SELECT unit, preferences FROM users WHERE id=?').get(uid(1))).toEqual({
+      unit: 'lb',
+      preferences: expect.stringContaining('"weekStart":"sunday"'),
+    })
+    const page = pullChanges(db, actor, 0, 250)
+    const settings = page.changes.find(({ table }) => table === 'settings')
+    expect(settings).toMatchObject({ op: 'put', row: { unit: 'lb', weekStart: 'sunday' } })
+  } finally {
+    db.close()
+  }
+})
+
+it('allows one live row per owner and day in the per-day tables', () => {
+  const db = openDatabase(path())
+  try {
+    db.prepare('INSERT INTO users(id,login,display_name,unit,created_at) VALUES(?,?,?,?,?)').run(
+      uid(1),
+      'only-login',
+      'Only',
+      'kg',
+      T,
+    )
+    db.prepare('INSERT INTO users(id,login,display_name,unit,created_at) VALUES(?,?,?,?,?)').run(
+      uid(2),
+      'other-login',
+      'Other',
+      'kg',
+      T,
+    )
+    const insert = (owner: string, id: string) =>
+      db
+        .prepare('INSERT INTO weigh_ins(owner_id,id,body) VALUES(?,?,?)')
+        .run(owner, id, JSON.stringify({ id, day: '2026-11-30' }))
+    insert(uid(1), uid(10))
+    expect(() => insert(uid(1), uid(11))).toThrow(/UNIQUE/)
+    insert(uid(2), uid(12))
+    db.prepare('UPDATE weigh_ins SET deleted_at=? WHERE id=?').run(T, uid(10))
+    insert(uid(1), uid(13))
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v2 to v3 keeps every existing row and adds the agent, audit and vault tables', () => {
+  const file = path()
+  seedV1(file)
+  const v2 = new DatabaseSync(file)
+  v2.exec('PRAGMA foreign_keys = ON')
+  transaction(v2, () => migrate(v2, 2))
+  v2.prepare(
+    'INSERT INTO sessions(token_hash,user_id,device,expires_at,created_at) VALUES(?,?,?,?,?)',
+  ).run('h'.repeat(64), uid(1), 'phone', '2027-01-01T00:00:00.000Z', T)
+  v2.prepare(
+    'INSERT INTO mutations(user_id,id,name,args,applied_seq,result) VALUES(?,?,?,?,?,?)',
+  ).run(uid(1), uid(40), 'updateRoutine', '{}', 1, '{"id":null}')
+  v2.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(3)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(db.prepare('SELECT count(*) AS n FROM sets WHERE owner_id=?').get(uid(1))?.n).toBe(1)
+    expect(db.prepare('SELECT disabled_at FROM users WHERE id=?').get(uid(1))).toEqual({
+      disabled_at: null,
+    })
+    expect(db.prepare('SELECT device, last_used_at FROM sessions').get()).toEqual({
+      device: 'phone',
+      last_used_at: null,
+    })
+    expect(
+      db.prepare('SELECT actor_kind, token_id, applied_at, reverted_at FROM mutations').get(),
+    ).toEqual({ actor_kind: 'session', token_id: null, applied_at: null, reverted_at: null })
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+      .all()
+      .map(({ name }) => name)
+    const added = ['api_tokens', 'mutation_effects', 'audit_events', 'whoop_tokens']
+    expect(tables).toEqual(expect.arrayContaining(added))
+    for (const table of added)
+      expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n).toBe(0)
+    expect(() =>
+      db.prepare('UPDATE mutations SET actor_kind=? WHERE id=?').run('robot', uid(40)),
+    ).toThrow(/CHECK/)
+  } finally {
+    db.close()
   }
 })

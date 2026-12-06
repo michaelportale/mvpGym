@@ -50,7 +50,10 @@ export interface SyncReport {
 }
 
 export interface SyncEngine {
-  mutate(name: TrainingMutationName, args: unknown): { mutationId: string; result: { id: string } }
+  mutate(
+    name: TrainingMutationName,
+    args: unknown,
+  ): { mutationId: string; result: { id: string | null } }
   view(): RowReader
   pending(): readonly PendingMutation[]
   /** Only quarantined mutations can be discarded; anything else throws RangeError. */

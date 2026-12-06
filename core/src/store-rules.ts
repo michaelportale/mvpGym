@@ -1,8 +1,10 @@
-import type {
-  TrainingEntityTable,
-  TrainingRow,
-  TrainingTable,
-  TrainingTx,
+import { ZodError } from 'zod'
+import {
+  InvalidMutationError,
+  type TrainingEntityTable,
+  type TrainingRow,
+  type TrainingTable,
+  type TrainingTx,
 } from './training-mutations.ts'
 
 export interface RowState {
@@ -26,7 +28,7 @@ export interface RowBackend {
   recordChange(table: TrainingTable, id: string, op: 'put' | 'delete'): void
 }
 
-export type TrainingStoreErrorCode = 'row_not_found' | 'id_taken'
+export type TrainingStoreErrorCode = 'row_not_found' | 'id_taken' | 'in_use'
 
 export class TrainingStoreError extends Error {
   readonly code: TrainingStoreErrorCode
@@ -38,6 +40,15 @@ export class TrainingStoreError extends Error {
   }
 }
 
+/** How a mutation failure is reported on the wire, or null if it is not the mutation's fault. */
+export function rejectionOf(error: unknown): { status: 400 | 404 | 409; code: string } | null {
+  if (error instanceof TrainingStoreError)
+    return { status: error.code === 'row_not_found' ? 404 : 409, code: error.code }
+  if (error instanceof ZodError || error instanceof InvalidMutationError)
+    return { status: 400, code: 'invalid_input' }
+  return null
+}
+
 export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
   function read(table: TrainingTable, id: string): TrainingRow {
     const state = backend.get(table, id)
@@ -46,6 +57,14 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
   }
 
   function validateLinks(table: TrainingTable, row: TrainingRow, before?: TrainingRow) {
+    // A newly linked station must be live; history keeps an archived one.
+    if (
+      (table === 'sets' || table === 'routine_items') &&
+      typeof row.stationId === 'string' &&
+      before?.stationId !== row.stationId
+    )
+      read('stations', row.stationId)
+    if (table === 'sets') validateParent(row, before)
     // Historical rows can retain an archived exercise or routine. New links must be active.
     if (
       table === 'workouts' &&
@@ -62,8 +81,34 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
     }
   }
 
+  /**
+   * A drop or burst hangs off a working set, and the right row of a per-side pair off its left
+   * row; either way the parent is a live set of the same workout and exercise.
+   */
+  function validateParent(row: TrainingRow, before?: TrainingRow) {
+    const kind = row.kind
+    const parentId = row.parentId ?? null
+    if ((kind === 'drop' || kind === 'burst') && parentId === null)
+      throw new TrainingStoreError('row_not_found')
+    if (parentId === null) return
+    if (
+      before &&
+      before.parentId === parentId &&
+      before.workoutId === row.workoutId &&
+      before.exerciseId === row.exerciseId
+    )
+      return
+    if (parentId === row.id) throw new TrainingStoreError('row_not_found')
+    const parent = read('sets', String(parentId))
+    if (parent.workoutId !== row.workoutId || parent.exerciseId !== row.exerciseId)
+      throw new TrainingStoreError('row_not_found')
+  }
+
   function remove(table: TrainingEntityTable, id: string) {
     read(table, id)
+    // A routine still prescribing an exercise would lose it; past workouts keep it.
+    if (table === 'exercises' && backend.list('routine_items').some((i) => i.exerciseId === id))
+      throw new TrainingStoreError('in_use')
     if (table === 'workouts' || table === 'routines') {
       const child = table === 'workouts' ? 'sets' : 'routine_items'
       for (const childId of backend.liveChildIds(child, id)) {
@@ -76,7 +121,9 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
   }
 
   return {
+    now,
     read,
+    list: (table) => backend.list(table),
     create(table, row) {
       if (backend.get(table, row.id)) throw new TrainingStoreError('id_taken')
       validateLinks(table, row)
@@ -85,7 +132,7 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
     },
     update(table, row) {
       const before = read(table, row.id)
-      if (table !== 'settings') validateLinks(table, row, before)
+      validateLinks(table, row, before)
       backend.write(table, row)
       backend.recordChange(table, row.id, 'put')
     },

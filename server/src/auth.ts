@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { displayNameSchema, type Unit, uuidv7 } from '@gym-next/core'
+import { recordAudit } from './audit.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
 import {
   hashPassword,
+  isApiToken,
   isPasswordInput,
   newSessionToken,
   tokenHash,
@@ -12,6 +14,10 @@ import {
 } from './secrets.ts'
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000
+/** A session in use with less than this left is extended to a fresh `SESSION_MS`. */
+const RENEW_BELOW_MS = 15 * 24 * 60 * 60 * 1000
+/** `last_used_at` is written at most once per this interval, so reads stay mostly read-only. */
+const TOUCH_MS = 60_000
 const LOGIN_WINDOW_MS = 60_000
 const LOGIN_ATTEMPTS = 5
 const MAX_LOGIN_KEYS = 1024
@@ -19,20 +25,55 @@ const MAX_PASSWORD_JOBS = 2
 const MIN_PASSWORD_CODE_POINTS = 15
 // A valid v1 record makes a well-formed login for an unknown account incur the same scrypt work.
 const DUMMY_PASSWORD_HASH = `scrypt-v1$${'0'.repeat(32)}$${'0'.repeat(64)}`
-const OWNER_ACTIONS = new Set([
+
+/** Scopes an agent token can hold. No scope grants WHOOP data, credentials or the audit log. */
+export const TOKEN_SCOPES = [
   'training:read',
-  'workouts:write',
-  'routines:write',
+  'body:read',
+  'nutrition:read',
   'exercises:write',
+  'routines:write',
+  'workouts:write',
+  'workouts:delete',
   'settings:write',
+  'body:write',
+  'nutrition:write',
+] as const
+export type TokenScope = (typeof TOKEN_SCOPES)[number]
+const TOKEN_SCOPE_SET: ReadonlySet<string> = new Set(TOKEN_SCOPES)
+
+/** Everything an owner's own session may do. Only sessions reach the actions tokens cannot hold. */
+export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
+  ...TOKEN_SCOPES,
   'session:manage',
   'passkeys:manage',
+  'tokens:manage',
+  'agents:review',
+  'audit:read',
 ])
 
-export interface Actor {
+/** Deleting workouts or sets also needs `workouts:delete`, which a token holds only if granted. */
+const DESTRUCTIVE_MUTATIONS: ReadonlySet<string> = new Set(['deleteWorkout', 'deleteSet'])
+
+/** Actions a mutation needs, in the order they are checked. */
+export function mutationActions(name: string, scope: string): string[] {
+  return DESTRUCTIVE_MUTATIONS.has(name) ? [scope, 'workouts:delete'] : [scope]
+}
+
+export interface SessionActor {
+  readonly kind: 'session'
   readonly userId: string
   readonly sessionHash: string
 }
+
+export interface TokenActor {
+  readonly kind: 'token'
+  readonly userId: string
+  readonly tokenId: string
+  readonly scopes: readonly string[]
+}
+
+export type Actor = SessionActor | TokenActor
 
 interface ProvisionInput {
   login: string
@@ -59,7 +100,7 @@ function canonicalLogin(login: string): string | null {
     : null
 }
 
-function label(value: string, maxBytes: number): string {
+export function label(value: string, maxBytes: number): string {
   if (typeof value !== 'string' || value.length > maxBytes || !value.isWellFormed()) {
     throw new HttpError(400, 'invalid_input')
   }
@@ -70,9 +111,29 @@ function label(value: string, maxBytes: number): string {
   return trimmed
 }
 
+/** The one permission check. A token never reaches another owner or a session-only action. */
 export function can(actor: Actor | null, action: string, ownerId: string): boolean {
-  return actor?.userId === ownerId && OWNER_ACTIONS.has(action)
+  if (!actor || actor.userId !== ownerId) return false
+  if (actor.kind === 'session') return OWNER_ACTIONS.has(action)
+  return TOKEN_SCOPE_SET.has(action) && actor.scopes.includes(action)
 }
+
+/** Throws 403 naming the missing scope. */
+export function requireAction(actor: Actor, action: string, ownerId = actor.userId): void {
+  if (!can(actor, action, ownerId)) throw new HttpError(403, 'forbidden', { scope: action })
+}
+
+export function sessionActor(actor: Actor): SessionActor {
+  if (actor.kind !== 'session') throw new HttpError(403, 'forbidden', { scope: 'session:manage' })
+  return actor
+}
+
+/** A stable public ID for a session that reveals nothing usable about its token. */
+export function sessionId(sessionHash: string): string {
+  return tokenHash(`session-id:${sessionHash}`).slice(0, 32)
+}
+
+const iso = (ms: number) => new Date(ms).toISOString()
 
 export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
   const insertUser = db.prepare(`
@@ -83,7 +144,7 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
     'INSERT INTO credentials (user_id, password_hash) VALUES (?, ?)',
   )
   const findAccount = db.prepare(`
-    SELECT users.id, credentials.password_hash
+    SELECT users.id, users.disabled_at, credentials.password_hash
     FROM users LEFT JOIN credentials ON credentials.user_id = users.id
     WHERE users.login = ?
   `)
@@ -91,10 +152,34 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
   const insertSession = db.prepare(`
     INSERT INTO sessions (token_hash, user_id, device, expires_at, created_at) VALUES (?, ?, ?, ?, ?)
   `)
-  const findSession = db.prepare(
-    'SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?',
+  const findSession = db.prepare(`
+    SELECT sessions.user_id, sessions.expires_at FROM sessions
+    JOIN users ON users.id = sessions.user_id AND users.disabled_at IS NULL
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+  `)
+  // Guarded so a session that expired or was revoked in the meantime is never extended.
+  const renewSession = db.prepare(
+    'UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at > ? AND expires_at < ?',
   )
+  const touchSession = db.prepare(`
+    UPDATE sessions SET last_used_at = ?
+    WHERE token_hash = ? AND (last_used_at IS NULL OR last_used_at <= ?)
+  `)
+  const findToken = db.prepare(`
+    SELECT api_tokens.id, api_tokens.user_id, api_tokens.scopes FROM api_tokens
+    JOIN users ON users.id = api_tokens.user_id AND users.disabled_at IS NULL
+    WHERE api_tokens.token_hash = ? AND api_tokens.revoked_at IS NULL AND api_tokens.expires_at > ?
+  `)
+  const touchToken = db.prepare(`
+    UPDATE api_tokens SET last_used_at = ?
+    WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)
+  `)
+  const liveUser = db.prepare('SELECT 1 AS live FROM users WHERE id = ? AND disabled_at IS NULL')
   const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ? AND user_id = ?')
+  const userSessions = db.prepare(`
+    SELECT token_hash, device, created_at, expires_at, last_used_at FROM sessions
+    WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC, token_hash
+  `)
 
   const loginAttempts = new Map<string, number>()
   let windowEndsAt = -Infinity
@@ -122,13 +207,22 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
   function issueSession(userId: string, device: string): Session {
     const sessionDevice = label(device, 128)
     const timestamp = now()
-    const createdAt = new Date(timestamp).toISOString()
-    const expiresAt = new Date(timestamp + SESSION_MS).toISOString()
+    const createdAt = iso(timestamp)
+    const expiresAt = iso(timestamp + SESSION_MS)
     const token = newSessionToken()
 
-    clearExpired.run(createdAt)
-    insertSession.run(tokenHash(token), userId, sessionDevice, expiresAt, createdAt)
-    return { token, expiresAt, userId }
+    return transaction(db, () => {
+      if (!liveUser.get(userId)) throw new HttpError(401, 'invalid_credentials')
+      clearExpired.run(createdAt)
+      insertSession.run(tokenHash(token), userId, sessionDevice, expiresAt, createdAt)
+      recordAudit(db, createdAt, userId, 'login.ok')
+      return { token, expiresAt, userId }
+    })
+  }
+
+  function loginFailed(userId: string | null, detail: Record<string, string> = {}): never {
+    recordAudit(db, iso(now()), userId, 'login.failed', detail)
+    throw new HttpError(401, 'invalid_credentials')
   }
 
   async function provision({
@@ -152,13 +246,7 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
     const timestamp = now()
     const userId = uuidv7(timestamp, randomBytes(10))
     return transaction(db, () => {
-      const result = insertUser.run(
-        userId,
-        name,
-        display.data,
-        unit,
-        new Date(timestamp).toISOString(),
-      )
+      const result = insertUser.run(userId, name, display.data, unit, iso(timestamp))
       if (result.changes === 0) throw new HttpError(409, 'login_taken')
       insertCredential.run(userId, passwordHash)
       return { userId }
@@ -183,28 +271,82 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
         password,
         hasCredential ? passwordHash : DUMMY_PASSWORD_HASH,
       )
-      if (!verified || !hasCredential || typeof account?.id !== 'string') {
-        throw new HttpError(401, 'invalid_credentials')
-      }
-      return issueSession(account.id, sessionDevice)
+      const userId = typeof account?.id === 'string' ? account.id : null
+      if (!verified || !hasCredential || userId === null) return loginFailed(userId)
+      if (account?.disabled_at !== null) return loginFailed(userId, { reason: 'disabled' })
+      return issueSession(userId, sessionDevice)
     } finally {
       activePasswordJobs--
     }
   }
 
+  function authenticateToken(token: string, timestamp: number): TokenActor {
+    const row = findToken.get(tokenHash(token), iso(timestamp))
+    if (typeof row?.id !== 'string' || typeof row.user_id !== 'string') {
+      throw new HttpError(401, 'unauthorized')
+    }
+    touchToken.run(iso(timestamp), row.id, iso(timestamp - TOUCH_MS))
+    const scopes: unknown = JSON.parse(String(row.scopes))
+    return {
+      kind: 'token',
+      userId: row.user_id,
+      tokenId: row.id,
+      scopes: Array.isArray(scopes) ? scopes.filter((scope) => TOKEN_SCOPE_SET.has(scope)) : [],
+    }
+  }
+
   function authenticate(token: string | null): Actor {
+    const timestamp = now()
+    if (typeof token === 'string' && isApiToken(token)) return authenticateToken(token, timestamp)
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
       throw new HttpError(401, 'unauthorized')
     }
     const sessionHash = tokenHash(token)
-    const session = findSession.get(sessionHash, new Date(now()).toISOString())
+    const time = iso(timestamp)
+    const session = findSession.get(sessionHash, time)
     if (typeof session?.user_id !== 'string') throw new HttpError(401, 'unauthorized')
-    return { userId: session.user_id, sessionHash }
+    const userId = session.user_id
+    if (Date.parse(String(session.expires_at)) - timestamp < RENEW_BELOW_MS) {
+      const renewed = renewSession.run(
+        iso(timestamp + SESSION_MS),
+        sessionHash,
+        time,
+        iso(timestamp + RENEW_BELOW_MS),
+      )
+      if (renewed.changes === 1) recordAudit(db, time, userId, 'session.renewed')
+    }
+    touchSession.run(time, sessionHash, iso(timestamp - TOUCH_MS))
+    return { kind: 'session', userId, sessionHash }
   }
 
   function logout(actor: Actor): void {
-    deleteSession.run(actor.sessionHash, actor.userId)
+    const session = sessionActor(actor)
+    const { changes } = deleteSession.run(session.sessionHash, session.userId)
+    if (changes === 1) recordAudit(db, iso(now()), session.userId, 'logout')
   }
 
-  return { provision, login, authenticate, logout, issueSession }
+  /** The caller's own live sessions; the token digest never leaves the server. */
+  function listSessions(actor: Actor) {
+    const current = sessionActor(actor)
+    return userSessions.all(current.userId, iso(now())).map((row) => ({
+      id: sessionId(String(row.token_hash)),
+      device: String(row.device),
+      createdAt: String(row.created_at),
+      expiresAt: String(row.expires_at),
+      lastUsedAt: row.last_used_at === null ? null : String(row.last_used_at),
+      current: row.token_hash === current.sessionHash,
+    }))
+  }
+
+  function revokeSession(actor: Actor, id: string): void {
+    const current = sessionActor(actor)
+    const match = userSessions
+      .all(current.userId, iso(now()))
+      .find((row) => sessionId(String(row.token_hash)) === id)
+    if (!match) throw new HttpError(404, 'not_found')
+    deleteSession.run(String(match.token_hash), current.userId)
+    recordAudit(db, iso(now()), current.userId, 'session.revoked', { sessionId: id })
+  }
+
+  return { provision, login, authenticate, logout, issueSession, listSessions, revokeSession }
 }

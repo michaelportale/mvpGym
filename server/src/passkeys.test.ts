@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { isoCBOR } from '@simplewebauthn/server/helpers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Actor, createAuth } from './auth.ts'
-import { AUTH_SCHEMA } from './auth-schema.ts'
+import { migrate } from './db.ts'
 import { PASSKEY_SCHEMA } from './passkey-schema.ts'
 import { createPasskeys } from './passkeys.ts'
 
@@ -149,9 +149,10 @@ describe('passkey ceremony service', () => {
     now = Date.parse('2026-12-01T12:00:00Z')
     elapsed = 0
     db = new DatabaseSync(':memory:')
-    db.exec(AUTH_SCHEMA)
-    db.exec(PASSKEY_SCHEMA)
-    const createUser = db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?)')
+    migrate(db)
+    const createUser = db.prepare(
+      'INSERT INTO users (id, login, display_name, unit, created_at) VALUES (?, ?, ?, ?, ?)',
+    )
     createUser.run(alice, 'alice', 'Alice', 'kg', new Date(now).toISOString())
     createUser.run(bob, 'bob', 'Bob', 'kg', new Date(now).toISOString())
     auth = createAuth(db, () => now)

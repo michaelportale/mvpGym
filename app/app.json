@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "mvpGym",
+    "slug": "mvpgym",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.mvpgym.app",
+      "supportsTablet": false
+    },
+    "plugins": ["expo-sqlite", "expo-secure-store"],
+    "extra": {
+      "serverUrl": "http://localhost:3000"
+    }
+  }
+}

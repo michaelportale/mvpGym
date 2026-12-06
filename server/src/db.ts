@@ -8,6 +8,8 @@ export function transaction<T>(
   run: () => T,
   mode: 'read' | 'write' = 'write',
 ): T {
+  // Join an enclosing transaction (for example a passkey login that issues a session).
+  if (db.isTransaction) return run()
   db.exec(mode === 'write' ? 'BEGIN IMMEDIATE' : 'BEGIN')
   try {
     const result = run()
@@ -43,10 +45,7 @@ function childFields(parent: 'routine' | 'workout'): string {
     FOREIGN KEY(owner_id,${parent}_id) REFERENCES ${parent}s(owner_id,id),`
 }
 
-function migrate(db: DatabaseSync): void {
-  const version = schemaVersion(db)
-  if (version === 1) return
-  if (version !== 0) throw new Error(`Unsupported database schema version ${version}`)
+function migrateToV1(db: DatabaseSync): void {
   db.exec(AUTH_SCHEMA)
   db.exec(PASSKEY_SCHEMA)
   db.exec(trainingTable('exercises'))
@@ -96,7 +95,124 @@ function migrate(db: DatabaseSync): void {
   `)
   const seed = db.prepare('INSERT INTO exercises (id,body) VALUES (?,?)')
   for (const exercise of CATALOGUE) seed.run(exercise.id, JSON.stringify(exercise))
-  db.exec('PRAGMA user_version = 1')
+}
+
+function dayColumn(): string {
+  return `day TEXT GENERATED ALWAYS AS (body ->> '$.day') STORED NOT NULL,`
+}
+
+/**
+ * Contract v2: stations, body and nutrition tables, the per-user plan row, and settings fields
+ * kept in `users.preferences`. Existing bodies are not rewritten: new fields have defaults.
+ */
+function migrateToV2(db: DatabaseSync): void {
+  const jsonObject = (column: string) =>
+    `${column} TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(${column}) AND json_type(${column}) = 'object')`
+  db.exec(`ALTER TABLE users ADD COLUMN ${jsonObject('preferences')}`)
+  db.exec(`ALTER TABLE users ADD COLUMN ${jsonObject('plan_body')}`)
+  db.exec(`
+    DROP VIEW settings;
+    CREATE VIEW settings AS
+      SELECT
+        id,
+        id AS owner_id,
+        json_set(preferences, '$.id', id, '$.displayName', display_name, '$.unit', unit) AS body,
+        NULL AS deleted_at
+      FROM users;
+    CREATE VIEW plan AS
+      SELECT id, id AS owner_id, json_set(plan_body, '$.id', id) AS body, NULL AS deleted_at
+      FROM users;
+    DROP TRIGGER initial_settings;
+    CREATE TRIGGER initial_rows AFTER INSERT ON users
+      BEGIN
+        INSERT INTO changes (user_id, table_name, row_id, op)
+        VALUES (NEW.id, 'settings', NEW.id, 'put'), (NEW.id, 'plan', NEW.id, 'put');
+      END;
+    INSERT INTO changes (user_id, table_name, row_id, op)
+      SELECT id, 'plan', id, 'put' FROM users ORDER BY created_at, id;
+  `)
+  db.exec(trainingTable('stations'))
+  db.exec(trainingTable('supplements'))
+  for (const table of ['weigh_ins', 'measurements', 'nutrition_days']) {
+    db.exec(trainingTable(table, dayColumn()))
+    // One live row per day; the mutations converge on it, this is the backstop.
+    db.exec(
+      `CREATE UNIQUE INDEX ${table}_live_day ON ${table}(owner_id, day) WHERE deleted_at IS NULL`,
+    )
+  }
+}
+
+/**
+ * Contract v3: agent tokens, attribution and before-values for revert, the audit log, disabled
+ * accounts, session last use, and the empty WHOOP token vault (no behaviour yet).
+ */
+function migrateToV3(db: DatabaseSync): void {
+  db.exec(`
+    ALTER TABLE users ADD COLUMN disabled_at TEXT;
+    ALTER TABLE sessions ADD COLUMN last_used_at TEXT;
+    CREATE TABLE api_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      scopes TEXT NOT NULL CHECK(json_valid(scopes) AND json_type(scopes) = 'array'),
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      last_used_at TEXT,
+      revoked_at TEXT
+    ) STRICT;
+    CREATE INDEX api_tokens_by_user ON api_tokens(user_id, created_at);
+    ALTER TABLE mutations ADD COLUMN actor_kind TEXT NOT NULL DEFAULT 'session'
+      CHECK(actor_kind IN ('session', 'token'));
+    ALTER TABLE mutations ADD COLUMN token_id TEXT REFERENCES api_tokens(id);
+    ALTER TABLE mutations ADD COLUMN applied_at TEXT;
+    ALTER TABLE mutations ADD COLUMN reverted_at TEXT;
+    CREATE INDEX token_mutations ON mutations(user_id, actor_kind, applied_seq);
+    CREATE TABLE mutation_effects (
+      user_id TEXT NOT NULL,
+      mutation_id TEXT NOT NULL,
+      ord INTEGER NOT NULL,
+      table_name TEXT NOT NULL,
+      row_id TEXT NOT NULL,
+      before_body TEXT CHECK(before_body IS NULL OR json_valid(before_body)),
+      before_deleted_at TEXT,
+      PRIMARY KEY(user_id, mutation_id, ord),
+      UNIQUE(user_id, mutation_id, table_name, row_id),
+      FOREIGN KEY(user_id, mutation_id) REFERENCES mutations(user_id, id)
+    ) STRICT;
+    CREATE INDEX changes_by_row ON changes(user_id, table_name, row_id, seq);
+    CREATE TABLE audit_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      at TEXT NOT NULL,
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      kind TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(detail) AND json_type(detail) = 'object')
+    ) STRICT;
+    CREATE INDEX audit_by_user ON audit_events(user_id, seq);
+    CREATE TABLE whoop_tokens (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      nonce BLOB NOT NULL,
+      ciphertext BLOB NOT NULL,
+      tag BLOB NOT NULL,
+      key_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+  `)
+}
+
+const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3]
+export const SCHEMA_VERSION = MIGRATIONS.length
+
+/** Upgrade step by step to `target` (tests stop early to seed an older schema). */
+export function migrate(db: DatabaseSync, target = SCHEMA_VERSION): void {
+  const version = schemaVersion(db)
+  if (!Number.isInteger(version) || version < 0 || version > SCHEMA_VERSION)
+    throw new Error(`Unsupported database schema version ${version}`)
+  for (let next = version; next < target; next += 1) {
+    MIGRATIONS[next]?.(db)
+    db.exec(`PRAGMA user_version = ${next + 1}`)
+  }
 }
 
 export function openDatabase(path: string): DatabaseSync {

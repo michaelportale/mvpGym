@@ -1,0 +1,418 @@
+// The gym-next MCP server: read tools over an in-memory replica, write tools generated from the
+// trainingMutations registry. It talks to the HTTP API with one agent token and holds no database,
+// file or session secret.
+
+import {
+  createHttpTransport,
+  createMemoryReplicaStorage,
+  createSyncEngine,
+  daySchema,
+  type FetchLike,
+  type RowReader,
+  trainingMutations,
+  uuidv7,
+  uuidv7Schema,
+} from '@gym-next/core'
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import {
+  CallToolRequestSchema,
+  type CallToolResult,
+  ListToolsRequestSchema,
+  type Tool,
+} from '@modelcontextprotocol/sdk/types.js'
+import { z } from 'zod'
+import {
+  bodyWeight,
+  type Clock,
+  getRoutine,
+  getWorkout,
+  liftStats,
+  listRoutines,
+  listWorkouts,
+  muscleBalanceRead,
+  nowIso,
+  previewNextSession,
+  ReadError,
+  scheduleNext7,
+} from './reads.ts'
+
+export const MCP_VERSION = '0.1.0'
+const REQUEST_TIMEOUT_MS = 30_000
+
+type Mutation = (typeof trainingMutations)[number]
+
+/** Mutations that also need `workouts:delete`, as `mutationActions` in server/src/auth.ts. */
+const EXTRA_SCOPES: Readonly<Record<string, readonly string[]>> = {
+  deleteWorkout: ['workouts:delete'],
+  deleteSet: ['workouts:delete'],
+}
+
+/** Every scope a token must hold for the server to accept this mutation. */
+export function requiredScopes(mutation: Pick<Mutation, 'name' | 'scope'>): string[] {
+  return [mutation.scope, ...(EXTRA_SCOPES[mutation.name] ?? [])]
+}
+
+/** A tool failure reported to the agent as JSON; never thrown past the request handler. */
+class ToolError extends Error {
+  readonly body: Record<string, unknown>
+
+  constructor(body: { error: string } & Record<string, unknown>) {
+    super(body.error)
+    this.body = body
+  }
+}
+
+const UNAUTHORIZED = {
+  error: 'unauthorized',
+  message: 'gym-next rejected the token: it was revoked or expired, or the account is disabled.',
+}
+const UNAVAILABLE = { error: 'unavailable', message: 'The gym-next server could not be reached.' }
+
+const json = (data: unknown): CallToolResult => ({
+  content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+})
+const failure = (body: Record<string, unknown>): CallToolResult => ({
+  ...json(body),
+  isError: true,
+})
+
+interface ReadTool {
+  name: string
+  description: string
+  scopes: readonly string[]
+  input: z.ZodType<Record<string, unknown>>
+  /** Answers from the freshly synced replica. */
+  run(view: RowReader, input: Record<string, unknown>, clock: Clock): unknown
+}
+
+const optionalUuid = uuidv7Schema.optional()
+
+function readTools(): ReadTool[] {
+  const training = ['training:read']
+  return [
+    {
+      name: 'list_routines',
+      description: 'List routines with their exercises, in the order the app shows them.',
+      scopes: training,
+      input: z.strictObject({}),
+      run: (view) => listRoutines(view),
+    },
+    {
+      name: 'get_routine',
+      description:
+        'Get one routine as stored: targets, rep ranges and progression rules. These are not ' +
+        'what the next session prescribes; use preview_next_session for that.',
+      scopes: training,
+      input: z.strictObject({ routineId: uuidv7Schema }),
+      run: (view, input) => getRoutine(view, input.routineId as string),
+    },
+    {
+      name: 'preview_next_session',
+      description:
+        'What the app will actually prescribe next, after progression and history, with the ' +
+        'source of each number (routine, history or progression). Without routineId it previews ' +
+        'the session the schedule names next. Base advice on this, not on get_routine.',
+      scopes: training,
+      input: z.strictObject({ routineId: optionalUuid }),
+      run: (view, input, clock) =>
+        previewNextSession(view, clock, input.routineId as string | undefined),
+    },
+    {
+      name: 'list_workouts',
+      description: 'List workouts newest first with duration, volume (kg) and the PRs each set.',
+      scopes: training,
+      input: z.strictObject({ limit: z.int().min(1).max(200).default(20) }),
+      run: (view, input) => listWorkouts(view, input.limit as number),
+    },
+    {
+      name: 'get_workout',
+      description:
+        'Get workouts set by set, either one by workoutId or every workout started on a local ' +
+        'date (YYYY-MM-DD). A date returns all workout ids on that day; it never picks one.',
+      scopes: training,
+      input: z
+        .strictObject({ workoutId: optionalUuid, date: daySchema.optional() })
+        .refine((q) => (q.workoutId === undefined) !== (q.date === undefined), {
+          message: 'Supply exactly one of workoutId or date',
+        }),
+      run: (view, input) => getWorkout(view, input as { workoutId?: string; date?: string }),
+    },
+    {
+      name: 'get_lift_stats',
+      description:
+        'PR table per trained exercise (best e1RM, heaviest load, most reps, best set volume) ' +
+        'and the e1RM trend over recent weeks. Loads keep the unit entered, plus kg.',
+      scopes: training,
+      input: z.strictObject({
+        exerciseId: z.string().min(1).max(200).optional(),
+        weeks: z.int().min(1).max(104).default(8),
+      }),
+      run: (view, input, clock) =>
+        liftStats(view, clock, input.exerciseId as string | undefined, input.weeks as number),
+    },
+    {
+      name: 'get_muscle_balance',
+      description:
+        'Done working sets per muscle (warm-ups excluded) over the last N local days, ranked, ' +
+        'with each muscle’s share. Secondary muscles count at the register’s share.',
+      scopes: training,
+      input: z.strictObject({ days: z.int().min(1).max(365).default(28) }),
+      run: (view, input, clock) => muscleBalanceRead(view, clock, input.days as number),
+    },
+    {
+      name: 'get_schedule',
+      description: 'The next 7 local days with each dated routine, and what to train next.',
+      scopes: training,
+      input: z.strictObject({}),
+      run: (view, _input, clock) => scheduleNext7(view, clock),
+    },
+    {
+      name: 'get_body_weight',
+      description:
+        'Weigh-ins with the 7-day trend, week and 30-day change, all in kg, over the last ' +
+        'rangeDays local days (null for everything).',
+      scopes: [...training, 'body:read'],
+      input: z.strictObject({
+        rangeDays: z.int().min(1).max(3650).nullable().default(90),
+      }),
+      run: (view, input, clock) => bodyWeight(view, clock, input.rangeDays as number | null),
+    },
+  ]
+}
+
+const newIdsInput = z.strictObject({ count: z.int().min(1).max(50).default(1) })
+
+function describeMutation(mutation: Mutation): string {
+  const scopes = requiredScopes(mutation).join(' + ')
+  return (
+    `The ${mutation.name} mutation (scope ${scopes}): the same validated write the app makes. ` +
+    'It applies at once, attributed to this agent; the owner can review and revert it. ' +
+    'Row ids are client-chosen UUIDv7s (get them from new_ids). Set _meta.mutationId to a ' +
+    'UUIDv7 to make a retry idempotent; the result echoes the mutationId used.'
+  )
+}
+
+const DESTRUCTIVE = /^(delete|remove|clear)/
+
+export interface GymMcpOptions {
+  baseUrl: string
+  token: string
+  fetch?: typeof fetch
+  now?: () => number
+  /** The local UTC offset in minutes east of UTC; defaults to this machine's. */
+  utcOffsetMinutes?: () => number
+  random?: () => Uint8Array
+  /** Diagnostics (stderr under stdio). Never receives the token. */
+  log?: (line: string) => void
+}
+
+export interface GymMcp {
+  server: Server
+  userId: string
+  scopes: readonly string[]
+  tools: Tool[]
+}
+
+/** Checks the token with GET /v1/me, then builds a server offering only what the token allows. */
+export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
+  const base = options.baseUrl.replace(/\/+$/, '')
+  const rawFetch = options.fetch ?? fetch
+  const now = options.now ?? Date.now
+  const offset = options.utcOffsetMinutes ?? (() => -new Date(now()).getTimezoneOffset())
+  const random = options.random ?? (() => crypto.getRandomValues(new Uint8Array(10)))
+  const log = options.log ?? (() => {})
+  const auth = { authorization: `Bearer ${options.token}` }
+
+  const timedFetch: FetchLike = (url, init) =>
+    rawFetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+
+  async function getMe(): Promise<{ userId: string; scopes: string[] }> {
+    let res: Response
+    try {
+      res = await rawFetch(`${base}/v1/me`, {
+        headers: auth,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    } catch {
+      throw new ToolError(UNAVAILABLE)
+    }
+    if (res.status === 401) throw new ToolError(UNAUTHORIZED)
+    if (res.status !== 200) throw new ToolError({ ...UNAVAILABLE, status: res.status })
+    const me = z
+      .looseObject({ userId: z.string(), scopes: z.array(z.string()) })
+      .safeParse(await res.json())
+    if (!me.success) throw new ToolError({ ...UNAVAILABLE, message: 'Unreadable /v1/me response' })
+    return me.data
+  }
+
+  let me: { userId: string; scopes: string[] }
+  try {
+    me = await getMe()
+  } catch (error) {
+    const body = error instanceof ToolError ? error.body : { error: String(error) }
+    throw new Error(`gym-next MCP cannot start: ${body.error} (${String(body.message ?? '')})`)
+  }
+  const held = new Set(me.scopes)
+  const allowed = (scopes: readonly string[]) => scopes.every((scope) => held.has(scope))
+  const canRead = held.has('training:read')
+
+  const engine = createSyncEngine({
+    storage: createMemoryReplicaStorage(),
+    transport: createHttpTransport({
+      baseUrl: base,
+      token: () => options.token,
+      fetch: timedFetch,
+    }),
+    now,
+    random,
+  })
+  engine.bindUser(me.userId)
+
+  /** Pulls what changed since the last read, so every read sees the server's current rows. */
+  async function freshView(): Promise<RowReader> {
+    const report = await engine.sync()
+    if (report.outcome === 'unauthorized') throw new ToolError(UNAUTHORIZED)
+    if (report.outcome !== 'synced') throw new ToolError(UNAVAILABLE)
+    return engine.view()
+  }
+
+  const reads = readTools().filter((tool) => allowed(tool.scopes))
+  const writes = trainingMutations.filter((mutation) => allowed(requiredScopes(mutation)))
+  const readByName = new Map(reads.map((tool) => [tool.name, tool]))
+  const writeByName = new Map<string, Mutation>(writes.map((m) => [m.name, m]))
+
+  const tools: Tool[] = [
+    ...reads.map(
+      (tool): Tool => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: z.toJSONSchema(tool.input, { io: 'input' }) as Tool['inputSchema'],
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      }),
+    ),
+    {
+      name: 'new_ids',
+      description:
+        'Fresh UUIDv7s for the row ids a write tool needs (and for _meta.mutationId). ' +
+        'Reads nothing; confirms the token is still accepted.',
+      inputSchema: z.toJSONSchema(newIdsInput, { io: 'input' }) as Tool['inputSchema'],
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ...writes.map(
+      (mutation): Tool => ({
+        name: mutation.name,
+        description: describeMutation(mutation),
+        inputSchema: mutation.inputSchema() as Tool['inputSchema'],
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: DESTRUCTIVE.test(mutation.name),
+          idempotentHint: false,
+          openWorldHint: false,
+        },
+      }),
+    ),
+  ]
+
+  const clock = (): Clock => ({ now: now(), utcOffsetMinutes: offset() })
+
+  async function runRead(tool: ReadTool, args: unknown): Promise<CallToolResult> {
+    const input = tool.input.safeParse(args ?? {})
+    if (!input.success)
+      return failure({ error: 'invalid_input', issues: z.prettifyError(input.error) })
+    return json(tool.run(await freshView(), input.data, clock()))
+  }
+
+  async function runNewIds(args: unknown): Promise<CallToolResult> {
+    const input = newIdsInput.safeParse(args ?? {})
+    if (!input.success)
+      return failure({ error: 'invalid_input', issues: z.prettifyError(input.error) })
+    await getMe()
+    return json({ ids: Array.from({ length: input.data.count }, () => uuidv7(now(), random())) })
+  }
+
+  async function runWrite(
+    mutation: Mutation,
+    args: unknown,
+    meta: Record<string, unknown> | undefined,
+  ): Promise<CallToolResult> {
+    const requested = meta?.mutationId
+    const parsedId = uuidv7Schema.safeParse(requested ?? uuidv7(now(), random()))
+    if (!parsedId.success)
+      return failure({ error: 'invalid_mutation_id', message: '_meta.mutationId must be a UUIDv7' })
+    const mutationId = parsedId.data
+    let res: Response
+    try {
+      res = await rawFetch(`${base}/v1/mutations/${mutation.name}`, {
+        method: 'POST',
+        headers: { ...auth, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: mutationId, args: args ?? {} }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    } catch {
+      // The write may or may not have applied: retrying with this mutationId is safe.
+      return failure({ ...UNAVAILABLE, mutationId })
+    }
+    if (res.status === 401) return failure(UNAUTHORIZED)
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
+    if (res.status !== 200) {
+      const error = typeof body?.error === 'string' ? body.error : `http_${res.status}`
+      const detail: Record<string, unknown> = { ...body, error, status: res.status, mutationId }
+      if (error === 'invalid_input' || error === 'invalid_json') {
+        const local = mutation.args.safeParse(args ?? {})
+        if (!local.success) detail.issues = z.prettifyError(local.error)
+      }
+      return failure(detail)
+    }
+    const receipt = z
+      .looseObject({ id: z.string(), appliedSeq: z.number(), result: z.unknown() })
+      .safeParse(body)
+    if (!receipt.success) return failure({ ...UNAVAILABLE, mutationId })
+    if (canRead) {
+      // Pull the write so the next read sees it; a failed pull is retried by the next read. The
+      // write has applied either way, so its receipt is returned even if the pull throws.
+      try {
+        const report = await engine.sync()
+        if (report.outcome !== 'synced') log(`sync after ${mutation.name}: ${report.outcome}`)
+      } catch (error) {
+        log(`sync after ${mutation.name} failed: ${error instanceof Error ? error.message : error}`)
+      }
+    }
+    return json({
+      mutationId,
+      appliedSeq: receipt.data.appliedSeq,
+      result: receipt.data.result,
+    })
+  }
+
+  const server = new Server(
+    { name: 'gym-next', version: MCP_VERSION },
+    {
+      capabilities: { tools: {} },
+      instructions:
+        'gym-next strength training data for one account. Before advising on a session, call ' +
+        'preview_next_session: stored routines omit progression and history. Writes apply ' +
+        "directly and are attributed to this agent. Write timestamps with the lifter's local " +
+        `UTC offset, as in ${nowIso(clock())}, not Z: a workout's day is the date written ` +
+        'in its startedAt.',
+    },
+  )
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const { name, arguments: args, _meta } = request.params
+    try {
+      const read = readByName.get(name)
+      if (read) return await runRead(read, args)
+      if (name === 'new_ids') return await runNewIds(args)
+      const mutation = writeByName.get(name)
+      if (mutation) return await runWrite(mutation, args, _meta)
+      return failure({ error: 'unknown_tool', message: `No tool ${name} for this token` })
+    } catch (error) {
+      if (error instanceof ToolError) return failure(error.body)
+      if (error instanceof ReadError) return failure({ error: error.code, message: error.message })
+      log(`tool ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
+      return failure({ error: 'internal_error' })
+    }
+  })
+
+  return { server, userId: me.userId, scopes: me.scopes, tools }
+}

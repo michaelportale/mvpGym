@@ -1,31 +1,103 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { type Change, type TrainingTable, trainingMutations } from '@gym-next/core'
-import { type Actor, can } from './auth.ts'
+import {
+  type Change,
+  createTrainingTx,
+  isArchiveTable,
+  type RowBackend,
+  rejectionOf,
+  SYNCED_TABLES,
+  settingsRow,
+  type TrainingTable,
+  trainingMutations,
+} from '@gym-next/core'
+import { type Actor, can, mutationActions, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
-import { trainingStore } from './training-store.ts'
+import { sqliteBackend } from './training-store.ts'
 import { maxPage, pushBody } from './wire.ts'
 
 interface Receipt {
   id: string
   appliedSeq: number
-  result: { id: string }
+  result: { id: string | null }
 }
+
+/** Writes whose results can name rows only the matching read scope may see. */
+const READ_SCOPE_OF_WRITE: Partial<Record<string, string>> = {
+  'body:write': 'body:read',
+  'nutrition:write': 'nutrition:read',
+}
+/** A row's state before the first write a mutation made to it; `before` null means it was new. */
+interface Effect {
+  table: string
+  id: string
+  before: string | null
+  deletedAt: string | null
+}
+
+/** Records each touched row's prior state once, so the owner can revert an agent's mutation. */
+function capturing(backend: RowBackend, effects: () => Map<string, Effect> | null): RowBackend {
+  const capture = (table: string, id: string) => {
+    const current = effects()
+    const key = `${table}:${id}`
+    if (!current || current.has(key)) return
+    const found = backend.get(table as TrainingTable, id)
+    current.set(key, {
+      table,
+      id,
+      before: found ? JSON.stringify(found.row) : null,
+      deletedAt: found?.deletedAt ?? null,
+    })
+  }
+  return {
+    ...backend,
+    insert(table, row) {
+      capture(table, row.id)
+      backend.insert(table, row)
+    },
+    write(table, row) {
+      capture(table, row.id)
+      backend.write(table, row)
+    },
+    softDelete(table, id, deletedAt) {
+      capture(table, id)
+      backend.softDelete(table, id, deletedAt)
+    },
+  }
+}
+
 export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown): Receipt[] {
   const { mutations } = pushBody.parse({ mutations: incoming })
   return transaction(db, () => {
-    const store = trainingStore(db, actor.userId, new Date().toISOString())
+    const now = new Date().toISOString()
+    const tokenId = actor.kind === 'token' ? actor.tokenId : null
+    // Agent writes keep before-values; the owner's own writes need none.
+    let effects: Map<string, Effect> | null = null
+    const backend = sqliteBackend(db, actor.userId)
+    const store = createTrainingTx(tokenId ? capturing(backend, () => effects) : backend, now)
     const lookup = db.prepare(
       'SELECT name,args,result,applied_seq FROM mutations WHERE user_id=? AND id=?',
     )
-    const save = db.prepare(
-      'INSERT INTO mutations(user_id,id,name,args,result,applied_seq) VALUES(?,?,?,?,?,?)',
-    )
+    const save = db.prepare(`
+      INSERT INTO mutations(user_id,id,name,args,result,applied_seq,actor_kind,token_id,applied_at)
+      VALUES(?,?,?,?,?,?,?,?,?)
+    `)
+    const saveEffect = db.prepare(`
+      INSERT INTO mutation_effects(user_id,mutation_id,ord,table_name,row_id,before_body,before_deleted_at)
+      VALUES(?,?,?,?,?,?,?)
+    `)
     return mutations.map(({ id, name, args }) => {
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
-      if (!can(actor, definition.scope, actor.userId)) throw new HttpError(403, 'forbidden')
+      for (const action of mutationActions(name, definition.scope)) requireAction(actor, action)
+      // A day-keyed upsert answers with the existing row's id; without the read scope that id
+      // would reveal which days already hold a row, so the caller gets null instead.
+      const readScope = READ_SCOPE_OF_WRITE[definition.scope]
+      const shown = (value: unknown) =>
+        readScope !== undefined && !can(actor, readScope, actor.userId)
+          ? { id: null }
+          : (value as { id: string | null })
       const previous = lookup.get(actor.userId, id)
       if (previous && previous.name !== name) throw new HttpError(409, 'mutation_conflict')
       const argsJson = JSON.stringify(definition.args.parse(args))
@@ -38,28 +110,50 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
         return {
           id,
           appliedSeq: Number(previous.applied_seq),
-          result: JSON.parse(String(previous.result)),
+          result: shown(JSON.parse(String(previous.result))),
         }
       }
-      const result = definition.run(store, args, undefined)
+      let result: unknown
+      effects = tokenId ? new Map() : null
+      try {
+        result = definition.run(store, args, undefined)
+      } catch (error) {
+        const rejection = rejectionOf(error)
+        if (rejection) throw new HttpError(rejection.status, rejection.code)
+        throw error
+      }
       const appliedSeq = Number(
         db.prepare('SELECT MAX(seq) AS seq FROM changes WHERE user_id=?').get(actor.userId)?.seq,
       )
-      save.run(actor.userId, id, name, argsJson, JSON.stringify(result), appliedSeq)
-      return { id, appliedSeq, result }
+      save.run(
+        actor.userId,
+        id,
+        name,
+        argsJson,
+        JSON.stringify(result),
+        appliedSeq,
+        actor.kind,
+        tokenId,
+        now,
+      )
+      let ord = 0
+      for (const effect of effects?.values() ?? [])
+        saveEffect.run(
+          actor.userId,
+          id,
+          ord++,
+          effect.table,
+          effect.id,
+          effect.before,
+          effect.deletedAt,
+        )
+      return { id, appliedSeq, result: shown(result) }
     })
   })
 }
 
 const maxChangeBytes = 1024 * 1024
-const allTables = new Set<TrainingTable>([
-  'exercises',
-  'routines',
-  'routine_items',
-  'workouts',
-  'sets',
-  'settings',
-])
+const allTables = new Set<TrainingTable>(SYNCED_TABLES)
 
 function currentChange(db: DatabaseSync, userId: string, table: TrainingTable, id: string): Change {
   const current = db
@@ -71,14 +165,38 @@ function currentChange(db: DatabaseSync, userId: string, table: TrainingTable, i
   }
 
   const deletedAt = String(current.deleted_at)
-  if (table === 'exercises' || table === 'routines') {
-    return { table, id, op: 'delete', deletedAt, archivedRow: JSON.parse(String(current.body)) }
-  }
-  return { table, id, op: 'delete', deletedAt }
+  const archivedRow = JSON.parse(String(current.body))
+  return (
+    isArchiveTable(table)
+      ? { table, id, op: 'delete', deletedAt, archivedRow }
+      : { table, id, op: 'delete', deletedAt }
+  ) as Change
+}
+
+/** Tables beyond `training:read` need their own read scope; the cursor still passes them. */
+const READ_SCOPE: Partial<Record<TrainingTable, string>> = {
+  weigh_ins: 'body:read',
+  measurements: 'body:read',
+  nutrition_days: 'nutrition:read',
+  supplements: 'nutrition:read',
+}
+const DEFAULT_NUTRITION_TARGETS = settingsRow.shape.nutritionTargets.parse(undefined)
+
+/** The change as this actor may see it, or null when its table is out of scope. */
+function visibleChange(actor: Actor, change: Change): Change | null {
+  const scope = READ_SCOPE[change.table]
+  if (scope !== undefined && !can(actor, scope, actor.userId)) return null
+  if (
+    change.table === 'settings' &&
+    change.op === 'put' &&
+    !can(actor, 'nutrition:read', actor.userId)
+  )
+    return { ...change, row: { ...change.row, nutritionTargets: DEFAULT_NUTRITION_TARGETS } }
+  return change
 }
 
 export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limit: number) {
-  if (!can(actor, 'training:read', actor.userId)) throw new HttpError(403, 'forbidden')
+  requireAction(actor, 'training:read')
   if (
     !Number.isSafeInteger(cursor) ||
     cursor < 0 ||
@@ -110,7 +228,11 @@ export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limi
         const id = String(event.row_id)
         const key = `${table}:${id}`
         if (!touched.has(key)) {
-          const change = currentChange(db, actor.userId, table, id)
+          const change = visibleChange(actor, currentChange(db, actor.userId, table, id))
+          if (change === null) {
+            nextCursor = Number(event.seq)
+            continue
+          }
           const nextBytes =
             bytes + Buffer.byteLength(JSON.stringify(change)) + (touched.size ? 1 : 0)
           // Leave the first unreturned event beyond the cursor. A large first event can stand alone.

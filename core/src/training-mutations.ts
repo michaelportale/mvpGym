@@ -1,31 +1,102 @@
 import { z } from 'zod'
 import { defineMutation } from './mutation.ts'
 import {
+  bodyFatPercent,
+  DAY_TYPES,
+  daySchema,
   exerciseInput,
   exerciseRow,
+  MEASUREMENT_FIELDS,
+  measurementRow,
+  measurementValues,
+  NUTRITION_TARGET_FIELDS,
+  nutritionDayRow,
+  planRow,
+  routineItemFields,
   routineItemRow,
   routineRow,
   rowId,
   setRow,
   settingsRow,
+  stationRow,
+  supplementRow,
+  weighInRow,
   workoutInput,
   workoutRow,
 } from './training-schemas.ts'
 
-export type TrainingEntityTable = 'exercises' | 'routines' | 'routine_items' | 'workouts' | 'sets'
-export type TrainingTable = TrainingEntityTable | 'settings'
+export type TrainingEntityTable =
+  | 'exercises'
+  | 'routines'
+  | 'routine_items'
+  | 'workouts'
+  | 'sets'
+  | 'stations'
+  | 'weigh_ins'
+  | 'measurements'
+  | 'nutrition_days'
+  | 'supplements'
+/** One row per user, created with the account and never deleted. */
+export type TrainingSingletonTable = 'settings' | 'plan'
+export type TrainingTable = TrainingEntityTable | TrainingSingletonTable
 export type TrainingRow = Record<string, unknown> & { id: string }
 export type TrainingWriteScope =
   | 'exercises:write'
   | 'routines:write'
   | 'workouts:write'
   | 'settings:write'
+  | 'body:write'
+  | 'nutrition:write'
 
 export interface TrainingTx {
+  /** The transaction's clock, an ISO timestamp chosen by the store. */
+  readonly now: string
   read(table: TrainingTable, id: string): TrainingRow
+  /** Live rows. */
+  list(table: TrainingTable): TrainingRow[]
   create(table: TrainingEntityTable, row: TrainingRow): void
   update(table: TrainingTable, row: TrainingRow): void
   remove(table: TrainingEntityTable, id: string): void
+}
+
+/** Thrown by a mutation whose arguments are well-formed but not acceptable now. */
+export class InvalidMutationError extends Error {
+  readonly code = 'invalid_input'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'InvalidMutationError'
+  }
+}
+
+type DayTable = 'weigh_ins' | 'measurements' | 'nutrition_days'
+
+/** The live row for a local calendar day; the database keeps at most one. */
+function findByDay(tx: TrainingTx, table: DayTable, day: string): TrainingRow | undefined {
+  return tx.list(table).find((row) => row.day === day)
+}
+
+/**
+ * A day may be at most one calendar day past the clock's UTC date, which covers every time zone
+ * without trusting a device clock far into the future.
+ */
+function assertNotFuture(tx: TrainingTx, day: string): void {
+  const limit = new Date(Date.parse(tx.now) + 86_400_000).toISOString().slice(0, 10)
+  if (day > limit) throw new InvalidMutationError('Day is in the future')
+}
+
+/**
+ * Patch fields are optional and never default: a patch that omits a field leaves it as stored.
+ * (Zod keeps a field's default under `.partial()`, which would reset omitted fields.)
+ */
+function patchOf<Shape extends z.core.$ZodShape>(schema: z.ZodObject<Shape>) {
+  const shape = Object.fromEntries(
+    Object.entries(schema.shape).map(([key, field]) => [
+      key,
+      ((field instanceof z.ZodDefault ? field.unwrap() : field) as z.ZodType).optional(),
+    ]),
+  )
+  return z.strictObject(shape)
 }
 
 const idArgs = z.strictObject({ id: rowId })
@@ -105,7 +176,7 @@ export const trainingMutations = [
     'updateExercise',
     'exercises:write',
     'exercises',
-    exerciseInput.omit({ id: true }).partial(),
+    patchOf(exerciseInput.omit({ id: true })),
     exerciseRow,
   ),
   deleteMutation('deleteExercise', 'exercises:write', 'exercises'),
@@ -114,7 +185,7 @@ export const trainingMutations = [
     'updateRoutine',
     'routines:write',
     'routines',
-    routineRow.omit({ id: true }).partial(),
+    patchOf(routineRow.omit({ id: true })),
     routineRow,
   ),
   deleteMutation('deleteRoutine', 'routines:write', 'routines'),
@@ -123,7 +194,7 @@ export const trainingMutations = [
     'updateRoutineItem',
     'routines:write',
     'routine_items',
-    routineItemRow.omit({ id: true, routineId: true }).partial(),
+    patchOf(routineItemFields.omit({ id: true, routineId: true })),
     routineItemRow,
   ),
   deleteMutation('deleteRoutineItem', 'routines:write', 'routine_items'),
@@ -132,7 +203,7 @@ export const trainingMutations = [
     'updateWorkout',
     'workouts:write',
     'workouts',
-    workoutInput.omit({ id: true }).partial(),
+    patchOf(workoutInput.omit({ id: true })),
     workoutRow,
   ),
   deleteMutation('deleteWorkout', 'workouts:write', 'workouts'),
@@ -141,7 +212,7 @@ export const trainingMutations = [
     'updateSet',
     'workouts:write',
     'sets',
-    setRow.omit({ id: true, workoutId: true }).partial(),
+    patchOf(setRow.omit({ id: true, workoutId: true })),
     setRow,
   ),
   deleteMutation('deleteSet', 'workouts:write', 'sets'),
@@ -149,7 +220,203 @@ export const trainingMutations = [
     'updateSettings',
     'settings:write',
     'settings',
-    settingsRow.omit({ id: true }).partial(),
+    patchOf(settingsRow.omit({ id: true })),
     settingsRow,
   ),
+  updateMutation(
+    'updatePlan',
+    'routines:write',
+    'plan',
+    patchOf(planRow.omit({ id: true })),
+    planRow,
+  ),
+  createMutation('createStation', 'routines:write', 'stations', stationRow),
+  updateMutation(
+    'updateStation',
+    'routines:write',
+    'stations',
+    patchOf(stationRow.omit({ id: true })),
+    stationRow,
+  ),
+  deleteMutation('deleteStation', 'routines:write', 'stations'),
+  ...bodyMutations(),
+  ...nutritionMutations(),
 ] as const
+
+function bodyMutations() {
+  return [
+    defineMutation({
+      name: 'setWeighIn',
+      scope: 'body:write',
+      args: weighInRow,
+      /** One live entry per day. A manual entry always wins its day over a Health import. */
+      apply(tx: TrainingTx, input) {
+        assertNotFuture(tx, input.day)
+        const existing = findByDay(tx, 'weigh_ins', input.day)
+        if (!existing) {
+          tx.create('weigh_ins', input)
+          return { id: input.id }
+        }
+        if (existing.source === 'manual' && input.source === 'health') return { id: existing.id }
+        tx.update('weigh_ins', weighInRow.parse({ ...input, id: existing.id }))
+        return { id: existing.id }
+      },
+    }),
+    defineMutation({
+      name: 'removeWeighIn',
+      scope: 'body:write',
+      args: z.strictObject({
+        day: daySchema,
+        /** Remove only a Health entry with this sample id (the importer never removes others). */
+        onlyHealthSampleId: z.string().min(1).max(200).optional(),
+      }),
+      apply(tx: TrainingTx, { day, onlyHealthSampleId }) {
+        const existing = findByDay(tx, 'weigh_ins', day)
+        if (!existing) return { id: null }
+        if (
+          onlyHealthSampleId !== undefined &&
+          (existing.source !== 'health' || existing.healthSampleId !== onlyHealthSampleId)
+        )
+          return { id: null }
+        tx.remove('weigh_ins', existing.id)
+        return { id: existing.id }
+      },
+    }),
+    defineMutation({
+      name: 'setMeasurement',
+      scope: 'body:write',
+      args: z.strictObject({
+        id: rowId,
+        day: daySchema,
+        unit: z.enum(['in', 'cm']),
+        /** Only the supplied fields change; `null` clears one. */
+        values: patchOf(measurementValues),
+        bodyFatPercent: bodyFatPercent.optional(),
+      }),
+      apply(tx: TrainingTx, input) {
+        assertNotFuture(tx, input.day)
+        const existing = findByDay(tx, 'measurements', input.day)
+        const base = existing ?? { id: input.id, day: input.day, unit: input.unit, values: {} }
+        const factor = base.unit === input.unit ? 1 : input.unit === 'in' ? 2.54 : 1 / 2.54
+        const values: Record<string, unknown> = { ...(base.values as object) }
+        for (const field of MEASUREMENT_FIELDS) {
+          const value = input.values[field] as number | null | undefined
+          if (value === undefined) continue
+          values[field] = value === null ? null : Math.round(value * factor * 10) / 10
+        }
+        const row = measurementRow.parse({
+          ...base,
+          values,
+          ...(input.bodyFatPercent === undefined ? {} : { bodyFatPercent: input.bodyFatPercent }),
+        })
+        if (existing) tx.update('measurements', row)
+        else tx.create('measurements', row)
+        return { id: row.id }
+      },
+    }),
+    defineMutation({
+      name: 'removeMeasurement',
+      scope: 'body:write',
+      args: z.strictObject({ day: daySchema }),
+      apply(tx: TrainingTx, { day }) {
+        const existing = findByDay(tx, 'measurements', day)
+        if (!existing) return { id: null }
+        tx.remove('measurements', existing.id)
+        return { id: existing.id }
+      },
+    }),
+  ] as const
+}
+
+function nutritionMutations() {
+  const emptyDay = (id: string, day: string) => ({
+    id,
+    day,
+    totals: null,
+    dayType: null,
+    note: null,
+    supplementIds: [],
+  })
+  return [
+    defineMutation({
+      name: 'setNutritionDay',
+      scope: 'nutrition:write',
+      args: nutritionDayRow.omit({ supplementIds: true }),
+      /** Per-day upsert; the day's supplement ticks are kept. */
+      apply(tx: TrainingTx, input) {
+        assertNotFuture(tx, input.day)
+        const existing = findByDay(tx, 'nutrition_days', input.day)
+        const row = nutritionDayRow.parse({
+          ...(existing ?? emptyDay(input.id, input.day)),
+          totals: input.totals,
+          dayType: input.dayType,
+          note: input.note === '' ? null : input.note,
+        })
+        if (existing) tx.update('nutrition_days', row)
+        else tx.create('nutrition_days', row)
+        return { id: row.id }
+      },
+    }),
+    defineMutation({
+      name: 'clearNutritionDay',
+      scope: 'nutrition:write',
+      args: z.strictObject({ day: daySchema }),
+      /** Totals and note go; ticks stay. Never a delete. */
+      apply(tx: TrainingTx, { day }) {
+        const existing = findByDay(tx, 'nutrition_days', day)
+        if (!existing) return { id: null }
+        tx.update(
+          'nutrition_days',
+          nutritionDayRow.parse({ ...existing, totals: null, note: null }),
+        )
+        return { id: existing.id }
+      },
+    }),
+    defineMutation({
+      name: 'setSupplementTick',
+      scope: 'nutrition:write',
+      args: z.strictObject({
+        id: rowId,
+        day: daySchema,
+        supplementId: rowId,
+        taken: z.boolean(),
+      }),
+      /** Adds or removes one id against the current row, so ticks from two devices merge. */
+      apply(tx: TrainingTx, { id, day, supplementId, taken }) {
+        assertNotFuture(tx, day)
+        if (taken) tx.read('supplements', supplementId)
+        const existing = findByDay(tx, 'nutrition_days', day)
+        const base = existing ?? emptyDay(id, day)
+        const ids = (base.supplementIds as string[]).filter((other) => other !== supplementId)
+        if (taken) ids.push(supplementId)
+        const row = nutritionDayRow.parse({ ...base, supplementIds: ids })
+        if (existing) tx.update('nutrition_days', row)
+        else tx.create('nutrition_days', row)
+        return { id: row.id }
+      },
+    }),
+    createMutation('createSupplement', 'nutrition:write', 'supplements', supplementRow),
+    deleteMutation('deleteSupplement', 'nutrition:write', 'supplements'),
+    defineMutation({
+      name: 'setNutritionTarget',
+      scope: 'nutrition:write',
+      args: z.strictObject({
+        /** The settings row id (the user id). */
+        id: rowId,
+        dayType: z.enum(DAY_TYPES),
+        field: z.enum(NUTRITION_TARGET_FIELDS),
+        value: z.number().min(0).max(20_000).nullable(),
+      }),
+      /** Writes one value, so edits to different targets never overwrite each other. */
+      apply(tx: TrainingTx, { id, dayType, field, value }) {
+        const settings = settingsRow.parse(tx.read('settings', id))
+        const targets: typeof settings.nutritionTargets = JSON.parse(
+          JSON.stringify(settings.nutritionTargets),
+        )
+        targets[dayType][field] = value
+        tx.update('settings', settingsRow.parse({ ...settings, nutritionTargets: targets }))
+        return { id }
+      },
+    }),
+  ] as const
+}

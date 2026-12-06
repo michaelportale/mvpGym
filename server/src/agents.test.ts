@@ -1,0 +1,638 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createApp } from './app.ts'
+import { TOKEN_SCOPES } from './auth.ts'
+import { openDatabase } from './db.ts'
+import { tokenHash } from './secrets.ts'
+
+const T = '2026-12-01T12:00:00.000Z'
+const uid = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
+const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
+const password = 'synthetic password for tests'
+
+let dir: string
+let db: DatabaseSync
+let server: Server
+let base: string
+let alice: string
+let bob: string
+let aliceId: string
+let bobId: string
+let next = 100
+
+const newId = () => uid(next++)
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'gym-agents-'))
+  db = openDatabase(join(dir, 'app.db'))
+  server = createApp({
+    db,
+    version: 'test',
+    passkeys: { rpId: 'gym.example.test', origin: 'https://gym.example.test' },
+  })
+  await new Promise<void>((resolve) => server.listen(0, resolve))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const { createAuth } = await import('./auth.ts')
+  const auth = createAuth(db)
+  aliceId = (await auth.provision({ login: 'alice', displayName: 'Alice', password })).userId
+  bobId = (await auth.provision({ login: 'bob', displayName: 'Bob', password })).userId
+  alice = auth.issueSession(aliceId, 'Phone').token
+  bob = auth.issueSession(bobId, 'Phone').token
+})
+
+afterAll(async () => {
+  await new Promise((resolve) => server.close(resolve))
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+beforeEach(() => {
+  db.exec('UPDATE users SET disabled_at = NULL')
+})
+
+async function call(method: string, path: string, token?: string | null, body?: unknown) {
+  const headers: Record<string, string> = {}
+  if (token) headers.authorization = `Bearer ${token}`
+  if (body !== undefined) headers['content-type'] = 'application/json'
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await res.text()
+  return { status: res.status, body: text ? JSON.parse(text) : null }
+}
+
+async function mintToken(owner: string, scopes: readonly string[], extra: object = {}) {
+  const res = await call('POST', '/v1/tokens', owner, { name: 'coach', scopes, ...extra })
+  expect(res.status).toBe(201)
+  return res.body as { id: string; token: string; expiresAt: string; scopes: string[] }
+}
+
+const mutate = (token: string, name: string, args: object, id = newId()) =>
+  call('POST', `/v1/mutations/${name}`, token, { id, args })
+
+function workoutArgs(id: string) {
+  return { id, routineId: null, startedAt: T, endedAt: null, name: null, note: null }
+}
+
+function setArgs(id: string, workoutId: string) {
+  return {
+    id,
+    workoutId,
+    position: 0,
+    exerciseId: BENCH,
+    kind: 'working',
+    load: { value: 100, unit: 'kg' },
+    reps: 5,
+    rir: null,
+    completedAt: T,
+  }
+}
+
+function routineItemArgs(id: string, routineId: string) {
+  return {
+    id,
+    routineId,
+    position: 0,
+    exerciseId: BENCH,
+    targetSets: 3,
+    reps: { min: 5, max: 8 },
+    targetRir: null,
+    restSeconds: null,
+    progression: { kind: 'none' },
+    note: null,
+  }
+}
+
+const bodyOf = (table: string, id: string) => {
+  const row = db.prepare(`SELECT body, deleted_at FROM ${table} WHERE id = ?`).get(id)
+  return row && { ...JSON.parse(String(row.body)), deletedAt: row.deleted_at }
+}
+
+describe('F8 scoped agent tokens', () => {
+  it('token secret is shown once and only its hash is stored', async () => {
+    const created = await mintToken(alice, ['training:read'])
+    expect(created.token).toMatch(/^gnt_[A-Za-z0-9_-]{43}$/)
+    const stored = db.prepare('SELECT * FROM api_tokens WHERE id = ?').get(created.id)
+    expect(stored?.token_hash).toBe(tokenHash(created.token))
+    expect(JSON.stringify(stored)).not.toContain(created.token.slice(4))
+    const listed = await call('GET', '/v1/tokens', alice)
+    expect(listed.status).toBe(200)
+    expect(JSON.stringify(listed.body)).not.toContain(created.token.slice(4))
+    expect(listed.body.tokens).toContainEqual({
+      id: created.id,
+      name: 'coach',
+      scopes: ['training:read'],
+      createdAt: expect.any(String),
+      expiresAt: created.expiresAt,
+      lastUsedAt: null,
+      revokedAt: null,
+    })
+  })
+
+  it('token without expiry is rejected', async () => {
+    for (const expiresInDays of [null, 0, 366, 1.5]) {
+      const res = await call('POST', '/v1/tokens', alice, {
+        name: 'x',
+        scopes: ['training:read'],
+        expiresInDays,
+      })
+      expect(res).toEqual({ status: 400, body: { error: 'invalid_input' } })
+    }
+    const fallback = await mintToken(alice, ['training:read'])
+    const days = (Date.parse(fallback.expiresAt) - Date.now()) / 86_400_000
+    expect(Math.round(days)).toBe(90)
+    for (const scopes of [[], ['session:manage'], ['tokens:manage'], ['whoop:read']]) {
+      const res = await call('POST', '/v1/tokens', alice, { name: 'x', scopes })
+      expect(res.status).toBe(400)
+    }
+  })
+
+  it('expired or revoked token is refused', async () => {
+    const expired = await mintToken(alice, ['training:read'], { expiresInDays: 1 })
+    db.prepare('UPDATE api_tokens SET expires_at = ? WHERE id = ?').run(T, expired.id)
+    expect((await call('GET', '/v1/sync/pull', expired.token)).status).toBe(401)
+    const revoked = await mintToken(alice, ['training:read'])
+    expect((await call('DELETE', `/v1/tokens/${revoked.id}`, alice)).status).toBe(204)
+    expect((await call('GET', '/v1/sync/pull', revoked.token)).status).toBe(401)
+  })
+
+  it('revocation takes effect on the next request', async () => {
+    const token = await mintToken(alice, ['training:read'])
+    expect((await call('GET', '/v1/catalogue', token.token)).status).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${token.id}`, alice)).status).toBe(204)
+    expect((await call('GET', '/v1/catalogue', token.token)).status).toBe(401)
+    // Revoking again is idempotent; the list keeps the revoked token for review.
+    expect((await call('DELETE', `/v1/tokens/${token.id}`, alice)).status).toBe(204)
+    const listed = await call('GET', '/v1/tokens', alice)
+    expect(listed.body.tokens.find((t: { id: string }) => t.id === token.id)?.revokedAt).toEqual(
+      expect.any(String),
+    )
+  })
+
+  it('token with training:read cannot call a write mutation and gets 403 naming the scope', async () => {
+    const { token } = await mintToken(alice, ['training:read'])
+    const res = await mutate(token, 'startWorkout', workoutArgs(newId()))
+    expect(res).toEqual({ status: 403, body: { error: 'forbidden', scope: 'workouts:write' } })
+    const push = await call('POST', '/v1/sync/push', token, {
+      mutations: [
+        { id: newId(), name: 'createRoutine', args: { id: newId(), name: 'R', note: null } },
+      ],
+    })
+    expect(push).toEqual({ status: 403, body: { error: 'forbidden', scope: 'routines:write' } })
+    const writer = await mintToken(alice, ['workouts:write'])
+    expect(await call('GET', '/v1/sync/pull', writer.token)).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'training:read' },
+    })
+  })
+
+  it('token cannot create, list or revoke tokens or manage passkeys or sessions', async () => {
+    const all = await mintToken(alice, TOKEN_SCOPES)
+    const target = await mintToken(alice, ['training:read'])
+    const sessionId = (await call('GET', '/v1/sessions', alice)).body.sessions[0].id
+    const attempts: [string, string, unknown?][] = [
+      ['POST', '/v1/tokens', { name: 'x', scopes: ['training:read'] }],
+      ['GET', '/v1/tokens'],
+      ['DELETE', `/v1/tokens/${target.id}`],
+      ['POST', '/v1/auth/passkeys/register/options', {}],
+      ['POST', '/v1/auth/passkeys/register/verify', { ceremonyId: 'x', response: {} }],
+      ['GET', '/v1/sessions'],
+      ['DELETE', `/v1/sessions/${sessionId}`],
+      ['POST', '/v1/auth/logout'],
+      ['GET', '/v1/agent-mutations'],
+      ['POST', `/v1/agent-mutations/${newId()}/revert`],
+      ['GET', '/v1/audit'],
+    ]
+    for (const [method, path, body] of attempts) {
+      const res = await call(method, path, all.token, body)
+      expect([path, res.status]).toEqual([path, 403])
+    }
+    expect((await call('GET', '/v1/catalogue', target.token)).status).toBe(200)
+    expect((await call('GET', '/v1/sessions', alice)).body.sessions).toHaveLength(1)
+  })
+
+  it("token cannot pull another user's changes", async () => {
+    const routineId = newId()
+    expect(
+      (await mutate(bob, 'createRoutine', { id: routineId, name: 'Bob only', note: null })).status,
+    ).toBe(200)
+    const { token } = await mintToken(alice, ['training:read'])
+    const pulled = await call('GET', '/v1/sync/pull?limit=250', token)
+    expect(pulled.status).toBe(200)
+    expect(JSON.stringify(pulled.body)).not.toContain(routineId)
+    expect(pulled.body.changes.every((c: { id: string }) => c.id !== bobId)).toBe(true)
+  })
+
+  it('a training:read token gets no body or nutrition rows and default nutrition targets', async () => {
+    const day = new Date().toISOString().slice(0, 10)
+    expect(
+      (
+        await mutate(alice, 'setWeighIn', {
+          id: newId(),
+          day,
+          load: { value: 80, unit: 'kg' },
+          measuredAt: new Date().toISOString(),
+          source: 'manual',
+          healthSampleId: null,
+        })
+      ).status,
+    ).toBe(200)
+    const supplementId = newId()
+    await mutate(alice, 'createSupplement', { id: supplementId, name: 'Creatine' })
+    await mutate(alice, 'setNutritionTarget', {
+      id: aliceId,
+      dayType: 'training',
+      field: 'kcal',
+      value: 2900,
+    })
+    const pull = async (scopes: string[]) => {
+      const { id, token } = await mintToken(alice, scopes)
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      expect(res.status).toBe(200)
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+      return res.body.changes as { table: string; row?: Record<string, unknown> }[]
+    }
+    const tables = (changes: { table: string }[]) => new Set(changes.map((c) => c.table))
+    const plain = await pull(['training:read'])
+    expect(tables(plain)).not.toContain('weigh_ins')
+    expect(tables(plain)).not.toContain('supplements')
+    expect(JSON.stringify(plain)).not.toContain('2900')
+    expect(plain.find((c) => c.table === 'settings')?.row).toMatchObject({ displayName: 'Alice' })
+
+    const body = await pull(['training:read', 'body:read'])
+    expect(tables(body)).toContain('weigh_ins')
+    expect(tables(body)).not.toContain('supplements')
+    const food = await pull(['training:read', 'nutrition:read'])
+    expect(tables(food)).toContain('supplements')
+    expect(tables(food)).not.toContain('weigh_ins')
+    expect(JSON.stringify(food)).toContain('2900')
+    // The owner's own session still sees everything.
+    const own = await call('GET', '/v1/sync/pull?limit=250', alice)
+    expect(tables(own.body.changes)).toContain('weigh_ins')
+  })
+
+  it('a write-only body or nutrition token cannot learn which days already hold rows', async () => {
+    const day = '2026-11-20'
+    const weighIn = (id: string, source: 'manual' | 'health') => ({
+      id,
+      day,
+      load: { value: 81, unit: 'kg' },
+      measuredAt: '2026-11-20T07:00:00.000Z',
+      source,
+      healthSampleId: source === 'health' ? 'sample-1' : null,
+    })
+    const existing = newId()
+    const owned = await mutate(alice, 'setWeighIn', weighIn(existing, 'manual'))
+    expect(owned.body.result).toEqual({ id: existing })
+    const writer = await mintToken(alice, ['body:write', 'nutrition:write'])
+    const probe = newId()
+    const args = weighIn(newId(), 'health')
+    const blind = await mutate(writer.token, 'setWeighIn', args, probe)
+    expect(blind.status).toBe(200)
+    expect(blind.body.result).toEqual({ id: null })
+    // A replay of the same mutation is redacted too.
+    const replay = await mutate(writer.token, 'setWeighIn', args, probe)
+    expect(replay).toMatchObject({ status: 200, body: { result: { id: null } } })
+    const reader = await mintToken(alice, ['body:write', 'body:read'])
+    const seen = await mutate(reader.token, 'setWeighIn', weighIn(newId(), 'health'))
+    expect(seen.body.result).toEqual({ id: existing })
+    for (const { id } of [writer, reader])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
+  it('GET /v1/me names the caller and what it may do', async () => {
+    const { id, token } = await mintToken(alice, ['training:read', 'body:read'])
+    expect(await call('GET', '/v1/me', token)).toEqual({
+      status: 200,
+      body: { userId: aliceId, kind: 'token', tokenId: id, scopes: ['training:read', 'body:read'] },
+    })
+    const own = await call('GET', '/v1/me', alice)
+    expect(own.body).toMatchObject({ userId: aliceId, kind: 'session' })
+    expect(own.body.scopes).toEqual(expect.arrayContaining(['body:read', 'workouts:delete']))
+    expect((await call('GET', '/v1/me', null)).status).toBe(401)
+    expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
+  it('mutation receipts record token id for token actors', async () => {
+    const coach = await mintToken(alice, ['routines:write'])
+    const viaToken = newId()
+    const viaSession = newId()
+    await mutate(coach.token, 'createRoutine', { id: newId(), name: 'Agent', note: null }, viaToken)
+    await mutate(alice, 'createRoutine', { id: newId(), name: 'Mine', note: null }, viaSession)
+    const row = (id: string) =>
+      db.prepare('SELECT actor_kind, token_id, applied_at FROM mutations WHERE id = ?').get(id)
+    expect(row(viaToken)).toEqual({
+      actor_kind: 'token',
+      token_id: coach.id,
+      applied_at: expect.any(String),
+    })
+    expect(row(viaSession)).toEqual({
+      actor_kind: 'session',
+      token_id: null,
+      applied_at: expect.any(String),
+    })
+  })
+
+  it('deleteWorkout requires workouts:delete', async () => {
+    const writer = await mintToken(alice, ['workouts:write'])
+    const deleter = await mintToken(alice, ['workouts:write', 'workouts:delete'])
+    const workoutId = newId()
+    const setId = newId()
+    expect((await mutate(writer.token, 'startWorkout', workoutArgs(workoutId))).status).toBe(200)
+    expect((await mutate(writer.token, 'logSet', setArgs(setId, workoutId))).status).toBe(200)
+    for (const [name, id] of [
+      ['deleteSet', setId],
+      ['deleteWorkout', workoutId],
+    ] as const) {
+      expect(await mutate(writer.token, name, { id })).toEqual({
+        status: 403,
+        body: { error: 'forbidden', scope: 'workouts:delete' },
+      })
+    }
+    // Other archive mutations keep their area's write scope; the owner keeps full rights.
+    expect((await mutate(deleter.token, 'deleteSet', { id: setId })).status).toBe(200)
+    expect((await mutate(alice, 'deleteWorkout', { id: workoutId })).status).toBe(200)
+  })
+
+  it('coach preset token cannot write workouts', async () => {
+    const coach = await mintToken(alice, ['training:read', 'routines:write'])
+    expect((await mutate(coach.token, 'startWorkout', workoutArgs(newId()))).status).toBe(403)
+    expect(
+      (await mutate(coach.token, 'createRoutine', { id: newId(), name: 'Plan', note: null }))
+        .status,
+    ).toBe(200)
+  })
+
+  it("an owner cannot see or revoke another user's tokens", async () => {
+    const bobs = await mintToken(bob, ['training:read'])
+    const listed = await call('GET', '/v1/tokens', alice)
+    expect(listed.body.tokens.some((t: { id: string }) => t.id === bobs.id)).toBe(false)
+    expect(await call('DELETE', `/v1/tokens/${bobs.id}`, alice)).toEqual({
+      status: 404,
+      body: { error: 'not_found' },
+    })
+    expect((await call('GET', '/v1/catalogue', bobs.token)).status).toBe(200)
+  })
+})
+
+describe('F10 agent review and revert', () => {
+  it('agent-attributed mutations list in app with token and arguments', async () => {
+    const coach = await mintToken(alice, ['routines:write'])
+    const mutationId = newId()
+    const routineId = newId()
+    await mutate(
+      coach.token,
+      'createRoutine',
+      { id: routineId, name: 'Coach plan', note: null },
+      mutationId,
+    )
+    await mutate(alice, 'createRoutine', { id: newId(), name: 'Mine', note: null })
+    const res = await call('GET', '/v1/agent-mutations', alice)
+    expect(res.status).toBe(200)
+    expect(res.body.mutations[0]).toEqual({
+      id: mutationId,
+      name: 'createRoutine',
+      args: { id: routineId, name: 'Coach plan', note: null },
+      tokenId: coach.id,
+      tokenName: 'coach',
+      appliedAt: expect.any(String),
+      appliedSeq: expect.any(Number),
+      revertedAt: null,
+      rows: [{ table: 'routines', id: routineId }],
+    })
+    expect(res.body.mutations.every((m: { tokenId: string }) => m.tokenId)).toBe(true)
+    // Bob sees none of Alice's agent changes.
+    const bobs = await call('GET', '/v1/agent-mutations', bob)
+    expect(bobs.body.mutations.some((m: { id: string }) => m.id === mutationId)).toBe(false)
+  })
+
+  it('revert restores prior field values via compensating updates', async () => {
+    const routineId = newId()
+    const itemId = newId()
+    await mutate(alice, 'createRoutine', { id: routineId, name: 'Push', note: 'mine' })
+    await mutate(alice, 'addRoutineItem', routineItemArgs(itemId, routineId))
+    const coach = await mintToken(alice, ['training:read', 'routines:write'])
+    const edit = newId()
+    await mutate(
+      coach.token,
+      'updateRoutineItem',
+      { id: itemId, patch: { targetSets: 5, note: 'agent' } },
+      edit,
+    )
+    expect(bodyOf('routine_items', itemId)).toMatchObject({ targetSets: 5, note: 'agent' })
+    const before = (await call('GET', '/v1/sync/pull?limit=250', alice)).body.cursor
+
+    const res = await call('POST', `/v1/agent-mutations/${edit}/revert`, alice)
+    expect(res).toEqual({
+      status: 200,
+      body: { id: edit, revertedAt: expect.any(String), appliedSeq: expect.any(Number) },
+    })
+    expect(bodyOf('routine_items', itemId)).toMatchObject({ targetSets: 3, note: null })
+    // The revert reaches clients through the ordinary change feed.
+    const pulled = await call('GET', `/v1/sync/pull?cursor=${before}`, alice)
+    expect(pulled.body.changes).toEqual([
+      expect.objectContaining({ table: 'routine_items', id: itemId, op: 'put' }),
+    ])
+    expect(await call('POST', `/v1/agent-mutations/${edit}/revert`, alice)).toEqual({
+      status: 409,
+      body: { error: 'already_reverted' },
+    })
+    const audit = db
+      .prepare("SELECT detail FROM audit_events WHERE kind = 'mutation.reverted'")
+      .all()
+      .map(({ detail }) => JSON.parse(String(detail)))
+    expect(audit).toContainEqual({ mutationId: edit, name: 'updateRoutineItem' })
+  })
+
+  it('revert of a routine item later edited by the person is refused with a reason', async () => {
+    const routineId = newId()
+    const itemId = newId()
+    await mutate(alice, 'createRoutine', { id: routineId, name: 'Pull', note: null })
+    await mutate(alice, 'addRoutineItem', routineItemArgs(itemId, routineId))
+    const coach = await mintToken(alice, ['routines:write'])
+    const edit = newId()
+    await mutate(coach.token, 'updateRoutineItem', { id: itemId, patch: { targetSets: 6 } }, edit)
+    await mutate(alice, 'updateRoutineItem', { id: itemId, patch: { targetSets: 4 } })
+    expect(await call('POST', `/v1/agent-mutations/${edit}/revert`, alice)).toEqual({
+      status: 409,
+      body: { error: 'revert_conflict', table: 'routine_items', rowId: itemId },
+    })
+    expect(bodyOf('routine_items', itemId)).toMatchObject({ targetSets: 4 })
+  })
+
+  it('revert refuses to restore a routine item whose exercise was deleted since', async () => {
+    const exerciseId = newId()
+    await mutate(alice, 'createExercise', {
+      id: exerciseId,
+      name: 'Custom row',
+      equipment: 'cable',
+      primary: ['lats'],
+      secondary: [],
+      mechanic: 'compound',
+      loadKind: 'external',
+      perSide: false,
+      instructions: [],
+      images: [],
+    })
+    const routineId = newId()
+    const itemId = newId()
+    await mutate(alice, 'createRoutine', { id: routineId, name: 'Pull', note: null })
+    await mutate(alice, 'addRoutineItem', { ...routineItemArgs(itemId, routineId), exerciseId })
+    const coach = await mintToken(alice, ['routines:write'])
+    const removal = newId()
+    await mutate(coach.token, 'deleteRoutineItem', { id: itemId }, removal)
+    expect((await mutate(alice, 'deleteExercise', { id: exerciseId })).status).toBe(200)
+    expect(await call('POST', `/v1/agent-mutations/${removal}/revert`, alice)).toEqual({
+      status: 409,
+      body: { error: 'revert_conflict', table: 'exercises', rowId: exerciseId },
+    })
+    expect(
+      db.prepare('SELECT deleted_at FROM routine_items WHERE id = ?').get(itemId)?.deleted_at,
+    ).not.toBeNull()
+  })
+
+  it('reverts an agent create by archiving the row, and an agent delete by restoring it', async () => {
+    const agent = await mintToken(alice, ['workouts:write', 'workouts:delete'])
+    const workoutId = newId()
+    const setId = newId()
+    const create = newId()
+    await mutate(agent.token, 'startWorkout', workoutArgs(workoutId), create)
+    await mutate(agent.token, 'logSet', setArgs(setId, workoutId))
+    // The set the agent logged depends on the workout, so the create cannot be undone alone.
+    expect((await call('POST', `/v1/agent-mutations/${create}/revert`, alice)).body).toEqual({
+      error: 'revert_conflict',
+      table: 'sets',
+      rowId: setId,
+    })
+
+    const remove = newId()
+    await mutate(agent.token, 'deleteWorkout', { id: workoutId }, remove)
+    expect(bodyOf('workouts', workoutId)?.deletedAt).toEqual(expect.any(String))
+    expect(bodyOf('sets', setId)?.deletedAt).toEqual(expect.any(String))
+    expect((await call('POST', `/v1/agent-mutations/${remove}/revert`, alice)).status).toBe(200)
+    expect(bodyOf('workouts', workoutId)?.deletedAt).toBeNull()
+    expect(bodyOf('sets', setId)?.deletedAt).toBeNull()
+
+    const lone = newId()
+    const routineCreate = newId()
+    await mutate(alice, 'createRoutine', { id: newId(), name: 'unrelated', note: null })
+    const coach = await mintToken(alice, ['routines:write'])
+    await mutate(
+      coach.token,
+      'createRoutine',
+      { id: lone, name: 'Agent', note: null },
+      routineCreate,
+    )
+    expect((await call('POST', `/v1/agent-mutations/${routineCreate}/revert`, alice)).status).toBe(
+      200,
+    )
+    expect(bodyOf('routines', lone)?.deletedAt).toEqual(expect.any(String))
+  })
+
+  it('refuses to revert session mutations, unknown ids and other users’ agent changes', async () => {
+    const own = newId()
+    await mutate(alice, 'createRoutine', { id: newId(), name: 'Mine', note: null }, own)
+    const coach = await mintToken(bob, ['routines:write'])
+    const bobs = newId()
+    await mutate(coach.token, 'createRoutine', { id: newId(), name: 'Bob agent', note: null }, bobs)
+    for (const id of [own, bobs, newId(), 'not-an-id']) {
+      expect(await call('POST', `/v1/agent-mutations/${id}/revert`, alice)).toEqual({
+        status: 404,
+        body: { error: 'not_found' },
+      })
+    }
+    expect(db.prepare('SELECT reverted_at FROM mutations WHERE id = ?').get(bobs)).toEqual({
+      reverted_at: null,
+    })
+  })
+})
+
+describe('F12 audit and F16 sessions', () => {
+  it('token create and revoke are audited', async () => {
+    const created = await mintToken(alice, ['training:read', 'routines:write'])
+    await call('DELETE', `/v1/tokens/${created.id}`, alice)
+    const events = db
+      .prepare(
+        "SELECT user_id, kind, detail FROM audit_events WHERE kind LIKE 'token.%' AND detail LIKE ?",
+      )
+      .all(`%${created.id}%`)
+    expect(events).toEqual([
+      {
+        user_id: aliceId,
+        kind: 'token.created',
+        detail: JSON.stringify({
+          tokenId: created.id,
+          scopes: ['training:read', 'routines:write'],
+        }),
+      },
+      { user_id: aliceId, kind: 'token.revoked', detail: JSON.stringify({ tokenId: created.id }) },
+    ])
+    expect(JSON.stringify(db.prepare('SELECT * FROM audit_events').all())).not.toContain(
+      created.token.slice(4),
+    )
+  })
+
+  it('user can read only their own audit events', async () => {
+    await mintToken(bob, ['training:read'])
+    const mine = await call('GET', '/v1/audit', alice)
+    expect(mine.status).toBe(200)
+    expect(mine.body.events.length).toBeGreaterThan(0)
+    for (const event of mine.body.events)
+      expect(Object.keys(event).sort()).toEqual(['at', 'detail', 'kind', 'seq'])
+    const ownSeqs = db
+      .prepare('SELECT seq FROM audit_events WHERE user_id = ?')
+      .all(aliceId)
+      .map(({ seq }) => seq)
+    for (const event of mine.body.events) expect(ownSeqs).toContain(event.seq)
+    expect((await call('GET', '/v1/audit?limit=1', alice)).body.events).toHaveLength(1)
+    expect((await call('GET', '/v1/audit?limit=0', alice)).status).toBe(400)
+  })
+
+  it('user can list and revoke only their own sessions', async () => {
+    const { createAuth } = await import('./auth.ts')
+    const spare = createAuth(db).issueSession(aliceId, 'Tablet').token
+    const listed = await call('GET', '/v1/sessions', alice)
+    expect(listed.status).toBe(200)
+    const sessions = listed.body.sessions as { id: string; device: string; current: boolean }[]
+    expect(sessions.map(({ device, current }) => ({ device, current })).sort()).toEqual(
+      expect.arrayContaining([
+        { device: 'Phone', current: true },
+        { device: 'Tablet', current: false },
+      ]),
+    )
+    expect(JSON.stringify(listed.body)).not.toContain(tokenHash(alice))
+    const tablet = sessions.find((s) => s.device === 'Tablet')?.id as string
+    const bobsList = await call('GET', '/v1/sessions', bob)
+    expect(bobsList.body.sessions.some((s: { id: string }) => s.id === tablet)).toBe(false)
+    expect((await call('DELETE', `/v1/sessions/${tablet}`, bob)).status).toBe(404)
+    expect((await call('GET', '/v1/catalogue', spare)).status).toBe(200)
+    expect((await call('DELETE', `/v1/sessions/${tablet}`, alice)).status).toBe(204)
+    expect((await call('GET', '/v1/catalogue', spare)).status).toBe(401)
+    expect((await call('GET', '/v1/catalogue', alice)).status).toBe(200)
+  })
+
+  it('every new route requires authentication', async () => {
+    for (const [method, path] of [
+      ['POST', '/v1/tokens'],
+      ['GET', '/v1/tokens'],
+      ['DELETE', `/v1/tokens/${uid(1)}`],
+      ['GET', '/v1/sessions'],
+      ['DELETE', '/v1/sessions/abc'],
+      ['GET', '/v1/agent-mutations'],
+      ['POST', `/v1/agent-mutations/${uid(1)}/revert`],
+      ['GET', '/v1/audit'],
+    ]) {
+      for (const token of [null, 'x'.repeat(43), `gnt_${'x'.repeat(43)}`]) {
+        const res = await call(method as string, path as string, token)
+        expect([path, res.status]).toEqual([path, 401])
+      }
+    }
+  })
+})

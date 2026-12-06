@@ -1,4 +1,5 @@
 import type { Exercise } from './exercise.ts'
+import { type Register, ruleValue } from './science.ts'
 import { isDone, loadKg, type SetLog } from './workout.ts'
 
 export type E1rmFormula = 'epley' | 'brzycki'
@@ -6,9 +7,8 @@ export type E1rmFormula = 'epley' | 'brzycki'
 export interface E1rmOptions {
   formula?: E1rmFormula
   maxReps?: number
+  register?: Register
 }
-
-const DEFAULT_MAX_REPS = 12
 
 export function estimate1RM(
   weightKg: number,
@@ -17,7 +17,7 @@ export function estimate1RM(
   options?: E1rmOptions,
 ): number | null {
   const formula = options?.formula ?? 'epley'
-  const maxReps = options?.maxReps ?? DEFAULT_MAX_REPS
+  const maxReps = options?.maxReps ?? ruleValue('e1rm-formula', 'maxReps', options?.register)
   if (!Number.isFinite(weightKg) || weightKg <= 0) return null
   if (!Number.isInteger(reps) || reps < 1) return null
   if (rir !== undefined && rir !== null && (!Number.isInteger(rir) || rir < 0)) return null

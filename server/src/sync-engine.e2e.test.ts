@@ -10,6 +10,7 @@ import {
   createMemoryReplicaStorage,
   createSyncEngine,
   login,
+  SYNCED_TABLES,
   type SyncEngine,
   type SyncTransport,
   uuidv7,
@@ -162,6 +163,76 @@ describe('sync engine against the real server', () => {
     expect(returning.engine.view().read('workouts', replacementId)).toMatchObject({
       name: 'restored history',
     })
+  })
+
+  it('contract-v2 rows converge and two devices racing one day keep one weigh-in', async () => {
+    const a = await replica()
+    const b = await replica()
+    expect((await a.engine.sync()).outcome).toBe('synced')
+    expect((await b.engine.sync()).outcome).toBe('synced')
+    const day = new Date().toISOString().slice(0, 10)
+    const weighIn = (value: number) => ({
+      id: newId(),
+      day,
+      load: { value, unit: 'kg' },
+      measuredAt: new Date().toISOString(),
+      source: 'manual',
+      healthSampleId: null,
+    })
+    // Both devices log the same day before either syncs: the second push updates the first row.
+    a.engine.mutate('setWeighIn', weighIn(80))
+    b.engine.mutate('setWeighIn', weighIn(81))
+    const accountId = a.session.userId
+    a.engine.mutate('updatePlan', { id: accountId, patch: { mode: 'week' } })
+    b.engine.mutate('updateSettings', { id: accountId, patch: { restSeconds: 150 } })
+    const stationId = newId()
+    a.engine.mutate('createStation', {
+      id: stationId,
+      name: 'Rack',
+      maker: null,
+      model: null,
+      equipment: 'barbell',
+      exerciseIds: ['Barbell_Bench_Press_-_Medium_Grip'],
+      loadConvention: 'total',
+    })
+    const workoutId = logSession(a.engine, 'e2e v2', 1)
+    const [main] = a.engine
+      .view()
+      .list('sets')
+      .filter((s) => s.workoutId === workoutId)
+    a.engine.mutate('logSet', {
+      id: newId(),
+      workoutId,
+      position: 1,
+      exerciseId: 'Barbell_Bench_Press_-_Medium_Grip',
+      kind: 'drop',
+      load: { value: 80, unit: 'kg' },
+      reps: 6,
+      rir: null,
+      completedAt: new Date().toISOString(),
+      parentId: main?.id,
+      stationId,
+    })
+    b.engine.mutate('removeMeasurement', { day }) // nothing to remove: a no-op receipt
+
+    expect((await a.engine.sync()).outcome).toBe('synced')
+    expect((await b.engine.sync()).outcome).toBe('synced')
+    expect((await a.engine.sync()).outcome).toBe('synced')
+    expect([...a.engine.pending(), ...b.engine.pending()]).toEqual([])
+
+    for (const table of SYNCED_TABLES)
+      expect(b.engine.view().list(table), table).toEqual(a.engine.view().list(table))
+    expect(a.engine.view().list('weigh_ins')).toEqual([
+      expect.objectContaining({ day, load: { value: 81, unit: 'kg' } }),
+    ])
+    expect(a.engine.view().read('plan', accountId)).toMatchObject({ mode: 'week' })
+    expect(a.engine.view().read('settings', accountId)).toMatchObject({ restSeconds: 150 })
+    expect(
+      a.engine
+        .view()
+        .list('sets')
+        .filter((s) => s.parentId === main?.id),
+    ).toEqual([expect.objectContaining({ kind: 'drop', stationId })])
   })
 
   it('after logout sync returns unauthorized and pending() still holds the queue', async () => {

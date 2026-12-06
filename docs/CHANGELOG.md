@@ -2,6 +2,41 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-05 — Review fixes for the roadmap PR
+
+- A token with `body:write` or `nutrition:write` but not the matching read scope gets `result.id: null`, so a day-keyed upsert no longer reveals which days hold rows.
+- MCP: tools reject invalid arguments before any network call, a write's receipt survives a failed follow-up pull, and the server instructions ask agents for local-offset timestamps.
+- `previewSession` labels linear-progression reps as `routine`.
+- App: keychain writes are serialized so a sign-out cannot wipe a later sign-in; an offline sync with queued writes retries with backoff (15 s doubling to 5 min). CI now runs `app/` checks.
+
+## 2026-12-05 — mvpGym app scaffold
+
+- New standalone `app/` (Expo SDK 58, exact pins, own lockfile): core runs on Hermes, a SQLite replica passes the core store and replica conformance suites, and an engine host handles login, keychain token and sync status. Login and offline flows are not yet verified on a simulator or device.
+
+## 2026-12-05 — MCP server
+
+- New `mcp/` workspace (`@modelcontextprotocol/sdk` 1.32.2, stdio): read tools over an in-memory replica pulled with the agent token, and one write tool per registered mutation, offered only when the token holds its scopes. Writes post to `POST /v1/mutations/:name`; `_meta.mutationId` makes a retry idempotent.
+- New pure read projections in `core/`: `previewSession` (the planned session with the source of each number), `muscleBalance` and `listWorkoutSummaries`/`workoutIdsOn`.
+
+## 2026-12-05 — Separate body and nutrition read scopes
+
+- Agent tokens need `body:read` or `nutrition:read` to pull those rows; without `nutrition:read` the settings row carries default nutrition targets. `GET /v1/me` reports the bearer's scopes.
+
+## 2026-12-05 — Contract v2, session and planning rules
+
+- Schema v2: synced `settings` and `plan` rows (views over `users`), `stations`, per-day `weigh_ins`, `measurements` and `nutrition_days`, and `supplements`; sets gain drop/burst kinds, `parentId`, `side`, `group` and `stationId`; routine items gain `group`, `intensifier`, `stationId` and `pyramid`; progression adds Triple and Greyskull. Old rows still parse.
+- Body and nutrition mutations under new `body:write` and `nutrition:write` scopes. Deleting an exercise a live routine uses is refused with `in_use`. No-op removals return a null id.
+- Catalogue exercises carry `loadMeans` (`each` for paired dumbbells and kettlebells).
+- Pure rule and planning modules in `core/` (see ARCHITECTURE), backed by a science register; owner decisions D1–D34 taken at their recommended defaults.
+- The sync simulator and server e2e now race contract-v2 rows across two clients.
+
+## 2026-12-05 — Contract v3: agent tokens, revert, audit, session renewal
+
+- Schema v3: `api_tokens`, mutation attribution (`actor_kind`, `token_id`, `applied_at`, `reverted_at`), `mutation_effects` before-values, `audit_events`, `users.disabled_at`, `sessions.last_used_at`, and an empty `whoop_tokens` vault.
+- Scoped agent tokens with a fixed scope list; deleting workouts and sets needs `workouts:delete` (D26). Tokens never manage tokens, sessions or passkeys and get no WHOOP scope (D21).
+- Owner review and revert of agent mutations through the change feed (D25); sessions list and revoke routes; self-only audit route.
+- Sessions in use renew to 30 days when under 15 remain. Operator CLI `scripts/gym-admin.ts` replaces an admin screen (D27). Passkeys stay off (D28).
+
 ## 2026-12-04 — Account switching and backup recovery
 
 - Bound each sync run to one login and rejected stale responses after an account switch.

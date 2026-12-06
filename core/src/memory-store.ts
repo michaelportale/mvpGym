@@ -68,13 +68,14 @@ function build(states: Map<string, RowState & { table: TrainingTable }>, log: Me
   return store
 }
 
-export function createMemoryStore(options: { settings?: TrainingRow } = {}): MemoryStore {
+/** `settings` and `plan` are per-account rows a real server creates with the account. */
+export function createMemoryStore(
+  options: { settings?: TrainingRow; plan?: TrainingRow } = {},
+): MemoryStore {
   const states = new Map<string, RowState & { table: TrainingTable }>()
-  if (options.settings)
-    states.set(key('settings', options.settings.id), {
-      table: 'settings',
-      row: copy(options.settings),
-      deletedAt: null,
-    })
+  for (const table of ['settings', 'plan'] as const) {
+    const row = options[table]
+    if (row) states.set(key(table, row.id), { table, row: copy(row), deletedAt: null })
+  }
   return build(states, [])
 }

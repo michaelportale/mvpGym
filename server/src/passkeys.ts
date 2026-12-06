@@ -10,7 +10,7 @@ import {
   verifyRegistrationResponse,
 } from '@simplewebauthn/server'
 import { decodeAttestationObject, decodeClientDataJSON } from '@simplewebauthn/server/helpers'
-import type { Actor, createAuth } from './auth.ts'
+import { type Actor, type createAuth, type SessionActor, sessionActor } from './auth.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
 
@@ -249,7 +249,7 @@ export function createPasskeys(
     return { challenge, expiresAt }
   }
 
-  function requireSession(actor: Actor, time: string) {
+  function requireSession(actor: SessionActor, time: string) {
     const row = liveAccount.get(actor.userId, actor.sessionHash, time)
     if (typeof row?.login !== 'string' || typeof row.display_name !== 'string') {
       throw new HttpError(401, 'session_required')
@@ -257,7 +257,7 @@ export function createPasskeys(
     return { login: row.login, displayName: row.display_name }
   }
 
-  function saveRegistration(challenge: string, actor: Actor): string {
+  function saveRegistration(challenge: string, actor: SessionActor): string {
     return transaction(db, () => {
       const timestamp = now()
       const time = new Date(timestamp).toISOString()
@@ -274,7 +274,7 @@ export function createPasskeys(
     })
   }
 
-  function consumeRegistration(id: string, actor: Actor): string {
+  function consumeRegistration(id: string, actor: SessionActor): string {
     if (typeof id !== 'string' || id.length !== 36) throw invalidCeremony()
     const time = new Date(now()).toISOString()
     requireSession(actor, time)
@@ -283,7 +283,8 @@ export function createPasskeys(
     return row.challenge
   }
 
-  async function registrationOptions(actor: Actor) {
+  async function registrationOptions(caller: Actor) {
+    const actor = sessionActor(caller)
     const account = requireSession(actor, new Date(now()).toISOString())
     const registered = userPasskeys.all(actor.userId)
     if (registered.length >= MAX_PASSKEYS_PER_USER) throw new HttpError(409, 'too_many_passkeys')
@@ -309,7 +310,8 @@ export function createPasskeys(
     return { ceremonyId: saveRegistration(options.challenge, actor), options }
   }
 
-  async function register(actor: Actor, ceremonyId: string, response: unknown) {
+  async function register(caller: Actor, ceremonyId: string, response: unknown) {
+    const actor = sessionActor(caller)
     const expectedChallenge = consumeRegistration(ceremonyId, actor)
     const attestation = readRegistrationResponse(response)
     let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>

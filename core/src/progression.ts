@@ -1,5 +1,11 @@
 import type { Exercise, LoadKind } from './exercise.ts'
-import { assertValidRoutineItem, type DeloadRule, type RoutineItem } from './routine.ts'
+import {
+  assertValidRoutineItem,
+  type DeloadRule,
+  type ProgressionRule,
+  type RoutineItem,
+} from './routine.ts'
+import { REGISTER, type Register, ruleValue } from './science.ts'
 import { convert, roundToIncrement } from './units.ts'
 import {
   compareWorkouts,
@@ -23,8 +29,19 @@ export interface ProgressionRecommendation {
   load: Load | null
   targetReps: number
   targetSets: number
+  /** Per-set rep targets, one per set; null marks an as-many-as-possible (AMRAP) set. */
+  setReps: (number | null)[]
+  /** Triple only: how many sets the current step of the cycle prescribes. */
+  cycle?: { sets: number }
   consecutiveMisses: number
   previousLoad: Load | null
+}
+
+type FlatRecommendation = Omit<ProgressionRecommendation, 'setReps' | 'cycle'>
+
+/** The same rep target on every set, as linear and double progression prescribe. */
+export function flatSetReps(sets: number, reps: number): number[] {
+  return Array.from({ length: sets }, () => reps)
 }
 
 const LOAD_EPSILON_KG = 1e-6
@@ -33,6 +50,8 @@ interface SessionSummary {
   refLoad: Load | null
   refKg: number | null
   weakestTopSetReps: number | null
+  /** Reps of the last set logged at the reference load (Greyskull's AMRAP set). */
+  lastReps: number | null
   metMin: boolean
   metMax: boolean
 }
@@ -50,7 +69,33 @@ function eligibleWorkingSets(workout: Workout, exerciseId: string): SetLog[] {
     if (set.load !== null && (!Number.isFinite(set.load.value) || set.load.value < 0)) continue
     result.push(set)
   }
-  return result
+  return pairsAsSets(result)
+}
+
+/**
+ * A per-side pair is one set at the weaker side's reps, so one strong side never carries
+ * progression. A right row pairs with its `parentId` left row, or else with the latest unpaired
+ * left row before it. A half-logged pair is dropped.
+ */
+function pairsAsSets(sets: readonly SetLog[]): SetLog[] {
+  const result: (SetLog | null)[] = []
+  const lefts = new Map<string, number>() // left id -> index in result, while unpaired
+  for (const set of sets) {
+    if (set.side === 'left') {
+      lefts.set(set.id, result.length)
+      result.push(null) // filled when its right row arrives
+    } else if (set.side === 'right') {
+      const leftId =
+        set.parentId && lefts.has(set.parentId) ? set.parentId : [...lefts.keys()].pop()
+      const at = leftId === undefined ? undefined : lefts.get(leftId)
+      const left = at === undefined ? undefined : sets.find((s) => s.id === leftId)
+      if (at === undefined || left === undefined || left.reps === null || set.reps === null)
+        continue
+      result[at] = { ...left, reps: Math.min(left.reps, set.reps), rir: set.rir ?? left.rir }
+      lefts.delete(leftId as string)
+    } else result.push(set)
+  }
+  return result.filter((set): set is SetLog => set !== null)
 }
 
 function summarizeSession(
@@ -74,6 +119,7 @@ function summarizeSession(
   }
 
   const repsAtRef: number[] = []
+  let lastReps: number | null = null
   for (const set of sets) {
     if (set.reps === null) continue
     if (refKg === null) {
@@ -84,6 +130,7 @@ function summarizeSession(
         repsAtRef.push(set.reps)
       }
     }
+    if (repsAtRef.length > 0) lastReps = repsAtRef[repsAtRef.length - 1] ?? null
   }
 
   repsAtRef.sort((a, b) => b - a)
@@ -92,7 +139,7 @@ function summarizeSession(
   const metMin = weakestTopSetReps !== null && weakestTopSetReps >= item.reps.min
   const metMax = weakestTopSetReps !== null && weakestTopSetReps >= item.reps.max
 
-  return { refLoad, refKg, weakestTopSetReps, metMin, metMax }
+  return { refLoad, refKg, weakestTopSetReps, lastReps, metMin, metMax }
 }
 
 function stepHarder(
@@ -156,7 +203,7 @@ function handleMiss(
   consecutiveMisses: number,
   step: Load,
   deload: DeloadRule | null,
-): ProgressionRecommendation {
+): FlatRecommendation {
   if (deload !== null && consecutiveMisses >= deload.afterMisses && last.refLoad !== null) {
     const deloaded = stepDeload(last.refLoad, step, deload, exercise.loadKind)
     if (deloaded.changed) {
@@ -184,6 +231,7 @@ export function recommendProgression(
   item: RoutineItem,
   exercise: Exercise,
   workouts: readonly Workout[],
+  register: Register = REGISTER,
 ): ProgressionRecommendation {
   assertValidRoutineItem(item)
   if (exercise.id !== item.exerciseId) {
@@ -193,6 +241,9 @@ export function recommendProgression(
   }
 
   const ordered = workouts.filter(isFinished).sort(compareWorkouts)
+  const rule = item.progression
+  if (rule.kind === 'triple') return recommendTriple(item, rule, exercise, ordered, register)
+
   const sessions: SessionSummary[] = []
   for (const workout of ordered) {
     const sets = eligibleWorkingSets(workout, item.exerciseId)
@@ -200,7 +251,17 @@ export function recommendProgression(
       sessions.push(summarizeSession(sets, item, exercise.loadKind))
     }
   }
+  if (rule.kind === 'greyskull') return recommendGreyskull(item, rule, exercise, sessions, register)
 
+  const flat = recommendFlat(item, exercise, sessions)
+  return { ...flat, setReps: flatSetReps(flat.targetSets, flat.targetReps) }
+}
+
+function recommendFlat(
+  item: RoutineItem,
+  exercise: Exercise,
+  sessions: readonly SessionSummary[],
+): FlatRecommendation {
   const last = sessions[sessions.length - 1]
   if (!last) {
     return {
@@ -224,6 +285,9 @@ export function recommendProgression(
     }
   }
 
+  if (item.progression.kind !== 'linear' && item.progression.kind !== 'double') {
+    throw new RangeError(`recommendFlat cannot handle progression ${item.progression.kind}`)
+  }
   const { step, deload } = item.progression
 
   if (item.progression.kind === 'linear') {
@@ -286,4 +350,175 @@ export function recommendProgression(
   }
 
   return handleMiss(item, exercise, last, countConsecutiveMisses(sessions), step, deload)
+}
+
+function recommendGreyskull(
+  item: RoutineItem,
+  rule: Extract<ProgressionRule, { kind: 'greyskull' }>,
+  exercise: Exercise,
+  sessions: readonly SessionSummary[],
+  register: Register,
+): ProgressionRecommendation {
+  const target = item.reps.min
+  const prescription = {
+    targetReps: target,
+    targetSets: item.targetSets,
+    setReps: [...flatSetReps(item.targetSets - 1, target), null],
+  }
+  const last = sessions[sessions.length - 1]
+  if (!last) {
+    return {
+      decision: 'no_history',
+      load: null,
+      consecutiveMisses: 0,
+      previousLoad: null,
+      ...prescription,
+    }
+  }
+  if (!last.metMin) {
+    const missed = handleMiss(
+      item,
+      exercise,
+      last,
+      countConsecutiveMisses(sessions),
+      rule.step,
+      rule.deload,
+    )
+    return { ...missed, ...prescription }
+  }
+  const doubled =
+    (last.lastReps ?? 0) >=
+    ruleValue('greyskull-progression', 'doubleAtMultiple', register) * target
+  const steps = ruleValue(
+    'greyskull-progression',
+    doubled ? 'doubleSteps' : 'singleSteps',
+    register,
+  )
+  let load = last.refLoad
+  let changed = false
+  for (let i = 0; i < steps && load !== null; i++) {
+    const next = stepHarder(load, rule.step, exercise.loadKind)
+    load = next.load
+    changed ||= next.changed
+  }
+  return {
+    decision: changed ? 'increase_load' : 'hold',
+    load: changed ? load : last.refLoad,
+    consecutiveMisses: 0,
+    previousLoad: last.refLoad,
+    ...prescription,
+  }
+}
+
+interface TripleState {
+  load: Load | null
+  aims: number[]
+  stalls: number
+  /** Reps on the last set in the previous session at these aims; null after the sets change. */
+  lastMoving: number | null
+}
+
+function sameLoad(a: Load | null, b: Load | null): boolean {
+  return sameRefLoad(loadKg(a), loadKg(b))
+}
+
+/**
+ * Triple progression: reps, then sets, then load. The cycle is replayed from history under the
+ * item as it is now, so nothing is stored. A session outside the plan (another load, mixed
+ * loads, or a set count outside base..ceiling, as after an edit) restarts the cycle at its load.
+ */
+function recommendTriple(
+  item: RoutineItem,
+  rule: Extract<ProgressionRule, { kind: 'triple' }>,
+  exercise: Exercise,
+  ordered: readonly Workout[],
+  register: Register,
+): ProgressionRecommendation {
+  const { min, max } = item.reps
+  const base = item.targetSets
+  const ceiling = rule.maxSets ?? base
+  const fresh = (load: Load | null): TripleState => ({
+    load,
+    aims: flatSetReps(base, min),
+    stalls: 0,
+    lastMoving: null,
+  })
+  const deload: DeloadRule = {
+    afterMisses:
+      rule.deload?.afterMisses ?? ruleValue('triple-progression', 'stallsBeforeDeload', register),
+    factor: rule.deload?.factor ?? ruleValue('triple-progression', 'deloadPercent', register) / 100,
+  }
+
+  let state = fresh(null)
+  let decision: ProgressionDecision = 'no_history'
+  let previousLoad: Load | null = null
+  for (const workout of ordered) {
+    const sets = eligibleWorkingSets(workout, item.exerciseId)
+    const first = sets[0]
+    if (first === undefined) continue
+    const load = first.load
+    previousLoad = load
+    const onPlan =
+      sets.every((set) => sameLoad(set.load, load)) &&
+      (state.load === null || sameLoad(load, state.load)) &&
+      sets.length >= base &&
+      sets.length <= ceiling
+    if (!onPlan) {
+      state = fresh(load)
+      decision = 'hold'
+      continue
+    }
+
+    const n = state.aims.length
+    const reps = Array.from({ length: n }, (_, i) => sets[i]?.reps ?? 0)
+    const moving = reps[n - 1] ?? 0
+    if (state.aims.some((aim, i) => (reps[i] ?? 0) < aim)) {
+      const progressed = state.lastMoving !== null && moving > state.lastMoving
+      const stalls = progressed ? 0 : state.stalls + 1
+      if (stalls >= deload.afterMisses && load !== null) {
+        const reduced = stepDeload(load, rule.step, deload, exercise.loadKind)
+        if (reduced.changed) {
+          state = fresh(reduced.load)
+          decision = 'deload'
+          continue
+        }
+      }
+      state = { ...state, load, stalls, lastMoving: moving }
+      decision = 'hold'
+      continue
+    }
+
+    if (!reps.every((r) => r >= max)) {
+      state = {
+        load,
+        aims: state.aims.map((aim) => Math.min(max, aim + 1)),
+        stalls: 0,
+        lastMoving: moving,
+      }
+      decision = 'increase_reps'
+    } else if (n < ceiling) {
+      state = { load, aims: [...flatSetReps(n, max), min], stalls: 0, lastMoving: null }
+      decision = 'increase_reps'
+    } else {
+      const raised = load === null ? null : stepHarder(load, rule.step, exercise.loadKind)
+      if (raised?.changed) {
+        state = fresh(raised.load)
+        decision = 'increase_load'
+      } else {
+        state = { ...state, load, stalls: 0, lastMoving: moving }
+        decision = 'hold'
+      }
+    }
+  }
+
+  return {
+    decision,
+    load: state.load,
+    targetReps: Math.min(...state.aims),
+    targetSets: state.aims.length,
+    setReps: [...state.aims],
+    cycle: { sets: state.aims.length },
+    consecutiveMisses: state.stalls,
+    previousLoad,
+  }
 }

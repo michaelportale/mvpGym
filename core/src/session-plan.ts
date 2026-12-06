@@ -1,20 +1,96 @@
-import { type ProgressionRecommendation, recommendProgression } from './progression.ts'
 import type { ExerciseLookup } from './prs.ts'
-import type { Routine, RoutineItem } from './routine.ts'
-import type { Load, SetLog, Workout } from './workout.ts'
+import type { PyramidSet, Routine, RoutineItem } from './routine.ts'
+import { type NextTimeRecommendation, recommendNextTime } from './suggestions.ts'
+import {
+  compareWorkouts,
+  isDone,
+  isFinished,
+  type Load,
+  type SetLog,
+  type Side,
+  type Workout,
+} from './workout.ts'
 
 export interface PlannedSet {
   exerciseId: string
   kind: 'working'
   load: Load | null
-  reps: number
+  /** Null for an AMRAP set: the reps are left for the lifter to fill in. */
+  reps: number | null
   rir: number | null
+  /** As many reps as possible. */
+  amrap: boolean
+  /** The item's superset group. */
+  group: string | null
+  side: Side | null
+  /** Index in the same exercise's `sets` of the row this one hangs off (a pair's left row). */
+  parentIndex: number | null
+}
+
+/** One logical set; per-side exercises expand it into a left and a right row. */
+interface PlannedTarget {
+  load: Load | null
+  reps: number | null
+}
+
+function plannedRows(
+  item: RoutineItem,
+  perSide: boolean,
+  targets: readonly PlannedTarget[],
+): PlannedSet[] {
+  const rows: PlannedSet[] = []
+  for (const { load, reps } of targets) {
+    const row = {
+      exerciseId: item.exerciseId,
+      kind: 'working' as const,
+      load,
+      reps,
+      amrap: reps === null,
+      group: item.group ?? null,
+    }
+    if (!perSide) {
+      rows.push({ ...row, rir: item.targetRir, side: null, parentIndex: null })
+      continue
+    }
+    // RIR goes on the second side only (S9, S17).
+    const left = rows.length
+    rows.push({ ...row, rir: null, side: 'left', parentIndex: null })
+    rows.push({ ...row, rir: item.targetRir, side: 'right', parentIndex: left })
+  }
+  return rows
 }
 
 export interface PlannedExercise {
   item: RoutineItem
-  recommendation: ProgressionRecommendation
+  recommendation: NextTimeRecommendation
   sets: PlannedSet[]
+}
+
+/** This exercise's working sets (left rows only) in the last finished workout of the routine. */
+function lastRoutineSets(
+  routineId: string,
+  exerciseId: string,
+  workouts: readonly Workout[],
+): SetLog[] {
+  const ordered = workouts
+    .filter((workout) => isFinished(workout) && workout.routineId === routineId)
+    .sort(compareWorkouts)
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const sets = (ordered[i]?.sets ?? []).filter(
+      (set) => set.exerciseId === exerciseId && set.kind === 'working' && set.side !== 'right',
+    )
+    if (sets.some(isDone)) return sets
+  }
+  return []
+}
+
+/** Pyramids are never progressed: each set takes its load from the same set last time. */
+function pyramidTargets(pyramid: readonly PyramidSet[], last: readonly SetLog[]): PlannedTarget[] {
+  return pyramid.map((set, i) => {
+    const previous = last[i]
+    const load = previous && isDone(previous) && previous.load !== null ? previous.load : set.load
+    return { load, reps: set.reps }
+  })
 }
 
 export function planSession(
@@ -23,18 +99,21 @@ export function planSession(
   workouts: readonly Workout[],
 ): PlannedExercise[] {
   const plan: PlannedExercise[] = []
+  /** Planned sets of each exercise so far: a repeated exercise reads its own slice of last time. */
+  const seen = new Map<string, number>()
   for (const item of routine.items) {
+    const offset = seen.get(item.exerciseId) ?? 0
+    seen.set(item.exerciseId, offset + item.targetSets)
     const exercise = exercises(item.exerciseId)
     if (exercise === undefined) continue
-    const recommendation = recommendProgression(item, exercise, workouts)
-    const sets: PlannedSet[] = Array.from({ length: recommendation.targetSets }, () => ({
-      exerciseId: item.exerciseId,
-      kind: 'working',
-      load: recommendation.load,
-      reps: recommendation.targetReps,
-      rir: item.targetRir,
-    }))
-    plan.push({ item, recommendation, sets })
+    const recommendation = recommendNextTime(item, exercise, workouts)
+    const targets = item.pyramid
+      ? pyramidTargets(
+          item.pyramid,
+          lastRoutineSets(routine.id, item.exerciseId, workouts).slice(offset),
+        )
+      : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
+    plan.push({ item, recommendation, sets: plannedRows(item, exercise.perSide, targets) })
   }
   return plan
 }
@@ -59,11 +138,14 @@ export function startSessionMutations(
   ]
   let position = 0
   for (const { sets } of plan) {
+    const ids: string[] = []
     for (const set of sets) {
+      const id = opts.newId()
+      ids.push(id)
       out.push({
         name: 'logSet',
         args: {
-          id: opts.newId(),
+          id,
           workoutId: opts.workoutId,
           position: position++,
           exerciseId: set.exerciseId,
@@ -72,6 +154,9 @@ export function startSessionMutations(
           reps: set.reps,
           rir: set.rir,
           completedAt: null,
+          parentId: set.parentIndex === null ? null : (ids[set.parentIndex] ?? null),
+          side: set.side,
+          group: set.group,
         },
       })
     }

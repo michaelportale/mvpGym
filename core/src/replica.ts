@@ -6,7 +6,7 @@ import {
   type RowState,
   TrainingStoreError,
 } from './store-rules.ts'
-import type { Change, TrainingMutationName } from './sync-wire.ts'
+import { type Change, SYNCED_TABLES, type TrainingMutationName } from './sync-wire.ts'
 import {
   type TrainingEntityTable,
   type TrainingRow,
@@ -58,15 +58,6 @@ export interface RowReader {
   read(table: TrainingTable, id: string): TrainingRow | undefined
   list(table: TrainingTable): TrainingRow[]
 }
-
-const TABLES: readonly TrainingTable[] = [
-  'exercises',
-  'routines',
-  'routine_items',
-  'workouts',
-  'sets',
-  'settings',
-]
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
@@ -136,7 +127,7 @@ export function buildView(
   // not visible through RowBackend.list, so they are not copied.
   const overlay: MemoryStore = createMemoryStore()
   // MemoryStore.insert accepts every table at runtime; its type only excludes settings.
-  for (const table of TABLES)
+  for (const table of SYNCED_TABLES)
     for (const row of copy(storage.list(table))) overlay.insert(table as TrainingEntityTable, row)
 
   const cursor = storage.cursor()

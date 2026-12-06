@@ -1,5 +1,19 @@
 import { z } from 'zod'
-import type { trainingMutations } from './training-mutations.ts'
+import type { TrainingTable, trainingMutations } from './training-mutations.ts'
+import {
+  exerciseRow,
+  measurementRow,
+  nutritionDayRow,
+  planRow,
+  routineItemRow,
+  routineRow,
+  setRow,
+  settingsRow,
+  stationRow,
+  supplementRow,
+  weighInRow,
+  workoutRow,
+} from './training-schemas.ts'
 
 export const MAX_PUSH_BATCH = 100
 export const MAX_PULL_PAGE = 250
@@ -7,14 +21,64 @@ export const MAX_PULL_PAGE = 250
 export type TrainingMutationName = (typeof trainingMutations)[number]['name']
 
 const row = z.record(z.string(), z.unknown())
-const archiveTable = z.enum(['exercises', 'routines'])
-const plainDeleteTable = z.enum(['routine_items', 'workouts', 'sets', 'settings'])
+/** Deletes of these carry the archived row, so history can still name what it pointed at. */
+export const ARCHIVE_TABLES = ['exercises', 'routines', 'stations', 'supplements'] as const
+const archiveTable = z.enum(ARCHIVE_TABLES)
+const plainDeleteTable = z.enum([
+  'routine_items',
+  'workouts',
+  'sets',
+  'settings',
+  'plan',
+  'weigh_ins',
+  'measurements',
+  'nutrition_days',
+])
+/** Every table the pull feed carries. */
+export const SYNCED_TABLES = [
+  'exercises',
+  'routines',
+  'routine_items',
+  'workouts',
+  'sets',
+  'settings',
+  'plan',
+  'stations',
+  'weigh_ins',
+  'measurements',
+  'nutrition_days',
+  'supplements',
+] as const satisfies readonly TrainingTable[]
+// Fails to typecheck when a table is added to TrainingTable but not to the feed.
+const _everyTableSyncs: readonly (typeof SYNCED_TABLES)[number][] = [] as TrainingTable[]
+
+export type SyncedTable = (typeof SYNCED_TABLES)[number]
+
+/** The row schema of each table. Pulled rows can predate a field that has a default. */
+export const TABLE_ROWS = {
+  exercises: exerciseRow,
+  routines: routineRow,
+  routine_items: routineItemRow,
+  workouts: workoutRow,
+  sets: setRow,
+  settings: settingsRow,
+  plan: planRow,
+  stations: stationRow,
+  weigh_ins: weighInRow,
+  measurements: measurementRow,
+  nutrition_days: nutritionDayRow,
+  supplements: supplementRow,
+} satisfies Record<SyncedTable, z.ZodType>
+
+export function isArchiveTable(table: TrainingTable): boolean {
+  return (ARCHIVE_TABLES as readonly string[]).includes(table)
+}
 
 export const changeSchema = z.union([
   z.strictObject({
     id: z.string(),
     op: z.literal('put'),
-    table: z.enum(['exercises', 'routines', 'routine_items', 'workouts', 'sets', 'settings']),
+    table: z.enum(SYNCED_TABLES),
     row,
   }),
   z.strictObject({
@@ -49,7 +113,8 @@ export const pushResponseSchema = z.looseObject({
     z.looseObject({
       id: z.string(),
       appliedSeq: z.number().int().nonnegative(),
-      result: z.looseObject({ id: z.string() }),
+      // A null id: the mutation found nothing to change (for example a removal of an empty day).
+      result: z.looseObject({ id: z.string().nullable() }),
     }),
   ),
 })

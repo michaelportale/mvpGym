@@ -54,6 +54,18 @@ export function newSessionToken(): string {
   return randomBytes(32).toString('base64url')
 }
 
+/** Agent tokens carry a recognisable prefix so they are easy to spot and revoke if leaked. */
+export const API_TOKEN_PREFIX = 'gnt_'
+
+/** A recognisable prefix plus 256 random bits. */
+export function newApiToken(): string {
+  return `${API_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+}
+
+export function isApiToken(token: string): boolean {
+  return /^gnt_[A-Za-z0-9_-]{43}$/.test(token)
+}
+
 export function tokenHash(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex')
 }

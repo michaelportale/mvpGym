@@ -1,0 +1,363 @@
+import {
+  type Change,
+  createMemoryReplicaStorage,
+  type FetchLike,
+  type ReplicaStorage,
+} from '@gym-next/core'
+import { describe, expect, it } from 'vitest'
+import { createEngineHost, SYNC_DEBOUNCE_MS } from './engine-host.ts'
+
+const BASE = 'http://server.test'
+const T0 = Date.parse('2026-12-01T10:00:00Z')
+const USER = 'user-a'
+const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
+const workout = (n: number) => ({
+  id: id(n),
+  routineId: null,
+  startedAt: '2026-12-01T10:00:00Z',
+  endedAt: null,
+  name: null,
+  note: null,
+})
+
+type Reply = { status: number; body?: unknown } | 'network_error'
+
+/** A one-account server: applies startWorkout pushes and serves them back as pull changes. */
+function fakeServer() {
+  const log: Change[] = []
+  const calls: { method: string; url: string; body: unknown; auth: string | undefined }[] = []
+  let override: ((url: string) => Reply | undefined) | null = null
+  const fetch: FetchLike = async (url, init) => {
+    const body = init.body === undefined ? undefined : JSON.parse(init.body)
+    calls.push({ method: init.method, url, body, auth: init.headers.authorization })
+    const reply = override?.(url) ?? route(url, body)
+    if (reply === 'network_error') throw new TypeError('Network request failed')
+    return { status: reply.status, json: async () => reply.body }
+  }
+  function route(url: string, body: unknown): Reply {
+    const path = url.slice(BASE.length)
+    if (path === '/v1/auth/login') {
+      const { password } = body as { password: string }
+      return password === 'right'
+        ? { status: 200, body: { token: 'tok-1', expiresAt: '2027-01-01T00:00:00Z', userId: USER } }
+        : { status: 401, body: { error: 'invalid_credentials' } }
+    }
+    if (path === '/v1/sync/push') {
+      const { mutations } = body as { mutations: { id: string; name: string; args: never }[] }
+      const receipts = mutations.map((m) => {
+        const rowId = (m.args as { id: string }).id
+        if (m.name === 'startWorkout')
+          log.push({ id: rowId, op: 'put', table: 'workouts', row: m.args })
+        return { id: m.id, appliedSeq: log.length, result: { id: rowId } }
+      })
+      return { status: 200, body: { historyId: 'h1', receipts } }
+    }
+    if (path.startsWith('/v1/sync/pull')) {
+      const cursor = Number(new URL(url).searchParams.get('cursor'))
+      return {
+        status: 200,
+        body: { historyId: 'h1', cursor: log.length, hasMore: false, changes: log.slice(cursor) },
+      }
+    }
+    return { status: 404, body: { error: 'not_found' } }
+  }
+  return {
+    fetch,
+    calls,
+    pushes: () => calls.filter((c) => c.url.endsWith('/v1/sync/push')),
+    fail(reply: ((url: string) => Reply | undefined) | null) {
+      override = reply
+    },
+  }
+}
+
+function setup(opts: { signedIn?: boolean; storage?: ReplicaStorage } = {}) {
+  const server = fakeServer()
+  const storage = opts.storage ?? createMemoryReplicaStorage()
+  let token: string | null = null
+  if (opts.signedIn ?? true) {
+    token = 'tok-0'
+    storage.setUserId(USER)
+  }
+  const tokenStore = {
+    get: () => token,
+    set: (t: string | null) => {
+      token = t
+    },
+  }
+  let now = T0
+  let minted = 0
+  // Distinct bytes per call, so mutation ids minted in the same millisecond still differ.
+  const random = () => Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 0, ++minted)
+  const timers: { fn: () => void; ms: number }[] = []
+  const host = createEngineHost({
+    storage,
+    baseUrl: BASE,
+    tokenStore,
+    fetch: server.fetch,
+    now: () => now,
+    random,
+    setTimer: (fn, ms) => timers.push({ fn, ms }),
+  })
+  /** Fire every debounce timer and let the sync it starts finish; offline retries stay queued. */
+  async function flush() {
+    const due = () => timers.filter((t) => t.ms === SYNC_DEBOUNCE_MS)
+    while (due().length > 0) {
+      for (const timer of due()) {
+        timers.splice(timers.indexOf(timer), 1)
+        timer.fn()
+      }
+      await settle()
+    }
+  }
+  /** Fire the queued offline retry and let its sync finish. */
+  async function retry() {
+    const timer = timers.find((t) => t.ms !== SYNC_DEBOUNCE_MS)
+    if (!timer) throw new Error('no retry queued')
+    timers.splice(timers.indexOf(timer), 1)
+    timer.fn()
+    await settle()
+  }
+  return {
+    host,
+    server,
+    storage,
+    timers,
+    flush,
+    retry,
+    tokenStore,
+    advance: (ms: number) => {
+      now += ms
+    },
+  }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe('engine host', () => {
+  it('three quick mutates trigger one sync', async () => {
+    const { host, server, timers, flush } = setup()
+    for (const n of [1, 2, 3]) host.engine.mutate('startWorkout', workout(n))
+    expect(timers).toHaveLength(1)
+    expect(timers[0]?.ms).toBe(2000)
+    await flush()
+    expect(server.pushes()).toHaveLength(1)
+    expect(server.pushes()[0]?.body).toMatchObject({ mutations: [{}, {}, {}] })
+    expect(host.status()).toMatchObject({
+      state: 'idle',
+      pending: 0,
+      lastSyncedAt: '2026-12-01T10:00:00.000Z',
+    })
+  })
+
+  it('a mutate during a sync schedules another sync for it', async () => {
+    const { host, server, timers } = setup()
+    host.engine.mutate('startWorkout', workout(1))
+    timers.splice(0)[0]?.fn()
+    expect(host.status().state).toBe('syncing')
+    host.engine.mutate('startWorkout', workout(2))
+    await settle()
+    // The in-flight sync only carried the first mutation; the second gets its own timer.
+    expect(server.pushes()).toHaveLength(1)
+    expect(timers).toHaveLength(1)
+    timers.splice(0)[0]?.fn()
+    await settle()
+    expect(server.pushes()).toHaveLength(2)
+    expect(host.status().pending).toBe(0)
+  })
+
+  it('a timer that fires mid-sync runs one more sync after it', async () => {
+    const { host, server, timers, flush } = setup()
+    host.engine.mutate('startWorkout', workout(1))
+    timers.splice(0)[0]?.fn()
+    host.engine.mutate('startWorkout', workout(2))
+    timers.splice(0)[0]?.fn() // the first sync is still in flight
+    await settle()
+    expect(server.pushes()).toHaveLength(1)
+    expect(timers).toHaveLength(1) // queued by the first sync as it finished
+    await flush()
+    expect(server.pushes()).toHaveLength(2)
+    expect(host.status()).toMatchObject({ state: 'idle', pending: 0 })
+  })
+
+  it('a stored token resumes syncing for the account the replica belongs to', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId(USER)
+    const { host, server, flush } = setup({ signedIn: false, storage })
+    expect(host.status().state).toBe('signed_out')
+    const resumed = setup({ storage })
+    resumed.host.requestSync()
+    await resumed.flush()
+    expect(resumed.server.calls[0]?.auth).toBe('Bearer tok-0')
+    expect(resumed.host.status().state).toBe('idle')
+    host.requestSync()
+    await flush()
+    expect(server.calls).toEqual([])
+  })
+
+  it('a stored token without a bound replica is dropped', () => {
+    const storage = createMemoryReplicaStorage()
+    const server = fakeServer()
+    let token: string | null = 'stale'
+    const host = createEngineHost({
+      storage,
+      baseUrl: BASE,
+      tokenStore: { get: () => token, set: (t) => (token = t) },
+      fetch: server.fetch,
+      now: () => T0,
+      random: () => new Uint8Array(10),
+      setTimer: () => {},
+    })
+    expect(token).toBeNull()
+    expect(host.status().state).toBe('signed_out')
+  })
+
+  it('subscribe fires after mutate and after sync, and unsubscribes', async () => {
+    const { host, flush } = setup()
+    const seen: string[] = []
+    const off = host.subscribe(() => seen.push(host.status().state))
+    host.engine.mutate('startWorkout', workout(1))
+    expect(seen).toEqual(['idle'])
+    await flush()
+    expect(seen).toEqual(['idle', 'syncing', 'idle'])
+    off()
+    host.engine.mutate('startWorkout', workout(2))
+    expect(seen).toHaveLength(3)
+  })
+
+  it('unauthorized sync signs out and keeps pending', async () => {
+    const { host, server, flush, tokenStore } = setup()
+    server.fail(() => ({ status: 401, body: { error: 'unauthorized' } }))
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(tokenStore.get()).toBeNull()
+    expect(host.status()).toMatchObject({ state: 'signed_out', pending: 1 })
+    expect(host.engine.pending()).toHaveLength(1)
+  })
+
+  it('offline sets state offline and keeps lastSyncedAt', async () => {
+    const { host, server, flush, advance } = setup()
+    host.requestSync()
+    await flush()
+    expect(host.status()).toMatchObject({ state: 'idle', lastSyncedAt: '2026-12-01T10:00:00.000Z' })
+    server.fail(() => 'network_error')
+    advance(60_000)
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(host.status()).toMatchObject({
+      state: 'offline',
+      lastSyncedAt: '2026-12-01T10:00:00.000Z',
+      pending: 1,
+    })
+    server.fail(null)
+    host.requestSync()
+    await flush()
+    expect(host.status()).toMatchObject({
+      state: 'idle',
+      lastSyncedAt: '2026-12-01T10:01:00.000Z',
+      pending: 0,
+    })
+  })
+
+  it('offline with queued writes retries with backoff until a sync gets through', async () => {
+    const { host, server, timers, flush, retry } = setup()
+    server.fail(() => 'network_error')
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(timers.map((t) => t.ms)).toEqual([15_000])
+    await retry()
+    expect(timers.map((t) => t.ms)).toEqual([30_000])
+    for (let i = 0; i < 8; i++) await retry()
+    expect(timers.map((t) => t.ms)).toEqual([300_000])
+    server.fail(null)
+    await retry()
+    expect(host.status()).toMatchObject({ state: 'idle', pending: 0 })
+    expect(timers).toEqual([])
+  })
+
+  it('offline with nothing queued waits for the next request instead of retrying', async () => {
+    const { host, server, timers, flush } = setup()
+    server.fail(() => 'network_error')
+    host.requestSync()
+    await flush()
+    expect(host.status().state).toBe('offline')
+    expect(timers).toEqual([])
+  })
+
+  it('requestSync does nothing while signed out', async () => {
+    const { host, server, timers, flush } = setup({ signedIn: false })
+    expect(host.status().state).toBe('signed_out')
+    host.engine.mutate('startWorkout', workout(1))
+    host.requestSync()
+    await flush()
+    expect(server.calls).toEqual([])
+    expect(timers).toEqual([])
+    expect(host.status()).toMatchObject({ state: 'signed_out', pending: 1 })
+  })
+
+  it('signIn bad password returns bad_credentials', async () => {
+    const { host, tokenStore } = setup({ signedIn: false })
+    expect(await host.signIn('lifter', 'wrong')).toBe('bad_credentials')
+    expect(tokenStore.get()).toBeNull()
+    expect(host.status().state).toBe('signed_out')
+  })
+
+  it('signIn without a reachable server returns offline', async () => {
+    const { host, server, tokenStore } = setup({ signedIn: false })
+    server.fail(() => 'network_error')
+    expect(await host.signIn('lifter', 'right')).toBe('offline')
+    server.fail(() => ({ status: 503 }))
+    expect(await host.signIn('lifter', 'right')).toBe('offline')
+    expect(tokenStore.get()).toBeNull()
+  })
+
+  it('signIn stores the token, binds the replica and syncs what was queued while signed out', async () => {
+    const { host, server, storage, flush, tokenStore } = setup({ signedIn: false })
+    host.engine.mutate('startWorkout', workout(1))
+    expect(await host.signIn('lifter', 'right')).toBe('ok')
+    expect(tokenStore.get()).toBe('tok-1')
+    expect(storage.userId()).toBe(USER)
+    const login = server.calls.find((c) => c.url.endsWith('/v1/auth/login'))
+    expect(login?.body).toEqual({ login: 'lifter', password: 'right', device: 'iPhone' })
+    await flush()
+    expect(server.pushes()[0]?.auth).toBe('Bearer tok-1')
+    expect(host.status()).toMatchObject({ state: 'idle', pending: 0 })
+  })
+
+  it('signIn as a different account than the replica belongs to is refused', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId('someone-else')
+    const { host, tokenStore } = setup({ signedIn: false, storage })
+    expect(await host.signIn('lifter', 'right')).toBe('other_account')
+    expect(tokenStore.get()).toBeNull()
+    expect(storage.userId()).toBe('someone-else')
+  })
+
+  it('signOut clears the token only and keeps the replica and queue', async () => {
+    const { host, storage, tokenStore } = setup()
+    host.engine.mutate('startWorkout', workout(1))
+    host.signOut()
+    expect(tokenStore.get()).toBeNull()
+    expect(host.status()).toMatchObject({ state: 'signed_out', pending: 1 })
+    expect(storage.userId()).toBe(USER)
+    expect(host.engine.view().list('workouts')).toHaveLength(1)
+  })
+
+  it('lists quarantined mutations, and discard updates the status', async () => {
+    const { host, server, flush } = setup()
+    server.fail((url) =>
+      url.endsWith('/v1/sync/push') ? { status: 409, body: { error: 'id_taken' } } : undefined,
+    )
+    const { mutationId } = host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(host.status().quarantined.map((m) => m.id)).toEqual([mutationId])
+    expect(host.status().pending).toBe(0)
+    let notified = 0
+    host.subscribe(() => {
+      notified += 1
+    })
+    host.engine.discard(mutationId)
+    expect(notified).toBe(1)
+    expect(host.status().quarantined).toEqual([])
+  })
+})

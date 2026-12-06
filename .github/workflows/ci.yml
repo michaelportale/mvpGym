@@ -21,7 +21,15 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      # The Expo app is outside the workspaces, with its own lockfile; its lint uses the root Biome.
+      - run: npm ci
+        working-directory: app
+      - run: npm run check
+        working-directory: app
