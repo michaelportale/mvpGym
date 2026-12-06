@@ -115,6 +115,23 @@ describe('exerciseHistory', () => {
     expect(history?.chart.top.filter((p) => p.pr)).toHaveLength(1)
   })
 
+  it('the PR session holds the best set, so equal weight with more reps takes it', () => {
+    const history = exerciseHistory(
+      'squat',
+      [workout(1, [set('squat', kg(120), 3)]), workout(2, [set('squat', kg(120), 5)])],
+      lookup,
+    )
+    expect(history?.best).toMatchObject({ kind: 'load', kg: 120, reps: 5 })
+    expect(history?.sessions.map((s) => [s.workoutId, s.pr])).toEqual([
+      ['w2', true],
+      ['w1', false],
+    ])
+    expect(history?.chart.top.map((p) => [p.workoutId, p.pr])).toEqual([
+      ['w1', false],
+      ['w2', true],
+    ])
+  })
+
   it('best set is the heaviest with most reps breaking a tie', () => {
     const history = exerciseHistory(
       'squat',
