@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { clockText, displayLoad, editedLoad, flagMessage, loadText, wallTime } from './format.ts'
+import {
+  clockText,
+  displayLoad,
+  editedLoad,
+  flagMessage,
+  loadText,
+  plateText,
+  rowTag,
+  setName,
+  wallTime,
+} from './format.ts'
 
 describe('train format', () => {
   it('shows a load in the settings unit, rounded to 0.1, and keeps it when already there', () => {
@@ -34,5 +44,44 @@ describe('train format', () => {
     expect(flagMessage(['load_jump'])).toMatch(/recent best/)
     expect(flagMessage(['unit_mixup'])).toMatch(/unit/)
     expect(flagMessage(['reps_jump'])).toMatch(/reps/)
+  })
+
+  it('a per-hand load reads each (S18)', () => {
+    expect(loadText({ value: 20, unit: 'lb' }, 'lb', 'each')).toBe('20 lb each')
+    expect(loadText({ value: 20, unit: 'lb' }, 'lb', 'total')).toBe('20 lb')
+    expect(loadText(null, 'lb', 'each')).toBe('No weight')
+  })
+
+  it('names and tags a set by kind, drop or burst, and side', () => {
+    const set = (over: Partial<Parameters<typeof setName>[0]>) => ({
+      kind: 'working' as const,
+      number: 2,
+      sub: null,
+      side: null,
+      ...over,
+    })
+    expect(setName(set({}))).toBe('set 2')
+    expect(setName(set({ kind: 'warmup', number: 1 }))).toBe('warm-up 1')
+    expect(setName(set({ kind: 'drop', sub: 1 }))).toBe('set 2, drop 1')
+    expect(setName(set({ kind: 'burst', sub: 3 }))).toBe('set 2, burst 3')
+    expect(setName(set({ side: 'left' }))).toBe('set 2, left side')
+    expect(rowTag(set({}))).toBe('2')
+    expect(rowTag(set({ kind: 'warmup', number: 1 }))).toBe('W1')
+    expect(rowTag(set({ side: 'right' }))).toBe('2R')
+    expect(rowTag(set({ kind: 'drop', sub: 1 }))).toBe('2D1')
+    expect(rowTag(set({ kind: 'burst', sub: 2 }))).toBe('2B2')
+  })
+
+  it('the plate line reads per-side plates, bar only, or the loadable load and the gap (S15)', () => {
+    expect(plateText(null, 'kg')).toBeNull()
+    expect(plateText({ perSide: [], loadable: 20, remainder: 0, barOnly: true }, 'kg')).toBe(
+      'Bar only',
+    )
+    expect(
+      plateText({ perSide: [25, 15], loadable: 100, remainder: 0, barOnly: false }, 'kg'),
+    ).toBe('Per side: 25 + 15 kg')
+    expect(
+      plateText({ perSide: [20, 2.5], loadable: 65, remainder: 1, barOnly: false }, 'kg'),
+    ).toBe('Per side: 20 + 2.5 kg. Loads 65 kg, 1 kg short')
   })
 })

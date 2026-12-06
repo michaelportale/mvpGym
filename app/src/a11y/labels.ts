@@ -44,16 +44,18 @@ export interface SetRowLabelInput {
   warmup?: boolean
   /** The logged reps in reserve, read after the state. */
   rir?: number | null
+  /** A drop or burst row: "Set 2, drop 1". */
+  child?: { kind: 'drop' | 'burst'; index: number } | null
+  /** One side of a per-side pair: "Set 1, right side". */
+  side?: 'left' | 'right' | null
 }
 
 /** One VoiceOver stop per set row: "Set 2, 75 pounds each, 8 reps, done". */
 export function setRowLabel(row: SetRowLabelInput): string {
-  const parts = [
-    `${row.warmup === true ? 'Warm-up' : 'Set'} ${row.index}`,
-    loadWords(row.load, row.loadMeans),
-    repsWords(row.reps),
-    STATE_WORDS[row.state],
-  ]
+  const parts = [`${row.warmup === true ? 'Warm-up' : 'Set'} ${row.index}`]
+  if (row.child) parts.push(`${row.child.kind} ${row.child.index}`)
+  if (row.side) parts.push(`${row.side} side`)
+  parts.push(loadWords(row.load, row.loadMeans), repsWords(row.reps), STATE_WORDS[row.state])
   if (row.rir != null) parts.push(rirWords(row.rir))
   if (row.previous)
     parts.push(

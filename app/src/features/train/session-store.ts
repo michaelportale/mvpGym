@@ -26,6 +26,17 @@ export interface SessionUi {
   resumedAtMs: number | null
 }
 
+/** S19: the session screen's layout. */
+export type SessionLayout = 'list' | 'focus'
+
+/** Training settings for this phone only (S16 steppers, S19 default layout). */
+export interface TrainPrefs {
+  showSteppers: boolean
+  sessionView: SessionLayout
+}
+
+const DEFAULT_PREFS: TrainPrefs = { showSteppers: true, sessionView: 'list' }
+
 export interface SessionStore {
   saveDraft(draft: Draft): void
   draft(setId: string): Draft | null
@@ -40,7 +51,13 @@ export interface SessionStore {
   /** A once-per-session flag, such as "the alerts-off notice was shown". */
   flag(workoutId: string, name: SessionFlag): boolean
   setFlag(workoutId: string, name: SessionFlag): void
-  /** Finish or discard: forget the session's drafts, UI state, rest and flags. */
+  /** S19: the layout chosen for this session only, or null when it follows the default. */
+  layout(workoutId: string): SessionLayout | null
+  setLayout(workoutId: string, layout: SessionLayout): void
+  /** Device-local training settings. */
+  prefs(): TrainPrefs
+  setPrefs(patch: Partial<TrainPrefs>): void
+  /** Finish or discard: forget the session's drafts, UI state, rest, flags and layout. */
   dropSession(workoutId: string): void
   /** One write for several changes (backgrounding writes the draft and the UI state together). */
   transaction<T>(fn: () => T): T
@@ -133,6 +150,13 @@ export function createSessionStore(db: SqlDb): SessionStore {
     name TEXT NOT NULL,
     PRIMARY KEY (workout_id, name)
   )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS local_session_layout (
+    workout_id TEXT PRIMARY KEY,
+    layout TEXT NOT NULL
+  )`)
+  db.exec('CREATE TABLE IF NOT EXISTS local_prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+  const pref = (key: string) =>
+    db.get<{ value: string }>('SELECT value FROM local_prefs WHERE key = ?', key)?.value
   return {
     saveDraft(d) {
       db.run(
@@ -232,8 +256,43 @@ export function createSessionStore(db: SqlDb): SessionStore {
         name,
       )
     },
+    layout(workoutId) {
+      const layout = db.get<{ layout: string }>(
+        'SELECT layout FROM local_session_layout WHERE workout_id = ?',
+        workoutId,
+      )?.layout
+      return layout === 'list' || layout === 'focus' ? layout : null
+    },
+    setLayout(workoutId, layout) {
+      db.run(
+        `INSERT INTO local_session_layout (workout_id, layout) VALUES (?, ?)
+         ON CONFLICT(workout_id) DO UPDATE SET layout = excluded.layout`,
+        workoutId,
+        layout,
+      )
+    },
+    prefs() {
+      const steppers = pref('showSteppers')
+      const view = pref('sessionView')
+      return {
+        showSteppers: steppers === undefined ? DEFAULT_PREFS.showSteppers : steppers === 'true',
+        sessionView: view === 'list' || view === 'focus' ? view : DEFAULT_PREFS.sessionView,
+      }
+    },
+    setPrefs(patch) {
+      db.transaction(() => {
+        for (const [key, value] of Object.entries(patch))
+          db.run(
+            `INSERT INTO local_prefs (key, value) VALUES (?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+            key,
+            String(value),
+          )
+      })
+    },
     dropSession(workoutId) {
       db.transaction(() => {
+        db.run('DELETE FROM local_session_layout WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_drafts WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_ui WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_rest WHERE workout_id = ?', workoutId)

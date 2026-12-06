@@ -5,9 +5,14 @@
 import {
   assembleRoutine,
   assembleWorkouts,
+  carryForwardPatches,
   checkSet,
   completeBlocker,
+  convert,
+  cursorSet,
+  defaultBar,
   defaultFinishEnd,
+  defaultStep,
   type Exercise,
   type ExerciseLookup,
   exerciseLookup,
@@ -21,20 +26,27 @@ import {
   type Load,
   lastActivityMs,
   moveWithGroups,
+  nextBurstReps,
   nextSession,
   nextSessionLine,
+  normalizeGroups,
   openWorkoutId,
+  type PlateLoad,
   type PlausibilityFlag,
   type PrEvent,
+  planDrops,
   planItem,
   planRow,
   planSession,
+  plateLine,
   type Rest,
   type Routine,
   type RoutineItem,
   type RowReader,
   restSecondsFor,
   restsAfterSet,
+  rounds,
+  ruleValue,
   type SetKind,
   type SetLog,
   type SyncEngine,
@@ -173,12 +185,21 @@ export interface SessionSet {
    */
   number: number
   kind: SetKind
+  /** The k-th drop (S13) or burst (S14) under its set, from 1; null for any other row. */
+  sub: number | null
+  /** The main set of a drop or burst, or the left row of a per-side pair. */
+  parentId: string | null
   load: Load | null
   reps: number | null
   /** Reps in reserve as stored (S9); null when not entered. */
   rir: number | null
   side: 'left' | 'right' | null
   done: boolean
+  /**
+   * S17: while a per-side pair is half-done, the logged side's load and reps are locked, and the
+   * open side shares its load (reps stay editable). Undo that side (Mark not done) to change it.
+   */
+  locked: { load: boolean; reps: boolean }
   /** S1: typed values not logged; shown in draft style, never counted or synced. */
   draft: { load: Load | null; reps: number | null; rir: number | null; notSaved: boolean } | null
 }
@@ -191,17 +212,48 @@ export interface ExerciseGroup {
   exercise: Exercise | null
   /** D5: the routine item this block came from; its note is the pinned exercise note. */
   item: RoutineItem | null
+  /** S12: the superset this exercise belongs to, shared with its partners; null when alone. */
+  superset: string | null
   sets: SessionSet[]
 }
 
 export interface SessionView {
   workout: Workout
   groups: ExerciseGroup[]
-  /** S1: the first set not done, in order; null when every set is done. */
+  /**
+   * S1, S12, S17: the open side of a half-done per-side pair, else the first set not done in
+   * superset round order (core cursorSet); null when every set is done.
+   */
   currentSetId: string | null
+  /** Every set id in next-set order: superset rounds, drops and second sides after their set. */
+  order: string[]
   doneCount: number
   undoneCount: number
   volume: { kg: number; partial: boolean }
+}
+
+/** The other side of a per-side row, or undefined. */
+function partnerOf<
+  T extends { id: string; side?: 'left' | 'right' | null; parentId?: string | null },
+>(rows: readonly T[], row: T): T | undefined {
+  if (row.side === 'right') return rows.find((other) => other.id === row.parentId)
+  if (row.side === 'left')
+    return rows.find((other) => other.side === 'right' && other.parentId === row.id)
+  return undefined
+}
+
+/** S17: what a half-done pair locks on this row. */
+function sideLock(rows: readonly SetRowData[], row: SetRowData): { load: boolean; reps: boolean } {
+  const partner = partnerOf(rows, row)
+  if (partner === undefined) return { load: false, reps: false }
+  const done = row.completedAt !== null
+  const half = done !== (partner.completedAt !== null)
+  return { load: half, reps: half && done }
+}
+
+/** A block's superset group: any of its rows' (a warm-up added before supersets may lack it). */
+function groupOf(block: readonly SetRowData[]): string | null {
+  return block.find((row) => row.group != null)?.group ?? null
 }
 
 /** Consecutive rows of one exercise form a block; a repeated exercise makes a new block. */
@@ -232,10 +284,15 @@ function routineOf(view: RowReader, routineId: string | null): Routine | null {
   return row ? assembleRoutine(row, view.list('routine_items')) : null
 }
 
+/**
+ * The session as the screens show it. `pointer` is a set the user made current (S19 "Set
+ * current", or the marker advanced after a log); it is used while that set is still undone.
+ */
 export function sessionView(
   view: RowReader,
   workoutId: string,
   drafts: readonly Draft[] = [],
+  pointer: string | null = null,
 ): SessionView | null {
   const workout = workoutOf(view, workoutId)
   if (workout === null) return null
@@ -249,27 +306,36 @@ export function sessionView(
     const exercise = lookup(first.exerciseId) ?? null
     let number = 0
     let warmups = 0
+    const children = new Map<string, number>()
     return {
       key: first.id,
       exerciseId: first.exerciseId,
       name: exercise?.name ?? 'Unknown exercise',
       exercise,
       item: items[index] ?? null,
+      superset: groupOf(block),
       sets: block.map((row) => {
         const warmup = row.kind === 'warmup'
-        const counts = row.side !== 'right' || row.parentId === null
-        if (counts && warmup) warmups += 1
-        else if (counts) number += 1
+        // A right side, drop or burst hangs off its parent and shares its number.
+        const head = row.parentId == null
+        if (head && warmup) warmups += 1
+        else if (head) number += 1
+        const child = row.kind === 'drop' || row.kind === 'burst'
+        const sub = child ? (children.get(row.parentId ?? '') ?? 0) + 1 : null
+        if (child) children.set(row.parentId ?? '', sub ?? 0)
         const draft = row.completedAt === null ? draftOf.get(row.id) : undefined
         return {
           id: row.id,
           number: warmup ? warmups : number,
           kind: row.kind,
+          sub,
+          parentId: row.parentId ?? null,
           load: row.load,
           reps: row.reps,
           rir: row.rir,
           side: row.side ?? null,
           done: row.completedAt !== null,
+          locked: sideLock(rows, row),
           draft:
             draft === undefined
               ? null
@@ -279,10 +345,14 @@ export function sessionView(
     }
   })
   const undone = undoneSets(rows)
+  const pointed = rows.find((row) => row.id === pointer && row.completedAt === null)
   return {
     workout,
     groups,
-    currentSetId: undone[0]?.id ?? null,
+    currentSetId: pointed?.id ?? cursorSet(rows)?.id ?? null,
+    order: rounds(rows)
+      .flat()
+      .map((row) => row.id),
     doneCount: rows.length - undone.length,
     undoneCount: undone.length,
     volume: workoutVolumeKg(rows, lookup),
@@ -348,6 +418,30 @@ export function trainingSettings(view: RowReader): TrainingSettings {
 }
 
 /**
+ * S15: the per-side plates for `load` on this set, or null: not a barbell, no load, or a finished
+ * workout being corrected. The bar is the settings bar (D4) in the load's unit, else the default.
+ */
+export function plateLineFor(
+  view: RowReader,
+  workoutId: string,
+  setId: string,
+  load: Load | null,
+): PlateLoad | null {
+  const workout = view.read('workouts', workoutId)
+  const set = view.read('sets', setId)
+  if (load === null || workout === undefined || workout.endedAt != null || set === undefined)
+    return null
+  const exercise = lookupOf(view)(String(set.exerciseId))
+  if (exercise === undefined || defaultBar(exercise, load.unit) === null) return null
+  const bar = trainingSettings(view).bar
+  return plateLine(
+    exercise,
+    load,
+    bar === null ? {} : { bar: convert(bar.value, bar.unit, load.unit) },
+  )
+}
+
+/**
  * S4: the rest that logging `setId` starts, or null (a warm-up, or a superset round not yet
  * closed). Its length is the block's routine item rest (the longest in its superset), else the
  * settings default, else the register's 90 s.
@@ -360,15 +454,23 @@ export function restAfterLog(
 ): Rest | null {
   const rows = setRowsOf(view, workoutId)
   const set = rows.find((row) => row.id === setId)
-  if (set === undefined) return null
+  // Rest follows a closed round only: a superset's last member, a pair's second side, a set's
+  // last drop or burst (core restsAfterSet).
+  if (set === undefined || !restsAfterSet(rows, setId)) return null
   const workout = view.read('workouts', workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
   const grouped = blocks(rows)
   const items = itemsForBlocks(routine, grouped)
-  const item = items[grouped.findIndex((block) => block.some((row) => row.id === setId))] ?? null
-  const group = item?.group ?? null
+  const at = grouped.findIndex((block) => block.some((row) => row.id === setId))
+  const item = items[at] ?? null
+  // The session's superset (planned or made in session): its members' items, longest rest wins.
+  const group = groupOf(grouped[at] ?? [])
   const groupItems =
-    group === null ? [] : (routine?.items ?? []).filter((other) => other.group === group)
+    group === null
+      ? []
+      : grouped.flatMap((block, i) =>
+          groupOf(block) === group ? [items[i] ?? { restSeconds: null }] : [],
+        )
   return startRest({
     workoutId,
     set,
@@ -698,6 +800,93 @@ export function rirApplies(set: { kind: SetKind; side?: 'left' | 'right' | null 
   return set.kind === 'working' && set.side !== 'left'
 }
 
+type Patch = { id: string; patch: { load?: Load; reps?: number } }
+
+/** Patches for the same row are merged, later lists winning per field. */
+function mergePatches(...lists: Patch[][]): Patch[] {
+  const byId = new Map<string, Patch['patch']>()
+  for (const list of lists)
+    for (const { id, patch } of list) byId.set(id, { ...byId.get(id), ...patch })
+  return [...byId].map(([id, patch]) => ({ id, patch }))
+}
+
+/** S16: a changed load carries to later undone sets still holding the old load (core). */
+function carried(rows: readonly SetRowData[], changed: SetRowData, previous: Load | null): Patch[] {
+  // A null previous load is fill-forward's job; carry only moves a value that was inherited.
+  if (previous === null || changed.load === null) return []
+  return carryForwardPatches(rows, changed, previous).flatMap(({ id, load }) =>
+    load === null ? [] : [{ id, patch: { load } }],
+  )
+}
+
+/**
+ * S13, S14: drops and bursts planned without a load (no history yet) take theirs once their main
+ * set has one: a drop is planned lighter than the row before it, a burst repeats the main load.
+ * Covers the completed set and every later set fill-forward just gave a load.
+ */
+function childLoadPatches(
+  view: RowReader,
+  rows: readonly SetRowData[],
+  completed: SetRowData,
+  fills: readonly { id: string; patch: { load?: Load } }[],
+): { id: string; patch: { load: Load } }[] {
+  const mainLoads = new Map<string, Load>()
+  if (completed.load !== null) mainLoads.set(completed.id, completed.load)
+  for (const { id, patch } of fills) if (patch.load) mainLoads.set(id, patch.load)
+  const out: { id: string; patch: { load: Load } }[] = []
+  for (const [mainId, mainLoad] of mainLoads) {
+    const main = rows.find((row) => row.id === mainId)
+    if (main === undefined || main.kind !== 'working') continue
+    let previous: Load | null = mainLoad
+    for (const child of rows.filter((row) => row.parentId === mainId)) {
+      if (child.kind !== 'drop' && child.kind !== 'burst') continue
+      let load = child.load
+      if (load === null && child.completedAt === null && previous !== null) {
+        load =
+          child.kind === 'burst'
+            ? mainLoad
+            : (planDrops(
+                { load: previous, reps: null },
+                dropPlan(view, rows, main),
+                stepFor(view, rows, main, previous.unit),
+              )[0]?.load ?? null)
+        if (load !== null) out.push({ id: child.id, patch: { load } })
+      }
+      previous = load
+    }
+  }
+  return out
+}
+
+/** The block's routine item, if the session came from a routine. */
+function itemOfRow(view: RowReader, rows: readonly SetRowData[], row: SetRowData) {
+  const workout = view.read('workouts', row.workoutId)
+  const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
+  const grouped = blocks(rows)
+  const at = grouped.findIndex((block) => block.some((r) => r.id === row.id))
+  return itemsForBlocks(routine, grouped)[at] ?? null
+}
+
+/** One drop at the item's planned percent, else the register default (`drop-defaults`). */
+function dropPlan(view: RowReader, rows: readonly SetRowData[], main: SetRowData) {
+  const planned = itemOfRow(view, rows, main)?.intensifier
+  const percent =
+    planned?.kind === 'drop' ? planned.percent : ruleValue('drop-defaults', 'dropPercent')
+  return { kind: 'drop' as const, count: 1, percent }
+}
+
+/** The load step: the item's progression step, else the exercise default (S7, S16). */
+function stepFor(
+  view: RowReader,
+  rows: readonly SetRowData[],
+  row: SetRowData,
+  unit: 'kg' | 'lb',
+): Load {
+  const progression = itemOfRow(view, rows, row)?.progression
+  if (progression !== undefined && 'step' in progression) return progression.step
+  return defaultStep(lookupOf(view)(row.exerciseId) ?? { primary: [] }, unit)
+}
+
 export type CompleteResult =
   /** `rest` is the rest this log started (S4), null when it started none. */
   | { status: 'logged'; undo: UndoToken; rest: Rest | null }
@@ -739,6 +928,10 @@ export function completeSet(
     const exercise = lookupOf(view)(set.exerciseId)
     const missing = completeBlocker(values, { loadKind: exercise?.loadKind ?? 'external' })
     if (missing !== null) return { status: 'blocked', missing }
+    // S17: both sides share the load; the second side logs at the side already logged.
+    const rowsBefore = setRowsOf(view, set.workoutId)
+    const partner = partnerOf(rowsBefore, set)
+    if (partner?.completedAt != null) values.load = partner.load
     // Warm-ups never count toward plausibility (S8): a ramp step is meant to be light.
     if (!opts.confirmed && set.kind === 'working') {
       const flags = checkSet(
@@ -748,7 +941,16 @@ export function completeSet(
       if (flags.length > 0) return { status: 'confirm', flags }
     }
     const completed: SetRowData = { ...set, ...values, completedAt: opts.now }
-    const patches = fillForwardPatches(setRowsOf(view, set.workoutId), completed)
+    const rows = rowsBefore
+    const patches = mergePatches(
+      fillForwardPatches(rows, completed),
+      carried(rows, completed, set.load),
+      // The open side of the pair takes the shared load, wherever it sits.
+      partner !== undefined && partner.completedAt === null && values.load !== null
+        ? [{ id: partner.id, patch: { load: values.load } }]
+        : [],
+    )
+    patches.push(...childLoadPatches(view, rows, completed, patches))
     const result = transact(engine, set.workoutId, (w) => {
       w.updateSet(setId, {
         load: values.load,
@@ -795,14 +997,26 @@ export interface SetEdit {
   done?: false
 }
 
-/** Edit any set, during the session or after it (S3); a finished workout is never frozen. */
+/**
+ * Edit any set, during the session or after it (S3); a finished workout is never frozen. A load
+ * change carries to later sets still holding the old load (S16). While a per-side pair is
+ * half-done, a locked load or reps is refused as `locked` (S17).
+ */
 export function editSet(
   engine: SyncEngine,
   setId: string,
   edit: SetEdit,
   opts: WriteOpts,
-): Saved | Refusal {
+): Saved | Refusal | { status: 'locked' } {
   const set = readSet(engine, setId)
+  const rows = setRowsOf(engine.view(), set.workoutId)
+  const lock = sideLock(rows, set)
+  const changes = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
+  if (
+    (edit.load !== undefined && lock.load && changes(edit.load, set.load)) ||
+    (edit.reps !== undefined && lock.reps && edit.reps !== set.reps)
+  )
+    return { status: 'locked' }
   const patch: Record<string, unknown> = {}
   if (edit.load !== undefined) patch.load = edit.load
   if (edit.reps !== undefined) patch.reps = edit.reps
@@ -810,8 +1024,15 @@ export function editSet(
   if (edit.done === false) patch.completedAt = null
   if (Object.keys(patch).length === 0)
     return { status: 'saved', undo: { workoutId: set.workoutId, ops: [] } }
+  const carry =
+    edit.load !== undefined && changes(edit.load, set.load)
+      ? carried(rows, { ...set, load: edit.load }, set.load)
+      : []
   return guarded(engine, set.workoutId, opts, () => {
-    const result = transact(engine, set.workoutId, (w) => w.updateSet(setId, patch))
+    const result = transact(engine, set.workoutId, (w) => {
+      w.updateSet(setId, patch)
+      for (const { id, patch: p } of carry) w.updateSet(id, p)
+    })
     if (result.status === 'saved') settleRest(engine.view(), opts.store, set.workoutId)
     return result
   })
@@ -836,7 +1057,14 @@ function insertRows(
 }
 
 function newSetRows(
-  template: { workoutId: string; exerciseId: string; load: Load | null; reps: number | null },
+  template: {
+    workoutId: string
+    exerciseId: string
+    load: Load | null
+    reps: number | null
+    /** The block's superset group, so a new row never splits a superset. */
+    group?: string | null
+  },
   perSide: boolean,
   positions: number[],
   newId: () => string,
@@ -850,7 +1078,7 @@ function newSetRows(
     reps: template.reps,
     rir: null,
     completedAt: null,
-    group: null,
+    group: template.group ?? null,
     stationId: null,
   }
   const first = newId()
@@ -874,19 +1102,94 @@ export function addSet(
     const rows = setRowsOf(engine.view(), set.workoutId)
     const block = blockOf(rows, setId)
     const last = block[block.length - 1] as SetRowData
-    const perSide = last.side != null
-    const template = perSide ? (block.find((r) => r.id === last.parentId) ?? last) : last
+    // A copy of the last set itself: a pair's left row, never a drop or burst under it.
+    const heads = block.filter((row) => row.parentId == null)
+    const template = heads.findLast((row) => row.kind !== 'warmup') ?? heads.at(-1) ?? last
+    const perSide = template.side != null
     return transact(engine, set.workoutId, (w) =>
       insertRows(
         w,
         rows,
         last.id,
-        (positions) => newSetRows(template, perSide, positions, deps.newId),
+        (positions) =>
+          newSetRows({ ...template, group: groupOf(block) }, perSide, positions, deps.newId),
         perSide ? 2 : 1,
       ),
     )
   })
 }
+
+/**
+ * S13 "+ Drop" and S14 "+ Burst": one more row under a working set (or under the set of the drop
+ * or burst given), after its last child, not done. A drop is planned lighter than the row before
+ * it (the item's percent, else the register's) with the main set's reps; a burst repeats the last
+ * load at half the previous reps, at least 1. A per-side pair takes neither: `refused`.
+ */
+function addChild(
+  kind: 'drop' | 'burst',
+  engine: SyncEngine,
+  setId: string,
+  deps: { newId: () => string },
+  opts: WriteOpts,
+): Saved | Refusal | { status: 'refused' } {
+  const set = readSet(engine, setId)
+  const main = set.kind === kind && set.parentId != null ? readSet(engine, set.parentId) : set
+  if (main.kind !== 'working' || main.side != null) return { status: 'refused' }
+  return guarded(engine, main.workoutId, opts, (): Saved | Refusal => {
+    const view = engine.view()
+    const rows = setRowsOf(view, main.workoutId)
+    const children = rows.filter((row) => row.parentId === main.id)
+    const previous = children.filter((row) => row.kind === kind).at(-1) ?? main
+    const values =
+      kind === 'drop'
+        ? (planDrops(
+            { load: previous.load, reps: main.reps },
+            dropPlan(view, rows, main),
+            stepFor(view, rows, main, previous.load?.unit ?? 'kg'),
+          )[0] ?? { load: null, reps: main.reps })
+        : { load: previous.load, reps: nextBurstReps(previous.reps ?? 1) }
+    const afterId = (children.at(-1) ?? main).id
+    return transact(engine, main.workoutId, (w) =>
+      insertRows(
+        w,
+        rows,
+        afterId,
+        ([position]) => [
+          {
+            id: deps.newId(),
+            workoutId: main.workoutId,
+            position: position ?? 0,
+            exerciseId: main.exerciseId,
+            kind,
+            load: values.load,
+            reps: values.reps,
+            rir: null,
+            completedAt: null,
+            parentId: main.id,
+            side: null,
+            group: main.group ?? null,
+            stationId: null,
+          },
+        ],
+        1,
+      ),
+    )
+  })
+}
+
+export const addDrop = (
+  engine: SyncEngine,
+  setId: string,
+  deps: { newId: () => string },
+  opts: WriteOpts,
+) => addChild('drop', engine, setId, deps, opts)
+
+export const addBurst = (
+  engine: SyncEngine,
+  setId: string,
+  deps: { newId: () => string },
+  opts: WriteOpts,
+) => addChild('burst', engine, setId, deps, opts)
 
 /** Delete rows, children first, then forget their drafts. */
 function deleteRows(
@@ -894,9 +1197,11 @@ function deleteRows(
   workoutId: string,
   rows: readonly SetRowData[],
   opts: WriteOpts,
+  after?: (w: Writer) => void,
 ): Saved | { status: 'failed'; error: unknown } {
   const result = transact(engine, workoutId, (w) => {
     for (const row of [...rows].reverse()) w.deleteSet(row.id)
+    after?.(w)
   })
   if (result.status === 'saved' && opts.store) {
     const store = opts.store
@@ -934,19 +1239,88 @@ export function removeExercise(
   opts: WriteOpts,
 ): Saved | Refusal {
   return guarded(engine, workoutId, opts, () =>
-    deleteRows(engine, workoutId, blockOf(setRowsOf(engine.view(), workoutId), setId), opts),
+    deleteRows(engine, workoutId, blockOf(setRowsOf(engine.view(), workoutId), setId), opts, (w) =>
+      // S12: a superset left with one member dissolves; Undo restores the link.
+      regroup(engine, w, workoutId),
+    ),
   )
 }
 
 /** A block plus its superset group (a superset is the run of blocks sharing a group). */
 function units(
   rows: readonly SetRowData[],
-): { id: string; group: string | null; rows: SetRowData[] }[] {
+): { id: string; exerciseId: string; group: string | null; rows: SetRowData[] }[] {
   return blocks(rows).map((block) => ({
     id: (block[0] as SetRowData).id,
-    group: block[0]?.group ?? null,
+    exerciseId: (block[0] as SetRowData).exerciseId,
+    group: groupOf(block),
     rows: block,
   }))
+}
+
+/**
+ * S12 group rules after a change: a superset with fewer than two member exercises dissolves and
+ * each one's blocks are pulled together at its first (core normalizeGroups). Writes only what
+ * changed: a row's group, and positions when the order changed.
+ */
+function regroup(engine: SyncEngine, w: Writer, workoutId: string): void {
+  const entries = units(setRowsOf(engine.view(), workoutId))
+  const normal = normalizeGroups(entries)
+  const reordered = normal.some((entry, i) => entry.id !== entries[i]?.id)
+  normal
+    .flatMap((entry) => entry.rows.map((row) => ({ row, group: entry.group })))
+    .forEach(({ row, group }, position) => {
+      const patch: Record<string, unknown> = {}
+      if ((row.group ?? null) !== group) patch.group = group
+      if (reordered && row.position !== position) patch.position = position
+      if (Object.keys(patch).length > 0) w.updateSet(row.id, patch)
+    })
+}
+
+/** S12 "superset with next": links this exercise (or its superset) with the next exercise. */
+export function supersetWithNext(
+  engine: SyncEngine,
+  workoutId: string,
+  setId: string,
+  deps: { newId: () => string },
+  opts: WriteOpts,
+): Saved | Refusal | { status: 'refused' } {
+  return guarded(engine, workoutId, opts, (): Saved | Refusal | { status: 'refused' } => {
+    const entries = units(setRowsOf(engine.view(), workoutId))
+    const at = entries.findIndex((entry) => entry.rows.some((row) => row.id === setId))
+    const self = entries[at]
+    if (self === undefined) throw new RangeError(`no set ${setId}`)
+    let end = at + 1
+    while (self.group !== null && entries[end]?.group === self.group) end += 1
+    const next = entries[end]
+    if (next === undefined) return { status: 'refused' }
+    const group = self.group ?? next.group ?? deps.newId()
+    const joining = [
+      self,
+      ...entries.filter((e) => e === next || (next.group !== null && e.group === next.group)),
+    ]
+    return transact(engine, workoutId, (w) => {
+      for (const entry of joining)
+        for (const row of entry.rows) if (row.group !== group) w.updateSet(row.id, { group })
+      regroup(engine, w, workoutId)
+    })
+  })
+}
+
+/** S12: take this exercise out of its superset; the rest stay together, or dissolve. */
+export function leaveSuperset(
+  engine: SyncEngine,
+  workoutId: string,
+  setId: string,
+  opts: WriteOpts,
+): Saved | Refusal {
+  return guarded(engine, workoutId, opts, () => {
+    const block = blockOf(setRowsOf(engine.view(), workoutId), setId)
+    return transact(engine, workoutId, (w) => {
+      for (const row of block) if (row.group != null) w.updateSet(row.id, { group: null })
+      regroup(engine, w, workoutId)
+    })
+  })
 }
 
 export type MoveResult =
@@ -957,7 +1331,8 @@ export type MoveResult =
 
 /**
  * S3: move the exercise holding `setId` up or down one place. A superset moves as a whole, and a
- * single exercise jumps a whole superset (core's moveWithGroups). `position` is the 1-based place
+ * single exercise jumps a whole superset (core's moveWithGroups). With `within`, a superset
+ * member swaps with its neighbour inside the superset instead (S12), refused at its edge. `position` is the 1-based place
  * it lands at, for the announcement.
  */
 export function moveExercise(
@@ -966,6 +1341,7 @@ export function moveExercise(
   setId: string,
   direction: 'up' | 'down',
   opts: WriteOpts,
+  within = false,
 ): MoveResult {
   return guarded(engine, workoutId, opts, (): MoveResult => {
     const view = engine.view()
@@ -973,7 +1349,16 @@ export function moveExercise(
     const entries = units(rows)
     const moving = entries.find((entry) => entry.rows.some((row) => row.id === setId))
     if (moving === undefined) throw new RangeError(`no set ${setId}`)
-    const moved = moveWithGroups(entries, moving.id, direction === 'up' ? -1 : 1)
+    const delta = direction === 'up' ? -1 : 1
+    const at = entries.indexOf(moving)
+    const neighbour = entries[at + delta]
+    // S12: moving a member moves its whole superset; `within` reorders it inside its superset.
+    if (within && (moving.group === null || neighbour?.group !== moving.group))
+      return { status: 'refused' }
+    const moved =
+      within && neighbour !== undefined
+        ? entries.map((entry, i) => (i === at ? neighbour : i === at + delta ? moving : entry))
+        : moveWithGroups(entries, moving.id, delta)
     if (moved.every((entry, i) => entry.id === entries[i]?.id)) return { status: 'refused' }
     const ordered = moved.flatMap((entry) => entry.rows)
     const result = transact(engine, workoutId, (w) => {
@@ -1021,7 +1406,7 @@ function plannedRows(
       workoutId,
       position: positions[i] ?? i,
       exerciseId: set.exerciseId,
-      kind: 'working',
+      kind: set.kind,
       load: set.load,
       reps: set.reps,
       rir: null,
@@ -1100,7 +1485,8 @@ export function addExercise(
  * S7: the warm-up ramp to offer on the block whose key is `blockKey`, or null (core's
  * warmupPromptFor decides: first exercise for its muscle group, external load above the bar, no
  * warm-up yet, nothing done). The bar is the settings bar (D4) when set; a draft load on the first
- * working set wins over the row. Not offered inside a superset until supersets land (S12).
+ * working set wins over the row. A superset member is offered its own ramp (S12): the warm-ups
+ * carry the group and come before the rounds.
  */
 export function warmupPrompt(
   view: RowReader,
@@ -1113,7 +1499,7 @@ export function warmupPrompt(
   const index = grouped.findIndex((block) => block[0]?.id === blockKey)
   const block = grouped[index]
   const first = block?.[0]
-  if (block === undefined || first === undefined || first.group != null) return null
+  if (block === undefined || first === undefined) return null
   // A repeated exercise is warmed up once, on its first block.
   if (grouped.slice(0, index).some((other) => other[0]?.exerciseId === first.exerciseId))
     return null
@@ -1164,7 +1550,13 @@ export function addWarmups(
         (positions) =>
           ramp.flatMap((step, i) =>
             newSetRows(
-              { workoutId, exerciseId: firstWorking.exerciseId, load: step.load, reps: step.reps },
+              {
+                workoutId,
+                exerciseId: firstWorking.exerciseId,
+                load: step.load,
+                reps: step.reps,
+                group: groupOf(block),
+              },
               perSide,
               positions.slice(i * per, (i + 1) * per),
               deps.newId,
@@ -1247,8 +1639,9 @@ export function primaryAction(
   view: RowReader,
   workoutId: string,
   drafts: readonly Draft[] = [],
+  pointer: string | null = null,
 ): PrimaryAction {
-  const session = sessionView(view, workoutId, drafts)
+  const session = sessionView(view, workoutId, drafts, pointer)
   if (session === null || session.groups.length === 0) return { kind: 'none' }
   const setId = session.currentSetId
   if (setId === null) return { kind: 'finish' }

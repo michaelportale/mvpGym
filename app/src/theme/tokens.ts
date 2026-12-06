@@ -87,6 +87,10 @@ export function scaledFontSize(style: TextStyleToken, fontScale: number): number
 export const timing = {
   /** A second press on the one-tap Done button inside this window is a bounce, not a new set. */
   repeatTapGuard: 800,
+  /** S16: holding a stepper starts repeating after this long... */
+  holdRepeatDelay: 400,
+  /** ...then steps about 8 times a second. */
+  holdRepeatInterval: 125,
 } as const
 
 const MOTION = { quick: 120, standard: 220, slow: 320 } as const

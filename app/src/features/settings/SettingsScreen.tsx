@@ -4,6 +4,7 @@ import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { appServerUrl } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, confirm, Empty, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
+import { TrainPrefsCard } from '../train/TrainPrefsCard.tsx'
 import { type Account, accountFrom, displayNameError } from './account.ts'
 
 const UNITS = [
@@ -22,6 +23,7 @@ export function SettingsScreen() {
       ) : (
         <AccountCard account={account} />
       )}
+      <TrainPrefsCard />
       <Card>
         <Text variant="headline" accessibilityRole="header">
           Server

@@ -85,6 +85,29 @@ describe('a11y labels', () => {
     expect(rirWords(5)).toBe('5 or more reps in reserve')
   })
 
+  it('a drop, burst or side row names itself after its set', () => {
+    expect(
+      setRowLabel({
+        index: 2,
+        load: { value: 30, unit: 'kg' },
+        loadMeans: null,
+        reps: 8,
+        state: 'pending',
+        child: { kind: 'drop', index: 1 },
+      }),
+    ).toBe('Set 2, drop 1, 30 kilograms, 8 reps, to do')
+    expect(
+      setRowLabel({
+        index: 1,
+        load: { value: 20, unit: 'lb' },
+        loadMeans: 'each',
+        reps: 8,
+        state: 'active',
+        side: 'right',
+      }),
+    ).toBe('Set 1, right side, 20 pounds each, 8 reps, current')
+  })
+
   it('rest reads minutes and seconds in words, or that it is done or paused', () => {
     expect(restLabel('running', 83_000)).toBe('Rest, 1 minute 23 seconds left')
     expect(restLabel('running', 60_000)).toBe('Rest, 1 minute left')

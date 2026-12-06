@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { editorEntry, editorReducer, initialEditor } from './set-editor-model.ts'
+import {
+  editorBlocker,
+  editorEntry,
+  editorReducer,
+  initialEditor,
+  shownLoadText,
+} from './set-editor-model.ts'
 
 const set = {
   kind: 'working' as const,
@@ -13,7 +19,9 @@ const set = {
 describe('set editor state (S9, S11)', () => {
   it('opening Why? from the keypad keeps typed values', () => {
     let state = initialEditor(set, 'kg')
-    state = editorReducer(state, { type: 'typed', text: '102.5' })
+    state = editorReducer(state, { type: 'openKeypad', field: 'load' })
+    for (const key of ['1', '0', '2', '.', '5'] as const)
+      state = editorReducer(state, { type: 'key', key })
     state = editorReducer(state, { type: 'reps', value: 4 })
     state = editorReducer(state, { type: 'rir', chip: 2 })
     const typed = editorEntry(state, set, 'kg')
@@ -21,7 +29,7 @@ describe('set editor state (S9, S11)', () => {
     expect(state.why).toBe('effort-gate')
     state = editorReducer(state, { type: 'closeWhy' })
     expect(state.why).toBeNull()
-    expect(state.typed).toBe('102.5')
+    expect(shownLoadText(state)).toBe('102.5')
     expect(editorEntry(state, set, 'kg')).toEqual(typed)
     expect(typed).toEqual({ load: { value: 102.5, unit: 'kg' }, reps: 4, rir: 2 })
   })
@@ -51,10 +59,57 @@ describe('set editor state (S9, S11)', () => {
     expect(initialEditor({ ...set, side: 'left' }, 'kg').rirShown).toBe(false)
     expect(initialEditor({ ...set, side: 'right' }, 'kg').rirShown).toBe(true)
   })
+})
 
-  it('a bad typed weight is an error and leaves the load empty', () => {
-    const state = editorReducer(initialEditor(set, 'kg'), { type: 'typed', text: '6x' })
+describe('keypad and steppers (S16)', () => {
+  const type = (field: 'load' | 'reps', keys: string[], from = initialEditor(set, 'kg')) => {
+    let state = editorReducer(from, { type: 'openKeypad', field })
+    for (const key of keys)
+      state = editorReducer(state, { type: 'key', key: key as '0' | '.' | 'backspace' })
+    return state
+  }
+
+  it('typing replaces first', () => {
+    expect(type('load', ['8']).load).toBe(8)
+    expect(type('reps', ['1', '2']).reps).toBe(12)
+  })
+
+  it('one decimal only', () => {
+    expect(shownLoadText(type('load', ['6', '2', '.', '5', '.']))).toBe('62.5')
+  })
+
+  it('reps stay whole', () => {
+    expect(type('reps', ['8', '.', '5']).reps).toBe(85)
+  })
+
+  it('6 character limit', () => {
+    expect(shownLoadText(type('load', ['1', '2', '3', '.', '4', '5', '6']))).toBe('123.45')
+  })
+
+  it('backspace to empty leaves no load, and Complete waits for it', () => {
+    const state = type('load', ['backspace'])
     expect(state.load).toBeNull()
-    expect(state.typedError).toMatch(/Enter a weight/)
+    expect(editorBlocker(state, 'external')).toBe('load')
+  })
+
+  it('Complete is blocked until load then reps', () => {
+    const empty = initialEditor({ ...set, load: null, reps: null }, 'kg')
+    expect(editorBlocker(empty, 'external')).toBe('load')
+    expect(editorBlocker(empty, 'bodyweight')).toBe('reps')
+    const loaded = type('load', ['6', '0'], empty)
+    expect(editorBlocker(loaded, 'external')).toBe('reps')
+    expect(editorBlocker(type('reps', ['5'], loaded), 'external')).toBeNull()
+  })
+
+  it('chips step by one and two load steps without floating-point noise, then typing replaces', () => {
+    let state = editorReducer(initialEditor({ ...set, load: { value: 0.1, unit: 'kg' } }, 'kg'), {
+      type: 'openKeypad',
+      field: 'load',
+    })
+    state = editorReducer(state, { type: 'chip', step: 0.2, steps: 1 })
+    expect(state.load).toBe(0.3)
+    state = editorReducer(state, { type: 'chip', step: 2.5, steps: -2 })
+    expect(state.load).toBe(0)
+    expect(editorReducer(state, { type: 'key', key: '7' }).load).toBe(7)
   })
 })

@@ -1,5 +1,5 @@
 import type { PlausibilityFlag, RuleId, WarmupSet } from '@gym-next/core'
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { AppState, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native'
 import {
   movedAnnouncement,
@@ -28,13 +28,31 @@ import { AddExerciseSheet } from './AddExerciseSheet.tsx'
 import { deviceNow } from './clock.ts'
 import { FinishSummaryScreen } from './FinishSummaryScreen.tsx'
 import { hapticFor } from './feedback.ts'
-import { clockText, displayLoad, flagMessage, loadText } from './format.ts'
+import {
+  advanceAfter,
+  chooseLayout,
+  focusExercise,
+  focusStart,
+  focusStep,
+  sessionLayout,
+} from './focus-model.ts'
+import {
+  clockText,
+  displayLoad,
+  flagMessage,
+  loadText,
+  plateText,
+  rowTag,
+  setName,
+} from './format.ts'
 import { OvernightSheet } from './OvernightSheet.tsx'
 import { RestDock } from './RestDock.tsx'
 import { alertsOffNotice, nextLine } from './rest-alerts.ts'
 import { controlRest, type RestControl } from './rest-model.ts'
 import { SetEditor } from './SetEditor.tsx'
 import {
+  addBurst,
+  addDrop,
   addExercise,
   addSet,
   addWarmups,
@@ -51,9 +69,11 @@ import {
   finishWorkout,
   closeEditor as forgetEditor,
   keepDraft,
+  leaveSuperset,
   moveExercise,
   type PrimaryAction,
   pinExerciseNote,
+  plateLineFor,
   primaryAction,
   type Refusal,
   removeExercise,
@@ -64,6 +84,7 @@ import {
   type SetEdit,
   sessionView,
   setSessionNote,
+  supersetWithNext,
   type UndoToken,
   undo,
   type WriteOpts,
@@ -72,7 +93,16 @@ import {
 import { createTapGuard } from './tap-guard.ts'
 import { newRowId, useElapsed, useRestAlerts, useSessionStore, useUnit } from './use-train.ts'
 
-type Outcome = { status: 'saved' | 'logged'; undo: UndoToken } | Refusal | { status: 'last_set' }
+type Outcome =
+  | { status: 'saved' | 'logged'; undo: UndoToken }
+  | Refusal
+  | { status: 'last_set' | 'locked' | 'refused' }
+
+const REFUSED_TEXT = {
+  last_set: 'An exercise keeps its last set. Remove the exercise instead.',
+  locked: 'That side is logged. Mark it not done to change the shared weight or its reps.',
+  refused: 'That change is not possible here.',
+} as const
 
 /** The open session: grouped exercises, the next set highlighted, one tap to log it. */
 export function SessionScreen({ workoutId }: { workoutId: string }) {
@@ -87,7 +117,11 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   // Drafts and the rest live in the device-local store; bump to re-read them after a change.
   const [, refreshDrafts] = useReducer((n: number) => n + 1, 0)
   const drafts = store.draftsFor(workoutId)
-  const session = sessionView(view, workoutId, drafts)
+  // S19: the List marker the user set ("Set current"), advanced after each log; not persisted.
+  const [pointer, setPointer] = useState<string | null>(null)
+  const session = sessionView(view, workoutId, drafts, pointer)
+  const layout = readLayout(store, workoutId)
+  const prefs = readPrefs(store)
   const rest = readRest(store, workoutId)
   const [why, setWhy] = useState<RuleId | null>(null)
   const [alertsOff, setAlertsOff] = useState(false)
@@ -117,6 +151,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [noteFor, setNoteFor] = useState<ExerciseGroup | null>(null)
+  const [menuFor, setMenuFor] = useState<ExerciseGroup | null>(null)
   const [error, setError] = useState<string | null>(null)
   /** The open editor's values, written as a draft when the app leaves (S1). */
   const editorValues = useRef<EditorValues | null>(null)
@@ -180,8 +215,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       fail()
       return false
     }
-    if (result.status === 'last_set') {
-      const message = 'An exercise keeps its last set. Remove the exercise instead.'
+    if (!('undo' in result)) {
+      const message = REFUSED_TEXT[result.status]
       announcer.say(message)
       setError(message)
       return false
@@ -206,6 +241,11 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     }
     // settle plays the failure haptic itself; a logged set earns the one saved haptic (S6).
     const ok = settle(result, `${group.name}, ${setName(set)} done`)
+    if (ok) {
+      // S19: the marker moves on from the set just logged (superset rounds, second sides).
+      const after = sessionView(engine.view(), workoutId, store.draftsFor(workoutId))
+      setPointer(after === null ? null : advanceAfter(after, set.id))
+    }
     if (ok && hapticFor(result, 'tap') === 'saved') haptics.play('saved')
     if (result.status === 'logged' && result.rest !== null) {
       // S5: the first rest start may ask for notification permission; never awaited by the log.
@@ -308,10 +348,108 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     }
   }
 
+  /** The set editor for one set: in the sheet (List) or inline (Focus). */
+  function editorFor(target: { group: ExerciseGroup; set: SessionSet }, focus?: FocusControls) {
+    const { group, set } = target
+    const name = `${group.name}, ${setName(set)}`
+    // S13, S14: a working set (or one of its drops or bursts) takes another; a pair never does.
+    const canChild = set.side === null && set.kind !== 'warmup'
+    const child = (kind: 'drop' | 'burst') => () => {
+      const add = kind === 'drop' ? addDrop : addBurst
+      settle(
+        add(engine, set.id, { newId: newRowId }, opts()),
+        `${kind === 'drop' ? 'Drop' : 'Burst'} added to ${name}`,
+      )
+    }
+    return (
+      <SetEditor
+        key={set.id}
+        set={set}
+        targetRir={group.item?.targetRir ?? null}
+        exercise={group.exercise}
+        unit={unit}
+        steppers={prefs.showSteppers}
+        large={focus !== undefined}
+        plates={(load) => plateText(plateLineFor(view, workoutId, set.id, load), unit)}
+        onChange={(entry) => {
+          // Only typed changes become a draft; untouched planned values stay as they are.
+          const base = set.draft ?? set
+          const changed =
+            entry.rir !== undefined ||
+            JSON.stringify([entry.load, entry.reps]) !== JSON.stringify([base.load, base.reps])
+          editorValues.current =
+            set.done || (!changed && set.draft === null) ? null : { setId: set.id, ...entry }
+        }}
+        onComplete={async (entry) => {
+          // In Focus the view moves on by itself once the set shows as done (FocusAdvance).
+          if ((await complete(set, group, entry)) && !focus) closeEditor()
+        }}
+        onKeepDraft={(entry) => {
+          try {
+            keepDraft(
+              store,
+              { id: set.id, workoutId },
+              { load: entry.load, reps: entry.reps, rir: entry.rir ?? null },
+              Date.now(),
+            )
+            announcer.success(`${name} kept`)
+            refreshDrafts()
+            if (!focus) closeEditor()
+          } catch {
+            fail()
+          }
+        }}
+        onSave={(edit: SetEdit, label: string) => {
+          if (settle(editSet(engine, set.id, edit, opts()), `${name} ${label}`) && !focus)
+            closeEditor()
+        }}
+        onDelete={() => {
+          if (settle(deleteSet(engine, set.id, opts()), `${name} deleted`) && !focus) closeEditor()
+        }}
+        {...(canChild && set.kind !== 'burst' ? { onAddDrop: child('drop') } : {})}
+        {...(canChild && set.kind !== 'drop' ? { onAddBurst: child('burst') } : {})}
+        {...(focus ? { onSkip: focus.skip } : {})}
+      />
+    )
+  }
+
+  async function removeGroup(group: ExerciseGroup) {
+    const done = group.sets.filter((s) => s.done).length
+    const ok = await confirm({
+      title: `Remove ${group.name}?`,
+      message:
+        done > 0
+          ? `Its ${group.sets.length} sets are deleted, ${done} of them done. You can undo this.`
+          : 'Its sets are deleted. You can undo this.',
+      confirmLabel: 'Remove',
+      destructive: true,
+    })
+    const firstSet = group.sets[0]
+    if (!ok || firstSet === undefined) return
+    settle(removeExercise(engine, workoutId, firstSet.id, opts()), `${group.name} removed`)
+  }
+
+  function switchLayout(next: 'list' | 'focus') {
+    try {
+      chooseLayout(store, workoutId, next)
+    } catch {
+      // A layout is a view choice; the session itself is unaffected.
+    }
+    refreshDrafts()
+    announcer.say(next === 'focus' ? 'Focus view' : 'List view')
+  }
+
   return (
     <Screen title={session.workout.name ?? 'Session'} sync scroll={false}>
       <View style={styles.status}>
         <Elapsed startedAt={session.workout.startedAt} />
+        <Button
+          variant="secondary"
+          title={layout === 'focus' ? 'List' : 'Focus'}
+          accessibilityLabel={layout === 'focus' ? 'Show all exercises' : 'Show one set at a time'}
+          accessibilityHint="Changes the view for this session only"
+          onPress={() => switchLayout(layout === 'focus' ? 'list' : 'focus')}
+        />
         <Button variant="secondary" title="Finish" onPress={() => void finish()} />
       </View>
       {error !== null && (
@@ -319,78 +457,75 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           {error}
         </Text>
       )}
-      <ScrollView
-        ref={scroll}
-        style={styles.fill}
-        contentContainerStyle={styles.list}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-      >
-        {session.groups.length === 0 && (
-          <Empty title="No exercises yet" message="Add the first exercise to start logging." />
-        )}
-        {session.groups.map((group, index) => (
-          <View
-            key={group.key}
-            onLayout={(event) => {
-              // Reopening lands on the current set (S1): scroll its card into view once.
-              const holdsCurrent = group.sets.some((s) => s.id === session.currentSetId)
-              if (!holdsCurrent || scrolledToCurrent.current) return
-              scrolledToCurrent.current = true
-              scroll.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false })
-            }}
-          >
-            <ExerciseCard
-              group={group}
-              unit={unit}
-              warmup={warmupPrompt(view, workoutId, group.key, drafts)}
-              onAddWarmups={() => {
-                const result = addWarmups(engine, workoutId, group.key, { newId: newRowId }, opts())
-                if (result.status === 'none') refreshDrafts()
-                else settle(result, `Warm-ups added to ${group.name}`)
+      {layout === 'focus' ? (
+        <FocusView session={session} editor={editorFor} />
+      ) : (
+        <ScrollView
+          ref={scroll}
+          style={styles.fill}
+          contentContainerStyle={styles.list}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+        >
+          {session.groups.length === 0 && (
+            <Empty title="No exercises yet" message="Add the first exercise to start logging." />
+          )}
+          {session.groups.map((group, index) => (
+            <View
+              key={group.key}
+              onLayout={(event) => {
+                // Reopening lands on the current set (S1): scroll its card into view once.
+                const holdsCurrent = group.sets.some((s) => s.id === session.currentSetId)
+                if (!holdsCurrent || scrolledToCurrent.current) return
+                scrolledToCurrent.current = true
+                scroll.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false })
               }}
-              onWhy={setWhy}
-              currentSetId={session.currentSetId}
-              first={index === 0}
-              last={index === session.groups.length - 1}
-              onEdit={setEditing}
-              onRetry={(set) => void complete(set, group, 'as_prescribed')}
-              onMove={(direction) => move(group, direction)}
-              onAddSet={(setId) =>
-                settle(
-                  addSet(engine, setId, { newId: newRowId }, opts()),
-                  `Set added to ${group.name}`,
-                )
-              }
-              onNote={() => setNoteFor(group)}
-              onRemove={async () => {
-                const done = group.sets.filter((s) => s.done).length
-                const ok = await confirm({
-                  title: `Remove ${group.name}?`,
-                  message:
-                    done > 0
-                      ? `Its ${group.sets.length} sets are deleted, ${done} of them done. You can undo this.`
-                      : 'Its sets are deleted. You can undo this.',
-                  confirmLabel: 'Remove',
-                  destructive: true,
-                })
-                const firstSet = group.sets[0]
-                if (!ok || firstSet === undefined) return
-                settle(
-                  removeExercise(engine, workoutId, firstSet.id, opts()),
-                  `${group.name} removed`,
-                )
-              }}
-            />
-          </View>
-        ))}
-        <Button variant="secondary" title="Add exercise" onPress={() => setAdding(true)} />
-        <SessionNote
-          note={session.workout.note}
-          onSave={(text) => settle(setSessionNote(engine, workoutId, text, opts()), 'Note saved')}
-        />
-        <Button variant="destructive" title="Discard session" onPress={() => void discard()} />
-      </ScrollView>
+            >
+              <ExerciseCard
+                group={group}
+                partners={partnersOf(session, group)}
+                unit={unit}
+                warmup={warmupPrompt(view, workoutId, group.key, drafts)}
+                onAddWarmups={() => {
+                  const result = addWarmups(
+                    engine,
+                    workoutId,
+                    group.key,
+                    { newId: newRowId },
+                    opts(),
+                  )
+                  if (result.status === 'none') refreshDrafts()
+                  else settle(result, `Warm-ups added to ${group.name}`)
+                }}
+                onWhy={setWhy}
+                currentSetId={session.currentSetId}
+                first={index === 0}
+                last={index === session.groups.length - 1}
+                onEdit={setEditing}
+                onRetry={(set) => void complete(set, group, 'as_prescribed')}
+                onMove={(direction) => move(group, direction)}
+                onSetCurrent={(setId) => {
+                  setPointer(setId)
+                  announcer.say(`${group.name} is current`)
+                }}
+                onAddSet={(setId) =>
+                  settle(
+                    addSet(engine, setId, { newId: newRowId }, opts()),
+                    `Set added to ${group.name}`,
+                  )
+                }
+                onMore={() => setMenuFor(group)}
+              />
+            </View>
+          ))}
+          <Button variant="secondary" title="Add exercise" onPress={() => setAdding(true)} />
+          <SessionNote
+            note={session.workout.note}
+            onSave={(text) => settle(setSessionNote(engine, workoutId, text, opts()), 'Note saved')}
+          />
+          <Button variant="destructive" title="Discard session" onPress={() => void discard()} />
+        </ScrollView>
+      )}
       {last !== null && (
         <View style={styles.undo}>
           <Text variant="secondary" tone="secondary" style={styles.fill} numberOfLines={2}>
@@ -422,78 +557,73 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           onWhy={() => setWhy('rest-defaults')}
         />
       )}
-      <PrimarySlot
-        action={primaryAction(view, workoutId, drafts)}
-        session={session}
-        unit={unit}
-        onPress={(action) => {
-          // Every press on the slot passes the repeat-tap guard first, whatever the slot shows
-          // now: after a log it may already be the next set, or Finish. A bounce is dropped.
-          if (!guard.accept(Date.now())) return
-          const target =
-            action.kind === 'none'
-              ? null
-              : findSet(session, 'setId' in action ? action.setId : null)
-          if (action.kind === 'done' && target !== null)
-            void complete(target.set, target.group, 'as_prescribed')
-          else if (action.kind === 'enter') setEditing(action.setId)
-          else if (action.kind === 'finish') void finish()
-        }}
-      />
+      {layout === 'list' && (
+        <PrimarySlot
+          action={primaryAction(view, workoutId, drafts, pointer)}
+          session={session}
+          unit={unit}
+          onPress={(action) => {
+            // Every press on the slot passes the repeat-tap guard first, whatever the slot shows
+            // now: after a log it may already be the next set, or Finish. A bounce is dropped.
+            if (!guard.accept(Date.now())) return
+            const target =
+              action.kind === 'none'
+                ? null
+                : findSet(session, 'setId' in action ? action.setId : null)
+            if (action.kind === 'done' && target !== null)
+              void complete(target.set, target.group, 'as_prescribed')
+            else if (action.kind === 'enter') setEditing(action.setId)
+            else if (action.kind === 'finish') void finish()
+          }}
+        />
+      )}
 
       <Sheet
-        visible={editingSet !== null}
+        visible={editingSet !== null && layout === 'list'}
         title={editingSet ? `${editingSet.group.name}, ${setName(editingSet.set)}` : 'Set'}
         onClose={closeEditor}
       >
-        {editingSet !== null && (
-          <SetEditor
-            key={editingSet.set.id}
-            set={editingSet.set}
-            targetRir={editingSet.group.item?.targetRir ?? null}
-            exercise={editingSet.group.exercise}
-            unit={unit}
-            onChange={(entry) => {
-              // Only typed changes become a draft; untouched planned values stay as they are.
-              const { set } = editingSet
-              const base = set.draft ?? set
-              const changed =
-                entry.rir !== undefined ||
-                JSON.stringify([entry.load, entry.reps]) !== JSON.stringify([base.load, base.reps])
-              editorValues.current =
-                set.done || (!changed && set.draft === null) ? null : { setId: set.id, ...entry }
-            }}
-            onComplete={async (entry) => {
-              if (await complete(editingSet.set, editingSet.group, entry)) closeEditor()
-            }}
-            onKeepDraft={(entry) => {
-              try {
-                keepDraft(
-                  store,
-                  { id: editingSet.set.id, workoutId },
-                  { load: entry.load, reps: entry.reps, rir: entry.rir ?? null },
-                  Date.now(),
-                )
-                announcer.success(`${editingSet.group.name}, ${setName(editingSet.set)} kept`)
-                refreshDrafts()
-                closeEditor()
-              } catch {
-                fail()
-              }
-            }}
-            onSave={(edit: SetEdit, label: string) => {
-              const result = editSet(engine, editingSet.set.id, edit, opts())
-              if (settle(result, `${editingSet.group.name}, ${setName(editingSet.set)} ${label}`))
-                closeEditor()
-            }}
-            onDelete={() => {
-              const result = deleteSet(engine, editingSet.set.id, opts())
-              if (settle(result, `${editingSet.group.name}, ${setName(editingSet.set)} deleted`))
-                closeEditor()
-            }}
-          />
-        )}
+        {editingSet !== null && editorFor(editingSet)}
       </Sheet>
+
+      <ExerciseMenu
+        group={menuFor}
+        session={session}
+        onClose={() => setMenuFor(null)}
+        onSuperset={(group) => {
+          const first = group.sets[0]
+          if (first === undefined) return
+          const result = supersetWithNext(engine, workoutId, first.id, { newId: newRowId }, opts())
+          if (settle(result, `${group.name} in a superset with the next exercise`)) setMenuFor(null)
+        }}
+        onLeave={(group) => {
+          const first = group.sets[0]
+          if (first === undefined) return
+          if (
+            settle(leaveSuperset(engine, workoutId, first.id, opts()), `${group.name} on its own`)
+          )
+            setMenuFor(null)
+        }}
+        onWithin={(group, direction) => {
+          const first = group.sets[0]
+          if (first === undefined) return
+          const result = moveExercise(engine, workoutId, first.id, direction, opts(), true)
+          if (result.status === 'moved')
+            settle(
+              { status: 'saved', undo: result.undo },
+              `${group.name} moved ${direction === 'up' ? 'earlier' : 'later'} in its superset`,
+            )
+          else settle(result, '')
+        }}
+        onNote={(group) => {
+          setMenuFor(null)
+          setNoteFor(group)
+        }}
+        onRemove={(group) => {
+          setMenuFor(null)
+          void removeGroup(group)
+        }}
+      />
 
       <AddExerciseSheet
         visible={adding}
@@ -544,9 +674,28 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   )
 }
 
-/** "set 2", or "warm-up 1" for a warm-up row. */
-function setName(set: SessionSet): string {
-  return `${set.kind === 'warmup' ? 'warm-up' : 'set'} ${set.number}`
+/** The names of the other exercises in this one's superset. */
+function partnersOf(session: SessionView, group: ExerciseGroup): string[] {
+  if (group.superset === null) return []
+  return session.groups
+    .filter((g) => g.superset === group.superset && g.key !== group.key)
+    .map((g) => g.name)
+}
+
+function readLayout(store: ReturnType<typeof useSessionStore>, workoutId: string) {
+  try {
+    return sessionLayout(store, workoutId)
+  } catch {
+    return 'list' as const
+  }
+}
+
+function readPrefs(store: ReturnType<typeof useSessionStore>) {
+  try {
+    return store.prefs()
+  } catch {
+    return { showSteppers: true, sessionView: 'list' as const }
+  }
 }
 
 function readRest(store: ReturnType<typeof useSessionStore>, workoutId: string) {
@@ -600,9 +749,11 @@ function PrimarySlot({
       />
     )
   const shown = set.draft ?? set
+  // S17: the dock asks for the other side by name.
+  const side = set.side === null ? '' : `${set.side} side, `
   return (
     <Button
-      title={`Done: ${loadText(shown.load, unit)} × ${shown.reps}`}
+      title={`Done: ${side}${loadText(shown.load, unit, group.exercise?.loadMeans)} × ${shown.reps}`}
       accessibilityHint={`Logs ${group.name}, ${setName(set)} as shown`}
       onPress={() => onPress(action)}
     />
@@ -625,6 +776,7 @@ function Elapsed({ startedAt }: { startedAt: string }) {
 
 function ExerciseCard({
   group,
+  partners,
   unit,
   warmup,
   onAddWarmups,
@@ -635,11 +787,13 @@ function ExerciseCard({
   onEdit,
   onRetry,
   onMove,
+  onSetCurrent,
   onAddSet,
-  onNote,
-  onRemove,
+  onMore,
 }: {
   group: ExerciseGroup
+  /** S12: the other exercises in this one's superset. */
+  partners: string[]
   unit: 'kg' | 'lb'
   /** S7: the warm-up ramp offered on this exercise, or null. */
   warmup: WarmupSet[] | null
@@ -651,17 +805,55 @@ function ExerciseCard({
   onEdit: (setId: string) => void
   onRetry: (set: SessionSet) => void
   onMove: (direction: 'up' | 'down') => void
+  /** S19: make this exercise's next set the current one. */
+  onSetCurrent: (setId: string) => void
   onAddSet: (setId: string) => void
-  onNote: () => void
-  onRemove: () => void
+  onMore: () => void
 }) {
   const loadMeans = group.exercise?.loadMeans ?? null
   const lastSet = group.sets[group.sets.length - 1]
+  const finished = group.sets.every((set) => set.done)
+  const [open, setOpen] = useState(false)
+  const holdsCurrent = group.sets.some((set) => set.id === currentSetId)
+  const nextUndone = group.sets.find((set) => !set.done)
+  const superset =
+    partners.length === 0 ? null : (
+      <Text variant="caption" tone="accent">
+        {`Superset with ${partners.join(' and ')}`}
+      </Text>
+    )
+  // S19: a finished exercise folds to one line; it opens again to correct a set.
+  if (finished && !open)
+    return (
+      <Card>
+        <Tap
+          onPress={() => setOpen(true)}
+          accessibilityLabel={`${group.name}, done, ${group.sets.length} sets`}
+          accessibilityHint="Shows its sets"
+          style={styles.folded}
+        >
+          <Text variant="headline" style={styles.fill}>
+            {group.name}
+          </Text>
+          <CheckIcon color={colors.accentDone} />
+          <Text variant="secondary" tone="secondary">
+            {`${group.sets.length} ${group.sets.length === 1 ? 'set' : 'sets'} done`}
+          </Text>
+        </Tap>
+        {superset}
+      </Card>
+    )
   return (
     <Card>
       <Text variant="headline" accessibilityRole="header">
         {group.name}
       </Text>
+      {superset}
+      {holdsCurrent && (
+        <Text variant="caption" tone="accent">
+          Current exercise
+        </Text>
+      )}
       {group.item?.note != null && (
         <Text variant="secondary" tone="secondary">
           {group.item.note}
@@ -687,6 +879,7 @@ function ExerciseCard({
       {group.sets.map((set) => {
         const state = set.done ? 'done' : set.id === currentSetId ? 'active' : 'pending'
         const shown = set.draft ?? set
+        const child = set.kind === 'drop' || set.kind === 'burst'
         const label = setRowLabel({
           index: set.number,
           load: displayLoad(shown.load, unit),
@@ -695,6 +888,11 @@ function ExerciseCard({
           state,
           warmup: set.kind === 'warmup',
           rir: set.done ? set.rir : null,
+          child:
+            (set.kind === 'drop' || set.kind === 'burst') && set.sub !== null
+              ? { kind: set.kind, index: set.sub }
+              : null,
+          side: set.side,
         })
         const draftWords =
           set.draft === null ? '' : set.draft.notSaved ? ', not saved' : ', draft, not logged'
@@ -703,21 +901,20 @@ function ExerciseCard({
             <Tap
               onPress={() => onEdit(set.id)}
               onLongPress={() => onEdit(set.id)}
-              accessibilityLabel={`${set.side === null ? label : `${label}, ${set.side} side`}${draftWords}`}
+              accessibilityLabel={`${label}${draftWords}`}
               accessibilityHint="Opens the set to edit"
               style={[
                 styles.row,
+                child && styles.child,
                 state === 'active' && styles.active,
                 set.draft !== null && styles.draft,
               ]}
             >
               <Text variant="number" tone="secondary" style={styles.index}>
-                {`${set.kind === 'warmup' ? 'W' : ''}${set.number}${
-                  set.side === null ? '' : set.side === 'left' ? 'L' : 'R'
-                }`}
+                {rowTag(set)}
               </Text>
               <Text variant="number" style={styles.fill}>
-                {loadText(shown.load, unit)} × {shown.reps ?? '–'}
+                {loadText(shown.load, unit, loadMeans)} × {shown.reps ?? '–'}
               </Text>
               {set.draft !== null && (
                 <Text variant="caption" tone={set.draft.notSaved ? 'danger' : 'secondary'}>
@@ -744,7 +941,7 @@ function ExerciseCard({
               <Button
                 variant="secondary"
                 title="Retry"
-                accessibilityLabel={`Retry logging ${group.name}, set ${set.number}`}
+                accessibilityLabel={`Retry logging ${group.name}, ${setName(set)}`}
                 onPress={() => onRetry(set)}
               />
             )}
@@ -752,16 +949,16 @@ function ExerciseCard({
         )
       })}
       <View style={styles.actions}>
-        {lastSet !== undefined && (
-          <Button variant="secondary" title="Add set" onPress={() => onAddSet(lastSet.id)} />
-        )}
-        {group.item !== null && (
+        {!holdsCurrent && nextUndone !== undefined && (
           <Button
             variant="secondary"
-            title="Note"
-            accessibilityHint="Pins a note to this exercise in the routine"
-            onPress={onNote}
+            title="Set current"
+            accessibilityLabel={`Make ${group.name} current`}
+            onPress={() => onSetCurrent(nextUndone.id)}
           />
+        )}
+        {lastSet !== undefined && (
+          <Button variant="secondary" title="Add set" onPress={() => onAddSet(lastSet.id)} />
         )}
         <Button
           variant="secondary"
@@ -777,10 +974,181 @@ function ExerciseCard({
           disabled={last}
           onPress={() => onMove('down')}
         />
-        <Button variant="destructive" title="Remove" onPress={onRemove} />
+        <Button
+          variant="secondary"
+          title="More"
+          accessibilityLabel={`More for ${group.name}`}
+          accessibilityHint="Supersets, note and remove"
+          onPress={onMore}
+        />
+        {finished && <Button variant="secondary" title="Fold" onPress={() => setOpen(false)} />}
       </View>
     </Card>
   )
+}
+
+/** The per-exercise actions that do not fit on the card: supersets (S12), note, remove. */
+function ExerciseMenu({
+  group,
+  session,
+  onClose,
+  onSuperset,
+  onLeave,
+  onWithin,
+  onNote,
+  onRemove,
+}: {
+  group: ExerciseGroup | null
+  session: SessionView
+  onClose: () => void
+  onSuperset: (group: ExerciseGroup) => void
+  onLeave: (group: ExerciseGroup) => void
+  onWithin: (group: ExerciseGroup, direction: 'up' | 'down') => void
+  onNote: (group: ExerciseGroup) => void
+  onRemove: (group: ExerciseGroup) => void
+}) {
+  const at = group === null ? -1 : session.groups.findIndex((g) => g.key === group.key)
+  const sameGroup = (g: ExerciseGroup | undefined) =>
+    group?.superset != null && g?.superset === group.superset
+  // "Superset with next": there is an exercise after this one's superset.
+  let end = at + 1
+  while (sameGroup(session.groups[end])) end += 1
+  const hasNext = at !== -1 && session.groups[end] !== undefined
+  return (
+    <Sheet visible={group !== null} title={group?.name ?? 'Exercise'} onClose={onClose}>
+      {group !== null && (
+        <View style={styles.sheet}>
+          {hasNext && (
+            <Button
+              variant="secondary"
+              title="Superset with next"
+              accessibilityHint="Alternates its sets with the next exercise, resting after the round"
+              onPress={() => onSuperset(group)}
+            />
+          )}
+          {group.superset !== null && (
+            <>
+              <Button
+                variant="secondary"
+                title="Earlier in superset"
+                disabled={!sameGroup(session.groups[at - 1])}
+                onPress={() => onWithin(group, 'up')}
+              />
+              <Button
+                variant="secondary"
+                title="Later in superset"
+                disabled={!sameGroup(session.groups[at + 1])}
+                onPress={() => onWithin(group, 'down')}
+              />
+              <Button variant="secondary" title="Leave superset" onPress={() => onLeave(group)} />
+            </>
+          )}
+          {group.item !== null && (
+            <Button
+              variant="secondary"
+              title="Note"
+              accessibilityHint="Pins a note to this exercise in the routine"
+              onPress={() => onNote(group)}
+            />
+          )}
+          <Button variant="destructive" title="Remove exercise" onPress={() => onRemove(group)} />
+        </View>
+      )}
+    </Sheet>
+  )
+}
+
+/** What the Focus view gives its inline editor. */
+interface FocusControls {
+  /** Skip: move on without logging. */
+  skip: () => void
+}
+
+/**
+ * S19 Focus: one set at a time with large controls, Done and Skip, a set pager and Prev and Next
+ * exercise. It opens on the current set (or the last one when all are done). The pointer lives in
+ * this view only and is not persisted.
+ */
+function FocusView({
+  session,
+  editor,
+}: {
+  session: SessionView
+  editor: (target: { group: ExerciseGroup; set: SessionSet }, focus: FocusControls) => ReactNode
+}) {
+  const [pointer, setPointer] = useState<string | null>(() => focusStart(session))
+  const target = findSet(session, pointer) ?? findSet(session, focusStart(session))
+  if (target === null)
+    return <Empty title="No exercises yet" message="Add the first exercise to start logging." />
+  const { group, set } = target
+  const index = session.order.indexOf(set.id)
+  const controls: FocusControls = { skip: () => setPointer(focusStep(session, set.id, 1)) }
+  const total = Math.max(0, ...group.sets.filter((s) => s.kind !== 'warmup').map((s) => s.number))
+  return (
+    <ScrollView style={styles.fill} contentContainerStyle={styles.list}>
+      <View style={styles.focusHead}>
+        <Text variant="title" accessibilityRole="header">
+          {group.name}
+        </Text>
+        <Text variant="secondary" tone="secondary">
+          {`${setName(set)}${set.kind === 'warmup' || total === 0 ? '' : ` of ${total}`}`}
+          {set.done ? ', done' : ''}
+        </Text>
+      </View>
+      <View style={styles.actions}>
+        <Button
+          variant="secondary"
+          title="Previous set"
+          disabled={index <= 0}
+          onPress={() => setPointer(focusStep(session, set.id, -1))}
+        />
+        <Button
+          variant="secondary"
+          title="Next set"
+          disabled={index >= session.order.length - 1}
+          onPress={() => setPointer(focusStep(session, set.id, 1))}
+        />
+      </View>
+      <FocusAdvance session={session} setId={set.id} onMove={setPointer} />
+      {editor(target, controls)}
+      <View style={styles.actions}>
+        <Button
+          variant="secondary"
+          title="Previous exercise"
+          disabled={session.groups[0]?.key === group.key}
+          onPress={() => setPointer(focusExercise(session, set.id, -1))}
+        />
+        <Button
+          variant="secondary"
+          title="Next exercise"
+          disabled={session.groups.at(-1)?.key === group.key}
+          onPress={() => setPointer(focusExercise(session, set.id, 1))}
+        />
+      </View>
+    </ScrollView>
+  )
+}
+
+/** After the shown set is logged, Focus moves on to the next set in round order. */
+function FocusAdvance({
+  session,
+  setId,
+  onMove,
+}: {
+  session: SessionView
+  setId: string
+  onMove: (setId: string) => void
+}) {
+  const done = findSet(session, setId)?.set.done === true
+  const wasDone = useRef(done)
+  useEffect(() => {
+    if (done && !wasDone.current) {
+      const next = advanceAfter(session, setId)
+      if (next !== null) onMove(next)
+    }
+    wasDone.current = done
+  }, [done, session, setId, onMove])
+  return null
 }
 
 function SessionNote({ note, onSave }: { note: string | null; onSave: (text: string) => void }) {
@@ -847,7 +1215,11 @@ const styles = StyleSheet.create({
   active: { borderColor: colors.accent, backgroundColor: colors.surfaceRaised },
   /** Draft values: dashed outline plus a "Draft" or "Not saved" word (never colour alone). */
   draft: { borderStyle: 'dashed', borderColor: colors.textSecondary },
-  index: { minWidth: sizes.icon },
+  index: { minWidth: sizes.key },
+  /** A drop or burst sits under its set. */
+  child: { marginLeft: spacing.lg },
+  folded: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: sizes.field },
+  focusHead: { gap: spacing.xs },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   undo: {
     flexDirection: 'row',

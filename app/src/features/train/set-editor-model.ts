@@ -1,9 +1,17 @@
-// The set editor's state (S9 RIR chips, S11 Why? from the editor). Pure, so the rules are tested
-// without rendering: typed values survive opening and closing Why?, RIR is written only when a
-// chip was touched, and the chip row is hidden where RIR does not apply.
+// The set editor's state (S9 RIR chips, S11 Why? from the editor, S16 keypad and steppers). Pure,
+// so the rules are tested without rendering: typed values survive opening and closing Why?, RIR
+// is written only when a chip was touched, and the chip row is hidden where RIR does not apply.
 import {
+  type CompleteBlocker,
+  completeBlocker,
   farFromFailure,
+  type KeypadKey,
+  type KeypadState,
+  keypadValue,
   type Load,
+  type LoadKind,
+  openKeypad,
+  pressKey,
   type RirChip,
   type RuleId,
   rirChoice,
@@ -27,12 +35,11 @@ export interface EditorSet {
 }
 
 export interface EditorState {
-  /** The weight in the settings unit; null when empty or the typed text is not a number. */
+  /** The weight in the settings unit; null when empty. */
   load: number | null
-  /** The weight field's text, kept as typed. */
-  typed: string
-  typedError: string | null
   reps: number | null
+  /** S16: the open keypad and the field it types into; null when closed. */
+  keypad: { field: 'load' | 'reps'; pad: KeypadState } | null
   /** The stored or picked RIR (a number), null when none. */
   rir: number | null
   /** True once a chip was tapped: only then is RIR written (S9 "untouched writes nothing"). */
@@ -50,14 +57,16 @@ export interface EditorState {
 export type EditorAction =
   | { type: 'load'; value: number | null }
   | { type: 'step'; step: number; direction: 1 | -1 }
-  | { type: 'typed'; text: string }
   | { type: 'reps'; value: number | null }
+  | { type: 'openKeypad'; field: 'load' | 'reps' }
+  | { type: 'key'; key: KeypadKey }
+  /** S16 chips: ±1 and ±2 load steps. */
+  | { type: 'chip'; step: number; steps: number }
+  | { type: 'closeKeypad' }
   | { type: 'stepReps'; direction: 1 | -1 }
   | { type: 'rir'; chip: RirChip }
   | { type: 'why'; id: RuleId }
   | { type: 'closeWhy' }
-
-const TYPED_ERROR = 'Enter a weight like 60 or 62.5.'
 
 function withRir(state: EditorState, kind: SetKind, rir: number | null): EditorState {
   return {
@@ -73,9 +82,8 @@ export function initialEditor(set: EditorSet, unit: 'kg' | 'lb'): EditorState {
   const load = displayLoad(start.load, unit)?.value ?? null
   const base: EditorState = {
     load,
-    typed: load === null ? '' : String(load),
-    typedError: null,
     reps: start.reps,
+    keypad: null,
     rir: null,
     rirTouched: false,
     rirChip: null,
@@ -91,39 +99,41 @@ export function initialEditor(set: EditorSet, unit: 'kg' | 'lb'): EditorState {
   return withRir(base, set.kind, set.rir)
 }
 
-function parseTyped(text: string): number | null {
-  const value = Number(text.trim().replace(',', '.'))
-  return text.trim() === '' || !Number.isFinite(value) || value < 0 ? null : value
+/** A field's value changed by a stepper or chip: an open keypad on it starts fresh again. */
+function refreshPad(state: EditorState, field: 'load' | 'reps'): EditorState {
+  if (state.keypad?.field !== field) return state
+  return { ...state, keypad: { field, pad: openKeypad(state[field]) } }
 }
 
 /** The reducer needs the set's kind for the effort note; it is fixed for an editor's life. */
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   switch (action.type) {
     case 'load':
-      return {
-        ...state,
-        load: action.value,
-        typed: action.value === null ? '' : String(action.value),
-        typedError: null,
-      }
+      return refreshPad({ ...state, load: action.value }, 'load')
     case 'step':
       return editorReducer(state, {
         type: 'load',
         value: stepLoad(state.load, action.step, action.direction),
       })
-    case 'typed': {
-      const load = parseTyped(action.text)
-      return {
-        ...state,
-        typed: action.text,
-        load,
-        typedError: action.text.trim() !== '' && load === null ? TYPED_ERROR : null,
-      }
-    }
+    case 'chip':
+      return editorReducer(state, {
+        type: 'load',
+        value: stepLoad(state.load, action.step, action.steps),
+      })
     case 'reps':
-      return { ...state, reps: action.value }
+      return refreshPad({ ...state, reps: action.value }, 'reps')
     case 'stepReps':
-      return { ...state, reps: stepReps(state.reps, action.direction) }
+      return editorReducer(state, { type: 'reps', value: stepReps(state.reps, action.direction) })
+    case 'openKeypad':
+      return { ...state, keypad: { field: action.field, pad: openKeypad(state[action.field]) } }
+    case 'key': {
+      if (state.keypad === null) return state
+      const { field } = state.keypad
+      const pad = pressKey(state.keypad.pad, action.key, field)
+      return { ...state, [field]: keypadValue(pad), keypad: { field, pad } }
+    }
+    case 'closeKeypad':
+      return { ...state, keypad: null }
     case 'rir':
       if (!state.rirShown) return state
       // Only working sets show the row, so the note's kind is 'working' here.
@@ -133,6 +143,20 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     case 'closeWhy':
       return { ...state, why: null }
   }
+}
+
+/** The weight as shown: the keypad's text while typing into it, else the value. */
+export function shownLoadText(state: EditorState): string {
+  if (state.keypad?.field === 'load') return state.keypad.pad.text
+  return state.load === null ? '' : String(state.load)
+}
+
+/** S16, S20: what still blocks Done in the editor, load first (core completeBlocker). */
+export function editorBlocker(state: EditorState, loadKind: LoadKind): CompleteBlocker | null {
+  return completeBlocker(
+    { load: state.load === null ? null : { value: state.load, unit: 'kg' }, reps: state.reps },
+    { loadKind },
+  )
 }
 
 /** What Done or Save writes: load and reps, and RIR only when a chip was touched. */

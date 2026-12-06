@@ -3,8 +3,11 @@ import {
   cleanNumber,
   convert,
   type Load,
+  type LoadMeans,
+  type PlateLoad,
   type PlausibilityFlag,
   roundToIncrement,
+  type SetKind,
   type Unit,
 } from '@gym-next/core'
 
@@ -20,9 +23,46 @@ export function displayLoad(load: Load | null, unit: Unit): Load | null {
   }
 }
 
-export function loadText(load: Load | null, unit: Unit): string {
+/** "100 kg", or "20 lb each" for a per-hand load (S18); "No weight" when empty. */
+export function loadText(load: Load | null, unit: Unit, loadMeans?: LoadMeans | null): string {
   const shown = displayLoad(load, unit)
-  return shown === null ? 'No weight' : `${shown.value} ${shown.unit}`
+  if (shown === null) return 'No weight'
+  return `${shown.value} ${shown.unit}${loadMeans === 'each' ? ' each' : ''}`
+}
+
+/** The parts of a set row that name it. */
+export interface SetNaming {
+  kind: SetKind
+  number: number
+  /** The k-th drop or burst under its set. */
+  sub: number | null
+  side: 'left' | 'right' | null
+}
+
+/** "set 2", "warm-up 1", "set 2, drop 1", "set 1, left side". */
+export function setName(set: SetNaming): string {
+  const base = `${set.kind === 'warmup' ? 'warm-up' : 'set'} ${set.number}`
+  if ((set.kind === 'drop' || set.kind === 'burst') && set.sub !== null)
+    return `${base}, ${set.kind} ${set.sub}`
+  return set.side === null ? base : `${base}, ${set.side} side`
+}
+
+/** The row's short tag: "2", "W1", "2R", "2D1", "2B2". */
+export function rowTag(set: SetNaming): string {
+  const head = `${set.kind === 'warmup' ? 'W' : ''}${set.number}`
+  if (set.kind === 'drop' && set.sub !== null) return `${head}D${set.sub}`
+  if (set.kind === 'burst' && set.sub !== null) return `${head}B${set.sub}`
+  return set.side === null ? head : `${head}${set.side === 'left' ? 'L' : 'R'}`
+}
+
+/** S15 plate line: "Per side: 25 + 15 kg", "Bar only", or the loadable load and the gap. */
+export function plateText(plates: PlateLoad | null, unit: Unit): string | null {
+  if (plates === null) return null
+  if (plates.barOnly) return 'Bar only'
+  const line = `Per side: ${plates.perSide.length === 0 ? 'none' : plates.perSide.join(' + ')} ${unit}`
+  return plates.remainder > 0
+    ? `${line}. Loads ${plates.loadable} ${unit}, ${plates.remainder} ${unit} short`
+    : line
 }
 
 /**

@@ -2,6 +2,7 @@
 // Not shipped code: only *.test.ts files import it.
 import {
   createSyncEngine,
+  type Intensifier,
   type ProgressionRule,
   type SyncEngine,
   type SyncTransport,
@@ -64,6 +65,7 @@ export interface ItemSpec {
   targetRir?: number | null
   progression?: ProgressionRule
   group?: string | null
+  intensifier?: Intensifier | null
 }
 
 export function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
@@ -83,7 +85,7 @@ export function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
       progression: spec.progression ?? { kind: 'none' },
       note: null,
       group: spec.group ?? null,
-      intensifier: null,
+      intensifier: spec.intensifier ?? null,
       stationId: null,
       pyramid: null,
     })
