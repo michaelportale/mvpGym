@@ -112,7 +112,7 @@ import { newRowId, useElapsed, useRestAlerts, useSessionStore, useUnit } from '.
 type Outcome =
   | { status: 'saved' | 'logged'; undo: UndoToken }
   | Refusal
-  | { status: 'last_set' | 'locked' | 'refused' }
+  | { status: 'last_set' | 'locked' | 'refused' | 'gone' }
 
 const SWAP_REFUSED = {
   nothing_left: 'Every set of this exercise is logged; there is nothing left to swap.',
@@ -127,6 +127,7 @@ const REFUSED_TEXT = {
   last_set: 'An exercise keeps its last set. Remove the exercise instead.',
   locked: 'That side is logged. Mark it not done to change the shared weight or its reps.',
   refused: 'That change is not possible here.',
+  gone: 'That set is gone. It was removed by a sync or an agent.',
 } as const
 
 /** The open session: grouped exercises, the next set highlighted, one tap to log it. */
@@ -245,6 +246,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       return false
     }
     if (!('undo' in result)) {
+      // A gone set's editor has nothing left to edit: close it, then say why.
+      if (result.status === 'gone') closeEditor()
       const message = REFUSED_TEXT[result.status]
       announcer.say(message)
       setError(message)

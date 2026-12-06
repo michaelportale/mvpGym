@@ -16,6 +16,8 @@ import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
 import { clockAt } from './clock.ts'
 import {
   activeWorkout,
+  addBurst,
+  addDrop,
   addExercise,
   addSet,
   backgroundSession,
@@ -1039,6 +1041,25 @@ describe('session model: finish decision and guards', () => {
       kind: 'confirm',
       undone: 1,
     })
+  })
+
+  it('a set deleted under an open editor reports gone from every set action, writing nothing', () => {
+    const { engine, routineId } = setup()
+    const workoutId = start(engine, routineId)
+    const [a, b] = setIds(engine, workoutId) as [string, string]
+    // Deleted elsewhere (a sync or an agent) while the editor still holds its id.
+    expect(deleteSet(engine, b, { now: NOW }).status).toBe('saved')
+    const before = JSON.stringify(engine.view().list('sets'))
+    const gone = { status: 'gone' }
+    const opts = { now: NOW }
+    expect(completeSet(engine, b, 'as_prescribed', { ...opts, confirmed: true })).toEqual(gone)
+    expect(editSet(engine, b, { reps: 3 }, opts)).toEqual(gone)
+    expect(deleteSet(engine, b, opts)).toEqual(gone)
+    expect(addSet(engine, b, { newId }, opts)).toEqual(gone)
+    expect(addDrop(engine, b, { newId }, opts)).toEqual(gone)
+    expect(addBurst(engine, b, { newId }, opts)).toEqual(gone)
+    expect(JSON.stringify(engine.view().list('sets'))).toBe(before)
+    expect(engine.view().read('sets', a)).toBeDefined()
   })
 
   it('a double finish or discard reports gone instead of throwing', () => {

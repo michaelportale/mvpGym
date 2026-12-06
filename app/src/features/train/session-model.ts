@@ -80,6 +80,10 @@ export interface WriteOpts {
   store?: SessionStore
 }
 
+/** The set was deleted under an open editor (a sync or an agent): nothing was written. */
+export type SetGone = { status: 'gone' }
+const GONE: SetGone = { status: 'gone' }
+
 export type Refusal =
   /** D2: the session is frozen; nothing was written. Offer Resume, Finish or Discard. */
   | { status: 'frozen' }
@@ -734,10 +738,9 @@ function guarded<T>(
   return run()
 }
 
-function readSet(engine: SyncEngine, setId: string): SetRowData {
+function readSet(engine: SyncEngine, setId: string): SetRowData | null {
   const row = engine.view().read('sets', setId)
-  if (row === undefined) throw new RangeError(`no set ${setId}`)
-  return setRow.parse(row) as SetRowData
+  return row === undefined ? null : (setRow.parse(row) as SetRowData)
 }
 
 function assertNoOpenWorkout(engine: SyncEngine): void {
@@ -950,6 +953,7 @@ export type CompleteResult =
   | { status: 'already_done' }
   /** Nothing is ever completed with an unknown load or blank reps: open the editor. */
   | { status: 'blocked'; missing: 'load' | 'reps' }
+  | SetGone
   | Refusal
 
 /**
@@ -964,6 +968,7 @@ export function completeSet(
   opts: WriteOpts & { confirmed: boolean },
 ): CompleteResult {
   const set = readSet(engine, setId)
+  if (set === null) return GONE
   if (set.completedAt !== null) return { status: 'already_done' }
   return guarded(engine, set.workoutId, opts, (): CompleteResult => {
     const view = engine.view()
@@ -1066,8 +1071,9 @@ export function editSet(
   setId: string,
   edit: SetEdit,
   opts: WriteOpts,
-): Saved | Refusal | { status: 'locked' } {
+): Saved | Refusal | SetGone | { status: 'locked' } {
   const set = readSet(engine, setId)
+  if (set === null) return GONE
   const rows = setRowsOf(engine.view(), set.workoutId)
   const lock = sideLock(rows, set)
   const changes = (a: Load | null, b: Load | null) => !sameLoad(a, b)
@@ -1163,8 +1169,9 @@ export function addSet(
   setId: string,
   deps: { newId: () => string },
   opts: WriteOpts,
-): Saved | Refusal {
+): Saved | Refusal | SetGone {
   const set = readSet(engine, setId)
+  if (set === null) return GONE
   return guarded(engine, set.workoutId, opts, () => {
     const rows = setRowsOf(engine.view(), set.workoutId)
     const block = blockOf(rows, setId)
@@ -1198,9 +1205,11 @@ function addChild(
   setId: string,
   deps: { newId: () => string },
   opts: WriteOpts,
-): Saved | Refusal | { status: 'refused' } {
+): Saved | Refusal | SetGone | { status: 'refused' } {
   const set = readSet(engine, setId)
-  const main = set.kind === kind && set.parentId != null ? readSet(engine, set.parentId) : set
+  const main =
+    set !== null && set.kind === kind && set.parentId != null ? readSet(engine, set.parentId) : set
+  if (main === null) return GONE
   if (main.kind !== 'working' || main.side != null) return { status: 'refused' }
   return guarded(engine, main.workoutId, opts, (): Saved | Refusal => {
     const view = engine.view()
@@ -1289,8 +1298,9 @@ export function deleteSet(
   engine: SyncEngine,
   setId: string,
   opts: WriteOpts,
-): Saved | { status: 'last_set' } | Refusal {
+): Saved | { status: 'last_set' } | Refusal | SetGone {
   const set = readSet(engine, setId)
+  if (set === null) return GONE
   const rows = setRowsOf(engine.view(), set.workoutId)
   const target = set.side === 'right' && set.parentId != null ? set.parentId : setId
   const doomed = rows.filter((row) => row.id === target || row.parentId === target)
