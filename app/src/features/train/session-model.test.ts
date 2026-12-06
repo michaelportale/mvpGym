@@ -985,6 +985,27 @@ describe('session model: finish decision and guards', () => {
     expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'gone' })
   })
 
+  it('finishDecision with an overnight end still confirms undone sets and offers discard', () => {
+    const { engine, routineId } = setup([{ exerciseId: SQUAT, sets: 2 }])
+    history(engine, routineId, 100, [SQUAT])
+    const workoutId = start(engine, routineId, '2026-12-05T21:00:00.000+01:00')
+    const [a] = setIds(engine, workoutId) as [string, string]
+    const overnight = {
+      now: '2026-12-06T07:00:00.000+01:00',
+      end: '2026-12-05T21:45:00.000+01:00',
+    }
+    // The overnight sheet settled the end, not what happens to the sets.
+    expect(finishDecision(engine.view(), workoutId, overnight)).toEqual({ kind: 'discard' })
+    completeSet(engine, a, 'as_prescribed', {
+      now: '2026-12-05T21:30:00.000+01:00',
+      confirmed: false,
+    })
+    expect(finishDecision(engine.view(), workoutId, overnight)).toEqual({
+      kind: 'confirm',
+      undone: 1,
+    })
+  })
+
   it('a double finish or discard reports gone instead of throwing', () => {
     const { engine, routineId } = setup()
     const workoutId = start(engine, routineId)

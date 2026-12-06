@@ -296,33 +296,35 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
 
   async function finish(end?: string) {
     if (session === null) return
-    if (end === undefined) {
-      const decision = finishDecision(engine.view(), workoutId, opts())
-      if (decision.kind === 'gone') return
-      if (decision.kind === 'frozen') {
-        setFrozen(true)
-        return
-      }
-      if (decision.kind === 'discard') {
-        const ok = await confirm({
-          title: 'Discard this session?',
-          message: 'No sets are done, so there is nothing to save.',
-          confirmLabel: 'Discard',
-          destructive: true,
-        })
-        if (ok) discardNow()
-        return
-      }
-      if (decision.kind === 'confirm') {
-        const sets = `${decision.undone} ${decision.undone === 1 ? 'set' : 'sets'}`
-        const ok = await confirm({
-          title: `${sets} not done`,
-          message: `Finishing deletes the ${sets} not done, so your history holds only the work you did.`,
-          confirmLabel: `Delete ${sets} and finish`,
-          destructive: true,
-        })
-        if (!ok) return
-      }
+    // The overnight sheet's end settles the freeze only; undone sets still confirm (D7).
+    const decision = finishDecision(engine.view(), workoutId, {
+      ...opts(),
+      ...(end ? { end } : {}),
+    })
+    if (decision.kind === 'gone') return
+    if (decision.kind === 'frozen') {
+      setFrozen(true)
+      return
+    }
+    if (decision.kind === 'discard') {
+      const ok = await confirm({
+        title: 'Discard this session?',
+        message: 'No sets are done, so there is nothing to save.',
+        confirmLabel: 'Discard',
+        destructive: true,
+      })
+      if (ok) discardNow()
+      return
+    }
+    if (decision.kind === 'confirm') {
+      const sets = `${decision.undone} ${decision.undone === 1 ? 'set' : 'sets'}`
+      const ok = await confirm({
+        title: `${sets} not done`,
+        message: `Finishing deletes the ${sets} not done, so your history holds only the work you did.`,
+        confirmLabel: `Delete ${sets} and finish`,
+        destructive: true,
+      })
+      if (!ok) return
     }
     const result = finishWorkout(engine, workoutId, { ...opts(), ...(end ? { end } : {}) })
     if (result.status === 'failed') fail()

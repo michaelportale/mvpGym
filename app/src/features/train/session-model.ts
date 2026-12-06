@@ -1673,15 +1673,19 @@ export type FinishDecision =
   /** Already finished or gone (a double tap). */
   | { kind: 'gone' }
 
-/** What tapping Finish should do. */
+/**
+ * What tapping Finish should do. An `end` chosen on the overnight sheet settles the freeze, not
+ * the undone sets: those still confirm (D7) or offer Discard.
+ */
 export function finishDecision(
   view: RowReader,
   workoutId: string,
-  opts: WriteOpts,
+  opts: WriteOpts & { end?: string },
 ): FinishDecision {
   const workout = workoutOf(view, workoutId)
   if (workout === null || isFinished(workout)) return { kind: 'gone' }
-  if (freezeOf(view, workoutId, opts) === 'frozen') return { kind: 'frozen' }
+  if (opts.end === undefined && freezeOf(view, workoutId, opts) === 'frozen')
+    return { kind: 'frozen' }
   const undone = undoneSets(workout.sets).length
   if (undone === workout.sets.length) return { kind: 'discard' }
   return undone > 0 ? { kind: 'confirm', undone } : { kind: 'finish' }
