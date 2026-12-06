@@ -58,7 +58,7 @@ function agentWrittenSets(db: DatabaseSync, userId: string): Set<string> {
 
 function hasFriends(db: DatabaseSync, userId: string): boolean {
   return !!db
-    .prepare('SELECT 1 FROM friendships WHERE user_a = ? OR user_b = ?')
+    .prepare("SELECT 1 FROM friendships WHERE status = 'accepted' AND (user_a = ? OR user_b = ?)")
     .get(userId, userId)
 }
 
@@ -152,7 +152,7 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
   function friendshipOf(id: string, userId: string) {
     return db
       .prepare(
-        'SELECT id, user_a, user_b FROM friendships WHERE id = ? AND (user_a = ? OR user_b = ?)',
+        "SELECT id, user_a, user_b FROM friendships WHERE id = ? AND status = 'accepted' AND (user_a = ? OR user_b = ?)",
       )
       .get(id, userId, userId)
   }
@@ -259,7 +259,7 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
             SELECT f.id, f.created_at, u.id AS friend_id, u.display_name FROM friendships f
             JOIN users u ON u.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
               AND u.disabled_at IS NULL
-            WHERE f.user_a = ? OR f.user_b = ?
+            WHERE f.status = 'accepted' AND (f.user_a = ? OR f.user_b = ?)
             ORDER BY u.display_name, f.id
           `)
           .all(actor.userId, actor.userId, actor.userId)
