@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { dayFromIndex, dayIndex, isoAtOffset, localDate, offsetMinutesOf } from './local-day.ts'
+import {
+  dayFromIndex,
+  dayIndex,
+  isoAtOffset,
+  localDate,
+  localDayOf,
+  offsetMinutesOf,
+} from './local-day.ts'
 
 describe('offsetMinutesOf', () => {
   it.each([
@@ -87,5 +94,15 @@ describe('isoAtOffset', () => {
   it('throws RangeError on a non-finite time or offset', () => {
     expect(() => isoAtOffset(Number.NaN, 0)).toThrow(RangeError)
     expect(() => isoAtOffset(ms, Number.POSITIVE_INFINITY)).toThrow(RangeError)
+  })
+})
+
+describe('localDayOf', () => {
+  it('puts a late-evening Z stamp on the device local day, not the UTC day', () => {
+    expect(localDayOf('2026-12-05T02:30:00.000Z', -300)).toBe('2026-12-04')
+    expect(localDayOf('2026-11-30T23:30:00Z', 60)).toBe('2026-12-01')
+  })
+  it('keeps the stamp own offset', () => {
+    expect(localDayOf('2026-12-05T23:30:00.000-05:00', 60)).toBe('2026-12-05')
   })
 })
