@@ -323,6 +323,9 @@ describe('engine host', () => {
       set: (iso) => {
         saved.push(iso)
       },
+      clear: () => {
+        saved.length = 0
+      },
     }
     const first = setup({ lastSync })
     expect(first.host.status().lastSyncedAt).toBeNull()
@@ -339,6 +342,34 @@ describe('engine host', () => {
     expect(relaunched.host.status().lastSyncedAt).toBe('2026-12-01T10:00:00.000Z')
   })
 
+  it('signing out or finding another account forgets the last sync time', async () => {
+    const saved: (string | null)[] = []
+    const lastSync: LastSyncStore = {
+      get: () => saved.at(-1) ?? null,
+      set: (iso) => {
+        saved.push(iso)
+      },
+      clear: () => {
+        saved.push(null)
+      },
+    }
+    const first = setup({ lastSync })
+    first.host.requestSync()
+    await first.flush()
+    expect(first.host.status().lastSyncedAt).toBe('2026-12-01T10:00:00.000Z')
+    first.host.signOut()
+    expect(first.host.status().lastSyncedAt).toBeNull()
+    expect(lastSync.get()).toBeNull()
+    // Another account's sign-in on this replica: its time is not this account's either.
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId('someone-else')
+    saved.push('2026-11-30T10:00:00.000Z')
+    const other = setup({ signedIn: false, storage, lastSync })
+    expect(await other.host.signIn('lifter', 'right')).toBe('other_account')
+    expect(other.host.status().lastSyncedAt).toBeNull()
+    expect(lastSync.get()).toBeNull()
+  })
+
   it('a broken last-sync store never fails a sync or the launch', async () => {
     const broken: LastSyncStore = {
       get: () => {
@@ -347,12 +378,17 @@ describe('engine host', () => {
       set: () => {
         throw new Error('disk')
       },
+      clear: () => {
+        throw new Error('disk')
+      },
     }
     const { host, flush } = setup({ lastSync: broken })
     expect(host.status().lastSyncedAt).toBeNull()
     host.requestSync()
     await flush()
     expect(host.status()).toMatchObject({ state: 'idle', lastSyncedAt: '2026-12-01T10:00:00.000Z' })
+    host.signOut()
+    expect(host.status()).toMatchObject({ state: 'signed_out', lastSyncedAt: null })
   })
 
   it('offline sets state offline and keeps lastSyncedAt', async () => {

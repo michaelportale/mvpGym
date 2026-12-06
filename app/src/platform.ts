@@ -152,6 +152,7 @@ export function createAppHost(): EngineHost {
     lastSync: {
       get: () => appDevicePrefs().get('lastSyncedAt'),
       set: (iso) => appDevicePrefs().set('lastSyncedAt', iso),
+      clear: () => appDevicePrefs().remove('lastSyncedAt'),
     },
   })
 }

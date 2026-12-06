@@ -51,6 +51,8 @@ export interface EngineHost {
 export interface LastSyncStore {
   get(): string | null
   set(iso: string): void
+  /** Sign-out or another account: the stored time belongs to a session that is gone. */
+  clear(): void
 }
 
 export const SYNC_DEBOUNCE_MS = 2000
@@ -105,6 +107,15 @@ export function createEngineHost(deps: {
     for (const listener of [...listeners]) listener()
   }
 
+  function forgetLastSync(): void {
+    lastSyncedAt = null
+    try {
+      deps.lastSync?.clear()
+    } catch {
+      // Only the badge's relaunch text depends on it.
+    }
+  }
+
   // A stored token is only kept with the account the replica is bound to; signIn guarantees it.
   const owner = storage.userId()
   if (tokenStore.get() !== null) {
@@ -142,7 +153,10 @@ export function createEngineHost(deps: {
         lastOutcome = 'offline'
         failures += 1
       } else if (report.outcome === 'unauthorized') {
-        if (tokenStore.get() === tokenAtStart) tokenStore.set(null)
+        if (tokenStore.get() === tokenAtStart) {
+          tokenStore.set(null)
+          forgetLastSync()
+        }
       }
     } catch {
       lastOutcome = 'offline' // storage or engine failure: keep the queue, try again later
@@ -269,6 +283,7 @@ export function createEngineHost(deps: {
         // This replica's queue belongs to another account; never push it under this login.
         tokenStore.set(null)
         unbound = true
+        forgetLastSync()
         notify()
         return 'other_account'
       }
@@ -280,6 +295,7 @@ export function createEngineHost(deps: {
     },
     signOut() {
       tokenStore.set(null)
+      forgetLastSync()
       notify()
     },
   }
