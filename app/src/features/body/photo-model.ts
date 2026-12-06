@@ -128,19 +128,31 @@ export async function addPhoto(
     deps.store.add(photo)
     return { status: 'added', photo }
   } catch (error) {
-    if (file !== null) deps.files.remove(file)
+    if (file !== null) removeFile(deps.files, file)
     return { status: 'failed', error }
   } finally {
     if (picked !== null) deps.files.discard(picked.uri)
   }
 }
 
-/** Removes the photo and deletes its file from the phone (resolved by name, so it is found). */
+/** A file that will not delete is harmless; a failure here must never hide the real outcome. */
+function removeFile(files: PhotoFiles, name: string): void {
+  try {
+    files.remove(name)
+  } catch {
+    // Left behind on the phone; nothing points at it.
+  }
+}
+
+/**
+ * Removes the photo and deletes its file from the phone (resolved by name, so it is found). The
+ * index row goes first: a leftover file is harmless, a row pointing at nothing is not.
+ */
 export function deletePhoto(id: string, deps: Pick<PhotoDeps, 'files' | 'store'>): void {
   const photo = deps.store.get(id)
   if (photo === null) return
-  deps.files.remove(photo.file)
   deps.store.remove(id)
+  removeFile(deps.files, photo.file)
 }
 
 /**

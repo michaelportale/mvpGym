@@ -35,6 +35,8 @@ export interface FakePhotoFiles extends PhotoFiles {
   /** The next pick's answer: a photo, null (cancelled) or an Error (picker failed). */
   next: PickedPhoto | null | Error
   failKeep: boolean
+  /** Make `remove` throw, as a file that cannot be deleted does. */
+  failRemove: boolean
 }
 
 export function createMemoryPhotoFiles(): FakePhotoFiles {
@@ -44,6 +46,7 @@ export function createMemoryPhotoFiles(): FakePhotoFiles {
     root: 'file:///documents/progress-photos/',
     next: null,
     failKeep: false,
+    failRemove: false,
     async pick() {
       if (fake.next instanceof Error) throw fake.next
       return fake.next
@@ -54,6 +57,7 @@ export function createMemoryPhotoFiles(): FakePhotoFiles {
     },
     uriOf: (name) => `${fake.root}${name}`,
     remove(name) {
+      if (fake.failRemove) throw new Error('cannot delete')
       fake.files.delete(name)
     },
     discard(sourceUri) {

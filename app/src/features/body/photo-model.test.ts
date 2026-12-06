@@ -131,6 +131,27 @@ describe('progress photos (D19, phone only)', () => {
     expect(deps.store.list()).toEqual([])
   })
 
+  it('a file that cannot be deleted still removes the photo row and does not throw', async () => {
+    const { engine, files, deps } = setup()
+    const w = history(engine, null, [], '2026-12-02')
+    files.next = picked()
+    const added = await addPhoto(engine.view(), w, deps)
+    if (added.status !== 'added') throw new Error('not added')
+    files.failRemove = true
+    expect(() => deletePhoto(added.photo.id, deps)).not.toThrow()
+    expect(deps.store.list()).toEqual([])
+  })
+
+  it('a failed copy that also cannot clean up its file still resolves failed', async () => {
+    const { engine, files, deps } = setup()
+    const w = history(engine, null, [], '2026-12-02')
+    files.next = picked()
+    files.failKeep = true
+    files.failRemove = true
+    expect((await addPhoto(engine.view(), w, deps)).status).toBe('failed')
+    expect(deps.store.list()).toEqual([])
+  })
+
   it('compare puts before on the earlier photo and counts the days between', async () => {
     const { engine, files, deps } = setup()
     const a = history(engine, null, [], '2026-11-01')
