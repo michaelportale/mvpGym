@@ -57,6 +57,8 @@ export const sizes = {
   photoCompare: 420,
   /** The compare view's drag handle line. */
   compareHandle: 3,
+  /** The share card's drawing width (its viewBox; it scales to the screen width). */
+  shareCard: 340,
 } as const
 
 export const opacity = {

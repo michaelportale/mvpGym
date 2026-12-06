@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
-import { fetchAppAgentChanges } from '../../platform.ts'
+import { appApi, fetchAppAgentChanges } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Chip, ListRow, Screen, Text } from '../../ui/index.ts'
 import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
+import { FriendsScreen } from '../friends/FriendsScreen.tsx'
+import { type FriendEntry, friendActivity, listFriends } from '../friends/friends-model.ts'
+import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from '../train/clock.ts'
 import { newRowId, useSessionStore, useStartSession } from '../train/use-train.ts'
 import { AdjustScreen } from './AdjustScreen.tsx'
@@ -146,6 +149,7 @@ export function TodayScreen() {
           </Text>
         )}
       </Card>
+      <FriendsCard />
       {home.glance !== null && (
         <Card>
           <Text variant="headline" accessibilityRole="header">
@@ -211,6 +215,37 @@ function AgentBanner() {
           setSeen(banner.latestSeq)
         }}
       />
+    </Card>
+  )
+}
+
+/** Friend activity (F13): each friend's streak and newest best, from their precomputed card. */
+function FriendsCard() {
+  const view = useView()
+  const nav = useNav()
+  const [friends, setFriends] = useState<FriendEntry[]>([])
+  useEffect(() => {
+    let live = true
+    void listFriends(appApi()).then((result) => {
+      if (live && result.kind === 'ok') setFriends(result.friends)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+  const lines = friendActivity(friends, accountFrom(view.list('settings'))?.unit ?? 'kg')
+  if (lines.length === 0) return null
+  return (
+    <Card>
+      <Text variant="headline" accessibilityRole="header">
+        Friends
+      </Text>
+      {lines.map((line) => (
+        <Text key={line.id} variant="secondary">
+          {`${line.name}: ${line.text}`}
+        </Text>
+      ))}
+      <ListRow title="All friends and your card" onPress={() => nav.push(<FriendsScreen />)} />
     </Card>
   )
 }

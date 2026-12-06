@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   exerciseStillsLabel,
+  friendCodeLabel,
   loadWords,
   movedAnnouncement,
   moveLabel,
@@ -134,5 +135,9 @@ describe('a11y labels', () => {
     expect(exerciseStillsLabel('Barbell Curl', 1)).toBe(
       'Barbell Curl, photos of the start and end positions, showing the end',
     )
+  })
+
+  it('a friend code is spelled out one character at a time, without the dash', () => {
+    expect(friendCodeLabel('AB0DE-12345')).toBe('Code A B 0 D E, 1 2 3 4 5')
   })
 })

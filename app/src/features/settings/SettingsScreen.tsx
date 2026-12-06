@@ -9,6 +9,7 @@ import { AgentAccessScreen } from '../agents/AgentAccessScreen.tsx'
 import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
 import { DiagnosticsScreen } from '../diagnostics/DiagnosticsScreen.tsx'
 import { checkServer } from '../diagnostics/diagnostics-model.ts'
+import { FriendsScreen } from '../friends/FriendsScreen.tsx'
 import { HEALTH_UNAVAILABLE } from '../health/health-status.ts'
 import { ImportScreen } from '../import/ImportScreen.tsx'
 import { RemindersCard } from '../reminders/RemindersCard.tsx'
@@ -60,6 +61,11 @@ export function SettingsScreen() {
           onPress={() => nav.push(<AgentChangesScreen />)}
         />
       </Card>
+      <ListRow
+        title="Friends"
+        detail="Codes, your card and your friends' cards"
+        onPress={() => nav.push(<FriendsScreen />)}
+      />
       <Card>
         <Text variant="headline" accessibilityRole="header">
           Data

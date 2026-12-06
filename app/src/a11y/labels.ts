@@ -121,3 +121,11 @@ export function exerciseStillsLabel(name: string, frame: number): string {
 
 /** Hint on the stills under Reduce Motion, where a tap swaps the frame. */
 export const STILLS_TOGGLE_HINT = 'Shows the other position'
+
+/** "Code A B 0 D E, 1 2 3 4 5": a friend code read one character at a time. */
+export function friendCodeLabel(code: string): string {
+  return `Code ${code
+    .split('-')
+    .map((part) => part.split('').join(' '))
+    .join(', ')}`
+}
