@@ -75,7 +75,9 @@ export function createEngineHost(deps: {
   const { storage, tokenStore } = deps
   const baseUrl = typeof deps.baseUrl === 'string' ? () => deps.baseUrl as string : deps.baseUrl
   // Every request asks for the token for its own destination (the session-tokens choke point).
-  const tokenAt = (url: string) => () => tokenStore.tokenFor?.(url) ?? tokenStore.get()
+  // A refusal (null) from tokenFor means no token: never fall back to get().
+  const tokenAt = (url: string) => () =>
+    tokenStore.tokenFor ? tokenStore.tokenFor(url) : tokenStore.get()
   const httpAt = (url: string) =>
     createHttpTransport({ baseUrl: url, token: tokenAt(url), fetch: deps.fetch })
   // Each bind captures the address (and token) current at that moment, like the session.
@@ -119,6 +121,8 @@ export function createEngineHost(deps: {
     lastAttemptMs = deps.now()
     notify()
     const historyBefore = storage.historyId()
+    // An unauthorized answer speaks only for the token this run started with.
+    const tokenAtStart = tokenStore.get()
     try {
       const report = await inner.sync()
       blocked = report.blocked.length
@@ -138,7 +142,7 @@ export function createEngineHost(deps: {
         lastOutcome = 'offline'
         failures += 1
       } else if (report.outcome === 'unauthorized') {
-        tokenStore.set(null)
+        if (tokenStore.get() === tokenAtStart) tokenStore.set(null)
       }
     } catch {
       lastOutcome = 'offline' // storage or engine failure: keep the queue, try again later

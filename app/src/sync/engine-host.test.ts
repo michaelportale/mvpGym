@@ -30,9 +30,15 @@ function fakeServer() {
   const calls: { method: string; url: string; body: unknown; auth: string | undefined }[] = []
   let override: ((url: string) => Reply | undefined) | null = null
   let historyId = 'h1'
+  let gate: Promise<void> | null = null
   const fetch: FetchLike = async (url, init) => {
     const body = init.body === undefined ? undefined : JSON.parse(init.body)
     calls.push({ method: init.method, url, body, auth: init.headers.authorization })
+    if (gate !== null && url.endsWith('/v1/sync/push')) {
+      const held = gate
+      gate = null
+      await held
+    }
     const reply = override?.(url) ?? route(url, body)
     if (reply === 'network_error') throw new TypeError('Network request failed')
     return { status: reply.status, json: async () => reply.body }
@@ -70,6 +76,14 @@ function fakeServer() {
     pushes: () => calls.filter((c) => c.url.endsWith('/v1/sync/push')),
     fail(reply: ((url: string) => Reply | undefined) | null) {
       override = reply
+    },
+    /** The next push waits until the returned release is called. */
+    holdNextPush(): () => void {
+      let release = () => {}
+      gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return release
     },
     /** A restore from backup: a new history that has lost everything. */
     restore() {
@@ -244,6 +258,62 @@ describe('engine host', () => {
     expect(tokenStore.get()).toBeNull()
     expect(host.status()).toMatchObject({ state: 'signed_out', pending: 1 })
     expect(host.engine.pending()).toHaveLength(1)
+  })
+
+  it('a store that refuses the token for a destination sends no token at all', async () => {
+    const server = fakeServer()
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId(USER)
+    const host = createEngineHost({
+      storage,
+      baseUrl: BASE,
+      // The choke point refuses this destination; get() still holds a token for somewhere else.
+      tokenStore: { get: () => 'tok-0', set: () => {}, tokenFor: () => null },
+      fetch: server.fetch,
+      now: () => T0,
+      random: () => new Uint8Array(10),
+      setTimer: () => {},
+    })
+    host.engine.mutate('startWorkout', workout(1))
+    await host.syncNow()
+    // Refused means no token: nothing goes out carrying one (the transport sends nothing at all).
+    expect(server.calls.filter((c) => c.auth !== undefined)).toEqual([])
+  })
+
+  it('a stale in-flight sync coming back unauthorized keeps a session signed in since', async () => {
+    const { host, server, flush, tokenStore } = setup()
+    host.engine.mutate('startWorkout', workout(1))
+    const release = server.holdNextPush()
+    server.fail((url) =>
+      url.endsWith('/v1/sync/push') ? { status: 401, body: { error: 'unauthorized' } } : undefined,
+    )
+    await flush() // the sync is now waiting on its push, sent with the old token
+    expect(host.status().state).toBe('syncing')
+    host.signOut()
+    expect(await host.signIn('lifter', 'right')).toBe('ok')
+    expect(tokenStore.get()).toBe('tok-1')
+    release()
+    await settle()
+    await settle()
+    expect(host.status().state).not.toBe('syncing')
+    expect(tokenStore.get()).toBe('tok-1')
+  })
+
+  it('an unauthorized answer to an old token never clears a token stored since', async () => {
+    const { host, server, flush, tokenStore } = setup()
+    host.engine.mutate('startWorkout', workout(1))
+    const release = server.holdNextPush()
+    server.fail((url) =>
+      url.endsWith('/v1/sync/push') ? { status: 401, body: { error: 'unauthorized' } } : undefined,
+    )
+    await flush()
+    // A new token arrives by a path that does not rebind the engine (the guard must not rely on it).
+    tokenStore.set('tok-2')
+    release()
+    await settle()
+    await settle()
+    expect(host.status().state).not.toBe('syncing')
+    expect(tokenStore.get()).toBe('tok-2')
   })
 
   it('a relaunch shows the last sync from before it, not never synced', async () => {
