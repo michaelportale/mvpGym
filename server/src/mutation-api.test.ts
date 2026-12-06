@@ -75,6 +75,7 @@ const settingsDefaults = {
     training: { kcal: null, proteinG: null, fiberG: null },
     rest: { kcal: null, proteinG: null, fiberG: null },
   },
+  goalWeight: null,
 }
 const planDefaults = {
   mode: 'none',

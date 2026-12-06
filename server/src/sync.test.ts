@@ -55,6 +55,7 @@ const updatedSettings = (userId: string, displayName: string, unit = 'kg') => {
         training: { kcal: null, proteinG: null, fiberG: null },
         rest: { kcal: null, proteinG: null, fiberG: null },
       },
+      goalWeight: null,
     },
   }
 }

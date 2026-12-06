@@ -57,6 +57,14 @@ export const DAY_TYPES = ['training', 'rest'] as const
  * Every v2 field defaults, so a settings row from before v2 still parses and an older client's
  * patch still applies. `null` means "use the register default" (science.ts).
  */
+const MAX_BODY_KG = 453.6 // 1000 lb
+/** A body weight: positive, at most 1000 lb. Weigh-ins and the goal weight share it. */
+const bodyLoad = z
+  .strictObject({ value: z.number().positive(), unit })
+  .refine(({ value, unit }) => (unit === 'kg' ? value : value * 0.45359237) <= MAX_BODY_KG, {
+    message: 'Must be at most 1000 lb',
+  })
+
 export const settingsRow = z.strictObject({
   id: rowId,
   displayName: displayNameSchema,
@@ -73,6 +81,8 @@ export const settingsRow = z.strictObject({
     training: { kcal: null, proteinG: null, fiberG: null },
     rest: { kcal: null, proteinG: null, fiberG: null },
   }),
+  /** D17: drawn as a level on the body-weight chart; null when no goal is set. */
+  goalWeight: bodyLoad.nullable().default(null),
 })
 
 export const exerciseInput = z.strictObject({
@@ -291,16 +301,10 @@ export const planRow = z.strictObject({
     .default(null),
 })
 
-const MAX_BODY_KG = 453.6 // 1000 lb
-
 export const weighInRow = z.strictObject({
   id: rowId,
   day: daySchema,
-  load: z
-    .strictObject({ value: z.number().positive(), unit })
-    .refine(({ value, unit }) => (unit === 'kg' ? value : value * 0.45359237) <= MAX_BODY_KG, {
-      message: 'Must be at most 1000 lb',
-    }),
+  load: bodyLoad,
   measuredAt: timestamp,
   source: z.enum(['manual', 'health']),
   healthSampleId: z.string().min(1).max(200).nullable().default(null),

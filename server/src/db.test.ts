@@ -171,6 +171,43 @@ it('stores v2 settings fields in preferences and keeps the v1 columns in step', 
   }
 })
 
+it('a user from the previous schema keeps their settings and syncs a goal weight (D17)', () => {
+  const file = path()
+  seedV1(file)
+  const db = openDatabase(file)
+  try {
+    const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+    const settingsOf = () => {
+      const change = pullChanges(db, actor, 0, 250).changes.findLast(
+        ({ table }) => table === 'settings',
+      )
+      return change?.op === 'put' ? change : undefined
+    }
+    expect(settingsRow.parse(settingsOf()?.row)).toMatchObject({
+      displayName: 'First',
+      unit: 'kg',
+      goalWeight: null,
+    })
+    pushMutations(db, actor, [
+      {
+        id: uid(31),
+        name: 'updateSettings',
+        args: { id: uid(1), patch: { goalWeight: { value: 78, unit: 'kg' } } },
+      },
+    ])
+    expect(settingsOf()).toMatchObject({
+      op: 'put',
+      row: { displayName: 'First', goalWeight: { value: 78, unit: 'kg' } },
+    })
+    pushMutations(db, actor, [
+      { id: uid(32), name: 'updateSettings', args: { id: uid(1), patch: { goalWeight: null } } },
+    ])
+    expect(settingsOf()?.row).toMatchObject({ goalWeight: null })
+  } finally {
+    db.close()
+  }
+})
+
 it('allows one live row per owner and day in the per-day tables', () => {
   const db = openDatabase(path())
   try {

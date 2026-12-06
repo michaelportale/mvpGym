@@ -265,7 +265,21 @@ describe('training mutations', () => {
         training: { kcal: null, proteinG: null, fiberG: null },
         rest: { kcal: null, proteinG: null, fiberG: null },
       },
+      goalWeight: null,
     })
+  })
+
+  it('updateSettings sets and clears the goal weight', () => {
+    const tx = new MemoryTrainingTx()
+    const id = routine.id
+    tx.rows.set(`settings:${id}`, { id, displayName: 'Alice', unit: 'kg' })
+    run(tx, 'updateSettings', { id, patch: { goalWeight: { value: 170, unit: 'lb' } } })
+    expect(tx.read('settings', id)).toMatchObject({ goalWeight: { value: 170, unit: 'lb' } })
+    run(tx, 'updateSettings', { id, patch: { goalWeight: null } })
+    expect(tx.read('settings', id)).toMatchObject({ goalWeight: null, unit: 'kg' })
+    expect(() =>
+      run(tx, 'updateSettings', { id, patch: { goalWeight: { value: 0, unit: 'kg' } } }),
+    ).toThrow()
   })
 
   it.each([
