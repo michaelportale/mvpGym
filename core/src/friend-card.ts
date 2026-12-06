@@ -1,6 +1,41 @@
 import type { E1rmOptions } from './e1rm.ts'
+import { checkSet } from './plausibility.ts'
 import { type ExerciseLookup, exercisePRs, findPrEvents, type PrMetric } from './prs.ts'
-import { isFinished, type Workout } from './workout.ts'
+import { compareWorkouts, isFinished, type Workout } from './workout.ts'
+
+/** The lifts a friend card shows an e1RM for: the four main barbell lifts of the catalogue. */
+export const FRIEND_CARD_MAIN_LIFTS: readonly string[] = [
+  'Barbell_Squat',
+  'Barbell_Bench_Press_-_Medium_Grip',
+  'Barbell_Deadlift',
+  'Standing_Military_Press',
+]
+
+/**
+ * The history a friend card is built from: no warm-ups, and no working set that nobody confirmed
+ * (`isUnconfirmed`) when the plausibility check flags it against the history kept before it. A
+ * dropped set never becomes the baseline for a later one. Finished workouts come back in order;
+ * unfinished ones are left out (a card counts only finished sessions).
+ */
+export function friendCardWorkouts(
+  workouts: readonly Workout[],
+  isUnconfirmed: (setId: string) => boolean,
+): Workout[] {
+  const kept: Workout[] = []
+  for (const workout of [...workouts].filter(isFinished).sort(compareWorkouts)) {
+    const sets = workout.sets.filter(
+      (set) =>
+        set.kind !== 'warmup' &&
+        !(
+          set.kind === 'working' &&
+          isUnconfirmed(set.id) &&
+          checkSet(set, { prescribed: null, workouts: kept }).length > 0
+        ),
+    )
+    kept.push({ ...workout, sets })
+  }
+  return kept
+}
 
 export interface MainLiftSummary {
   exerciseId: string
