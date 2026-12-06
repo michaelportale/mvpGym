@@ -4,6 +4,7 @@ import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { appServerUrl } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, confirm, Empty, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
+import { HEALTH_UNAVAILABLE } from '../health/health-status.ts'
 import { TrainPrefsCard } from '../train/TrainPrefsCard.tsx'
 import {
   type Account,
@@ -33,6 +34,13 @@ export function SettingsScreen() {
         </>
       )}
       <TrainPrefsCard />
+      <Card>
+        <Text variant="headline" accessibilityRole="header">
+          Apple Health
+        </Text>
+        <ListRow title="Apple Health" value="Unavailable" />
+        <Text tone="secondary">{HEALTH_UNAVAILABLE}</Text>
+      </Card>
       <Card>
         <Text variant="headline" accessibilityRole="header">
           Server
