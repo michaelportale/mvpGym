@@ -58,12 +58,8 @@ export function PlanScreen() {
   }
 
   function startRoutine(id: string) {
-    try {
-      start.fromRoutine(id)
-      feedback.clear()
-    } catch {
-      feedback.report({ status: 'refused', reason: 'Finish or discard the open workout first.' })
-    }
+    const outcome = start.fromRoutine(id)
+    feedback.show(outcome.status === 'started' ? null : outcome.message)
   }
 
   async function discard(id: string) {

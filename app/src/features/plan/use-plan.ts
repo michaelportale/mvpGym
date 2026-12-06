@@ -20,6 +20,8 @@ export function useWriteFeedback(): {
   error: string | null
   report: (outcome: Outcome, success?: string) => boolean
   clear: () => void
+  /** Shows (or clears) a message that was already announced elsewhere. */
+  show: (message: string | null) => void
 } {
   const announcer = useAnnouncer()
   const haptics = useHaptics()
@@ -36,5 +38,5 @@ export function useWriteFeedback(): {
     announcer.failure(message)
     return false
   }
-  return { error, report, clear: () => setError(null) }
+  return { error, report, clear: () => setError(null), show: setError }
 }

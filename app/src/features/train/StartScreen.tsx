@@ -1,28 +1,20 @@
 import { useState } from 'react'
-import { useAnnouncer, useView } from '../../app-context.tsx'
+import { useView } from '../../app-context.tsx'
 import { Button, Card, Empty, ListRow, Screen, Text } from '../../ui/index.ts'
 import { deviceNow } from './clock.ts'
-import { nextUp, routinesOf } from './session-model.ts'
+import { nextUp, routinesOf, type StartOutcome } from './session-model.ts'
 import { useStartSession } from './use-train.ts'
 
 export function StartScreen() {
   const view = useView()
-  const announcer = useAnnouncer()
   const start = useStartSession()
   const [error, setError] = useState<string | null>(null)
   const routines = routinesOf(view)
   const next = nextUp(view, deviceNow())
   const nextName = next && routines.find((r) => r.id === next.routineId)?.name
 
-  function run(action: () => void) {
-    try {
-      action()
-      setError(null)
-    } catch {
-      const message = 'Could not start the session. Try again.'
-      setError(message)
-      announcer.failure(message)
-    }
+  function show(outcome: StartOutcome) {
+    setError(outcome.status === 'started' ? null : outcome.message)
   }
 
   return (
@@ -44,7 +36,7 @@ export function StartScreen() {
           )}
           <Button
             title={`Start ${nextName ?? 'session'}`}
-            onPress={() => run(() => start.fromRoutine(next.routineId))}
+            onPress={() => show(start.fromRoutine(next.routineId))}
           />
         </Card>
       )}
@@ -64,7 +56,7 @@ export function StartScreen() {
               title={routine.name}
               detail={`${routine.items.length} ${routine.items.length === 1 ? 'exercise' : 'exercises'}`}
               accessibilityHint="Starts this session"
-              onPress={() => run(() => start.fromRoutine(routine.id))}
+              onPress={() => show(start.fromRoutine(routine.id))}
             />
           ))}
         </Card>
@@ -72,7 +64,7 @@ export function StartScreen() {
       <Button
         variant="secondary"
         title="Start an empty session"
-        onPress={() => run(() => start.empty())}
+        onPress={() => show(start.empty())}
       />
     </Screen>
   )

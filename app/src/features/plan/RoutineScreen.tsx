@@ -106,12 +106,8 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
   }
 
   function startRoutine() {
-    try {
-      start.fromRoutine(routineId)
-      feedback.clear()
-    } catch {
-      feedback.report({ status: 'refused', reason: 'Finish or discard the open workout first.' })
-    }
+    const outcome = start.fromRoutine(routineId)
+    feedback.show(outcome.status === 'started' ? null : outcome.message)
   }
 
   return (

@@ -749,6 +749,30 @@ function started(result: ReturnType<typeof transact>, workoutId: string): string
   return workoutId
 }
 
+/** The one wording for a start that did not happen, wherever it was asked for. */
+export const START_FAILED = {
+  open: 'Finish or discard the open workout first.',
+  failed: 'Could not start the session. Try again.',
+} as const
+
+export type StartOutcome =
+  | { status: 'started' }
+  | { status: keyof typeof START_FAILED; message: string }
+
+/**
+ * Runs a start (from a routine, empty, or a Today chip) and turns a throw into its real reason:
+ * an open workout, or anything else (a missing routine, a storage failure).
+ */
+export function tryStart(engine: SyncEngine, start: () => unknown): StartOutcome {
+  try {
+    start()
+    return { status: 'started' }
+  } catch {
+    const status = activeWorkoutId(engine.view()) !== null ? 'open' : 'failed'
+    return { status, message: START_FAILED[status] }
+  }
+}
+
 export function startFromRoutine(
   engine: SyncEngine,
   routineId: string,

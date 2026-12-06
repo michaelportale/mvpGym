@@ -1,6 +1,6 @@
 // Small hooks shared by the Train screens.
 import { useCallback, useEffect, useState } from 'react'
-import { useHost, useNow, useView } from '../../app-context.tsx'
+import { useAnnouncer, useHaptics, useHost, useNow, useView } from '../../app-context.tsx'
 import { createExpoKeepAwake } from '../../native/expo-keep-awake.ts'
 import { createExpoNotifications } from '../../native/expo-notifications.ts'
 import { useNav } from '../../nav/nav-context.ts'
@@ -9,7 +9,7 @@ import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from './clock.ts'
 import { newRowId } from './ids.ts'
 import { alertSnapshotOf, createRestAlerts, type RestAlerts } from './rest-alerts.ts'
-import { startEmpty, startFromRoutine } from './session-model.ts'
+import { type StartOutcome, startEmpty, startFromRoutine, tryStart } from './session-model.ts'
 import type { SessionStore } from './session-store.ts'
 
 export { newRowId }
@@ -54,20 +54,43 @@ export function useKeepAwake(on: boolean): void {
   useEffect(() => () => keep.set(false), [keep])
 }
 
-/** Start a session and show it: Train's root shows the open session (D22). */
+/**
+ * Start a session and show it: Train's root shows the open session (D22). A start that did not
+ * happen is announced here (with the write-failed haptic when it really failed); the caller
+ * shows the returned message.
+ */
 export function useStartSession() {
   const host = useHost()
   const nav = useNav()
+  const announcer = useAnnouncer()
+  const haptics = useHaptics()
   const deps = { now: deviceNow, newId: newRowId }
+  /** `start` reports whether it opened a session (false: it did something else, e.g. a chip). */
+  function run(start: () => boolean): StartOutcome {
+    let opened = false
+    const outcome = tryStart(host.engine, () => {
+      opened = start()
+    })
+    if (outcome.status === 'started') {
+      if (opened) nav.switchTab('train')
+      return outcome
+    }
+    if (outcome.status === 'failed') haptics.play('write-failed')
+    announcer.failure(outcome.message)
+    return outcome
+  }
   return {
-    fromRoutine(routineId: string) {
-      startFromRoutine(host.engine, routineId, deps)
-      nav.switchTab('train')
-    },
-    empty() {
-      startEmpty(host.engine, deps)
-      nav.switchTab('train')
-    },
+    run,
+    fromRoutine: (routineId: string) =>
+      run(() => {
+        startFromRoutine(host.engine, routineId, deps)
+        return true
+      }),
+    empty: () =>
+      run(() => {
+        startEmpty(host.engine, deps)
+        return true
+      }),
   }
 }
 

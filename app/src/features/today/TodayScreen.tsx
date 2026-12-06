@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
+import { useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { appApi, fetchAppAgentChanges } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
@@ -10,6 +10,7 @@ import { FriendsScreen } from '../friends/FriendsScreen.tsx'
 import { type FriendEntry, friendActivity, listFriends } from '../friends/friends-model.ts'
 import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from '../train/clock.ts'
+import type { StartOutcome } from '../train/session-model.ts'
 import { newRowId, useSessionStore, useStartSession } from '../train/use-train.ts'
 import { AdjustScreen } from './AdjustScreen.tsx'
 import { type AgentChange, agentBanner } from './agent-model.ts'
@@ -26,21 +27,13 @@ export function TodayScreen() {
   const host = useHost()
   const view = useView()
   const nav = useNav()
-  const announcer = useAnnouncer()
   const start = useStartSession()
   const ctx = useHomeCtx()
   const home = homeView(view, ctx)
   const [error, setError] = useState<string | null>(null)
 
-  function run(action: () => void) {
-    try {
-      action()
-      setError(null)
-    } catch {
-      const message = 'Could not start the session. Try again.'
-      setError(message)
-      announcer.failure(message)
-    }
+  function show(outcome: StartOutcome) {
+    setError(outcome.status === 'started' ? null : outcome.message)
   }
 
   return (
@@ -79,7 +72,7 @@ export function TodayScreen() {
                 accessibilityHint="Starts this session in Train"
                 onPress={() => {
                   const next = home.next
-                  if (next?.kind === 'start') run(() => start.fromRoutine(next.routineId))
+                  if (next?.kind === 'start') show(start.fromRoutine(next.routineId))
                 }}
               />
             </>
@@ -102,13 +95,15 @@ export function TodayScreen() {
                   }
                   selected={chip.done}
                   onPress={() =>
-                    run(() => {
-                      const result = tapChip(host.engine, home, chip.routineId, {
-                        now: deviceNow,
-                        newId: newRowId,
-                      })
-                      if (result.status === 'started') nav.switchTab('train')
-                    })
+                    show(
+                      start.run(
+                        () =>
+                          tapChip(host.engine, home, chip.routineId, {
+                            now: deviceNow,
+                            newId: newRowId,
+                          }).status === 'started',
+                      ),
+                    )
                   }
                 />
               ))}
