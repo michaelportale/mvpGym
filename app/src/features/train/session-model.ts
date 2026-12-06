@@ -33,6 +33,7 @@ import {
   nextSessionLine,
   normalizeGroups,
   openWorkoutId,
+  type PlannedExercise,
   type PlateLoad,
   type PlausibilityFlag,
   type PrEvent,
@@ -1446,23 +1447,29 @@ export function moveExercise(
   })
 }
 
-/** Rows for an item's planned sets (planItem), with per-side parents linked. */
-function plannedRows(
+/** An item's planned sets from history (planItem), placed in its routine. */
+function itemPlan(
   item: RoutineItem,
   exercise: Exercise,
   view: RowReader,
-  workoutId: string,
   routineId: string,
-  positions: number[],
-  newId: () => string,
-): SetRowData[] {
+): PlannedExercise {
   const routine = routineOf(view, routineId)
   let offset = 0
   for (const other of routine?.items ?? []) {
     if (other.id === item.id) break
     if (other.exerciseId === item.exerciseId) offset += other.targetSets
   }
-  const plan = planItem(item, exercise, workoutsOf(view), { routineId, offset })
+  return planItem(item, exercise, workoutsOf(view), { routineId, offset })
+}
+
+/** Rows for an item's planned sets, with per-side parents linked. */
+function plannedRows(
+  plan: PlannedExercise,
+  workoutId: string,
+  positions: number[],
+  newId: () => string,
+): SetRowData[] {
   const ids: string[] = []
   return plan.sets.map((set, i) => {
     const id = newId()
@@ -1521,15 +1528,15 @@ export function addExercise(
         ? undefined
         : routineOf(view, routineId)?.items.find((i) => i.id === itemId)
     if (item !== undefined && exercise !== undefined && routineId !== null) {
-      const count = planItem(item, exercise, []).sets.length
+      // Planned once, with history, so the positions match the rows (a triple can add a set).
+      const plan = itemPlan(item, exercise, view, routineId)
       return transact(engine, workoutId, (w) =>
         insertRows(
           w,
           rows,
           afterId,
-          (positions) =>
-            plannedRows(item, exercise, view, workoutId, routineId, positions, deps.newId),
-          count,
+          (positions) => plannedRows(plan, workoutId, positions, deps.newId),
+          plan.sets.length,
         ),
       )
     }

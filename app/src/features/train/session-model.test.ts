@@ -3,6 +3,7 @@ import {
   createSyncEngine,
   exerciseById,
   exercisePRs,
+  type ProgressionRule,
   type ReplicaStorage,
   type SyncEngine,
   type SyncTransport,
@@ -85,6 +86,7 @@ interface ItemSpec {
   reps?: number
   note?: string | null
   group?: string | null
+  progression?: ProgressionRule
 }
 
 function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
@@ -101,7 +103,7 @@ function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
       reps: { min: spec.reps ?? 5, max: spec.reps ?? 5 },
       targetRir: null,
       restSeconds: 120,
-      progression: { kind: 'none' },
+      progression: spec.progression ?? { kind: 'none' },
       note: spec.note ?? null,
       group: spec.group ?? null,
       intensifier: null,
@@ -961,6 +963,39 @@ describe('session model: adding from a routine item (S3)', () => {
     ])
     expect(groups[1]?.item?.id).toBe(itemIds[1])
     expect(missingItems(engine.view(), workoutId)).toEqual([])
+  })
+
+  it('a triple item re-added after its history grew a set gets every set at its own position', () => {
+    const triple: ProgressionRule = {
+      kind: 'triple',
+      step: { value: 2.5, unit: 'kg' },
+      deload: null,
+      maxSets: 3,
+    }
+    const { engine, routineId, itemIds } = setup([
+      { exerciseId: SQUAT, sets: 3 },
+      { exerciseId: BENCH, sets: 2, progression: triple },
+    ])
+    // Two sets of 5 at the top of 5-5: triple adds a third set next time.
+    history(engine, routineId, 80, [BENCH, BENCH])
+    const workoutId = start(engine, routineId)
+    expect(view(engine, workoutId).groups[1]?.sets).toHaveLength(3)
+    const bench = view(engine, workoutId).groups[1]?.sets[0]?.id as string
+    removeExercise(engine, workoutId, bench, { now: NOW })
+    const added = addExercise(engine, workoutId, BENCH, { newId }, { now: NOW }, itemIds[1])
+    expect(added.status).toBe('saved')
+    const positions = engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === workoutId)
+      .map((row) => Number(row.position))
+      .sort((a, b) => a - b)
+    expect(positions).toEqual([0, 1, 2, 3, 4, 5])
+    const groups = view(engine, workoutId).groups
+    expect(groups.map((g) => [g.exerciseId, g.sets.length])).toEqual([
+      [SQUAT, 3],
+      [BENCH, 3],
+    ])
   })
 })
 
