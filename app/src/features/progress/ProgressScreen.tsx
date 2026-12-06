@@ -6,6 +6,10 @@ import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
 import { Button, Card, Chip, ListRow, Screen, Text } from '../../ui/index.ts'
+import { MeasurementsScreen } from '../body/MeasurementsScreen.tsx'
+import { NutritionScreen } from '../body/NutritionScreen.tsx'
+import { PhotosScreen } from '../body/PhotosScreen.tsx'
+import { WeighInsScreen } from '../body/WeighInsScreen.tsx'
 import { TrendChart } from '../charts/TrendChart.tsx'
 import { ExerciseDetailScreen } from '../exercises/ExerciseDetailScreen.tsx'
 import { chartValueText } from '../exercises/exercise-detail-model.ts'
@@ -41,7 +45,7 @@ export function ProgressScreen() {
   return (
     <Screen title="Progress" sync>
       <BodyCard body={progress.body} range={range} onRange={setRange} />
-      {/* Task 9: the Body links (weigh-ins, nutrition, measurements, photos) go here. */}
+      <BodyLinksCard />
       <StrengthCard strength={progress.strength} onWhy={() => setWhy('e1rm-formula')} />
       <LiftsCard lifts={progress.lifts} />
       <HistoryCard history={progress.history} />
@@ -128,6 +132,24 @@ function BodyCard({
         )}
       </Card>
     </>
+  )
+}
+
+/** Body (A6, A10, photos): each opens its own screen. */
+function BodyLinksCard() {
+  const nav = useNav()
+  return (
+    <Card>
+      <Header title="Body" />
+      <ListRow title="Weigh-ins" onPress={() => nav.push(<WeighInsScreen />)} />
+      <ListRow title="Nutrition" onPress={() => nav.push(<NutritionScreen />)} />
+      <ListRow title="Measurements" onPress={() => nav.push(<MeasurementsScreen />)} />
+      <ListRow
+        title="Photos"
+        detail="On this phone only"
+        onPress={() => nav.push(<PhotosScreen />)}
+      />
+    </Card>
   )
 }
 

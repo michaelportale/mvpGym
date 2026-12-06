@@ -3,10 +3,13 @@ import type { FetchLike } from '@gym-next/core'
 import Constants from 'expo-constants'
 import { deleteItemAsync, getItem, setItemAsync } from 'expo-secure-store'
 import { serverUrlFrom } from './config.ts'
+import { createPhotoStore, type PhotoStore } from './features/body/photo-store.ts'
 import { createStills, type Stills } from './features/exercises/stills-model.ts'
 import { type AgentChange, fetchAgentChanges } from './features/today/agent-model.ts'
 import { createSessionStore, type SessionStore } from './features/train/session-store.ts'
+import { createExpoPhotoFiles } from './native/expo-photos.ts'
 import { createExpoStillFiles } from './native/expo-stills.ts'
+import type { PhotoFiles } from './native/photos.ts'
 import { randomBytes } from './random.ts'
 import { openExpoSqlDb } from './storage/expo-sql-db.ts'
 import type { SqlDb } from './storage/sql-db.ts'
@@ -91,4 +94,9 @@ export function fetchAppAgentChanges(): Promise<AgentChange[] | null> {
     token: () => tokenStore.get(),
     fetch: fetchLike,
   })
+}
+
+/** Progress photos (D19): their index in the app's SQLite file and the files in documents. */
+export function createAppPhotos(): { store: PhotoStore; files: PhotoFiles } {
+  return { store: createPhotoStore(appSqlDb()), files: createExpoPhotoFiles() }
 }

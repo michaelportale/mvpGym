@@ -51,6 +51,12 @@ export const sizes = {
   muscleMapHeight: 220,
   /** Progress bars (weekly volume against the plan, muscle balance). */
   bar: 6,
+  /** Progress photo thumbnails (gallery, workout detail). */
+  photoThumb: 96,
+  /** The before/after compare view. */
+  photoCompare: 420,
+  /** The compare view's drag handle line. */
+  compareHandle: 3,
 } as const
 
 export const opacity = {

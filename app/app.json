@@ -10,7 +10,18 @@
       "bundleIdentifier": "com.mvpgym.app",
       "supportsTablet": false
     },
-    "plugins": ["expo-sqlite", "expo-secure-store"],
+    "plugins": [
+      "expo-sqlite",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "mvpGym opens your photo library so you can add progress photos to a workout. Photos stay on this phone.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
+    ],
     "extra": {
       "serverUrl": "http://localhost:3000"
     }
