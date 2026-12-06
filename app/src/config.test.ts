@@ -31,6 +31,7 @@ describe('editable server URL (D23)', () => {
     for (const bad of [
       '',
       'gym.local',
+      'http://gym.example.com',
       'ftp://x.test',
       'https://user:pw@x.test',
       'https://x.test/?a=1',

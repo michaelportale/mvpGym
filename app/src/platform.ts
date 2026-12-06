@@ -10,6 +10,7 @@ import { checkServer, type ServerCheck } from './features/diagnostics/diagnostic
 import { type StorageCheck, storageCheck } from './features/diagnostics/storage-check.ts'
 import { createStills, type Stills } from './features/exercises/stills-model.ts'
 import { createReminderStore, type ReminderStore } from './features/reminders/reminders-model.ts'
+import { originBoundTokens } from './features/settings/server-change.ts'
 import { type AgentChange, fetchAgentChanges } from './features/today/agent-model.ts'
 import { createSessionStore, type SessionStore } from './features/train/session-store.ts'
 import { createExpoNotifications } from './native/expo-notifications.ts'
@@ -25,17 +26,18 @@ import { createSqliteReplica } from './storage/sqlite-replica.ts'
 import { createEngineHost, type EngineHost, type TokenStore } from './sync/engine-host.ts'
 
 const TOKEN_KEY = 'session_token'
+/** The server origin that issued the stored session token (D23: never sent anywhere else). */
+const TOKEN_ORIGIN_KEY = 'session_origin'
 
 /**
  * The session token in the keychain. Reads are served from memory so a sign-out takes effect at
  * once. Keychain writes run one after another and each stores the latest token, so a sign-out's
  * delete can never land after, and wipe, the token of a sign-in that followed it.
  */
-function secureTokenStore(): TokenStore {
-  let token = getItem(TOKEN_KEY)
+function secureTokenStore(key: string = TOKEN_KEY): TokenStore {
+  let token = getItem(key)
   let writes: Promise<void> = Promise.resolve()
-  const persist = () =>
-    token === null ? deleteItemAsync(TOKEN_KEY) : setItemAsync(TOKEN_KEY, token)
+  const persist = () => (token === null ? deleteItemAsync(key) : setItemAsync(key, token))
   return {
     get: () => token,
     set(next) {
@@ -47,9 +49,17 @@ function secureTokenStore(): TokenStore {
 
 let tokens: TokenStore | null = null
 
-/** The one keychain-backed token store, shared by sync and the stills cache. */
+/**
+ * The one keychain-backed token store, shared by sync, the stills cache and the owner API. It
+ * hands out the token only while the server that issued it is the current address.
+ */
 function appTokenStore(): TokenStore {
-  tokens ??= secureTokenStore()
+  tokens ??= originBoundTokens(
+    secureTokenStore(),
+    secureTokenStore(TOKEN_ORIGIN_KEY),
+    appServerUrl,
+    buildServerUrl(),
+  )
   return tokens
 }
 
@@ -77,18 +87,19 @@ export function buildServerUrl(): string {
   return serverUrlFrom(Constants.expoConfig?.extra)
 }
 
-/** Read once per launch: a new address saved in Settings applies the next time the app opens. */
-const launchServerUrl = (() => {
-  let url: string | null = null
-  return () => {
-    url ??= effectiveServerUrl(Constants.expoConfig?.extra, appDevicePrefs().get('serverUrl'))
-    return url
-  }
-})()
+let serverUrl: string | null = null
 
-/** The server address this launch talks to: one saved in Settings (D23), else the build's. */
+/** The server address in use: one saved in Settings (D23), else the build's. */
 export function appServerUrl(): string {
-  return launchServerUrl()
+  serverUrl ??= effectiveServerUrl(Constants.expoConfig?.extra, appDevicePrefs().get('serverUrl'))
+  return serverUrl
+}
+
+/** Saves a checked address (or null for the build's own) and uses it from now on. */
+export function setAppServerUrl(url: string | null): void {
+  if (url === null || url === buildServerUrl()) appDevicePrefs().remove('serverUrl')
+  else appDevicePrefs().set('serverUrl', url)
+  serverUrl = null
 }
 
 /** "1.0.0 (7)": the app version and the iOS build number. */
@@ -138,7 +149,7 @@ export function createAppSessionStore(): SessionStore {
 export function createAppHost(): EngineHost {
   return createEngineHost({
     storage: appReplica(),
-    baseUrl: appServerUrl(),
+    baseUrl: appServerUrl,
     tokenStore: appTokenStore(),
     fetch: fetchLike,
     now: () => Date.now(),

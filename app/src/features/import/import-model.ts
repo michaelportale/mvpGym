@@ -5,6 +5,7 @@
 import {
   assembleWorkouts,
   CATALOGUE,
+  type ExerciseMapping,
   exerciseById,
   type ImportMutation,
   type ImportPreview,
@@ -30,7 +31,8 @@ export interface ImportDraft {
   preview: ImportPreview
   mutations: ImportMutation[]
   warnings: string[]
-  exercises: { source: string; action: string }[]
+  /** One row per source name; `remapped` when the owner's mapping decided it. */
+  exercises: { source: string; action: string; remapped: boolean }[]
   /** "New 2 · Already here 0 · Conflicts 0" */
   summary: string
   canImport: boolean
@@ -59,6 +61,8 @@ export function previewImport(
     random: () => Uint8Array
     /** The device's UTC offset in minutes on a local date (DST-aware). */
     offsetOn: (date: string) => number
+    /** The owner's choices: a source name onto an existing exercise, or the same as another. */
+    mapping?: ExerciseMapping
   },
 ): ImportDraft {
   const parsed = parseWorkoutCsv(text, { app: opts.app, defaultUnit: opts.unit })
@@ -69,6 +73,7 @@ export function previewImport(
     hash: sha256,
     newId: () => uuidv7(opts.nowMs, opts.random()),
     offsetMinutes: opts.offsetOn,
+    ...(opts.mapping === undefined ? {} : { mapping: opts.mapping }),
   })
   const counts = new Map<ImportWarningCode, number>()
   for (const w of parsed.warnings) counts.set(w.code, (counts.get(w.code) ?? 0) + 1)
@@ -83,6 +88,7 @@ export function previewImport(
         : x.exerciseId === null
           ? 'Create as your own exercise'
           : `Matches ${nameOf(x.exerciseId)}`,
+    remapped: opts.mapping?.[x.source] !== undefined,
   }))
   return {
     preview,
@@ -92,6 +98,13 @@ export function previewImport(
     summary: `New ${preview.new} · Already here ${preview.duplicate} · Conflicts ${preview.conflict}`,
     canImport: preview.new > 0,
   }
+}
+
+/** Source names `source` can be united with: every other one not itself united elsewhere. */
+export function uniteTargets(draft: ImportDraft, source: string): string[] {
+  return draft.preview.exercises
+    .filter((x) => x.source !== source && x.sameAs === undefined)
+    .map((x) => x.source)
 }
 
 export type ImportRun =

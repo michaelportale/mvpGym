@@ -6,6 +6,7 @@ import {
   login,
   type ReplicaStorage,
   type SyncEngine,
+  type SyncTransport,
 } from '@gym-next/core'
 import type { SyncStatus } from './sync-status.ts'
 
@@ -49,7 +50,8 @@ const DEVICE = 'iPhone'
 
 export function createEngineHost(deps: {
   storage: ReplicaStorage
-  baseUrl: string
+  /** The server address; a getter follows a change made in Settings (D23) without a relaunch. */
+  baseUrl: string | (() => string)
   tokenStore: TokenStore
   fetch: FetchLike
   now: () => number
@@ -57,11 +59,15 @@ export function createEngineHost(deps: {
   setTimer: (fn: () => void, ms: number) => unknown
 }): EngineHost {
   const { storage, tokenStore } = deps
-  const transport = createHttpTransport({
-    baseUrl: deps.baseUrl,
-    token: () => tokenStore.get(),
-    fetch: deps.fetch,
-  })
+  const baseUrl = typeof deps.baseUrl === 'string' ? () => deps.baseUrl as string : deps.baseUrl
+  const httpAt = (url: string) =>
+    createHttpTransport({ baseUrl: url, token: () => tokenStore.get(), fetch: deps.fetch })
+  // Each bind captures the address (and token) current at that moment, like the session.
+  const transport: SyncTransport = {
+    bindSession: () => httpAt(baseUrl()).bindSession?.() ?? httpAt(baseUrl()),
+    push: (batch) => httpAt(baseUrl()).push(batch),
+    pull: (cursor, limit) => httpAt(baseUrl()).pull(cursor, limit),
+  }
   const inner = createSyncEngine({ storage, transport, now: deps.now, random: deps.random })
   const listeners = new Set<() => void>()
   let lastSyncedAt: string | null = null
@@ -216,7 +222,7 @@ export function createEngineHost(deps: {
       let session: { token: string; userId: string }
       try {
         session = await login({
-          baseUrl: deps.baseUrl,
+          baseUrl: baseUrl(),
           fetch: deps.fetch,
           login: loginName,
           password,

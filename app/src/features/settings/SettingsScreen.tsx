@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
-import { parseServerUrl } from '../../config.ts'
 import { useNav } from '../../nav/nav-context.ts'
-import { appDevicePrefs, appServerUrl, buildServerUrl } from '../../platform.ts'
+import { appServerUrl, buildServerUrl, setAppServerUrl } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, confirm, Empty, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
 import { AgentAccessScreen } from '../agents/AgentAccessScreen.tsx'
 import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
 import { DiagnosticsScreen } from '../diagnostics/DiagnosticsScreen.tsx'
+import { checkServer } from '../diagnostics/diagnostics-model.ts'
 import { HEALTH_UNAVAILABLE } from '../health/health-status.ts'
 import { ImportScreen } from '../import/ImportScreen.tsx'
 import { RemindersCard } from '../reminders/RemindersCard.tsx'
@@ -21,6 +21,7 @@ import {
   goalWeightOf,
   saveGoalWeight,
 } from './account.ts'
+import { changeServer } from './server-change.ts'
 
 const UNITS = [
   { unit: 'kg', title: 'Kilograms' },
@@ -215,34 +216,48 @@ function GoalCard({ account }: { account: Account }) {
   )
 }
 
-/** D23: the server address is editable (for the move to the Mac mini); it applies on next launch. */
+/**
+ * D23 / F15: the server address is editable (for the move to the Mac mini). The new address must
+ * answer /health; changing it signs out first, so the old session token never reaches it.
+ */
 function ServerCard() {
+  const host = useHost()
   const announcer = useAnnouncer()
-  const prefs = appDevicePrefs()
-  const [saved, setSaved] = useState(() => prefs.get('serverUrl'))
-  const [typed, setTyped] = useState(saved ?? appServerUrl())
+  const [typed, setTyped] = useState(appServerUrl)
   const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const inUse = appServerUrl()
-  const next = saved ?? buildServerUrl()
 
-  function save() {
-    const parsed = parseServerUrl(typed)
-    if (!parsed.ok) {
-      setError(parsed.reason)
-      announcer.failure(parsed.reason)
+  async function change(url: string) {
+    setBusy(true)
+    const result = await changeServer({
+      typed: url,
+      current: appServerUrl(),
+      pending: host.status().pending,
+      check: (next) =>
+        checkServer({ baseUrl: next, fetch: (u, init) => fetch(u, init), now: () => Date.now() }),
+      confirmPending: () =>
+        confirm({
+          title: 'Change server with changes waiting?',
+          message:
+            'Some changes on this phone have not reached the server yet. They stay here and sync once you sign in to the new server as the same account. Export them first from Diagnostics if you want a copy.',
+          confirmLabel: 'Change server',
+          destructive: true,
+        }),
+      signOut: host.signOut,
+      apply: setAppServerUrl,
+    }).catch(() => ({ kind: 'refused' as const, reason: 'Could not check that address.' }))
+    setBusy(false)
+    if (result.kind === 'refused') {
+      setError(result.reason)
+      announcer.failure(result.reason)
       return
     }
     setError(null)
-    setTyped(parsed.url)
-    if (parsed.url === next) return
-    try {
-      if (parsed.url === buildServerUrl()) prefs.remove('serverUrl')
-      else prefs.set('serverUrl', parsed.url)
-      setSaved(parsed.url === buildServerUrl() ? null : parsed.url)
-      announcer.success('Server address saved. It is used the next time you open the app.')
-    } catch {
-      setError('Not saved. This phone could not store it.')
-    }
+    if (result.kind === 'changed') {
+      setTyped(result.url)
+      announcer.success('Server changed. Sign in to the new server.')
+    } else setTyped(appServerUrl())
   }
 
   return (
@@ -254,28 +269,28 @@ function ServerCard() {
         label="Server address"
         value={typed}
         onChangeText={setTyped}
-        onEndEditing={save}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
         returnKeyType="done"
+        onSubmitEditing={() => void change(typed)}
         error={error}
       />
       <Text variant="caption" tone="secondary">
-        {next === inUse
-          ? `In use: ${inUse}`
-          : `In use until you next open the app: ${inUse}. Then: ${next}.`}
+        {`In use: ${inUse}. Changing it checks the new server and signs you out; your training stays on this phone.`}
       </Text>
-      {saved !== null && (
+      <Button
+        variant="secondary"
+        title={busy ? 'Checking…' : 'Change server'}
+        disabled={busy || typed.trim() === inUse}
+        onPress={() => void change(typed)}
+      />
+      {inUse !== buildServerUrl() && (
         <Button
           variant="secondary"
           title="Use the built-in address"
-          onPress={() => {
-            prefs.remove('serverUrl')
-            setSaved(null)
-            setTyped(buildServerUrl())
-            setError(null)
-          }}
+          disabled={busy}
+          onPress={() => void change(buildServerUrl())}
         />
       )}
     </Card>

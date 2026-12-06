@@ -5,7 +5,7 @@ import {
   type SyncTransport,
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
-import { previewImport, runImport } from './import-model.ts'
+import { previewImport, runImport, uniteTargets } from './import-model.ts'
 
 // Synthetic, Strong-shaped. No real data.
 const STRONG = `Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE
@@ -53,6 +53,7 @@ describe('fitness notes import', () => {
     expect(draft.exercises.find((x) => x.source === 'Cable Wiggle')).toEqual({
       source: 'Cable Wiggle',
       action: 'Create as your own exercise',
+      remapped: false,
     })
     expect(draft.exercises.find((x) => x.source === 'Barbell Full Squat')?.action).toMatch(
       /^Matches /,
@@ -81,6 +82,74 @@ describe('fitness notes import', () => {
     expect(draft.canImport).toBe(false)
     expect(draft.warnings).toEqual([
       'This file has no exercise and date columns, so it does not look like a workout export.',
+    ])
+  })
+
+  it('a remapped name imports onto the chosen exercise and creates no custom exercise', () => {
+    const e = engine()
+    const draft = previewImport(STRONG, {
+      ...opts(e),
+      mapping: { 'Cable Wiggle': { exerciseId: 'Barbell_Full_Squat' } },
+    })
+    expect(draft.exercises.find((x) => x.source === 'Cable Wiggle')).toMatchObject({
+      action: 'Matches Barbell Full Squat',
+      remapped: true,
+    })
+    expect(
+      draft.mutations.some((m) => m.name === 'createExercise' && m.args.name === 'Cable Wiggle'),
+    ).toBe(false)
+    runImport(e, draft)
+    const sets = e.view().list('sets')
+    expect(
+      e
+        .view()
+        .list('exercises')
+        .some((x) => x.name === 'Cable Wiggle'),
+    ).toBe(false)
+    expect(sets.filter((s) => s.exerciseId === 'Barbell_Full_Squat')).toHaveLength(2)
+  })
+
+  it('unmatched names propose a custom exercise and the mapping can unite aliases', () => {
+    const csv = `${STRONG}2026-11-06 18:30:00,"Push Day",1h,"Cable wiggles",1,22,10,0,0,"","",
+`
+    const e = engine()
+    const plain = previewImport(csv, opts(e))
+    const created = plain.mutations.filter((m) => m.name === 'createExercise')
+    expect(created.map((m) => m.args.name)).toEqual([
+      'Bench Press (Barbell)',
+      'Cable Wiggle',
+      'Cable wiggles',
+    ])
+    const united = previewImport(csv, {
+      ...opts(e),
+      mapping: { 'Cable wiggles': { sameAs: 'Cable Wiggle' } },
+    })
+    expect(united.exercises.find((x) => x.source === 'Cable wiggles')).toMatchObject({
+      action: 'Same as Cable Wiggle',
+      remapped: true,
+    })
+    expect(
+      united.mutations.filter((m) => m.name === 'createExercise').map((m) => m.args.name),
+    ).toEqual(['Bench Press (Barbell)', 'Cable Wiggle'])
+    runImport(e, united)
+    const wiggle = e
+      .view()
+      .list('exercises')
+      .find((x) => x.name === 'Cable Wiggle')
+    expect(
+      e
+        .view()
+        .list('sets')
+        .filter((s) => s.exerciseId === wiggle?.id),
+    ).toHaveLength(2)
+  })
+
+  it('remap targets offer every other source name to unite with', () => {
+    const e = engine()
+    const draft = previewImport(STRONG, opts(e))
+    expect(uniteTargets(draft, 'Cable Wiggle')).toEqual([
+      'Bench Press (Barbell)',
+      'Barbell Full Squat',
     ])
   })
 })

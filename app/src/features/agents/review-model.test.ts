@@ -17,7 +17,9 @@ const ROW = {
 }
 
 describe('agent review', () => {
-  it('agent-attributed mutations list in app with reason', async () => {
+  // F10's "agent-attributed mutations list in app with reason" is NOT met: the server's agent
+  // mutation list has no reason field (contract Q4). Open owner item; no reason is shown or faked.
+  it('agent-attributed mutations list in app with the token name and what changed', async () => {
     const api = fakeApi({
       'GET /v1/agent-mutations?limit=50': {
         kind: 'ok',
