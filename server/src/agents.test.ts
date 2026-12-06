@@ -278,6 +278,39 @@ describe('F8 scoped agent tokens', () => {
     expect(tables(own.body.changes)).toContain('weigh_ins')
   })
 
+  it('the goal weight reaches only body:read tokens and the owner (D17)', async () => {
+    const goal = { value: 78, unit: 'kg' }
+    expect(
+      (await mutate(alice, 'updateSettings', { id: aliceId, patch: { goalWeight: goal } })).status,
+    ).toBe(200)
+    const settingsRowFor = async (token: string) => {
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      expect(res.status).toBe(200)
+      const changes = res.body.changes as { table: string; row?: Record<string, unknown> }[]
+      return changes.findLast((c) => c.table === 'settings')?.row
+    }
+    const plain = await mintToken(alice, ['training:read'])
+    expect(await settingsRowFor(plain.token)).toMatchObject({
+      displayName: 'Alice',
+      goalWeight: null,
+    })
+    const body = await mintToken(alice, ['training:read', 'body:read'])
+    expect(await settingsRowFor(body.token)).toMatchObject({ goalWeight: goal })
+    expect(await settingsRowFor(alice)).toMatchObject({ goalWeight: goal })
+
+    // A settings writer without body:read gets only the row id back, never the stored goal.
+    const writer = await mintToken(alice, ['settings:write', 'body:write'])
+    const echo = await mutate(writer.token, 'updateSettings', {
+      id: aliceId,
+      patch: { unit: 'lb' },
+    })
+    expect(echo.status).toBe(200)
+    expect(JSON.stringify(echo.body)).not.toContain('goalWeight')
+    expect(echo.body.result).toEqual({ id: aliceId })
+    for (const { id } of [plain, body, writer])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('a write-only body or nutrition token cannot learn which days already hold rows', async () => {
     const day = '2026-11-20'
     const weighIn = (id: string, source: 'manual' | 'health') => ({

@@ -186,13 +186,12 @@ const DEFAULT_NUTRITION_TARGETS = settingsRow.shape.nutritionTargets.parse(undef
 function visibleChange(actor: Actor, change: Change): Change | null {
   const scope = READ_SCOPE[change.table]
   if (scope !== undefined && !can(actor, scope, actor.userId)) return null
-  if (
-    change.table === 'settings' &&
-    change.op === 'put' &&
-    !can(actor, 'nutrition:read', actor.userId)
-  )
-    return { ...change, row: { ...change.row, nutritionTargets: DEFAULT_NUTRITION_TARGETS } }
-  return change
+  if (change.table !== 'settings' || change.op !== 'put') return change
+  // Settings fields that belong to a read scope read as their defaults without it.
+  const row = { ...change.row }
+  if (!can(actor, 'nutrition:read', actor.userId)) row.nutritionTargets = DEFAULT_NUTRITION_TARGETS
+  if (!can(actor, 'body:read', actor.userId)) row.goalWeight = null
+  return { ...change, row }
 }
 
 export function pullChanges(db: DatabaseSync, actor: Actor, cursor: number, limit: number) {
