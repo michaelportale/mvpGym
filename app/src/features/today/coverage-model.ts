@@ -15,7 +15,8 @@ import {
 import { words } from '../plan/custom-exercise-model.ts'
 import { type ScheduleWrite, writePlan } from '../plan/schedule-model.ts'
 import { lookupOf } from '../train/session-model.ts'
-import { coverageOf, type HomeCtx } from './home-model.ts'
+import { coverageOf } from './home-model.ts'
+import type { HomeCtx } from './today-text.ts'
 
 export interface CoverageRow {
   muscle: Muscle

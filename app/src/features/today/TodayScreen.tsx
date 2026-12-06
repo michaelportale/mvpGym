@@ -110,15 +110,15 @@ export function TodayScreen() {
               ))}
             </View>
           )}
-          {home.chips.length > 0 && (
-            <Button
-              variant="secondary"
-              title="Adjust ahead"
-              accessibilityHint="Lay the rest of this loop on the dates you have"
-              onPress={() => nav.push(<AdjustScreen />)}
-            />
-          )}
         </Card>
+      )}
+      {home.adjust && (
+        <Button
+          variant="secondary"
+          title="Adjust ahead"
+          accessibilityHint="Mark past planned days, or lay the rest of your loop on the dates you have"
+          onPress={() => nav.push(<AdjustScreen />)}
+        />
       )}
       <WeighInCard ctx={ctx} />
       <Card>

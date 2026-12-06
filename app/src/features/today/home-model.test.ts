@@ -110,4 +110,24 @@ describe('Today (§6)', () => {
       prs: ['Barbell Full Squat'],
     })
   })
+
+  it('adjust ahead is offered in rotation and for week-mode past days, open workout or not', () => {
+    const { engine, a, b, c } = three()
+    // No schedule: nothing to adjust or mark.
+    expect(homeView(engine.view(), ctx).adjust).toBe(false)
+    // Week mode with a planned past day and no log: the marks need the entry.
+    setMode(engine, 'week', { confirmed: false })
+    setWeekdayRoutine(engine, 'mon', a)
+    expect(homeView(engine.view(), ctx).adjust).toBe(true)
+    // Week mode with nothing planned in the last 7 days: no entry.
+    setWeekdayRoutine(engine, 'mon', null)
+    expect(homeView(engine.view(), ctx).adjust).toBe(false)
+    // Rotation with a loop: the preview needs it.
+    setMode(engine, 'rotation', { confirmed: false })
+    saveLoop(engine, [a, b, c], ctx)
+    expect(homeView(engine.view(), ctx).adjust).toBe(true)
+    // An open workout keeps it (marks still save; Accept says to finish first).
+    start(engine, a, NOW)
+    expect(homeView(engine.view(), ctx).adjust).toBe(true)
+  })
 })

@@ -31,13 +31,11 @@ import {
   startFromRoutine,
   workoutsOf,
 } from '../train/session-model.ts'
+import { adjustOffered } from './adjust-model.ts'
+import { type HomeCtx, minutesText } from './today-text.ts'
 
-export interface HomeCtx {
-  /** Now, ISO with the device offset. */
-  nowIso: string
-  /** The device's local date. */
-  today: string
-}
+export type { HomeCtx } from './today-text.ts'
+export { minutesText } from './today-text.ts'
 
 export type NextCard =
   | { kind: 'start'; routineId: string; title: string; detail: string; estimate: string | null }
@@ -76,11 +74,8 @@ export interface HomeView {
   summary: SummaryCard
   tally: string | null
   glance: GlanceCard | null
-}
-
-/** "About 55 min" for a whole number of seconds. */
-export function minutesText(seconds: number): string {
-  return `About ${Math.max(1, Math.round(seconds / 60))} min`
+  /** Show the Adjust entry: a loop to lay out, or past planned days to mark. */
+  adjust: boolean
 }
 
 /** "45 min", "1 h", "1 h 5 min". */
@@ -235,6 +230,7 @@ export function homeView(view: RowReader, ctx: HomeCtx): HomeView {
     summary: summaryOf(view, ctx),
     tally: tallyOf(view, plan, ctx),
     glance: glanceOf(view, ctx),
+    adjust: adjustOffered(view, ctx),
   }
 }
 

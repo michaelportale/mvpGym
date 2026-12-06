@@ -10,7 +10,6 @@ import {
   estimateDuration,
   markDay,
   OVERRIDE_WINDOW_DAYS,
-  type Plan,
   type Proposal,
   proposeAdjustment,
   type RowReader,
@@ -22,7 +21,7 @@ import {
 } from '@gym-next/core'
 import { DAY_NAME, planOf, type ScheduleWrite, writePlan } from '../plan/schedule-model.ts'
 import { activeWorkoutId, lookupOf, routinesOf, workoutsOf } from '../train/session-model.ts'
-import { type HomeCtx, minutesText } from './home-model.ts'
+import { type HomeCtx, minutesText } from './today-text.ts'
 
 export interface AdjustDraft {
   /** Available dates, today to today + 13. */
@@ -151,12 +150,8 @@ export function adjustPreview(
   }
   const all = proposeAdjustment({ ...input, plan, availableDates: [] })
   const skipped = new Set(draft.skipped)
-  // Dropping a routine from this preview only: the loop itself is not changed.
-  const kept: Plan = {
-    ...plan,
-    loop: { ...plan.loop, routineIds: plan.loop.routineIds.filter((id) => !skipped.has(id)) },
-  }
-  const proposal = proposeAdjustment({ ...input, plan: kept })
+  // Dropped for this preview only: skipped, never counted as done (the loop is unchanged).
+  const proposal = proposeAdjustment({ ...input, plan, skip: draft.skipped })
   const rows = proposal.assignments.map((a): AdjustRow => {
     const routine = routines.find((r) => r.id === a.routineId) ?? { items: [] }
     const deferred = new Set(a.deferredItems)
@@ -281,4 +276,19 @@ export function markPastDay(
     const result = markDay(plan, date, mark, ctx.today)
     return result.ok ? result.patch : { status: 'refused', reason: 'Pick a past day.' }
   })
+}
+
+/**
+ * Today shows the Adjust entry when there is something to do there: a rotation loop to lay out,
+ * or past planned days to mark (week mode). An open workout does not hide it: marks still save
+ * and Accept explains that the workout must be finished first.
+ */
+export function adjustOffered(view: RowReader, ctx: HomeCtx): boolean {
+  const plan = planOf(view)
+  if (plan === null) return false
+  if (plan.mode === 'rotation') {
+    const live = new Set(routinesOf(view).map((r) => r.id))
+    if (plan.loop.routineIds.some((id) => live.has(id))) return true
+  }
+  return pastDays(view, ctx).length > 0
 }

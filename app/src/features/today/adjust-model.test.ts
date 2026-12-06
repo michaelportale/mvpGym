@@ -49,6 +49,20 @@ describe('adjust ahead (§9)', () => {
     expect(planOf(engine.view())?.overrides).toEqual({})
   })
 
+  it('dropping every remaining routine proposes nothing and never a routine already done', () => {
+    const { engine, b, c } = loop()
+    let draft = reduceAdjust(adjustInit(), { kind: 'date', date: '2026-12-07' })
+    draft = reduceAdjust(draft, { kind: 'skip', routineId: b })
+    draft = reduceAdjust(draft, { kind: 'skip', routineId: c })
+    const preview = adjustPreview(engine.view(), draft, ctx)
+    expect(preview?.rows).toEqual([])
+    expect(preview?.deferred).toEqual([])
+    expect(preview?.remaining.map((r) => [r.routineId, r.skipped])).toEqual([
+      [b, true],
+      [c, true],
+    ])
+  })
+
   it('accept is refused while a workout is open', () => {
     const { engine, b } = loop()
     const draft = reduceAdjust(adjustInit(), { kind: 'date', date: '2026-12-07' })
