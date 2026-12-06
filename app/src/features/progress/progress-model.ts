@@ -25,6 +25,7 @@ import {
   roundToIncrement,
   type SetLog,
   STRENGTH_TREND_WEEKS,
+  settingsRow,
   strengthTrend,
   type Unit,
   type WeekStart,
@@ -83,8 +84,10 @@ export interface BodySection {
   dots: DayValue[]
   /** The 7-day average at each drawn weigh-in; empty with fewer than 3 weigh-ins. */
   line: DayValue[]
-  /** A goal-weight level in the settings unit; null until a goal can be set. */
+  /** The goal weight (D17) in the settings unit, drawn as a level; null without a goal. */
   goal: number | null
+  /** "2.3 kg to go toward your goal of 78 kg.", "At your goal of 78 kg.", or null. */
+  goalText: string | null
   /** Signed changes in the settings unit; a change that cannot be computed is left out. */
   changes: { label: string; value: string }[]
   /** "Log 2 more weigh-ins to see a trend.", or null with enough. */
@@ -219,15 +222,37 @@ function memo<R>(): (deps: Deps, compute: () => R) => R {
 // ---------------------------------------------------------------------------------------------
 // Sections
 
-function settingsOf(view: RowReader): { unit: Unit; weekStart: WeekStart } {
+function settingsOf(view: RowReader): {
+  unit: Unit
+  weekStart: WeekStart
+  goalKg: number | null
+} {
   const row = view.list('settings')[0]
+  const settings = row === undefined ? null : settingsRow.safeParse(row)
+  const goal = settings?.success === true ? settings.data.goalWeight : null
   return {
     unit: row?.unit === 'lb' ? 'lb' : 'kg',
     weekStart: row?.weekStart === 'sunday' ? 'sunday' : 'monday',
+    goalKg: goal === null ? null : convert(goal.value, goal.unit, 'kg'),
   }
 }
 
-function bodySection(view: RowReader, unit: Unit, ctx: ProgressCtx): BodySection {
+/** How far the latest reading (the 7-day line's when drawn) is from the goal, in words. */
+function goalTextOf(latest: number | null, goal: number | null, unit: Unit): string | null {
+  if (goal === null) return null
+  const target = valueText(goal, unit)
+  if (latest === null) return `Your goal is ${target}.`
+  const gap = Math.abs(latest - goal)
+  if (cleanNumber(roundToIncrement(gap, 0.1)) === 0) return `At your goal of ${target}.`
+  return `${valueText(gap, unit)} to go toward your goal of ${target}.`
+}
+
+function bodySection(
+  view: RowReader,
+  unit: Unit,
+  goalKg: number | null,
+  ctx: ProgressCtx,
+): BodySection {
   const weighIns = view.list('weigh_ins').map((row) => weighInRow.parse(row))
   const built = bodyweightView(weighIns, {
     now: Date.parse(ctx.nowIso),
@@ -243,14 +268,18 @@ function bodySection(view: RowReader, unit: Unit, ctx: ProgressCtx): BodySection
   if (built.change30 !== null)
     changes.push({ label: '30 days', value: signedText(built.change30, unit) })
   const missing = MIN_TREND_WEIGH_INS - weighIns.length
+  const goal = goalKg === null ? null : inUnit(goalKg)
+  const newest = built.last7[0]
+  const latest = line.at(-1)?.value ?? (newest === undefined ? null : inUnit(newest.kg))
   return {
     unit,
     dots,
     line,
-    goal: null,
+    goal,
+    goalText: goalTextOf(latest, goal, unit),
     changes,
     needMore: built.enough ? null : `Log ${plural(missing, 'more weigh-in')} to see a trend.`,
-    summary: bodySummary(dots, line, ctx.range, unit),
+    summary: bodySummary(dots, line, ctx.range, unit, goal),
     last7: built.last7.map((p) => ({
       day: p.day,
       date: sessionDate(p.day),
@@ -266,6 +295,7 @@ function bodySummary(
   line: readonly DayValue[],
   range: Range,
   unit: Unit,
+  goal: number | null,
 ): string {
   const span = (points: readonly DayValue[]) => {
     const first = points[0]
@@ -278,9 +308,10 @@ function bodySummary(
   }
   if (dots.length === 0) return 'Body weight chart, no weigh-ins in this range.'
   const count = plural(dots.length, 'weigh-in')
+  const goalPart = goal === null ? '' : ` Goal ${valueText(goal, unit)}.`
   if (line.length === 0)
-    return `Body weight chart, ${count}: ${span(dots)}. Not enough for a trend yet.`
-  return `Body weight chart, ${RANGE_WORDS[range]}, ${count}: 7-day average ${span(line)}.`
+    return `Body weight chart, ${count}: ${span(dots)}. Not enough for a trend yet.${goalPart}`
+  return `Body weight chart, ${RANGE_WORDS[range]}, ${count}: 7-day average ${span(line)}.${goalPart}`
 }
 
 function strengthSection(
@@ -429,7 +460,7 @@ export function createProgressModel(): ProgressModel {
   const balance = memo<BalanceSection>()
   return {
     build(view, ctx) {
-      const { unit, weekStart } = settingsOf(view)
+      const { unit, weekStart, goalKg } = settingsOf(view)
       const rows = {
         workouts: view.list('workouts'),
         sets: view.list('sets'),
@@ -449,8 +480,8 @@ export function createProgressModel(): ProgressModel {
         view.list('routine_items'),
       ] as const
       return {
-        body: body([view.list('weigh_ins'), unit, ctx.today, ctx.range], () =>
-          bodySection(view, unit, ctx),
+        body: body([view.list('weigh_ins'), unit, goalKg, ctx.today, ctx.range], () =>
+          bodySection(view, unit, goalKg, ctx),
         ),
         strength: strength([base, unit, ctx.today], () =>
           strengthSection(base.workouts, base.lookup, unit, ctx.nowIso),

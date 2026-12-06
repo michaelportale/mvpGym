@@ -5,7 +5,13 @@ import { appServerUrl } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, confirm, Empty, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
 import { TrainPrefsCard } from '../train/TrainPrefsCard.tsx'
-import { type Account, accountFrom, displayNameError } from './account.ts'
+import {
+  type Account,
+  accountFrom,
+  displayNameError,
+  goalWeightOf,
+  saveGoalWeight,
+} from './account.ts'
 
 const UNITS = [
   { unit: 'kg', title: 'Kilograms' },
@@ -21,7 +27,10 @@ export function SettingsScreen() {
       {account === null ? (
         <Empty title="Loading your account" message="Your settings arrive with the first sync." />
       ) : (
-        <AccountCard account={account} />
+        <>
+          <AccountCard account={account} />
+          <GoalCard account={account} />
+        </>
       )}
       <TrainPrefsCard />
       <Card>
@@ -107,6 +116,53 @@ function AccountCard({ account }: { account: Account }) {
           />
         ))}
       </View>
+    </Card>
+  )
+}
+
+/** D17: the goal weight drawn on Progress's body-weight chart; blank means no goal. */
+function GoalCard({ account }: { account: Account }) {
+  const host = useHost()
+  const view = useView()
+  const announcer = useAnnouncer()
+  const saved = goalWeightOf(view.list('settings'), account.unit)
+  const [typed, setTyped] = useState(saved)
+  const [error, setError] = useState<string | null>(null)
+  // A sync (or a unit change) that brings a new goal replaces the draft.
+  useEffect(() => setTyped(saved), [saved])
+
+  function save() {
+    if (typed.trim() === saved) return
+    const result = saveGoalWeight(host.engine, account.id, typed, account.unit)
+    if (result.status === 'saved') {
+      setError(null)
+      announcer.success(typed.trim() === '' ? 'Goal weight cleared' : 'Goal weight saved')
+      return
+    }
+    const message =
+      result.status === 'refused' ? result.reason : 'Not saved. Your phone could not store it.'
+    setError(message)
+    announcer.failure(message)
+  }
+
+  return (
+    <Card>
+      <Text variant="headline" accessibilityRole="header">
+        Body weight goal
+      </Text>
+      <TextField
+        label={`Goal weight in ${account.unit}`}
+        value={typed}
+        onChangeText={setTyped}
+        onEndEditing={save}
+        keyboardType="decimal-pad"
+        returnKeyType="done"
+        placeholder="None"
+        error={error}
+      />
+      <Text variant="caption" tone="secondary">
+        Shown as a dashed line on the Progress body-weight chart. Leave blank for no goal.
+      </Text>
     </Card>
   )
 }

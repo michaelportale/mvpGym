@@ -103,6 +103,43 @@ describe('progress model: body weight (A8 §1.1)', () => {
     expect(body.summary).toMatch(/^Body weight chart, 3 months, 4 weigh-ins: 7-day average /)
   })
 
+  it('the goal line and "toward your goal" text show when a goal is set', () => {
+    const s = withSettings(onDb(), {})
+    const id = s.engine.view().list('settings')[0]?.id
+    s.engine.mutate('updateSettings', { id, patch: { goalWeight: { value: 78, unit: 'kg' } } })
+    const model = createProgressModel()
+    expect(model.build(s.engine.view(), ctx).body).toMatchObject({
+      goal: 78,
+      goalText: 'Your goal is 78 kg.',
+    })
+    for (const [day, kg] of [
+      ['2026-12-01', 80],
+      ['2026-12-02', 80],
+      ['2026-12-03', 81],
+    ] as const)
+      weighIn(s.engine, day, kg)
+    const body = model.build(s.engine.view(), ctx).body
+    expect(body.goal).toBe(78)
+    expect(body.goalText).toBe('2.3 kg to go toward your goal of 78 kg.')
+    expect(body.summary).toMatch(/ Goal 78 kg\.$/)
+    s.engine.mutate('updateSettings', {
+      id,
+      patch: { unit: 'lb', goalWeight: { value: 180, unit: 'lb' } },
+    })
+    const lb = model.build(s.engine.view(), ctx).body
+    expect(lb.goal).toBe(180)
+    expect(lb.goalText).toBe('2.9 lb to go toward your goal of 180 lb.')
+  })
+
+  it('without a goal there is no goal line or text', () => {
+    const { engine } = onDb()
+    weighIn(engine, '2026-12-01', 80)
+    expect(createProgressModel().build(engine.view(), ctx).body).toMatchObject({
+      goal: null,
+      goalText: null,
+    })
+  })
+
   it('range chips cut what is drawn, 3M by default, and All draws everything', () => {
     const { engine } = onDb()
     weighIn(engine, '2026-01-10', 90)

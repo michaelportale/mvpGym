@@ -102,6 +102,7 @@ function BodyCard({
           />
         )}
         {body.needMore !== null && <Text tone="secondary">{body.needMore}</Text>}
+        {body.goalText !== null && <Text>{body.goalText}</Text>}
         {body.changes.map((change) => (
           <ListRow key={change.label} title={change.label} value={change.value} />
         ))}
