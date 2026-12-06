@@ -96,11 +96,19 @@ export const useHaptics = (): Haptics => useApp().haptics
  * caches the view, so reading it per render is cheap.
  */
 export function useView(): RowReader {
-  const { host, viewVersion } = useApp()
+  useViewVersion()
+  return useApp().host.engine.view()
+}
+
+/**
+ * The view version this screen sees, with the same re-rendering as `useView`. The cached view can
+ * be the same object after a mutate, so a memo or effect over the view lists this as a dependency.
+ */
+export function useViewVersion(): number {
+  const { viewVersion } = useApp()
   const { onScreen } = useNav()
   const gated = useMemo(() => gateVersion(viewVersion, onScreen), [viewVersion, onScreen])
-  useSyncExternalStore(gated.subscribe, gated.get)
-  return host.engine.view()
+  return useSyncExternalStore(gated.subscribe, gated.get)
 }
 
 /** `Date.now()`, refreshed every `intervalMs`. */

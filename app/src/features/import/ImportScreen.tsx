@@ -1,7 +1,7 @@
 import type { ExerciseMapping } from '@gym-next/core'
 import { useMemo, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
+import { useAnnouncer, useHost, useView, useViewVersion } from '../../app-context.tsx'
 import { pickTextFile } from '../../native/pick-file.ts'
 import { randomBytes } from '../../random.ts'
 import { spacing } from '../../theme/tokens.ts'
@@ -24,6 +24,7 @@ const offsetOn = (date: string) => deviceOffset(Date.parse(`${date}T12:00:00`))
 export function ImportScreen() {
   const host = useHost()
   const view = useView()
+  const viewVersion = useViewVersion()
   const unit = useUnit()
   const announcer = useAnnouncer()
   const [app, setApp] = useState<string>('strong')
@@ -35,6 +36,8 @@ export function ImportScreen() {
   const [picking, setPicking] = useState<string | null>(null)
 
   // Recomputed from the current data, so after Import the same file previews as all duplicates.
+  // The cached view keeps its identity across a mutate, so the view version drives the recompute.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: viewVersion marks a changed view
   const draft: ImportDraft | null = useMemo(
     () =>
       file === null
@@ -48,7 +51,7 @@ export function ImportScreen() {
             offsetOn,
             mapping,
           }),
-    [file, app, unit, view, mapping],
+    [file, app, unit, view, viewVersion, mapping],
   )
 
   async function pick() {
