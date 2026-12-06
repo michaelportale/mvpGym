@@ -9,7 +9,9 @@ import {
   removeSupplement,
   saveDay,
   saveTarget,
+  saveTargetEdit,
   supplementsFor,
+  targetDrafts,
   tickSupplement,
   todayCard,
   weekCard,
@@ -149,6 +151,30 @@ describe('nutrition entry', () => {
     expect(settings?.nutritionTargets).toEqual({
       training: { kcal: null, proteinG: 160, fiberG: null },
       rest: noTargets,
+    })
+  })
+})
+
+describe('nutrition targets sheet', () => {
+  it('a target changed after the sheet opened is not cleared by blurring its untouched field', () => {
+    const { engine } = seeded()
+    const opened = targetDrafts(engine.view())
+    // An agent (or another device) sets the target while the sheet is open.
+    saveTarget(engine, 'training', 'kcal', '2500')
+    const before = engine.pending().length
+    expect(saveTargetEdit(engine, opened, opened, 'training', 'kcal')).toEqual({
+      status: 'unchanged',
+    })
+    expect(engine.pending()).toHaveLength(before)
+    expect(engine.view().list('settings')[0]?.nutritionTargets).toMatchObject({
+      training: { kcal: 2500 },
+    })
+    const typed = { ...opened, training: { ...opened.training, proteinG: '160' } }
+    expect(saveTargetEdit(engine, opened, typed, 'training', 'proteinG')).toEqual({
+      status: 'saved',
+    })
+    expect(engine.view().list('settings')[0]?.nutritionTargets).toMatchObject({
+      training: { kcal: 2500, proteinG: 160 },
     })
   })
 })

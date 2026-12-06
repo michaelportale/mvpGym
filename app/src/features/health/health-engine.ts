@@ -54,6 +54,14 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
   let generation = 0
   let running: Promise<void> | null = null
   let again = false
+  /** Adapter saves still in flight; remove-all waits for them so none lands after it. */
+  const saving = new Set<Promise<void>>()
+  const tracked = (p: Promise<void>): Promise<void> => {
+    const done = p.catch(() => {})
+    saving.add(done)
+    void done.finally(() => saving.delete(done))
+    return p
+  }
 
   const live = (gen: number) => gen === generation && store.state().enabled
   const guard = (gen: number) => {
@@ -88,7 +96,7 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
         }
         store.putLink(link) // before the adapter call, so a retry reuses this version
         try {
-          await save(action)
+          await tracked(save(action))
           if (gen === generation) store.putLink({ ...link, state: 'exported' })
         } catch (error) {
           if (gen === generation) store.putLink({ ...link, error: message(error) })
@@ -229,6 +237,8 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
       store.setState({ enabled: false })
       if (!remove) return
       try {
+        // A save already handed to Health could land after the delete and be left behind.
+        await Promise.all([...saving])
         await port.deleteAllOwn()
         store.transaction(() => {
           store.clearLinks()

@@ -29,7 +29,7 @@ import {
   type NutritionWrite,
   removeSupplement,
   saveDay,
-  saveTarget,
+  saveTargetEdit,
   supplementsFor,
   TARGET_FIELDS,
   targetDrafts,
@@ -93,7 +93,7 @@ export function NutritionScreen() {
       {editing !== null && (
         <DaySheet day={editing} today={ctx.today} onClose={() => setEditing(null)} />
       )}
-      <TargetsSheet visible={targets} onClose={() => setTargets(false)} />
+      {targets && <TargetsSheet onClose={() => setTargets(false)} />}
     </Screen>
   )
 }
@@ -285,14 +285,15 @@ function HistoryCard({ today, onEdit }: { today: string; onEdit: (day: string) =
   )
 }
 
-function TargetsSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+/** Mounted only while open, so its draft starts from the current targets each time. */
+function TargetsSheet({ onClose }: { onClose: () => void }) {
   const host = useHost()
-  const view = useView()
-  const saved = targetDrafts(view)
-  const [typed, setTyped] = useState(saved)
+  // What this sheet last saw or wrote per field: an edit is compared with it, not with sync.
+  const [opened, setOpened] = useState(() => targetDrafts(host.engine.view()))
+  const [typed, setTyped] = useState(opened)
   const { error, report } = useReport()
   return (
-    <Sheet visible={visible} title="Targets" onClose={onClose}>
+    <Sheet visible title="Targets" onClose={onClose}>
       {DAY_TYPES.map((type) => (
         <View key={type} style={styles.group}>
           <Text variant="secondary" tone="secondary" accessibilityRole="header">
@@ -309,8 +310,10 @@ function TargetsSheet({ visible, onClose }: { visible: boolean; onClose: () => v
                 setTyped({ ...typed, [type]: { ...typed[type], [field]: text } })
               }
               onEndEditing={() => {
-                if (typed[type][field].trim() === saved[type][field]) return
-                report(saveTarget(host.engine, type, field, typed[type][field]), 'Target saved')
+                const result = saveTargetEdit(host.engine, opened, typed, type, field)
+                if (result.status === 'unchanged') return
+                if (report(result, 'Target saved'))
+                  setOpened({ ...opened, [type]: { ...opened[type], [field]: typed[type][field] } })
               }}
             />
           ))}

@@ -274,6 +274,22 @@ export function saveTarget(
   )
 }
 
+/**
+ * Saves one target from the targets sheet only when the user changed it since the sheet opened
+ * (`opened` is the sheet's starting draft). An untouched field writes nothing, so a target that
+ * changed meanwhile (a sync or an agent) is never overwritten by a stale draft.
+ */
+export function saveTargetEdit(
+  engine: SyncEngine,
+  opened: Record<DayType, Record<TargetField, string>>,
+  typed: Record<DayType, Record<TargetField, string>>,
+  dayType: DayType,
+  field: TargetField,
+): NutritionWrite | { status: 'unchanged' } {
+  if (typed[dayType][field].trim() === opened[dayType][field].trim()) return { status: 'unchanged' }
+  return saveTarget(engine, dayType, field, typed[dayType][field])
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const dayMonth = (day: string) =>
   `${Number(day.slice(8, 10))} ${MONTHS[Number(day.slice(5, 7)) - 1] ?? ''}`

@@ -185,6 +185,23 @@ describe('health engine', () => {
     expect(box.engine.view().list('weigh_ins')).toHaveLength(1)
   })
 
+  it('engine: remove-all waits for a save in flight so nothing it wrote is left behind', async () => {
+    const { health, port, store, workout } = setup()
+    workout()
+    const gate = deferred()
+    port.gate = gate.promise
+    const enabled = health.enable()
+    await settle()
+    expect(saves(port.calls)).toHaveLength(1)
+    const removed = health.disable({ remove: true })
+    await settle()
+    gate.release()
+    await Promise.all([enabled, removed])
+    expect(port.calls.at(-1)).toBe('deleteAllOwn')
+    expect(port.objects.size).toBe(0)
+    expect(store.links()).toEqual([])
+  })
+
   it('engine: disable without remove keeps links; enabling again saves nothing', async () => {
     const { health, port, store, workout } = setup()
     workout()
