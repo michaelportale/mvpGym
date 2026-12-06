@@ -119,8 +119,8 @@ const SWAP_REFUSED = {
   per_side: 'That exercise is logged one side at a time and this one is not, so it cannot swap in.',
   unknown_exercise: 'That exercise is no longer available.',
   same_exercise: 'That is the exercise you are doing. Pick a different one to swap in.',
-  open_under_logged:
-    'A drop, burst or other side still hangs off a logged set. Log or delete it first, then swap.',
+  half_logged:
+    'A drop, burst or side of a pair is logged and its partner is not. Log or delete the rest first, then swap.',
 } as const
 
 const REFUSED_TEXT = {

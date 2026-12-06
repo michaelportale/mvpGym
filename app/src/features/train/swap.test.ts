@@ -73,7 +73,7 @@ describe('explained replacements in a workout (§10)', () => {
     const before = rows(s)
     expect(swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })).toEqual({
       status: 'refused',
-      reason: 'open_under_logged',
+      reason: 'half_logged',
     })
     expect(rows(s)).toEqual(before)
   })
@@ -101,7 +101,55 @@ describe('explained replacements in a workout (§10)', () => {
     ).toBe('logged')
     expect(swapInWorkout(s.engine, workoutId, split, other, { now, store: s.store })).toEqual({
       status: 'refused',
-      reason: 'open_under_logged',
+      reason: 'half_logged',
+    })
+  })
+
+  it('a logged drop under an open set refuses the swap with its reason and changes nothing', () => {
+    const s = benchSession(2)
+    const first = rows(s)[0]?.id ?? ''
+    expect(addDrop(s.engine, first, { newId }, { now }).status).toBe('saved')
+    const drop = String(rows(s).find((row) => row.parentId === first)?.id)
+    expect(
+      completeSet(
+        s.engine,
+        drop,
+        { load: { value: 60, unit: 'kg' }, reps: 8 },
+        { now, confirmed: true },
+      ).status,
+    ).toBe('logged')
+    const before = rows(s)
+    expect(swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'half_logged',
+    })
+    expect(rows(s)).toEqual(before)
+  })
+
+  it('a logged right side under an open left side refuses the swap with its reason', () => {
+    const s = onDb()
+    const split = perSideExercise(s.engine)
+    const other = perSideExercise(s.engine)
+    const { routineId } = routine(s.engine, [{ exerciseId: split, sets: 2 }])
+    const workoutId = start(s.engine, routineId)
+    const pair = s.engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === workoutId)
+      .sort((a, b) => Number(a.position) - Number(b.position))
+    const right = String(pair[1]?.id)
+    expect(pair[1]?.parentId).toBe(pair[0]?.id)
+    expect(
+      completeSet(
+        s.engine,
+        right,
+        { load: { value: 20, unit: 'kg' }, reps: 8 },
+        { now, confirmed: true },
+      ).status,
+    ).toBe('logged')
+    expect(swapInWorkout(s.engine, workoutId, split, other, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'half_logged',
     })
   })
 

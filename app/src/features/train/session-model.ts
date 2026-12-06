@@ -1873,17 +1873,12 @@ export type SwapResult =
   /** Nothing left to swap (every set is logged), or the exercise is not in this session. */
   /** `same_exercise`: swapping for itself would only overwrite the planned loads. */
   /**
-   * `open_under_logged`: an undone drop or burst under a logged set, or the undone side of a
-   * half-logged pair, belongs to that logged set and must share its exercise.
+   * `half_logged`: a parent and its child (a drop or burst under its set, or a per-side pair) are
+   * split between logged and undone; a child must share its parent's exercise, so neither moves.
    */
   | {
       status: 'refused'
-      reason:
-        | 'nothing_left'
-        | 'per_side'
-        | 'unknown_exercise'
-        | 'same_exercise'
-        | 'open_under_logged'
+      reason: 'nothing_left' | 'per_side' | 'unknown_exercise' | 'same_exercise' | 'half_logged'
     }
 
 /**
@@ -1910,10 +1905,13 @@ export function swapInWorkout(
     (row) => row.exerciseId === fromExerciseId && row.completedAt === null,
   )
   if (open.length === 0) return { status: 'refused', reason: 'nothing_left' }
-  // A child row must share its parent's exercise (store rules); a logged parent keeps its own.
+  // A child row must share its parent's exercise, and store rules check only a written row's own
+  // parent, so a swap that moves one side of a parent-child link and not the other is refused.
   const swapped = new Set(open.map((row) => row.id))
-  if (open.some((row) => row.parentId != null && !swapped.has(row.parentId)))
-    return { status: 'refused', reason: 'open_under_logged' }
+  const split = setRowsOf(view, workoutId).some(
+    (row) => row.parentId != null && swapped.has(row.id) !== swapped.has(row.parentId),
+  )
+  if (split) return { status: 'refused', reason: 'half_logged' }
   const prefill = swapPrefill(view, toExerciseId)
   return guarded(engine, workoutId, opts, () => {
     const result = transact(engine, workoutId, (w) => {
