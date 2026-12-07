@@ -7,8 +7,12 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
-      "bundleIdentifier": "com.mvpgym.app",
-      "supportsTablet": false
+      "bundleIdentifier": "io.github.michaelportale.opengym",
+      "supportsTablet": false,
+      "buildNumber": "2",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "plugins": [
       [
