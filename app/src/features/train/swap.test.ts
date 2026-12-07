@@ -14,12 +14,14 @@ import {
 } from './session-model.ts'
 import {
   BENCH,
+  CURL,
   history,
   newId,
   onDb,
   perSideExercise,
   relaunch,
   routine,
+  type Session,
   SQUAT,
   start,
   view,
@@ -410,5 +412,27 @@ describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
     expect(warmupPrompt(swapped.engine.view(), swapped.workoutId, swapped.key, [])).not.toEqual(
       ramp,
     )
+  })
+})
+
+describe('the swap record follows the swapped rows (PR #16 review)', () => {
+  const items = (s: { engine: Session['engine']; store: Session['store'] }, workoutId: string) =>
+    view(s.engine, workoutId, s.store).groups.map((g) => [g.exerciseId, g.item?.exerciseId ?? null])
+
+  it('a block that was never swapped keeps its own item', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [
+      { exerciseId: BENCH },
+      { exerciseId: CURL },
+      { exerciseId: DB_BENCH },
+    ])
+    const workoutId = start(s.engine, routineId)
+    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    expect(items(s, workoutId)).toEqual([
+      [DB_BENCH, BENCH],
+      [CURL, CURL],
+      [DB_BENCH, DB_BENCH],
+    ])
+    expect(missingItems(s.engine.view(), workoutId, s.store)).toEqual([])
   })
 })
