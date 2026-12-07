@@ -1,5 +1,10 @@
-// Native adapter for health.ts over @kingstinct/react-native-healthkit. Nothing here runs under
-// Vitest; the sync rules live in features/health and are tested against createFakeHealth.
+// Native adapter for health.ts over @kingstinct/react-native-healthkit. The sync rules live in
+// features/health and are tested against createFakeHealth; expo-health.test.ts covers only how
+// this adapter reads the library's answers.
+//
+// A re-save at the same sync id and version is idempotent: HealthKit replaces the object and
+// raises no error (checked on the iOS 26.5 simulator: one live object afterwards), so there is
+// no duplicate error to catch here.
 import HealthKit, {
   AuthorizationStatus,
   ComparisonPredicateOperator,
@@ -64,7 +69,7 @@ export function createExpoHealth(): HealthPort | null {
     },
 
     async saveWorkout(workout) {
-      await HealthKit.saveWorkoutSample(
+      const saved = await HealthKit.saveWorkoutSample(
         WorkoutActivityType.traditionalStrengthTraining,
         [],
         new Date(workout.start),
@@ -77,15 +82,21 @@ export function createExpoHealth(): HealthPort | null {
           [VOLUME_PARTIAL]: workout.partial,
         },
       )
+      if (!saved) throw new Error('Apple Health: workout not saved')
     },
 
     async saveBodyMass(sample) {
       const at = new Date(sample.at)
-      await HealthKit.saveQuantitySample(BODY_MASS, sample.load.unit, sample.load.value, at, at, {
-        [SYNC_ID]: sample.syncId,
-        [SYNC_VERSION]: sample.version,
-        [USER_ENTERED]: true,
-      })
+      // The bridge resolves undefined when HealthKit reports no error but did not save.
+      const saved = await HealthKit.saveQuantitySample(
+        BODY_MASS,
+        sample.load.unit,
+        sample.load.value,
+        at,
+        at,
+        { [SYNC_ID]: sample.syncId, [SYNC_VERSION]: sample.version, [USER_ENTERED]: true },
+      )
+      if (!saved) throw new Error('Apple Health: weigh-in not saved')
     },
 
     async deleteBySyncId(syncId) {
