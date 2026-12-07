@@ -4,7 +4,10 @@
 #
 # Reads DEPLOY_HOST (ssh target, e.g. user@host) from .deploy.env at the repo root (git-ignored).
 # Host layout (under ~/Library/Application Support/gym-next): node/<version>/, releases/<sha>/,
-# data/app.db, bin/nightly-backup.sh, and the launchd agent dev.gym-next.server.
+# data/app.db, bin/nightly-backup.sh, bin/run-server.sh, and the launchd agent
+# dev.gym-next.server, which runs bin/run-server.sh <release>/server/src/main.ts with Node in
+# GYM_NEXT_NODE. run-server.sh loads secrets.env (WHOOP settings, written on the host by
+# whoop-secrets.sh) when present; deploys install the wrapper but never read or write secrets.env.
 # HEALTH_PATH (default /openapi.json) must answer 200 after the restart; set it to a missing path
 # to rehearse a rollback (the rollback itself is always checked on /openapi.json).
 set -eu
@@ -28,7 +31,7 @@ say "deploying $(git log -1 --format='%h %s' "$SHA")"
 STAGE=$(mktemp -d)
 trap 'rm -rf -- "$STAGE"' EXIT
 git archive "$SHA" core server mcp package.json package-lock.json scripts/backup.ts \
-  scripts/restore-check.ts | tar -x -C "$STAGE"
+  scripts/restore-check.ts scripts/deploy/run-server.sh | tar -x -C "$STAGE"
 (cd "$STAGE" && npm ci --omit=dev --silent --no-audit --no-fund)
 
 # 2. Copy it to the host. A release folder is never changed after it is copied.
@@ -47,6 +50,8 @@ set -eu
 G="$HOME/Library/Application Support/gym-next"
 PLIST="$HOME/Library/LaunchAgents/dev.gym-next.server.plist"
 ARG=':ProgramArguments:1'
+WRAPPER="$G/bin/run-server.sh"
+PB=/usr/libexec/PlistBuddy
 PORT=$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:PORT' "$PLIST")
 OLD=$(/usr/libexec/PlistBuddy -c "Print $ARG" "$PLIST")
 NEW="$G/releases/$SHA/server/src/main.ts"
@@ -76,13 +81,27 @@ fi
 out=$(zsh "$G/bin/nightly-backup.sh") || { print -r -- "$out"; say "backup failed: not deploying"; exit 1; }
 say "${out%%$'\n'*}"
 
-/usr/libexec/PlistBuddy -c "Set $ARG $NEW" "$PLIST"
+# Install or refresh the wrapper (atomic rename), then point the agent at it. The first time,
+# Node moves from the program slot to GYM_NEXT_NODE. The previous plist is kept for rollback.
+cp "$PLIST" "$PLIST.prev"
+install -m 700 "$G/releases/$SHA/scripts/deploy/run-server.sh" "$WRAPPER.new"
+mv -f "$WRAPPER.new" "$WRAPPER"
+PROGRAM=$($PB -c 'Print :ProgramArguments:0' "$PLIST")
+if [[ $PROGRAM != "$WRAPPER" ]]; then
+  $PB -c 'Print :EnvironmentVariables' "$PLIST" >/dev/null 2>&1 ||
+    $PB -c 'Add :EnvironmentVariables dict' "$PLIST"
+  $PB -c 'Delete :EnvironmentVariables:GYM_NEXT_NODE' "$PLIST" 2>/dev/null || true
+  $PB -c "Add :EnvironmentVariables:GYM_NEXT_NODE string $PROGRAM" "$PLIST"
+  $PB -c "Set :ProgramArguments:0 $WRAPPER" "$PLIST"
+  say "launchd agent now starts through bin/run-server.sh"
+fi
+$PB -c "Set $ARG $NEW" "$PLIST"
 restart || { say "restart failed"; }
 if healthy "$HEALTH_PATH"; then
   say "healthy on $SHA"
 else
   say "health check failed: rolling back to ${OLD:h:h:h:t}"
-  /usr/libexec/PlistBuddy -c "Set $ARG $OLD" "$PLIST"
+  cp "$PLIST.prev" "$PLIST"
   restart
   if healthy /openapi.json; then
     say "rolled back. If the new release migrated the database, restore the backup above."
