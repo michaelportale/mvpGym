@@ -8,7 +8,7 @@ import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Empty, ListRow, Screen, Text } from '../../ui/index.ts'
 import { ExportCard } from '../diagnostics/DiagnosticsScreen.tsx'
-import { clockText, displayLoad, loadText, wallTime } from './format.ts'
+import { clockText, displayLoad, loadText, prSetText, wallTime } from './format.ts'
 import { nextTimeLines, nextTimeReason } from './next-time.ts'
 import { finishSummary } from './session-model.ts'
 import { useUnit } from './use-train.ts'
@@ -69,8 +69,8 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
               key={`${pr.setId}-${pr.metric}`}
               title={pr.exerciseName}
               detail={METRIC[pr.metric]}
-              value={`${loadText(pr.load, unit)}${pr.assisted ? ' assist' : ''} × ${pr.reps}`}
-              valueLabel={performanceLabel(displayLoad(pr.load, unit), null, pr.reps)}
+              value={prSetText(pr, unit).text}
+              valueLabel={prSetText(pr, unit).label}
             />
           ))}
         </Card>

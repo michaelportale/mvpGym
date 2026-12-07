@@ -14,6 +14,7 @@ import { nodeSqlDb } from '../../storage/node-sql-db.ts'
 import type { SqlDb } from '../../storage/sql-db.ts'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
 import { clockAt } from './clock.ts'
+import { prSetText } from './format.ts'
 import {
   activeWorkout,
   addBurst,
@@ -691,6 +692,43 @@ describe('session model: finish summary', () => {
     ])
     // A barbell load is weight, not assistance.
     expect(summary?.prs.every((p) => !p.assisted)).toBe(true)
+  })
+
+  it('an assisted exercise shows less assistance as a PR, marked as assistance', () => {
+    const storage = createMemoryReplicaStorage()
+    const engine = engineOver(storage)
+    const dip = newId()
+    engine.mutate('createExercise', {
+      id: dip,
+      name: 'Assisted Dip',
+      equipment: 'machine',
+      primary: ['triceps'],
+      secondary: [],
+      mechanic: 'compound',
+      loadKind: 'assisted',
+      perSide: false,
+      instructions: [],
+      images: [],
+    })
+    const { routineId } = routine(engine, [{ exerciseId: dip }])
+    history(engine, routineId, 40, [dip])
+    const workoutId = start(engine, routineId)
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(
+      engine,
+      a,
+      { load: { value: 30, unit: 'kg' }, reps: 5 },
+      { now: at('18:35:00'), confirmed: false },
+    )
+    finishWorkout(engine, workoutId, { now: at('19:15:00') })
+    const prs = finishSummary(engine.view(), workoutId)?.prs ?? []
+    expect(
+      prs.map((p) => [p.exerciseName, p.metric, p.value, p.previousValue, p.assisted]),
+    ).toEqual([['Assisted Dip', 'assistance', 30, 40, true]])
+    expect(prSetText(prs[0] as (typeof prs)[number], 'kg')).toEqual({
+      text: '30 kg assist × 5',
+      label: '30 kilograms of assistance, 5 reps',
+    })
   })
 })
 
