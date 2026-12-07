@@ -88,6 +88,25 @@ describe('mutationReason', () => {
       expect(mutationReason.safeParse(bad).success).toBe(false)
   })
 
+  it('refuses control and format characters anywhere, and invisible-only text', () => {
+    for (const bad of [
+      '\u0000abc',
+      'abc\u0000',
+      'two\nlines',
+      '\nled by a newline',
+      'tab\there',
+      'bell\u0007',
+      'del\u007f',
+      'bidi ‮override',
+      'zero​width',
+      '​​',
+      '﻿bom',
+      '　 ',
+    ])
+      expect(mutationReason.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
+    expect(mutationReason.parse('  Café: 5×5 deload, 🏋️ ok  ')).toBe('Café: 5×5 deload, 🏋️ ok')
+  })
+
   it('never collides with a mutation argument, since it travels beside args', () => {
     for (const { args } of trainingMutations)
       expect(Object.keys(args.shape)).not.toContain('reason')

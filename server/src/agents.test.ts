@@ -510,16 +510,31 @@ describe('F10 agent review and revert', () => {
     expect(listed.args).toEqual(args)
   })
 
-  it('refuses an empty, blank or over-long reason and writes nothing', async () => {
+  it('refuses an empty, blank, invisible, control-laden or over-long reason and writes nothing', async () => {
     const coach = await planner()
-    for (const reason of ['', '   ', 'x'.repeat(281), 42, null]) {
+    const invalid = ['', '   ', '​​', '\u0000abc', 'two\nlines', 'x'.repeat(281), 42, null]
+    for (const reason of invalid) {
       const id = newId()
       const res = await call('POST', '/v1/mutations/createRoutine', coach.token, {
         id: newId(),
         args: { id, name: 'Nope', note: null },
         reason,
       })
-      expect(res).toEqual({ status: 400, body: { error: 'invalid_input' } })
+      expect(res, JSON.stringify(reason)).toEqual({ status: 400, body: { error: 'invalid_input' } })
+      expect(bodyOf('routines', id)).toBeUndefined()
+    }
+    // The same refusal through sync push: a NUL-led reason is a 400, never a 500 from SQLite.
+    for (const reason of ['\u0000abc', '​']) {
+      const id = newId()
+      const pushed = await call('POST', '/v1/sync/push', coach.token, {
+        mutations: [
+          { id: newId(), name: 'createRoutine', args: { id, name: 'Nope', note: null }, reason },
+        ],
+      })
+      expect(pushed, JSON.stringify(reason)).toEqual({
+        status: 400,
+        body: { error: 'invalid_input' },
+      })
       expect(bodyOf('routines', id)).toBeUndefined()
     }
     const longest = await call('POST', '/v1/mutations/createRoutine', coach.token, {
