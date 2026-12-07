@@ -35,7 +35,7 @@ describe('security events (F12)', () => {
       [5, 'Agent token revoked', 'By the server operator', false],
       [4, 'Agent token created', 'Access: workouts:read, sets:write', false],
       [3, 'Failed sign-in', 'The account was disabled', true],
-      [2, 'Failed sign-in', 'The password or passkey did not match', true],
+      [2, 'Failed sign-in', 'The password did not match', true],
       [1, 'Signed in', null, false],
     ])
     expect(api.calls).toEqual([{ method: 'GET', path: '/v1/audit?limit=50', body: undefined }])

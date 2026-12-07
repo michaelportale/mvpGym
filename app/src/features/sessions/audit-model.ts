@@ -37,9 +37,7 @@ const TITLES: Readonly<Record<string, string>> = {
 
 function detailWords(kind: string, detail: Record<string, unknown>): string | null {
   if (kind === 'login.failed')
-    return detail.reason === 'disabled'
-      ? 'The account was disabled'
-      : 'The password or passkey did not match'
+    return detail.reason === 'disabled' ? 'The account was disabled' : 'The password did not match'
   if (kind === 'token.created' && Array.isArray(detail.scopes)) {
     const scopes = detail.scopes.filter((s): s is string => typeof s === 'string')
     return scopes.length === 0 ? null : `Access: ${scopes.join(', ')}`
