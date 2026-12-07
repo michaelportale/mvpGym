@@ -469,4 +469,21 @@ describe('the swap record follows the swapped rows (PR #16 review)', () => {
     expect(group?.sets[0]?.id).not.toBe(first)
     expect(group?.item?.id).toBe(itemIds[0])
   })
+
+  it('a second swap into the same exercise keeps both sources', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [
+      { exerciseId: BENCH },
+      { exerciseId: SQUAT },
+      { exerciseId: CURL },
+    ])
+    const workoutId = start(s.engine, routineId)
+    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, workoutId, CURL, DB_BENCH, { now, store: s.store })
+    expect(items(s, workoutId)).toEqual([
+      [DB_BENCH, BENCH],
+      [SQUAT, SQUAT],
+      [DB_BENCH, CURL],
+    ])
+  })
 })
