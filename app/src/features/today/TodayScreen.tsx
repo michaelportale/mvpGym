@@ -12,6 +12,7 @@ import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from '../train/clock.ts'
 import type { StartOutcome } from '../train/session-model.ts'
 import { newRowId, useSessionStore, useStartSession } from '../train/use-train.ts'
+import { WhoopTodayCard } from '../whoop/WhoopTodayCard.tsx'
 import { AdjustScreen } from './AdjustScreen.tsx'
 import { type AgentChange, agentBanner } from './agent-model.ts'
 import { CoverageScreen } from './CoverageScreen.tsx'
@@ -28,6 +29,7 @@ export function TodayScreen() {
   const view = useView()
   const nav = useNav()
   const start = useStartSession()
+  const sessionStore = useSessionStore()
   const ctx = useHomeCtx()
   const home = homeView(view, ctx)
   const [error, setError] = useState<string | null>(null)
@@ -101,6 +103,7 @@ export function TodayScreen() {
                           tapChip(host.engine, home, chip.routineId, {
                             now: deviceNow,
                             newId: newRowId,
+                            store: sessionStore,
                           }).status === 'started',
                       ),
                     )
@@ -120,6 +123,7 @@ export function TodayScreen() {
         />
       )}
       <WeighInCard ctx={ctx} />
+      <WhoopTodayCard />
       <Card>
         <Text variant="headline" accessibilityRole="header">
           {home.summary.title}

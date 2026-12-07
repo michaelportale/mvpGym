@@ -8,6 +8,7 @@ import {
 } from '@gym-next/core'
 import { z } from 'zod'
 import { mutationActions, TOKEN_SCOPES } from './auth.ts'
+import { MAX_DAYS } from './whoop.ts'
 import {
   acceptFriendBody,
   auditPageLimit,
@@ -21,6 +22,7 @@ import {
   pushBody,
   verifyLoginBody,
   verifyRegistrationBody,
+  whoopCompleteBody,
 } from './wire.ts'
 
 type Schema = z.core.JSONSchema.JSONSchema
@@ -48,6 +50,10 @@ const errorDescriptions = {
   415: 'Unsupported request body format or encoding',
   429: 'Too many attempts',
   500: 'Internal error',
+  502: 'WHOOP could not be reached or answered unexpectedly (whoop_unavailable)',
+  503:
+    'WHOOP is not set up on this server (whoop_not_configured), or WHOOP refused its client ' +
+    'credentials (whoop_misconfigured)',
 }
 type ErrorStatus = keyof typeof errorDescriptions
 
@@ -596,6 +602,139 @@ export function openApi(passkeysEnabled: boolean) {
       ),
       { errors: ownerOnly },
     ),
+  }
+
+  const whoopOnly =
+    'Your own signed-in session only: no agent token scope reaches WHOOP, whatever it holds.'
+  const whoopErrors = [...ownerOnly, 503] as const
+  paths['/v1/whoop/status'] = {
+    get: {
+      ...operation(
+        'getWhoopStatus',
+        response(
+          'Whether this server has WHOOP set up, whether your login may use it ' +
+            '(WHOOP_ALLOWED_LOGINS), and whether tokens are stored for you. Stored tokens on a ' +
+            'login that is no longer allowed still show as connected, so they can be disconnected',
+          object({
+            connected: { type: 'boolean' },
+            configured: { type: 'boolean' },
+            allowed: { type: 'boolean' },
+          }),
+        ),
+        { errors: ownerOnly },
+      ),
+      description: whoopOnly,
+    },
+  }
+  paths['/v1/whoop/connect'] = {
+    post: {
+      ...operation(
+        'connectWhoop',
+        response(
+          'The WHOOP authorize URL to open in a browser; its one-use state lasts 10 minutes',
+          object({ url: { ...string, format: 'uri' } }),
+        ),
+        // 403 whoop_not_allowed: the login is not in WHOOP_ALLOWED_LOGINS.
+        { errors: [...whoopErrors, 429] },
+      ),
+      description: whoopOnly,
+    },
+  }
+  const page = (description: string): Response => ({
+    description,
+    headers: noStore,
+    // Response models JSON bodies; the browser lands on this one as a fixed HTML page.
+    content: { 'text/html': { schema: string } } as unknown as ReturnType<typeof json>,
+  })
+  paths['/v1/whoop/callback'] = {
+    get: {
+      operationId: 'whoopCallback',
+      description:
+        'WHOOP redirects the browser here. The browser has no session, so nothing is exchanged: ' +
+        'for a live state the page opens `mvpgym://whoop/complete?code=…&state=…` (with a link ' +
+        'as fallback) and the app finishes with completeWhoop. A denial consumes its state.',
+      security: [],
+      parameters: [
+        { name: 'state', in: 'query', required: true, schema: string },
+        { name: 'code', in: 'query', schema: string },
+        { name: 'error', in: 'query', schema: string },
+      ],
+      responses: {
+        200: page('Hands the code and state back to the app'),
+        400: page('Denied, a malformed code, or an unknown, used or expired state'),
+        500: page('Internal error'),
+        503: page('WHOOP is not set up on this server'),
+      },
+    },
+  }
+  paths['/v1/whoop/complete'] = {
+    post: {
+      ...operation(
+        'completeWhoop',
+        response(
+          'WHOOP connected to your account',
+          object({ connected: { type: 'boolean', const: true } }),
+        ),
+        {
+          request: inputSchema(whoopCompleteBody),
+          // 400 invalid_state: unknown, used, expired, or started by another account (it is
+          // consumed either way); 403 whoop_not_allowed; 502 whoop_exchange_failed.
+          errors: [...jsonErrors, ...whoopErrors, 502],
+        },
+      ),
+      description: `${whoopOnly} Finishes a connect with the code and state the callback page handed back; the state must have been issued to this session's account.`,
+    },
+  }
+  paths['/v1/whoop/disconnect'] = {
+    post: {
+      ...operation(
+        'disconnectWhoop',
+        response('Revoked at WHOOP when possible, and always forgotten here'),
+        { status: 204, errors: whoopErrors },
+      ),
+      description: whoopOnly,
+    },
+  }
+  const metric = (description: string): Schema => ({
+    anyOf: [{ type: 'number' }, { type: 'null' }],
+    description: `${description}; null when WHOOP has none, never 0 for missing`,
+  })
+  paths['/v1/whoop/days'] = {
+    get: {
+      ...operation(
+        'listWhoopDays',
+        response(
+          'One entry per date from `from` to `to`, dated by the local day you woke',
+          object({
+            days: {
+              type: 'array',
+              items: object({
+                date: { ...string, format: 'date' },
+                recoveryScore: metric('Recovery, percent'),
+                hrvMs: metric('Heart rate variability (RMSSD), milliseconds'),
+                restingHr: metric('Resting heart rate, beats per minute'),
+                sleepPerformance: metric('Sleep performance, percent'),
+                sleepHours: metric('Hours asleep (light, deep and REM)'),
+                strain: metric('Day strain, 0 to 21'),
+              }),
+            },
+          }),
+        ),
+        // 409 whoop_not_connected; 502 whoop_unavailable.
+        { errors: [400, ...whoopErrors, 409, 502] },
+      ),
+      description: whoopOnly,
+      parameters: ['from', 'to'].map((name) => ({
+        name,
+        in: 'query' as const,
+        required: true,
+        schema: {
+          ...string,
+          format: 'date',
+          description: `YYYY-MM-DD; at most ${MAX_DAYS} days from \`from\` to \`to\``,
+        },
+      })),
+    },
   }
 
   for (const { name, scope } of trainingMutations) {

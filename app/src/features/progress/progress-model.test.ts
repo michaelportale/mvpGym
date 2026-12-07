@@ -337,10 +337,73 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
     ])
     expect(balance.rows[0]?.fill).toBe(1)
     expect(balance.rows[1]?.fill).toBe(0.5)
+    expect(balance.ratios).toEqual([])
+    expect(balance.lead).toBe('sets')
+  })
+
+  it('overhead-only ratios keep the share-of-sets view and show beside it', () => {
+    const { engine } = onDb()
+    history(
+      engine,
+      null,
+      [
+        { exerciseId: BENCH, kg: 100, reps: 1 },
+        { exerciseId: 'Standing_Military_Press', kg: 60, reps: 1 },
+      ],
+      '2026-12-01',
+    )
+    const balance = createProgressModel().build(engine.view(), ctx).balance
+    expect(balance.lead).toBe('sets')
+    expect(balance.rows.length).toBeGreaterThan(0)
+    expect(balance.ratios.map((r) => [r.title, r.value, r.band])).toEqual([
+      ['Overhead press ÷ bench press', '0.6', 'No range'],
+    ])
+  })
+
+  it('strength balance shows ratios with their band in words and the rule to explain them', () => {
+    const { engine } = onDb()
+    const model = createProgressModel()
+    history(
+      engine,
+      null,
+      [
+        { exerciseId: BENCH, kg: 100, reps: 1 },
+        { exerciseId: 'Bent_Over_Barbell_Row', kg: 70, reps: 1 },
+        { exerciseId: SQUAT, kg: 140, reps: 1 },
+        { exerciseId: 'Pullups', kg: 10, reps: 1 },
+      ],
+      '2026-12-01',
+    )
+    const before = model.build(engine.view(), ctx).balance
+    expect(before.lead).toBe('ratios')
+    expect(before.ratios.map((r) => [r.title, r.value, r.band, r.rule])).toEqual([
+      ['Bench press ÷ row', '1.43', 'Unusual', 'balance-bench-row'],
+      ['Bench press ÷ squat', '0.71', 'Balanced', 'balance-bench-squat'],
+    ])
+    expect(before.ratios[0]?.text).toBe(
+      "Bench press ÷ row: 1.43. Unusual compared with the app's range of 0.85 to 1.2 (above it; drawn from elite athletes).",
+    )
+    expect(before.ratios[0]?.spoken).toBe(
+      "Bench press divided by row: 1.43. Unusual compared with the app's range of 0.85 to 1.2 (above it; drawn from elite athletes).",
+    )
+    expect(before.ratios[0]?.basis).toBe(
+      'Barbell Bench Press - Medium Grip: 100 kg; Bent Over Barbell Row: 70 kg',
+    )
+    weighIn(engine, '2026-12-03', 70)
+    expect(model.build(engine.view(), ctx).balance.ratios.map((r) => r.id)).not.toContain(
+      'bench-pullup',
+    )
+    weighIn(engine, '2026-11-30', 90)
+    const after = model.build(engine.view(), ctx).balance
+    expect(after.ratios.find((r) => r.id === 'bench-pullup')).toMatchObject({
+      value: '1',
+      band: 'Balanced',
+    })
+    expect(JSON.stringify(after)).not.toMatch(/NaN|undefined|Infinity|weak/i)
   })
 })
 
-describe('workout detail (read-only)', () => {
+describe('workout detail', () => {
   it('lists each exercise with its sets as load × reps and the PRs', () => {
     const { engine } = onDb()
     history(engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-20')
@@ -362,22 +425,37 @@ describe('workout detail (read-only)', () => {
       spokenDetail: '1 hour, 2 working sets, 1190 kilograms',
       note: null,
     })
+    const ids = engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === id)
+      .map((row) => row.id)
     expect(detail.exercises).toEqual([
       {
         exerciseId: SQUAT,
         name: 'Barbell Full Squat',
         sets: ['110 kg × 5'],
         spokenSets: ['110 kilograms, 5 reps'],
+        setIds: [ids[0]],
       },
       {
         exerciseId: BENCH,
         name: 'Barbell Bench Press - Medium Grip',
         sets: ['80 kg × 8'],
         spokenSets: ['80 kilograms, 8 reps'],
+        setIds: [ids[1]],
       },
     ])
     expect(detail.prList).toContain('Barbell Full Squat: heaviest load')
     expect(workoutDetail(engine.view(), newId(), 'kg')).toBeNull()
+    expect(detail.inProgress).toBe(false)
+  })
+
+  it('a workout that is open again (Undo finish) shows as in progress, not for correction', () => {
+    const { engine } = onDb()
+    const id = history(engine, null, [{ exerciseId: SQUAT, kg: 110, reps: 5 }], '2026-12-01')
+    engine.mutate('updateWorkout', { id, patch: { endedAt: null } })
+    expect(workoutDetail(engine.view(), id, 'kg')?.inProgress).toBe(true)
   })
 })
 

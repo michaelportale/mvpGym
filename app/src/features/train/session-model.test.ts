@@ -631,7 +631,12 @@ describe('session model: in-session editing (S3)', () => {
     const [a] = setIds(engine, workoutId) as [string]
     completeSet(engine, a, 'as_prescribed', { ...opts, confirmed: false })
     const finished = finishWorkout(engine, workoutId, { now: at('19:00:00') })
-    expect(finished).toEqual({ status: 'finished', deleted: 5, endedAt: at('19:00:00') })
+    expect(finished).toEqual({
+      status: 'finished',
+      deleted: 5,
+      endedAt: at('19:00:00'),
+      undo: expect.objectContaining({ token: expect.objectContaining({ workoutId }) }),
+    })
     expect(activeWorkout(engine.view())).toBeNull()
     const sets = engine
       .view()
@@ -1069,7 +1074,7 @@ describe('session model: adding from a routine item (S3)', () => {
 })
 
 describe('session model: finish decision and guards', () => {
-  it('finishDecision: frozen shows the sheet, nothing done discards, undone confirms, else finishes', () => {
+  it('finishDecision: frozen shows the sheet, nothing done discards, anything else confirms', () => {
     const { engine, routineId } = setup([{ exerciseId: SQUAT, sets: 2 }])
     history(engine, routineId, 100, [SQUAT])
     const workoutId = start(engine, routineId, '2026-12-05T21:00:00.000+01:00')
@@ -1084,7 +1089,8 @@ describe('session model: finish decision and guards', () => {
       kind: 'frozen',
     })
     completeSet(engine, b, 'as_prescribed', { ...at2130, confirmed: false })
-    expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'finish' })
+    // Every set done still asks first: one stray tap never ends the workout.
+    expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'confirm', undone: 0 })
     finishWorkout(engine, workoutId, at2130)
     expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'gone' })
   })

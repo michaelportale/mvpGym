@@ -111,6 +111,20 @@ export function createEngineHost(deps: {
   const notify = () => {
     for (const listener of [...listeners]) listener()
   }
+  /** Open SyncEngine.transaction levels; writes inside one announce once, when it ends. */
+  let depth = 0
+  let changed = false
+  let syncWanted = false
+  /** A write happened: announce it now, or when the outermost transaction ends. */
+  const wrote = (sync: boolean) => {
+    if (depth > 0) {
+      changed = true
+      syncWanted ||= sync
+      return
+    }
+    notify()
+    if (sync) requestSync()
+  }
 
   function forgetLastSync(): void {
     lastSyncedAt = null
@@ -201,25 +215,40 @@ export function createEngineHost(deps: {
     ...inner,
     mutate(name, args) {
       const result = inner.mutate(name, args)
-      notify()
-      requestSync()
+      wrote(true)
       return result
     },
     transaction(fn) {
+      if (depth === 0) {
+        changed = false
+        syncWanted = false
+      }
+      depth += 1
+      let committed = false
       try {
-        return inner.transaction(fn)
+        const result = inner.transaction(fn)
+        committed = true
+        return result
       } finally {
-        notify() // a rollback takes back what its mutates already announced
+        depth -= 1
+        if (depth === 0 && changed) {
+          // One announcement for the whole transaction; a rollback also announces, since the
+          // view moved under any listener that read it mid-way. Only a commit has work to push.
+          const sync = committed && syncWanted
+          changed = false
+          syncWanted = false
+          notify()
+          if (sync) requestSync()
+        }
       }
     },
     discard(mutationId) {
       inner.discard(mutationId)
-      notify()
+      wrote(false)
     },
     retry(mutationId) {
       inner.retry(mutationId)
-      notify()
-      requestSync()
+      wrote(true)
     },
   }
 

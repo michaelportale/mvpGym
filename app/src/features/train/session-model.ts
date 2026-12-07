@@ -69,7 +69,7 @@ import {
 } from '@gym-next/core'
 import { loadText } from './format.ts'
 import { newRowId } from './ids.ts'
-import type { Draft, SessionStore } from './session-store.ts'
+import type { Draft, SessionLayout, SessionStore } from './session-store.ts'
 
 /** A set row as stored: a SetLog plus its workout and position. */
 type SetRowData = SetLog & { workoutId: string; position: number }
@@ -265,19 +265,82 @@ function groupOf(block: readonly SetRowData[]): string | null {
   return block.find((row) => row.group != null)?.group ?? null
 }
 
-/** Consecutive rows of one exercise form a block; a repeated exercise makes a new block. */
-function blocks(rows: readonly SetRowData[]): SetRowData[][] {
-  const out: SetRowData[][] = []
-  for (const row of rows) {
-    const last = out[out.length - 1]
-    if (last !== undefined && last[0]?.exerciseId === row.exerciseId) last.push(row)
-    else out.push([row])
+const NO_BLOCKS: ReadonlyMap<string, string> = new Map()
+
+/**
+ * Consecutive rows of one exercise form a block; a repeated exercise makes a new block. Two
+ * adjacent blocks of the same exercise (two routine items, or an exercise added after itself)
+ * stay apart by the block the session store recorded for each set. A set with no record (added
+ * to a block later, or every set on another device) joins its neighbour: a warm-up the block of
+ * the set after it (warm-ups lead their block), any other set the block before it.
+ */
+function blocks(
+  rows: readonly SetRowData[],
+  recorded: ReadonlyMap<string, string> = NO_BLOCKS,
+): SetRowData[][] {
+  const sameAs = (i: number, j: number) => rows[j]?.exerciseId === rows[i]?.exerciseId
+  const keys: string[] = []
+  const keyAt = (i: number): string => {
+    const row = rows[i] as SetRowData
+    const own = recorded.get(row.id)
+    if (own !== undefined) return own
+    if (row.kind === 'warmup')
+      for (let j = i + 1; j < rows.length && sameAs(i, j); j++) {
+        const next = rows[j] as SetRowData
+        if (next.kind === 'warmup' && !recorded.has(next.id)) continue
+        const key = recorded.get(next.id)
+        if (key !== undefined) return key
+        break
+      }
+    return i > 0 && sameAs(i, i - 1) ? (keys[i - 1] as string) : row.id
   }
+  const out: SetRowData[][] = []
+  rows.forEach((row, i) => {
+    keys.push(keyAt(i))
+    const last = out[out.length - 1]
+    if (last !== undefined && sameAs(i, i - 1) && keys[i] === keys[i - 1]) last.push(row)
+    else out.push([row])
+  })
   return out
 }
 
-/** C2: the device-local record of this-workout swaps (S20); absent on another device. */
-type SwapSources = Pick<SessionStore, 'swappedFrom'>
+/**
+ * Device-local session records the block rules read: C2 this-workout swaps (S20) and the block
+ * each set was made for. Absent on another device.
+ */
+type SwapSources = Pick<SessionStore, 'swappedFrom' | 'setBlocks'>
+
+/** The recorded block of each set of the session; best effort (the store is local). */
+function recordedOf(
+  local: SwapSources | undefined,
+  workoutId: string,
+): ReadonlyMap<string, string> {
+  try {
+    return local?.setBlocks(workoutId) ?? NO_BLOCKS
+  } catch {
+    return NO_BLOCKS
+  }
+}
+
+/** Records each new block's sets under its first set's id; best effort (the store is local). */
+function recordBlocks(
+  store: SessionStore | undefined,
+  workoutId: string,
+  blocksOfSets: readonly (readonly { id: string }[])[],
+): void {
+  if (store === undefined) return
+  try {
+    store.assignBlocks(
+      workoutId,
+      blocksOfSets.flatMap((sets) => {
+        const first = sets[0]
+        return first === undefined ? [] : sets.map((set) => [set.id, first.id] as const)
+      }),
+    )
+  } catch {
+    // Without the record, adjacent blocks of one exercise read as one (as on another device).
+  }
+}
 
 /** The exercise a this-workout swap replaced on a set, or null; best effort (the store is local). */
 function swapSourceOf(swaps: SwapSources | undefined) {
@@ -343,7 +406,7 @@ export function sessionView(
   if (workout === null) return null
   const lookup = lookupOf(view)
   const rows = setRowsOf(view, workoutId)
-  const grouped = blocks(rows)
+  const grouped = blocks(rows, recordedOf(swaps, workoutId))
   const items = itemsForBlocks(routineOf(view, workout.routineId), grouped, swapSourceOf(swaps))
   const draftOf = new Map(drafts.map((d) => [d.setId, d]))
   const groups = grouped.map((block, index): ExerciseGroup => {
@@ -414,9 +477,11 @@ export function missingItems(
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
   if (routine === null) return []
   const used = new Set(
-    itemsForBlocks(routine, blocks(setRowsOf(view, workoutId)), swapSourceOf(swaps)).flatMap((i) =>
-      i ? [i.id] : [],
-    ),
+    itemsForBlocks(
+      routine,
+      blocks(setRowsOf(view, workoutId), recordedOf(swaps, workoutId)),
+      swapSourceOf(swaps),
+    ).flatMap((i) => (i ? [i.id] : [])),
   )
   return routine.items.filter((item) => !used.has(item.id))
 }
@@ -534,7 +599,7 @@ export function restAfterLog(
   if (set === undefined || !restsAfterSet(rows, setId)) return null
   const workout = view.read('workouts', workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
-  const grouped = blocks(rows)
+  const grouped = blocks(rows, recordedOf(swaps, workoutId))
   const items = itemsForBlocks(routine, grouped, swapSourceOf(swaps))
   const at = grouped.findIndex((block) => block.some((row) => row.id === setId))
   const item = items[at] ?? null
@@ -799,7 +864,17 @@ export function undo(
   token: UndoToken,
   deps: { newId: () => string },
   opts: WriteOpts & { editor?: EditorValues | null },
-): Saved | Refusal {
+): Saved | Refusal | SetGone {
+  // A row the undo would touch is gone (a finish and reopen, a sync, an agent): nothing to undo.
+  const view = engine.view()
+  const missing = token.ops.some((op) =>
+    op.kind === 'update' || op.kind === 'added'
+      ? view.read('sets', op.id) === undefined
+      : op.kind === 'workout' || op.kind === 'started'
+        ? view.read('workouts', op.id) === undefined
+        : op.kind === 'item' && view.read('routine_items', op.id) === undefined,
+  )
+  if (missing) return GONE
   return guarded(engine, token.workoutId, opts, () => {
     const exerciseOf = (setId: string | undefined) =>
       setId === undefined ? undefined : engine.view().read('sets', setId)?.exerciseId
@@ -811,6 +886,7 @@ export function undo(
     if (result.status === 'saved') {
       settleRest(engine.view(), opts.store, token.workoutId)
       settleSwaps(opts.store, token, ids)
+      settleBlocks(opts.store, token.workoutId, ids)
       // Values typed for one exercise never land on another (an undone swap).
       const editor = exerciseOf(opts.editor?.setId) === editorExercise ? opts.editor : null
       restoreDrafts(engine.view(), { ...opts, editor }, token, ids)
@@ -842,6 +918,27 @@ function settleSwaps(
     })
   } catch {
     // The record is device-local and best effort; without it the block maps by its exercise.
+  }
+}
+
+/** After an undo: a set put back under a new id keeps the block of the set it replaces. */
+function settleBlocks(
+  store: SessionStore | undefined,
+  workoutId: string,
+  ids: ReadonlyMap<string, string>,
+  recorded: ReadonlyMap<string, string> = recordedOf(store, workoutId),
+): void {
+  if (store === undefined || ids.size === 0) return
+  try {
+    store.assignBlocks(
+      workoutId,
+      [...ids].flatMap(([before, after]) => {
+        const block = recorded.get(before)
+        return block === undefined ? [] : [[after, block] as const]
+      }),
+    )
+  } catch {
+    // Without the record, adjacent blocks of one exercise read as one (as on another device).
   }
 }
 
@@ -941,7 +1038,7 @@ export function tryStart(engine: SyncEngine, start: () => unknown): StartOutcome
 export function startFromRoutine(
   engine: SyncEngine,
   routineId: string,
-  deps: { now: () => string; newId: () => string },
+  deps: { now: () => string; newId: () => string; store?: SessionStore },
 ): string {
   assertNoOpenWorkout(engine)
   const view = engine.view()
@@ -971,6 +1068,15 @@ export function startFromRoutine(
       else w.logSet(row)
     }
   })
+  if (result.status === 'saved') {
+    // Each routine item's sets form one block, even beside an item of the same exercise.
+    const rows = writes.flatMap(({ name, args }) =>
+      name === 'logSet' ? [args as { id: string }] : [],
+    )
+    const items: { id: string }[][] = []
+    for (const { sets } of plan) items.push(rows.slice(items.flat().length).slice(0, sets.length))
+    recordBlocks(deps.store, workoutId, items)
+  }
   return started(result, workoutId)
 }
 
@@ -1086,7 +1192,7 @@ function itemOfRow(
 ) {
   const workout = view.read('workouts', row.workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
-  const grouped = blocks(rows)
+  const grouped = blocks(rows, recordedOf(swaps, row.workoutId))
   const at = grouped.findIndex((block) => block.some((r) => r.id === row.id))
   return itemsForBlocks(routine, grouped, swapSourceOf(swaps))[at] ?? null
 }
@@ -1292,8 +1398,12 @@ export function editSet(
 }
 
 /** The rows of the block holding `setId`. */
-function blockOf(rows: readonly SetRowData[], setId: string): SetRowData[] {
-  return blocks(rows).find((block) => block.some((row) => row.id === setId)) ?? []
+function blockOf(
+  rows: readonly SetRowData[],
+  setId: string,
+  recorded: ReadonlyMap<string, string>,
+): SetRowData[] {
+  return blocks(rows, recorded).find((block) => block.some((row) => row.id === setId)) ?? []
 }
 
 /** Insert rows after `afterId` (null: at the start), renumbering positions to stay contiguous. */
@@ -1356,7 +1466,7 @@ export function addSet(
   if (set === null) return GONE
   return guarded(engine, set.workoutId, opts, () => {
     const rows = setRowsOf(engine.view(), set.workoutId)
-    const block = blockOf(rows, setId)
+    const block = blockOf(rows, setId, recordedOf(opts.store, set.workoutId))
     const last = block[block.length - 1] as SetRowData
     // A copy of the last set itself: a pair's left row, never a drop or burst under it.
     const heads = block.filter((row) => row.parentId == null)
@@ -1488,7 +1598,8 @@ export function deleteSet(
   const rows = setRowsOf(engine.view(), set.workoutId)
   const target = set.side === 'right' && set.parentId != null ? set.parentId : setId
   const doomed = rows.filter((row) => row.id === target || row.parentId === target)
-  if (blockOf(rows, setId).every((row) => doomed.includes(row))) return { status: 'last_set' }
+  const block = blockOf(rows, setId, recordedOf(opts.store, set.workoutId))
+  if (block.every((row) => doomed.includes(row))) return { status: 'last_set' }
   return guarded(engine, set.workoutId, opts, () => deleteRows(engine, set.workoutId, doomed, opts))
 }
 
@@ -1499,10 +1610,15 @@ export function removeExercise(
   setId: string,
   opts: WriteOpts,
 ): Saved | Refusal {
+  const recorded = recordedOf(opts.store, workoutId)
   return guarded(engine, workoutId, opts, () =>
-    deleteRows(engine, workoutId, blockOf(setRowsOf(engine.view(), workoutId), setId), opts, (w) =>
+    deleteRows(
+      engine,
+      workoutId,
+      blockOf(setRowsOf(engine.view(), workoutId), setId, recorded),
+      opts,
       // S12: a superset left with one member dissolves; Undo restores the link.
-      regroup(engine, w, workoutId),
+      (w) => regroup(engine, w, workoutId, recorded),
     ),
   )
 }
@@ -1510,8 +1626,9 @@ export function removeExercise(
 /** A block plus its superset group (a superset is the run of blocks sharing a group). */
 function units(
   rows: readonly SetRowData[],
+  recorded: ReadonlyMap<string, string>,
 ): { id: string; exerciseId: string; group: string | null; rows: SetRowData[] }[] {
-  return blocks(rows).map((block) => ({
+  return blocks(rows, recorded).map((block) => ({
     id: (block[0] as SetRowData).id,
     exerciseId: (block[0] as SetRowData).exerciseId,
     group: groupOf(block),
@@ -1524,8 +1641,13 @@ function units(
  * each one's blocks are pulled together at its first (core normalizeGroups). Writes only what
  * changed: a row's group, and positions when the order changed.
  */
-function regroup(engine: SyncEngine, w: Writer, workoutId: string): void {
-  const entries = units(setRowsOf(engine.view(), workoutId))
+function regroup(
+  engine: SyncEngine,
+  w: Writer,
+  workoutId: string,
+  recorded: ReadonlyMap<string, string>,
+): void {
+  const entries = units(setRowsOf(engine.view(), workoutId), recorded)
   const normal = normalizeGroups(entries)
   const reordered = normal.some((entry, i) => entry.id !== entries[i]?.id)
   normal
@@ -1547,7 +1669,8 @@ export function supersetWithNext(
   opts: WriteOpts,
 ): Saved | Refusal | { status: 'refused' } {
   return guarded(engine, workoutId, opts, (): Saved | Refusal | { status: 'refused' } => {
-    const entries = units(setRowsOf(engine.view(), workoutId))
+    const recorded = recordedOf(opts.store, workoutId)
+    const entries = units(setRowsOf(engine.view(), workoutId), recorded)
     const at = entries.findIndex((entry) => entry.rows.some((row) => row.id === setId))
     const self = entries[at]
     if (self === undefined) throw new RangeError(`no set ${setId}`)
@@ -1563,7 +1686,7 @@ export function supersetWithNext(
     return transact(engine, workoutId, (w) => {
       for (const entry of joining)
         for (const row of entry.rows) if (row.group !== group) w.updateSet(row.id, { group })
-      regroup(engine, w, workoutId)
+      regroup(engine, w, workoutId, recorded)
     })
   })
 }
@@ -1576,10 +1699,11 @@ export function leaveSuperset(
   opts: WriteOpts,
 ): Saved | Refusal {
   return guarded(engine, workoutId, opts, () => {
-    const block = blockOf(setRowsOf(engine.view(), workoutId), setId)
+    const recorded = recordedOf(opts.store, workoutId)
+    const block = blockOf(setRowsOf(engine.view(), workoutId), setId, recorded)
     return transact(engine, workoutId, (w) => {
       for (const row of block) if (row.group != null) w.updateSet(row.id, { group: null })
-      regroup(engine, w, workoutId)
+      regroup(engine, w, workoutId, recorded)
     })
   })
 }
@@ -1607,7 +1731,7 @@ export function moveExercise(
   return guarded(engine, workoutId, opts, (): MoveResult => {
     const view = engine.view()
     const rows = setRowsOf(view, workoutId)
-    const entries = units(rows)
+    const entries = units(rows, recordedOf(opts.store, workoutId))
     const moving = entries.find((entry) => entry.rows.some((row) => row.id === setId))
     if (moving === undefined) throw new RangeError(`no set ${setId}`)
     const delta = direction === 'up' ? -1 : 1
@@ -1701,17 +1825,29 @@ export function addExercise(
   opts: WriteOpts,
   itemId?: string,
 ): Saved | Refusal {
+  /** The added sets are a block of their own, even right after the same exercise. */
+  const added = (result: ReturnType<typeof transact>) => {
+    if (result.status === 'saved') {
+      const ids = result.undo.ops.flatMap((op) => (op.kind === 'added' ? [{ id: op.id }] : []))
+      recordBlocks(opts.store, workoutId, [ids])
+    }
+    return result
+  }
   return guarded(engine, workoutId, opts, () => {
     const view = engine.view()
     const rows = setRowsOf(view, workoutId)
     const current = undoneSets(rows)[0]
     let afterId = rows[rows.length - 1]?.id ?? null
     if (current !== undefined) {
-      const index = rows.indexOf(current)
-      const inBlock = (row: SetRowData) =>
-        current.group != null ? row.group === current.group : row.exerciseId === current.exerciseId
+      const block = blockOf(rows, current.id, recordedOf(opts.store, workoutId))
+      const index = rows.indexOf(block[block.length - 1] ?? current)
       let end = index
-      while (end + 1 < rows.length && inBlock(rows[end + 1] as SetRowData)) end += 1
+      while (
+        current.group != null &&
+        end + 1 < rows.length &&
+        (rows[end + 1] as SetRowData).group === current.group
+      )
+        end += 1
       afterId = rows[end]?.id ?? afterId
     }
     const exercise = lookupOf(view)(exerciseId)
@@ -1724,25 +1860,29 @@ export function addExercise(
     if (item !== undefined && exercise !== undefined && routineId !== null) {
       // Planned once, with history, so the positions match the rows (a triple can add a set).
       const plan = itemPlan(item, exercise, view, routineId)
-      return transact(engine, workoutId, (w) =>
-        insertRows(
-          w,
-          rows,
-          afterId,
-          (positions) => plannedRows(plan, workoutId, positions, deps.newId),
-          plan.sets.length,
+      return added(
+        transact(engine, workoutId, (w) =>
+          insertRows(
+            w,
+            rows,
+            afterId,
+            (positions) => plannedRows(plan, workoutId, positions, deps.newId),
+            plan.sets.length,
+          ),
         ),
       )
     }
     const perSide = exercise?.perSide === true
     const template = { workoutId, exerciseId, load: null, reps: null }
-    return transact(engine, workoutId, (w) =>
-      insertRows(
-        w,
-        rows,
-        afterId,
-        (positions) => newSetRows(template, perSide, positions, deps.newId),
-        perSide ? 2 : 1,
+    return added(
+      transact(engine, workoutId, (w) =>
+        insertRows(
+          w,
+          rows,
+          afterId,
+          (positions) => newSetRows(template, perSide, positions, deps.newId),
+          perSide ? 2 : 1,
+        ),
       ),
     )
   })
@@ -1763,7 +1903,7 @@ export function warmupPrompt(
   swaps?: SwapSources,
 ): WarmupSet[] | null {
   const rows = setRowsOf(view, workoutId)
-  const grouped = blocks(rows)
+  const grouped = blocks(rows, recordedOf(swaps, workoutId))
   const index = grouped.findIndex((block) => block[0]?.id === blockKey)
   const block = grouped[index]
   const first = block?.[0]
@@ -1809,7 +1949,7 @@ export function addWarmups(
     )
     if (ramp === null) return { status: 'none' }
     const rows = setRowsOf(view, workoutId)
-    const block = blockOf(rows, blockKey)
+    const block = blockOf(rows, blockKey, recordedOf(opts.store, workoutId))
     const firstWorking = block.find((row) => row.kind === 'working') ?? block[0]
     if (firstWorking === undefined) return { status: 'none' }
     const at = rows.indexOf(firstWorking)
@@ -1876,9 +2016,11 @@ export type FinishDecision =
   | { kind: 'frozen' }
   /** Nothing done: offer Discard rather than saving an empty workout. */
   | { kind: 'discard' }
-  /** D7: confirm deleting this many undone sets first. */
+  /**
+   * Always confirm first, so one stray tap never ends the workout. D7: when `undone` > 0 the
+   * confirm says those sets are deleted.
+   */
   | { kind: 'confirm'; undone: number }
-  | { kind: 'finish' }
   /** Already finished or gone (a double tap). */
   | { kind: 'gone' }
 
@@ -1897,7 +2039,7 @@ export function finishDecision(
     return { kind: 'frozen' }
   const undone = undoneSets(workout.sets).length
   if (undone === workout.sets.length) return { kind: 'discard' }
-  return undone > 0 ? { kind: 'confirm', undone } : { kind: 'finish' }
+  return { kind: 'confirm', undone }
 }
 
 export type PrimaryAction =
@@ -1935,8 +2077,25 @@ export function primaryAction(
   return { kind: 'none' }
 }
 
+/** How long after a finish its Undo is offered: long enough to catch a stray tap or a quick
+ * second thought, short enough that a summary left open never reopens a stale workout later. */
+export const FINISH_UNDO_MS = 10 * 60_000
+
+/** A finish's Undo: the writes to reverse plus the device-local session state it dropped. */
+export interface FinishUndo {
+  readonly kind: 'finish'
+  token: UndoToken
+  finishedAtMs: number
+  /** C2 swap records as [setId, fromExerciseId]. */
+  swaps: [string, string][]
+  layout: SessionLayout | null
+  /** D2: a Resume from the overnight prompt, so the reopened session is not frozen again. */
+  resumedAtMs: number | null
+}
+
 export type FinishResult =
-  | { status: 'finished'; deleted: number; endedAt: string }
+  /** `undo` reopens the workout (reopenWorkout) within FINISH_UNDO_MS. */
+  | { status: 'finished'; deleted: number; endedAt: string; undo: FinishUndo }
   | { status: 'gone' }
   | { status: 'failed'; error: unknown }
 
@@ -1964,8 +2123,95 @@ export function finishWorkout(
     w.updateWorkout(workoutId, { endedAt })
   })
   if (result.status === 'failed') return result
-  dropLocal(opts.store, workoutId)
-  return { status: 'finished', deleted: undone.length, endedAt }
+  const undo: FinishUndo = {
+    kind: 'finish',
+    token: result.undo,
+    finishedAtMs: Date.parse(opts.now),
+    swaps: [],
+    layout: null,
+    resumedAtMs: null,
+  }
+  // The session's local state is dropped (its blocks are kept); Undo puts the rest back.
+  const store = opts.store
+  if (store !== undefined) {
+    try {
+      const drafts = store.draftsFor(workoutId)
+      if (drafts.length > 0) result.undo.drafts = drafts
+      undo.swaps = store.swapsFor(workoutId)
+      undo.layout = store.layout(workoutId)
+      undo.resumedAtMs = store.ui(workoutId).resumedAtMs
+    } catch {
+      // Local and best effort: without them Undo still brings back every set.
+    }
+    try {
+      store.dropSession(workoutId, { keepBlocks: true })
+    } catch {
+      // Leftover local state for a closed session is never read again.
+    }
+  }
+  return { status: 'finished', deleted: undone.length, endedAt, undo }
+}
+
+/** True while a finish's Undo is still offered. */
+export function canReopen(undo: FinishUndo, nowMs: number): boolean {
+  return nowMs - undo.finishedAtMs <= FINISH_UNDO_MS
+}
+
+export type ReopenResult =
+  | { status: 'reopened' }
+  /** One workout is open at a time: finish or discard that one first. */
+  | { status: 'open' }
+  /** More than FINISH_UNDO_MS after the finish: nothing is written. */
+  | { status: 'expired' }
+  /** Deleted, or already open again (a double tap). */
+  | SetGone
+  | { status: 'failed'; error: unknown }
+
+/**
+ * Undo a Finish: clears endedAt and puts back the not-done sets the finish deleted (under new
+ * ids, in their places), as one engine transaction, then their drafts, blocks and swap records,
+ * the session's layout and any Resume. Nothing is written when another workout is open, the
+ * Undo expired or the write fails.
+ */
+export function reopenWorkout(
+  engine: SyncEngine,
+  undo: FinishUndo,
+  deps: { newId: () => string },
+  opts: WriteOpts,
+): ReopenResult {
+  const { token } = undo
+  const view = engine.view()
+  const workout = workoutOf(view, token.workoutId)
+  if (workout === null || !isFinished(workout)) return GONE
+  if (!canReopen(undo, Date.parse(opts.now))) return { status: 'expired' }
+  if (activeWorkoutId(view) !== null) return { status: 'open' }
+  let ids = new Map<string, string>()
+  try {
+    engine.transaction(() => {
+      ids = reverse(rawWriter(engine), token, deps.newId)
+    })
+  } catch (error) {
+    return { status: 'failed', error }
+  }
+  const store = opts.store
+  if (store !== undefined) {
+    settleBlocks(store, token.workoutId, ids)
+    restoreDrafts(engine.view(), opts, token, ids)
+    try {
+      store.transaction(() => {
+        const byFrom = new Map<string, string[]>()
+        for (const [setId, from] of undo.swaps)
+          byFrom.set(from, [...(byFrom.get(from) ?? []), ids.get(setId) ?? setId])
+        for (const [from, setIds] of byFrom) store.recordSwap(token.workoutId, setIds, from)
+        if (undo.layout !== null) store.setLayout(token.workoutId, undo.layout)
+        if (undo.resumedAtMs !== null)
+          store.setUi({ ...store.ui(token.workoutId), resumedAtMs: undo.resumedAtMs })
+      })
+    } catch {
+      // Device-local and best effort; the reopened sets are written.
+    }
+  }
+  return { status: 'reopened' }
 }
 
 function dropLocal(store: SessionStore | undefined, workoutId: string): void {
@@ -1973,6 +2219,32 @@ function dropLocal(store: SessionStore | undefined, workoutId: string): void {
     store?.dropSession(workoutId)
   } catch {
     // Leftover local state for a closed session is never read again.
+  }
+}
+
+/**
+ * True when an editor is open on a set that no longer exists. A `gone` result closes the editor
+ * only then: an undo that is gone for other rows leaves an editor on another set open.
+ */
+export function editorSetGone(view: RowReader, editingSetId: string | null): boolean {
+  return editingSetId !== null && view.read('sets', editingSetId) === undefined
+}
+
+/**
+ * Forgets device-local records (drafts, swaps, blocks, layout, ...) of workouts no longer in the
+ * replica: deleted on another device, by an agent, or by a history reset. Best effort.
+ */
+export function forgetGoneWorkouts(engine: Pick<SyncEngine, 'view'>, store: SessionStore): void {
+  try {
+    // The engine's view now, never a render's: a workout started since then is not gone.
+    const view = engine.view()
+    const gone = store.workoutIds().filter((id) => view.read('workouts', id) === undefined)
+    if (gone.length === 0) return
+    store.transaction(() => {
+      for (const id of gone) store.dropSession(id)
+    })
+  } catch {
+    // Stale local rows are never shown; the next sweep tries again.
   }
 }
 
@@ -2179,7 +2451,11 @@ export function setStation(
   stationId: string | null,
   opts: WriteOpts,
 ): Saved | Refusal | { status: 'locked' } {
-  const block = blockOf(setRowsOf(engine.view(), workoutId), setId)
+  const block = blockOf(
+    setRowsOf(engine.view(), workoutId),
+    setId,
+    recordedOf(opts.store, workoutId),
+  )
   if (block.some((row) => row.completedAt !== null)) return { status: 'locked' }
   return guarded(engine, workoutId, opts, () =>
     transact(engine, workoutId, (w) => {

@@ -10,6 +10,40 @@ Newest first. Facts only; see git history for detail.
 - Review fixes: the secrets check runs in a small `ubuntu-latest` gate job, so no macOS runner starts until all five secrets exist, and its notice names the missing ones; releases run only from `main` (dispatch included); Xcode is pinned to 26.6 with `DEVELOPER_DIR`; the lockfiles and `build-testflight.sh` also trigger a release; a failed `gh run list` fails the expiry job instead of opening a false issue.
 - `.github/workflows/testflight-expiry.yml` checks weekly for a release run whose upload step succeeded in the last 75 days and otherwise opens one "TestFlight build expires soon" issue.
 
+## 2026-12-07 — WHOOP connection
+
+- Server (`server/src/whoop.ts`): `POST /v1/whoop/connect`, `GET /v1/whoop/callback`, `POST /v1/whoop/disconnect`, `GET /v1/whoop/days` (up to 31 days of recovery, HRV, resting HR, sleep performance, hours asleep and strain per local wake day; null when missing) and `GET /v1/whoop/status`. Every route but the public callback needs the owner's session (`whoop:manage`); no agent token scope reaches WHOOP. No migration: pending states are in memory (one process; a restart means tapping Connect again).
+- Tokens are sealed in `whoop_tokens` with AES-256-GCM (user ID as AAD, key from `GYM_NEXT_VAULT_KEY`). Refresh is single-flight per user and persists the rotated pair before use; `invalid_grant` forgets the tokens (`whoop.refresh_revoked`), other failures keep them and answer 502. Without all four WHOOP settings the routes answer 503 and everything else works.
+- App: a WHOOP card in Settings (connect in the browser, status re-checked on foreground, disconnect with confirm) and on Today (recovery, sleep, yesterday's strain) while connected.
+- Ops: `scripts/deploy/whoop-secrets.sh` writes `secrets.env` (mode 600) on the host. The launchd agent now starts through the release's own `scripts/deploy/run-server.sh`, which loads it, so a rollback also reverts the wrapper. Redirect URI: `$SERVER_URL/v1/whoop/callback`.
+- Security review fixes:
+  - The callback no longer exchanges the code. It hands code and state to the app (`mvpgym://whoop/complete`, new app scheme, needs a new native build), and `POST /v1/whoop/complete` exchanges only when the state was issued to the caller's own session. A forwarded connect link can no longer link someone's WHOOP to another account.
+  - `WHOOP_ALLOWED_LOGINS` optionally limits which accounts may connect.
+  - Any 400/401 from the refresh grant except `invalid_client` now forgets the tokens. `invalid_client` answers 503 `whoop_misconfigured`.
+  - Upstream bodies are cancelled past 1 MiB.
+  - The client secret and vault key are removed from `process.env` after startup, so child processes never inherit them (the process's starting environment still shows them to the same user).
+  - The WHOOP cards say when WHOOP itself is failing.
+- Re-review fixes:
+  - A refresh answer without `scope` keeps the stored scope instead of dropping the rotated pair.
+  - `GET /v1/whoop/status` adds `allowed`; a login taken off `WHOOP_ALLOWED_LOGINS` still sees its stored tokens as connected and can disconnect them.
+  - A completion link whose post failed can be retried.
+
+## 2026-12-07 — Cited Why sheets and strength balance
+
+- The register cites sources for the first time: Ribeiro 2020 (warm-up loads, full text read), Enes 2026 (warm-up volume) and Robinson 2024 (effort proximity), plus Bartolomei 2020, Baker and Newton 2004 and van den Hoek 2024 for strength ratios. Every entry now carries a plain label; on a cited entry it says how the app sets its exact numbers, and the Why sheet shows it.
+- The 4 reps-in-reserve note is described as a convention, not a research threshold, and reworded as information. It already never fired on warm-ups; behaviour is unchanged.
+- Core: `structuralBalance` gives bench ÷ row (barbell row preferred over seated cable row), bench ÷ pull-up (body weight from the weigh-in on or before each set's day), squat ÷ deadlift, bench ÷ squat (one band joining the men's and women's ranges, since sex is not known) and overhead press ratios (number only), each with a balanced, borderline or unusual band against "the app's range" and its register entry.
+- Squat ÷ deadlift and bench ÷ squat rest on van den Hoek 2024's 50th-percentile tables (full text read): bench ÷ squat is balanced from 0.46 to 0.78; squat ÷ deadlift keeps 0.8 to 0.95.
+- Progress leads with Strength balance, with a Why link per ratio, when a ratio has a range; otherwise it keeps the share-of-sets view and lists any overhead press ratios after it.
+
+## 2026-12-07 — Session safety and workout correction
+
+- Finish always asks first, even when every set is done (a Finish chosen on the overnight sheet asks only about deleting not-done sets). The finish summary offers Undo finish for 10 minutes: one `SyncEngine.transaction` clears `endedAt` and puts back the not-done sets the finish deleted (new ids, same places), then their drafts, swap records, Focus/List layout and overnight Resume; it returns to the live session. Refused while another workout is open. Finishing clears the session's last-action Undo, and an Undo whose rows are gone reports gone.
+- Progress → workout: each set row opens the set editor with Save and Delete only (no Mark not done, so a correction never re-dates a set) through the session-model writes; Delete workout asks first and uses `deleteWorkout`. A workout reopened by Undo finish shows as in progress with a link to Train.
+- The session exercise menu has How to and history (pushes the exercise detail screen). Focus view has a More button for that menu, plus Add exercise and the session note.
+- Two adjacent blocks of one exercise (two routine items, or an exercise added after itself) stay separate. The device-local session store records each set's block (`local_set_blocks`, no contract change), kept after a finish; sets added later join their neighbour. On another device such blocks still read as one. Local records of workouts gone from the replica are swept.
+- The engine host announces a `SyncEngine.transaction` once when the outermost level ends (also after a rollback that wrote), instead of once per write.
+
 ## 2026-12-07 — Training defaults, assisted PRs, dev build
 
 - Settings → Training defaults edits rest, burst rest, bar weight and plate sizes through `updateSettings`, validated like the settings schema with inline errors (plates at least 0.25; a comma between digits is refused as ambiguous); blank uses the default. The session plate line uses the saved plate sizes (converted into the load's unit; sizes that round to nothing are dropped, and the defaults are used when none remain or core refuses them), and a new rest-pause item starts from the saved burst rest. Core `platesPerSide` refuses plates below 0.001 instead of looping.

@@ -48,24 +48,42 @@ describe('science register', () => {
     }
   })
 
-  it('cited entries use only the approved source list and uncited ones carry a plain label', () => {
-    // No source has been entered by the owner yet, so nothing may be cited.
-    const pendingCitation: RuleId[] = ['warmup-loads', 'warmup-volume', 'effort-proximity']
+  it('cited entries use only the approved source list and every entry carries a plain label', () => {
+    const cited: RuleId[] = [
+      'warmup-loads',
+      'warmup-volume',
+      'effort-proximity',
+      'balance-bench-row',
+      'balance-bench-pullup',
+      'balance-squat-deadlift',
+      'balance-bench-squat',
+    ]
     for (const id of RULE_IDS) {
       const entry = REGISTER[id]
-      if (entry.source !== null) {
-        expect(APPROVED_SOURCES, id).toContain(entry.source)
+      expect(PLAIN_LABELS, id).toContain(entry.label)
+      if (!cited.includes(id)) {
+        expect(entry.source, id).toBeNull()
         continue
       }
-      if (pendingCitation.includes(id)) {
-        expect(entry.label, id).toBeNull()
-        expect(['limited', 'exploratory'], id).toContain(entry.strength)
-      } else {
-        expect(PLAIN_LABELS, id).toContain(entry.label)
-      }
+      expect(APPROVED_SOURCES, id).toContain(entry.source)
+      expect(['limited', 'exploratory'], id).toContain(entry.strength)
+      expect(['abstract', 'full text'], id).toContain(entry.readingDepth)
+      expect(entry.population, id).not.toBeNull()
     }
+    expect(new Set(APPROVED_SOURCES).size).toBe(APPROVED_SOURCES.length)
+    for (const source of APPROVED_SOURCES) expect(source).toMatch(/doi:10\.\S+ \(PMID \d+\)$/)
     expect(REGISTER['warmup-loads'].strength).toBe('limited')
+    expect(REGISTER['warmup-loads'].readingDepth).toBe('full text')
     expect(REGISTER['effort-proximity'].strength).toBe('exploratory')
+    expect(REGISTER['effort-proximity'].label).toBe('Convention')
+  })
+
+  it('a cited sheet says how the app sets its own numbers', () => {
+    const cited = whyThis('effort-proximity')
+    expect(cited.sourceLine).toBe(REGISTER['effort-proximity'].source)
+    expect(cited.numbersLine).toBe("The app's exact numbers: convention.")
+    expect(cited.lines).toContain(cited.numbersLine)
+    expect(whyThis('rest-defaults').numbersLine).toBeNull()
   })
 
   it('whyThis hides an unknown population', () => {
