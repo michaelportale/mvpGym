@@ -27,6 +27,7 @@ import {
   Tap,
   Text,
   TextField,
+  useLatest,
 } from '../../ui/index.ts'
 import { stationChoices, stationName } from '../plan/stations-model.ts'
 import { AddExerciseSheet } from './AddExerciseSheet.tsx'
@@ -1358,15 +1359,16 @@ function FocusAdvance({
 }
 
 function SessionNote({ note, onSave }: { note: string | null; onSave: (text: string) => void }) {
-  const [text, setText] = useState(note ?? '')
-  useEffect(() => setText(note ?? ''), [note])
+  const [text, setText, latestText] = useLatest(note ?? '')
+  useEffect(() => setText(note ?? ''), [note, setText])
   return (
     <TextField
       label="Session note"
       value={text}
       onChangeText={setText}
       onEndEditing={() => {
-        if (text.trim() !== (note ?? '')) onSave(text)
+        const typed = latestText()
+        if (typed.trim() !== (note ?? '')) onSave(typed)
       }}
       multiline
     />
@@ -1382,8 +1384,8 @@ function NoteSheet({
   onClose: () => void
   onSave: (itemId: string, text: string) => void
 }) {
-  const [text, setText] = useState('')
-  useEffect(() => setText(group?.item?.note ?? ''), [group])
+  const [text, setText, latestText] = useLatest('')
+  useEffect(() => setText(group?.item?.note ?? ''), [group, setText])
   return (
     <Sheet visible={group !== null} title={group ? `${group.name} note` : 'Note'} onClose={onClose}>
       <View style={styles.sheet}>
@@ -1395,7 +1397,7 @@ function NoteSheet({
           title="Save note"
           onPress={() => {
             const itemId = group?.item?.id
-            if (itemId !== undefined) onSave(itemId, text)
+            if (itemId !== undefined) onSave(itemId, latestText())
           }}
         />
       </View>
