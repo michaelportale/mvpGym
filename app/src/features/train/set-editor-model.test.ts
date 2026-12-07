@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  editorActions,
   editorBlocker,
   editorEntry,
   editorReducer,
@@ -111,5 +112,19 @@ describe('keypad and steppers (S16)', () => {
     state = editorReducer(state, { type: 'chip', step: 2.5, steps: -2 })
     expect(state.load).toBe(0)
     expect(editorReducer(state, { type: 'key', key: '7' }).load).toBe(7)
+  })
+})
+
+describe('set editor actions', () => {
+  it('in a session: a done set saves or is marked not done; an open one logs or keeps a draft', () => {
+    expect(editorActions(true, 'session')).toEqual(['save', 'markNotDone'])
+    expect(editorActions(false, 'session')).toEqual(['complete', 'keepDraft'])
+  })
+
+  it('in a finished workout only Save is offered, so a set never moves to today', () => {
+    // Mark not done then Done would stamp completedAt now (coverage, load prefill, friend card),
+    // and a draft has no session to live in.
+    expect(editorActions(true, 'history')).toEqual(['save'])
+    expect(editorActions(false, 'history')).toEqual(['save'])
   })
 })

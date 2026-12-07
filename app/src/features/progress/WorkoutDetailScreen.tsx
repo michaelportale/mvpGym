@@ -8,11 +8,9 @@ import { PhotoThumb } from '../body/PhotoThumb.tsx'
 import { MAX_PHOTOS_PER_WORKOUT, photosOf } from '../body/photo-model.ts'
 import { usePhotos } from '../body/use-photos.ts'
 import { deviceNow } from '../train/clock.ts'
-import { flagMessage, setName } from '../train/format.ts'
-import { type EditorEntry, SetEditor } from '../train/SetEditor.tsx'
+import { setName } from '../train/format.ts'
+import { SetEditor } from '../train/SetEditor.tsx'
 import {
-  type CompleteResult,
-  completeSet,
   deleteSet,
   discardWorkout,
   editSet,
@@ -32,7 +30,7 @@ const REFUSED = {
 } as const
 
 /**
- * One past workout: when, how much, PRs, and each exercise's sets. A done set opens the set
+ * One past workout: when, how much, PRs, and each exercise's sets. Each set opens the set
  * editor to correct or delete it (S3: a finished workout can still be corrected); the whole
  * workout can be deleted.
  */
@@ -78,29 +76,6 @@ export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
     announcer.failure(message)
     setError(message)
     return false
-  }
-  /** A set marked not done (or never done, from an import) can be logged again here. */
-  async function complete(setId: string, entry: EditorEntry, name: string) {
-    // No session store: a past workout starts no rest and keeps no drafts.
-    const now = deviceNow()
-    let result: CompleteResult = completeSet(host.engine, setId, entry, { now, confirmed: false })
-    if (result.status === 'confirm') {
-      const ok = await confirm({
-        title: 'Log this set?',
-        message: flagMessage(result.flags),
-        confirmLabel: 'Log set',
-      })
-      if (!ok) return
-      result = completeSet(host.engine, setId, entry, { now, confirmed: true })
-    }
-    if (result.status === 'confirm' || result.status === 'already_done') return
-    if (result.status === 'blocked') {
-      const message = `Enter ${result.missing === 'load' ? 'the weight' : 'the reps'} first`
-      announcer.say(message)
-      setError(message)
-      return
-    }
-    settle(result.status === 'logged' ? { status: 'saved' } : result, `${name} set done`)
   }
   async function deleteWorkout() {
     const ok = await confirm({
@@ -186,9 +161,8 @@ export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
             steppers={store.prefs().showSteppers}
             plates={() => null}
             message={error}
+            history
             onChange={() => {}}
-            onComplete={(entry) => void complete(target.set.id, entry, target.group.name)}
-            onKeepDraft={() => {}}
             onSave={(edit: SetEdit, label: string) =>
               settle(
                 editSet(host.engine, target.set.id, edit, opts()),

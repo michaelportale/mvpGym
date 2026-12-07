@@ -149,26 +149,17 @@ describe('undo finish (reopen)', () => {
 })
 
 describe('correcting a finished workout (Progress, workout detail)', () => {
-  it('a set can be edited, marked not done and logged again, or deleted, days later', () => {
+  it('a set can be edited or deleted days later, keeping the day it was done', () => {
     const s = session()
     completeSet(s.engine, s.ids[1] as string, 'as_prescribed', { ...opts(s), confirmed: false })
     finishWorkout(s.engine, s.workoutId, opts(s, '19:00:00'))
     const later = { now: '2026-12-08T09:00:00.000+01:00' }
     const [a, b] = s.ids as [string, string]
+    const doneAt = s.engine.view().read('sets', a)?.completedAt
     expect(editSet(s.engine, a, { reps: 3 }, later).status).toBe('saved')
     expect(s.engine.view().read('sets', a)?.reps).toBe(3)
-    expect(editSet(s.engine, a, { done: false }, later).status).toBe('saved')
-    expect(
-      completeSet(
-        s.engine,
-        a,
-        { load: { value: 100, unit: 'kg' }, reps: 5 },
-        {
-          ...later,
-          confirmed: true,
-        },
-      ).status,
-    ).toBe('logged')
+    // A correction never re-dates the set (editorActions offers no re-log after a finish).
+    expect(s.engine.view().read('sets', a)?.completedAt).toBe(doneAt)
     expect(deleteSet(s.engine, b, later).status).toBe('saved')
     expect(s.engine.view().read('sets', b)).toBeUndefined()
     // The exercise keeps its last set; deleting the workout removes it all.
