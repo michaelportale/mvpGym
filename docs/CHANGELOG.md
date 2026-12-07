@@ -7,7 +7,14 @@ Newest first. Facts only; see git history for detail.
 - Server (`server/src/whoop.ts`): `POST /v1/whoop/connect`, `GET /v1/whoop/callback`, `POST /v1/whoop/disconnect`, `GET /v1/whoop/days` (up to 31 days of recovery, HRV, resting HR, sleep performance, hours asleep and strain per local wake day; null when missing) and `GET /v1/whoop/status`. Every route but the public callback needs the owner's session (`whoop:manage`); no agent token scope reaches WHOOP. No migration: pending states are in memory (one process; a restart means tapping Connect again).
 - Tokens are sealed in `whoop_tokens` with AES-256-GCM (user ID as AAD, key from `GYM_NEXT_VAULT_KEY`). Refresh is single-flight per user and persists the rotated pair before use; `invalid_grant` forgets the tokens (`whoop.refresh_revoked`), other failures keep them and answer 502. Without all four WHOOP settings the routes answer 503 and everything else works.
 - App: a WHOOP card in Settings (connect in the browser, status re-checked on foreground, disconnect with confirm) and on Today (recovery, sleep, yesterday's strain) while connected.
-- Ops: `scripts/deploy/whoop-secrets.sh` writes `secrets.env` (mode 600) on the host; the launchd agent now starts through `bin/run-server.sh`, which loads it. Redirect URI: `$SERVER_URL/v1/whoop/callback`.
+- Ops: `scripts/deploy/whoop-secrets.sh` writes `secrets.env` (mode 600) on the host. The launchd agent now starts through the release's own `scripts/deploy/run-server.sh`, which loads it, so a rollback also reverts the wrapper. Redirect URI: `$SERVER_URL/v1/whoop/callback`.
+- Security review fixes:
+  - The callback no longer exchanges the code. It hands code and state to the app (`mvpgym://whoop/complete`, new app scheme, needs a new native build), and `POST /v1/whoop/complete` exchanges only when the state was issued to the caller's own session. A forwarded connect link can no longer link someone's WHOOP to another account.
+  - `WHOOP_ALLOWED_LOGINS` optionally limits which accounts may connect.
+  - Any 400/401 from the refresh grant except `invalid_client` now forgets the tokens. `invalid_client` answers 503 `whoop_misconfigured`.
+  - Upstream bodies are cancelled past 1 MiB.
+  - The client secret and vault key are removed from `process.env` after startup.
+  - The WHOOP cards say when WHOOP itself is failing.
 
 ## 2026-12-07 — Apple Health
 
