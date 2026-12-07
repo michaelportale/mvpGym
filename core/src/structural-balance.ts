@@ -6,7 +6,7 @@
 
 import { bestE1RM, estimate1RM } from './e1rm.ts'
 import { loadMeansOf } from './exercise.ts'
-import { dayIndex, localDate, MS_PER_DAY } from './local-day.ts'
+import { dayIndex, localDate, localDayOf, MS_PER_DAY } from './local-day.ts'
 import type { ExerciseLookup } from './prs.ts'
 import { REGISTER, type Register, type RuleId, ruleValue } from './science.ts'
 import { isDone, isFinished, type Load, loadKg, type SetLog, type Workout } from './workout.ts'
@@ -104,13 +104,19 @@ function pullupE1rm(set: SetLog, bodyKg: number, register: Register): number | n
   return estimate1RM(bodyKg + added, set.reps, set.rir, { register })
 }
 
+/** A set with the body weight in kg on its workout's day, or null when none is known. */
+interface DatedSet {
+  set: SetLog
+  bodyKg: number | null
+}
+
 function bestSide(
   group: LiftGroup,
-  sets: readonly SetLog[],
+  dated: readonly DatedSet[],
   lookup: ExerciseLookup,
-  bodyKg: number | null,
   register: Register,
 ): RatioSide | null {
+  const sets = dated.map((entry) => entry.set)
   let best: RatioSide | null = null
   for (const id of BALANCE_LIFTS[group]) {
     const exercise = lookup(id)
@@ -118,9 +124,10 @@ function bestSide(
     if (loadMeansOf(exercise) !== 'total' || exercise.perSide) continue
     let kg: number | null = null
     if (group === 'pullup') {
-      if (bodyKg === null || exercise.loadKind === 'assisted') continue
-      for (const set of sets) {
+      if (exercise.loadKind === 'assisted') continue
+      for (const { set, bodyKg } of dated) {
         if (set.exerciseId !== id || set.kind !== 'working' || !isDone(set)) continue
+        if (bodyKg === null) continue
         const estimate = pullupE1rm(set, bodyKg, register)
         if (estimate !== null && (kg === null || estimate > kg)) kg = estimate
       }
@@ -160,8 +167,9 @@ function textOf(
 
 /**
  * Ratios between related lifts from done working sets (never warm-ups) in finished workouts of
- * the register's window. A ratio needs both sides; the pull-up also needs a weigh-in in the
- * window (the latest one stands in for body weight). Unknown lifts give no ratio.
+ * the register's window. A ratio needs both sides. A pull-up set also needs a weigh-in on or
+ * before its workout's local day, inside the same window; the latest such weigh-in is its body
+ * weight, and a set without one is skipped. Unknown lifts give no ratio.
  */
 export function structuralBalance(
   workouts: readonly Workout[],
@@ -173,27 +181,37 @@ export function structuralBalance(
   if (!Number.isFinite(opts.now)) throw new RangeError(`invalid now: ${opts.now}`)
   const windowDays = ruleValue('structural-balance', 'windowWeeks', register) * 7
   const since = opts.now - windowDays * MS_PER_DAY
-  const sets = workouts
-    .filter((w) => {
-      const started = Date.parse(w.startedAt)
-      return isFinished(w) && started >= since && started <= opts.now
-    })
-    .flatMap((w) => w.sets)
-
-  const today = dayIndex(localDate(opts.now, opts.timeZoneOffset)) ?? 0
-  let latest: { index: number; kg: number } | null = null
+  const firstDay = dayIndex(localDate(since, opts.timeZoneOffset)) ?? 0
+  const weights: { index: number; kg: number }[] = []
   for (const weighIn of weighIns) {
     const index = dayIndex(weighIn.day)
     const kg = loadKg(weighIn.load)
-    if (index === null || kg === null || !(kg > 0)) continue
-    if (index > today || index <= today - windowDays) continue
-    if (latest === null || index > latest.index) latest = { index, kg }
+    if (index === null || kg === null || !(kg > 0) || index < firstDay) continue
+    weights.push({ index, kg })
   }
-  const bodyKg = latest?.kg ?? null
+  weights.sort((a, b) => a.index - b.index)
+  /** The latest weigh-in on or before a day (one per day in practice). */
+  const bodyKgOn = (day: number): number | null => {
+    let kg: number | null = null
+    for (const weight of weights) {
+      if (weight.index > day) break
+      kg = weight.kg
+    }
+    return kg
+  }
+
+  const dated: DatedSet[] = []
+  for (const workout of workouts) {
+    const started = Date.parse(workout.startedAt)
+    if (!isFinished(workout) || !(started >= since && started <= opts.now)) continue
+    const day = dayIndex(localDayOf(workout.startedAt, opts.timeZoneOffset))
+    const bodyKg = day === null ? null : bodyKgOn(day)
+    for (const set of workout.sets) dated.push({ set, bodyKg })
+  }
 
   const sides = new Map<LiftGroup, RatioSide | null>()
   const side = (group: LiftGroup) => {
-    if (!sides.has(group)) sides.set(group, bestSide(group, sets, lookup, bodyKg, register))
+    if (!sides.has(group)) sides.set(group, bestSide(group, dated, lookup, register))
     return sides.get(group) ?? null
   }
 

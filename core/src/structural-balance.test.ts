@@ -189,7 +189,8 @@ describe('structuralBalance', () => {
     expect(ratios).toEqual([])
   })
 
-  it('bench ÷ pull-up adds the latest weigh-in in the window to the added load', () => {
+  it('bench ÷ pull-up adds the latest weigh-in on or before that workout day to the added load', () => {
+    // workout(1) is 2026-12-06.
     const workouts = [workout(1, [set(BENCH, 100), set(PULLUP, 20), set(PULLUP, null)])]
     expect(byId(structuralBalance(workouts, lookup, [], opts), 'bench-pullup')).toBeUndefined()
     const old = [weighIn('2026-08-01', 90)]
@@ -197,7 +198,7 @@ describe('structuralBalance', () => {
     const ratios = structuralBalance(
       workouts,
       lookup,
-      [weighIn('2026-11-01', 90), weighIn('2026-12-05', 80), weighIn('2026-12-09', 70)],
+      [weighIn('2026-11-01', 90), weighIn('2026-12-05', 80), weighIn('2026-12-07', 70)],
       opts,
     )
     const ratio = byId(ratios, 'bench-pullup')
@@ -205,6 +206,47 @@ describe('structuralBalance', () => {
     expect(ratio?.value).toBe(1)
     expect(ratio?.band).toBe('balanced')
     expect(ratio?.rule).toBe('balance-bench-pullup')
+  })
+
+  it('each pull-up set uses the body weight of its own day, not the latest one', () => {
+    // A cut from 95 kg to 85 kg: the old heavy pull-ups keep their 95 kg body weight.
+    const ratios = structuralBalance(
+      [
+        workout(1, [set(BENCH, 115)]),
+        workout(70, [set(PULLUP, 20)]),
+        workout(5, [set(PULLUP, null)]),
+      ],
+      lookup,
+      [weighIn('2026-09-20', 95), weighIn('2026-11-30', 85)],
+      opts,
+    )
+    expect(byId(ratios, 'bench-pullup')?.bottom.e1rmKg).toBe(115)
+    expect(byId(ratios, 'bench-pullup')?.value).toBe(1)
+  })
+
+  it('a pull-up set with no weigh-in on or before its day inside the window is skipped', () => {
+    const after = structuralBalance(
+      [workout(1, [set(BENCH, 100)]), workout(6, [set(PULLUP, 20)])],
+      lookup,
+      [weighIn('2026-12-03', 80)],
+      opts,
+    )
+    expect(byId(after, 'bench-pullup')).toBeUndefined()
+    // The window starts on 2026-09-14 for workouts and weigh-ins alike.
+    const before = structuralBalance(
+      [workout(1, [set(BENCH, 100)]), workout(80, [set(PULLUP, 20)])],
+      lookup,
+      [weighIn('2026-09-13', 80)],
+      opts,
+    )
+    expect(byId(before, 'bench-pullup')).toBeUndefined()
+    const first = structuralBalance(
+      [workout(1, [set(BENCH, 100)]), workout(80, [set(PULLUP, 20)])],
+      lookup,
+      [weighIn('2026-09-14', 80)],
+      opts,
+    )
+    expect(byId(first, 'bench-pullup')?.bottom.e1rmKg).toBe(100)
   })
 
   it('bench ÷ pull-up skips a pull-up set beyond the e1RM rep cap', () => {

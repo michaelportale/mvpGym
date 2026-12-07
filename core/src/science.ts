@@ -391,7 +391,7 @@ export const REGISTER: Register = {
     label: 'Convention',
     strength: 'limited',
     inference:
-      'The study found a mean of about 0.98 with individuals up to 15% either side; the borderline edges are our convention. Your latest weigh-in in the window stands in for body weight.',
+      'The study found a mean of about 0.98 with individuals up to 15% either side; the borderline edges are our convention. Each pull-up set uses your latest weigh-in on or before that day within the 12 weeks; a set without one is left out.',
     readingDepth: 'abstract',
     population: '42 professional and semi-professional rugby league players',
     values: { balancedLow: 0.85, balancedHigh: 1.15, borderlineLow: 0.75, borderlineHigh: 1.3 },
