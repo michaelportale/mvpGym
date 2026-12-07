@@ -124,6 +124,21 @@ export function planImport(
     if (entry.exerciseId !== null) return { id: entry.exerciseId }
     return { owner: entry.sameAs === undefined ? key : nameKey(entry.sameAs) }
   }
+  // A new custom exercise records loads per hand / side only when every source set says so.
+  const means = new Map<string, Set<string>>()
+  for (const session of sessions) {
+    for (const set of session.sets) {
+      const target = ownerOf(set.exercise)
+      if ('id' in target) continue
+      const seen = means.get(target.owner) ?? new Set<string>()
+      seen.add(set.loadMeans ?? 'unknown')
+      means.set(target.owner, seen)
+    }
+  }
+  const eachOnly = (owner: string) => {
+    const seen = means.get(owner)
+    return seen?.size === 1 && seen.has('each')
+  }
   const created = new Map<string, string>()
   const createMutations: ImportMutation[] = []
   /** Resolves a name, creating its custom exercise on first use by a new session. */
@@ -146,6 +161,7 @@ export function planImport(
           mechanic: null,
           loadKind: 'external',
           perSide: false,
+          ...(eachOnly(owner) ? { loadMeans: 'each' } : {}),
           instructions: [],
           images: [],
         },
@@ -213,4 +229,54 @@ export function planImport(
   }
   preview.exercises = [...sources.values()]
   return { preview, mutations: [...createMutations, ...workoutMutations] }
+}
+
+export interface WeighInImport {
+  day: string
+  load: Load
+  /** Local 'HH:MM', or null for a reading without a clock time (stored at 12:00). */
+  time: string | null
+}
+
+export interface WeighInMutation {
+  name: 'setWeighIn'
+  args: { id: string; day: string; load: Load; measuredAt: string; source: 'manual' }
+}
+
+/**
+ * Plans weigh-ins. A day that already has any weigh-in is left alone (counted as existing), so a
+ * second run writes nothing and never overrides an entry made in the app.
+ */
+export function planWeighIns(
+  weighIns: readonly WeighInImport[],
+  opts: {
+    existingDays: ReadonlySet<string>
+    newId: () => string
+    offsetMinutes: number | ((date: string) => number)
+  },
+): { new: number; existing: number; mutations: WeighInMutation[] } {
+  const days = new Set(opts.existingDays)
+  const mutations: WeighInMutation[] = []
+  let existing = 0
+  for (const weighIn of weighIns) {
+    if (days.has(weighIn.day)) {
+      existing++
+      continue
+    }
+    days.add(weighIn.day)
+    const offset = formatOffset(
+      typeof opts.offsetMinutes === 'number' ? opts.offsetMinutes : opts.offsetMinutes(weighIn.day),
+    )
+    mutations.push({
+      name: 'setWeighIn',
+      args: {
+        id: opts.newId(),
+        day: weighIn.day,
+        load: weighIn.load,
+        measuredAt: `${weighIn.day}T${weighIn.time ?? '12:00'}:00${offset}`,
+        source: 'manual',
+      },
+    })
+  }
+  return { new: mutations.length, existing, mutations }
 }
