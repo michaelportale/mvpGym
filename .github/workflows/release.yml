@@ -1,0 +1,86 @@
+name: release
+
+# Builds the iPhone app and uploads it to TestFlight with scripts/deploy/build-testflight.sh.
+# Until all five secrets are set, every run ends early with a notice and uploads nothing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "core/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time; never cancel one mid-upload (a newer push waits its turn).
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    # macos-26 ships Xcode 26.x; macOS minutes count 10x against a private repo's quota.
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check release secrets
+        id: secrets
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
+          SERVER_URL: ${{ secrets.SERVER_URL }}
+        run: |
+          missing=()
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM SERVER_URL; do
+            [[ -n ${!name} ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::notice title=TestFlight release skipped::missing secrets: ${missing[*]} (see docs/ARCHITECTURE.md, Operations)"
+            echo "ready=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+
+      # Metro resolves core's dependencies from the root node_modules; the script installs app/.
+      - if: steps.secrets.outputs.ready == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Write the App Store Connect key
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" >"$RUNNER_TEMP/asc-key.p8"
+          chmod 600 "$RUNNER_TEMP/asc-key.p8"
+
+      - name: Build and upload to TestFlight
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          ASC_KEY_PATH: ${{ runner.temp }}/asc-key.p8
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
+          SERVER_URL: ${{ secrets.SERVER_URL }}
+        run: scripts/deploy/build-testflight.sh
+
+      - name: Delete the App Store Connect key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc-key.p8"
