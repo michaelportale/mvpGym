@@ -299,7 +299,7 @@ describe('buildFriendCard', () => {
         mkSet('a1', 'assisted-dip', kg(40), 8, '2026-11-10T10:10:00Z'),
       ]),
       mkWorkout('w2', '2026-11-17T10:00:00Z', [
-        mkSet('a2', 'assisted-dip', kg(50), 12, '2026-11-17T10:10:00Z'),
+        mkSet('a2', 'assisted-dip', kg(50), 8, '2026-11-17T10:10:00Z'),
       ]),
       mkWorkout('w3', '2026-11-24T10:00:00Z', [
         mkSet('a3', 'assisted-dip', kg(30), 9, '2026-11-24T10:10:00Z'),
