@@ -581,8 +581,16 @@ export function openApi(passkeysEnabled: boolean) {
     get: operation(
       'listFriendCards',
       response(
-        'Your friends with their precomputed cards',
-        object({ friends: { type: 'array', items: ref('Friend') } }),
+        'Your friends with their precomputed cards, and your own card as they see it',
+        object({
+          friends: { type: 'array', items: ref('Friend') },
+          own: {
+            ...ref('FriendCard'),
+            description:
+              'Your own card built now by the same rules, so it leaves out sets an agent wrote ' +
+              'that you have not confirmed',
+          },
+        }),
       ),
       { errors: ownerOnly },
     ),

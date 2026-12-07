@@ -441,6 +441,17 @@ describe('OpenAPI', () => {
     expect(paths['/v1/friends/{id}']?.delete?.parameters).toEqual([
       expect.objectContaining({ name: 'id', in: 'path', required: true }),
     ])
+    expect(
+      (paths['/v1/friends/cards']?.get?.responses[200] as { content?: unknown } | undefined)
+        ?.content,
+    ).toMatchObject({
+      [json]: {
+        schema: {
+          required: ['friends', 'own'],
+          properties: { own: { $ref: '#/components/schemas/FriendCard' } },
+        },
+      },
+    })
     const friend = doc.components.schemas.Friend as { properties: Record<string, unknown> }
     expect(Object.keys(friend.properties).sort()).toEqual(['card', 'displayName', 'id', 'since'])
     expect(JSON.stringify(doc.components.schemas.FriendCard)).not.toMatch(/workoutId|"sets"/)

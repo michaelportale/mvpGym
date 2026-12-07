@@ -186,8 +186,10 @@ export function createApp({ db, version, passkeys: config, stillsDir }: AppOptio
         const { code } = acceptFriendBody.parse(await readJson(req))
         return sendJson(res, 200, friends.accept(actorFor(req, 'friends:manage'), code))
       }
-      case 'GET /v1/friends/cards':
-        return sendJson(res, 200, { friends: friends.cards(actorFor(req, 'friends:manage')) })
+      case 'GET /v1/friends/cards': {
+        const actor = actorFor(req, 'friends:manage')
+        return sendJson(res, 200, { friends: friends.cards(actor), own: friends.ownCard(actor) })
+      }
       case 'GET /v1/audit': {
         const actor = actorFor(req, 'audit:read')
         const limit = pageLimit(searchParams, 50, auditPageLimit)
