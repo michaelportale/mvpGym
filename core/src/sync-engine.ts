@@ -55,6 +55,11 @@ export interface SyncEngine {
     args: unknown,
   ): { mutationId: string; result: { id: string | null } }
   view(): RowReader
+  /**
+   * Runs `fn` (its mutates) in one storage transaction: if it throws, every mutate in it is
+   * rolled back from the queue and the view, and the error is rethrown. Synchronous only.
+   */
+  transaction<T>(fn: () => T): T
   pending(): readonly PendingMutation[]
   /** Only quarantined mutations can be discarded; anything else throws RangeError. */
   discard(mutationId: string): void
@@ -384,6 +389,14 @@ export function createSyncEngine(deps: {
       return { mutationId, result }
     },
     view: () => cached().reader,
+    transaction(fn) {
+      try {
+        return storage.transaction(fn)
+      } catch (error) {
+        invalidate() // the overlay may hold mutates the rollback removed from storage
+        throw error
+      }
+    },
     pending: () => storage.pending(),
     discard(mutationId) {
       const m = storage.pending().find((p) => p.id === mutationId)

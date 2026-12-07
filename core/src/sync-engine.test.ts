@@ -535,6 +535,50 @@ describe('sync engine', () => {
     ).toEqual([id(2), id(3)])
   })
 
+  it('a transaction that throws leaves no queue entries and no rows in the view', () => {
+    const { engine } = engineWith(fakeTransport({}).transport)
+    engine.mutate('startWorkout', { ...workoutArgs, id: id(7) })
+    const before = JSON.stringify([engine.view().list('workouts'), engine.view().list('sets')])
+    expect(() =>
+      engine.transaction(() => {
+        engine.mutate('startWorkout', workoutArgs)
+        engine.mutate('logSet', setArgs(2))
+        engine.mutate('logSet', { ...setArgs(3), workoutId: id(99) }) // refused by store rules
+      }),
+    ).toThrow(TrainingStoreError)
+    expect(engine.pending()).toHaveLength(1)
+    expect(JSON.stringify([engine.view().list('workouts'), engine.view().list('sets')])).toBe(
+      before,
+    )
+    expect(engine.transaction(() => engine.mutate('startWorkout', workoutArgs).result)).toEqual({
+      id: id(1),
+    })
+    expect(engine.pending()).toHaveLength(2)
+  })
+
+  it('a transaction rolls back when storage fails midway', () => {
+    const storage = createMemoryReplicaStorage()
+    let enqueues = 0
+    const failing: ReplicaStorage = {
+      ...storage,
+      enqueue(entry) {
+        if (++enqueues === 3) throw new Error('disk full')
+        storage.enqueue(entry)
+      },
+    }
+    const { engine } = engineWith(fakeTransport({}).transport, failing)
+    expect(() =>
+      engine.transaction(() => {
+        engine.mutate('startWorkout', workoutArgs)
+        engine.mutate('logSet', setArgs(2))
+        engine.mutate('logSet', setArgs(3))
+      }),
+    ).toThrow('disk full')
+    expect(engine.pending()).toEqual([])
+    expect(engine.view().list('workouts')).toEqual([])
+    expect(engine.view().list('sets')).toEqual([])
+  })
+
   it('view after sync reflects pulled changes', async () => {
     const remote = { ...workoutArgs, id: id(9) }
     const t = fakeTransport({

@@ -76,6 +76,39 @@ describe('session store (device-local, never synced)', () => {
     expect(createSessionStore(db).draft('s1')?.rir).toBe(3)
   })
 
+  it('swap records are per set: first source wins, cleared per set and with the session', () => {
+    const db = nodeSqlDb(':memory:')
+    const store = createSessionStore(db)
+    expect(store.recordSwap('w1', ['s1', 's2'], 'A')).toEqual(['s1', 's2'])
+    // A second swap of s2 keeps its first source; only the new set is recorded.
+    expect(store.recordSwap('w1', ['s2', 's3'], 'B')).toEqual(['s3'])
+    expect(['s1', 's2', 's3', 's4'].map((id) => store.swappedFrom(id))).toEqual([
+      'A',
+      'A',
+      'B',
+      null,
+    ])
+    store.clearSwaps(['s3'])
+    expect(createSessionStore(db).swappedFrom('s3')).toBeNull()
+    store.dropSession('w1')
+    expect(store.swappedFrom('s1')).toBeNull()
+  })
+
+  it('a v2 store drops its per-exercise swap table on upgrade', () => {
+    const db = nodeSqlDb(':memory:')
+    db.exec('CREATE TABLE local_store_version (version INTEGER NOT NULL)')
+    db.run('INSERT INTO local_store_version (version) VALUES (2)')
+    db.exec(`CREATE TABLE local_session_swaps (workout_id TEXT NOT NULL, exercise_id TEXT NOT NULL,
+      from_exercise_id TEXT NOT NULL, PRIMARY KEY (workout_id, exercise_id))`)
+    createSessionStore(db)
+    const tables = db
+      .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .map((t) => t.name)
+    expect(tables).toContain('local_set_swaps')
+    expect(tables).not.toContain('local_session_swaps')
+    expect(db.get<{ version: number }>('SELECT version FROM local_store_version')?.version).toBe(3)
+  })
+
   it('a second store over the same database sees the same state', () => {
     const db = nodeSqlDb(':memory:')
     createSessionStore(db).saveDraft(draft('s1'))

@@ -3,6 +3,7 @@ import { useView } from '../../app-context.tsx'
 import { ListRow, Sheet, Text } from '../../ui/index.ts'
 import { ExercisePickerList } from '../exercises/ExerciseSearch.tsx'
 import { lookupOf, missingItems } from './session-model.ts'
+import { useSessionStore } from './use-train.ts'
 
 /**
  * The Exercises list in picker mode; picking one adds it to the session. With the search blank,
@@ -21,9 +22,10 @@ export function AddExerciseSheet({
   onPick: (exercise: Exercise, itemId?: string) => void
 }) {
   const view = useView()
+  const store = useSessionStore()
   const lookup = lookupOf(view)
   const fromRoutine = visible
-    ? missingItems(view, workoutId).flatMap((item) => {
+    ? missingItems(view, workoutId, store).flatMap((item) => {
         const exercise = lookup(item.exerciseId)
         return exercise ? [{ item, exercise }] : []
       })
