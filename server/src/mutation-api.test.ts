@@ -550,3 +550,26 @@ it('refuses to delete an exercise a routine still uses with in_use', async () =>
   expect(response.status).toBe(409)
   expect(await response.json()).toEqual({ error: 'in_use' })
 })
+
+it('refuses a supplement named like a live one with duplicate_name, per owner', async () => {
+  await accepted(await mutate('createSupplement', { id: id(60), name: 'Creatine' }))
+  const response = await mutate('createSupplement', { id: id(61), name: '  CREATINE ' })
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: 'duplicate_name' })
+  // Another owner's list and a removed supplement do not block the name.
+  await accepted(await mutate('createSupplement', { id: id(62), name: 'Creatine' }, bob))
+  await accepted(await mutate('deleteSupplement', { id: id(60) }))
+  await accepted(await mutate('createSupplement', { id: id(63), name: 'creatine' }))
+})
+
+it('refuses a drop or burst set without a usable parent with invalid_parent', async () => {
+  await accepted(await mutate('createExercise', exercise))
+  await accepted(await mutate('startWorkout', { ...workout, routineId: null }))
+  await accepted(await mutate('logSet', set))
+  for (const parentId of [null, id(70), id(71)]) {
+    const response = await mutate('logSet', { ...set, id: id(71), kind: 'drop', parentId })
+    expect(response.status, String(parentId)).toBe(400)
+    expect(await response.json()).toEqual({ error: 'invalid_parent' })
+  }
+  await accepted(await mutate('logSet', { ...set, id: id(72), kind: 'burst', parentId: set.id }))
+})

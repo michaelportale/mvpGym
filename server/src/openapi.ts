@@ -1,6 +1,12 @@
-import { ARCHIVE_TABLES, SYNCED_TABLES, TABLE_ROWS, trainingMutations } from '@gym-next/core'
+import {
+  ARCHIVE_TABLES,
+  FIELD_SCOPES,
+  SYNCED_TABLES,
+  TABLE_ROWS,
+  trainingMutations,
+} from '@gym-next/core'
 import { z } from 'zod'
-import { TOKEN_SCOPES } from './auth.ts'
+import { mutationActions, TOKEN_SCOPES } from './auth.ts'
 import {
   acceptFriendBody,
   auditPageLimit,
@@ -24,6 +30,7 @@ type Response = {
 }
 type Operation = {
   operationId: string
+  description?: string
   security: { bearerAuth: string[] }[]
   responses: Record<number, Response>
   requestBody?: { required: true; content: ReturnType<typeof json> }
@@ -43,6 +50,12 @@ const errorDescriptions = {
 }
 type ErrorStatus = keyof typeof errorDescriptions
 
+const ERROR_CODES =
+  'A stable code. A mutation can be refused with 400 invalid_input, invalid_json, ' +
+  'unknown_mutation or invalid_parent (a drop or burst set without a live parent set of the ' +
+  'same workout and exercise); 404 row_not_found; 409 id_taken, in_use, mutation_conflict or ' +
+  'duplicate_name (a live supplement already has that name, ignoring case and surrounding ' +
+  'spaces); or 413 payload_too_large'
 const jsonErrors = [400, 413, 415] as const
 const writeErrors = [...jsonErrors, 401, 403, 404, 409] as const
 const noStore = { 'Cache-Control': { schema: { type: 'string', const: 'no-store' } } } as const
@@ -111,6 +124,14 @@ function operation(
   }
 }
 
+/** The scopes an agent token needs for a mutation; an owner session holds them all. */
+function mutationDescription(name: string, scope: string): string {
+  const fields = Object.entries(FIELD_SCOPES[name] ?? {}).map(
+    ([field, fieldScope]) => ` A patch that changes \`${field}\` also needs \`${fieldScope}\`.`,
+  )
+  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}`
+}
+
 function stringLiteral(name: string): Schema {
   return { type: 'string', const: name }
 }
@@ -147,7 +168,7 @@ export function openApi(passkeysEnabled: boolean) {
   schemas.Error = {
     type: 'object',
     properties: {
-      error: string,
+      error: { ...string, description: ERROR_CODES },
       scope: { ...string, description: 'On 403: the scope or action the credential lacks' },
       table: { ...string, description: 'On 409 revert_conflict: the table of the blocking row' },
       rowId: { ...string, description: 'On 409 revert_conflict: the ID of the blocking row' },
@@ -562,15 +583,18 @@ export function openApi(passkeysEnabled: boolean) {
     ),
   }
 
-  for (const { name } of trainingMutations) {
+  for (const { name, scope } of trainingMutations) {
     paths[`/v1/mutations/${name}`] = {
-      post: operation(name, response('Applied mutation receipt', ref('MutationReceipt')), {
-        request: {
-          ...directBody,
-          properties: { ...directBody.properties, args: ref(`${name}Args`) },
-        },
-        errors: writeErrors,
-      }),
+      post: {
+        ...operation(name, response('Applied mutation receipt', ref('MutationReceipt')), {
+          request: {
+            ...directBody,
+            properties: { ...directBody.properties, args: ref(`${name}Args`) },
+          },
+          errors: writeErrors,
+        }),
+        description: mutationDescription(name, scope),
+      },
     }
   }
 

@@ -11,6 +11,14 @@
       "supportsTablet": false
     },
     "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "backgroundColor": "#0D0F12"
+        }
+      ],
       "expo-sqlite",
       "expo-secure-store",
       [

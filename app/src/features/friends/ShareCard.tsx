@@ -1,4 +1,5 @@
-import { StyleSheet, View } from 'react-native'
+import type { Ref } from 'react'
+import { StyleSheet, View, type ViewInstance } from 'react-native'
 import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg'
 import { colors, radii, sizes, spacing, textStyles } from '../../theme/tokens.ts'
 import type { CardView } from './friends-model.ts'
@@ -21,9 +22,9 @@ function fitLine(text: string, size: number): string {
 /**
  * A training card drawn with react-native-svg: title, the main lifts' estimated 1-rep max, the
  * streak and pace, and recent bests. It scales to the width it is given; VoiceOver reads the
- * card's one label instead of the drawing.
+ * card's one label instead of the drawing. `ref` is the view Share captures as a picture.
  */
-export function ShareCard({ view }: { view: CardView }) {
+export function ShareCard({ view, ref }: { view: CardView; ref?: Ref<ViewInstance> }) {
   const rows: { text: string; size: number; tone: string; weight: '400' | '600' }[] = [
     { text: view.title, size: TITLE, tone: colors.text, weight: '600' },
     ...(view.lifts.length === 0
@@ -58,7 +59,14 @@ export function ShareCard({ view }: { view: CardView }) {
   })
   const height = y + PAD
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={view.label} style={styles.wrap}>
+    <View
+      ref={ref}
+      collapsable={false}
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={view.label}
+      style={styles.wrap}
+    >
       <Svg width="100%" viewBox={`0 0 ${W} ${height}`} style={{ aspectRatio: W / height }}>
         <Rect x={0} y={0} width={W} height={height} rx={radii.lg} fill={colors.surfaceRaised} />
         {placed.map((row, i) => (

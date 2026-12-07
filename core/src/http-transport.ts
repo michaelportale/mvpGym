@@ -35,9 +35,9 @@ const sessionSchema = z.looseObject({
  */
 /** Per-mutation rejection codes the server can send, by status; anything else is "unavailable". */
 export const MUTATION_ERRORS: Readonly<Record<number, readonly string[]>> = {
-  400: ['invalid_input', 'invalid_json', 'unknown_mutation'],
+  400: ['invalid_input', 'invalid_json', 'unknown_mutation', 'invalid_parent'],
   404: ['row_not_found'],
-  409: ['mutation_conflict', 'id_taken', 'in_use'],
+  409: ['mutation_conflict', 'id_taken', 'in_use', 'duplicate_name'],
   413: ['payload_too_large'],
 }
 

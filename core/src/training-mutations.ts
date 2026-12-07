@@ -48,6 +48,29 @@ export type TrainingWriteScope =
   | 'body:write'
   | 'nutrition:write'
 
+/**
+ * Patch fields whose data belongs to another area: writing one also needs that area's write
+ * scope, so a `settings:write` token cannot change the goal weight or the nutrition targets.
+ */
+export const FIELD_SCOPES: Readonly<
+  Partial<Record<string, Readonly<Record<string, TrainingWriteScope>>>>
+> = {
+  updateSettings: { goalWeight: 'body:write', nutritionTargets: 'nutrition:write' },
+}
+
+/** The extra write scopes the fields in a mutation's `patch` need, in field order. */
+export function fieldScopes(name: string, args: unknown): TrainingWriteScope[] {
+  const fields = FIELD_SCOPES[name]
+  const patch = (args as { patch?: unknown } | null | undefined)?.patch
+  if (!fields || typeof patch !== 'object' || patch === null) return []
+  const needed = new Set<TrainingWriteScope>()
+  for (const key of Object.keys(patch)) {
+    const scope = Object.hasOwn(fields, key) ? fields[key] : undefined
+    if (scope !== undefined) needed.add(scope)
+  }
+  return [...needed]
+}
+
 export interface TrainingTx {
   /** The transaction's clock, an ISO timestamp chosen by the store. */
   readonly now: string

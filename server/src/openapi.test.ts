@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { SYNCED_TABLES, trainingMutations } from '@gym-next/core'
+import { MUTATION_ERRORS, SYNCED_TABLES, trainingMutations } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { openApi } from './openapi.ts'
@@ -266,7 +266,7 @@ describe('OpenAPI', () => {
     expect(doc.components.schemas.Error).toEqual({
       type: 'object',
       properties: {
-        error: { type: 'string' },
+        error: { type: 'string', description: expect.stringContaining('409') },
         scope: { type: 'string', description: expect.any(String) },
         table: { type: 'string', description: expect.any(String) },
         rowId: { type: 'string', description: expect.any(String) },
@@ -439,5 +439,24 @@ describe('OpenAPI', () => {
     const friend = doc.components.schemas.Friend as { properties: Record<string, unknown> }
     expect(Object.keys(friend.properties).sort()).toEqual(['card', 'displayName', 'id', 'since'])
     expect(JSON.stringify(doc.components.schemas.FriendCard)).not.toMatch(/workoutId|"sets"/)
+  })
+
+  it('documents the scopes each mutation needs, including owned settings fields', () => {
+    const doc = openApi(false)
+    const about = (name: string) =>
+      (doc.paths[`/v1/mutations/${name}`] as { post: { description: string } }).post.description
+    expect(about('logSet')).toBe('Agent tokens need `workouts:write`.')
+    expect(about('deleteSet')).toBe('Agent tokens need `workouts:write` and `workouts:delete`.')
+    expect(about('updateSettings')).toBe(
+      'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
+        '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`.',
+    )
+  })
+
+  it('names every code a mutation can be refused with', () => {
+    const doc = openApi(false)
+    const error = doc.components.schemas.Error as { properties: { error: { description: string } } }
+    for (const code of Object.values(MUTATION_ERRORS).flat())
+      expect(error.properties.error.description).toContain(code)
   })
 })

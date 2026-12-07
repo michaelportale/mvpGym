@@ -373,6 +373,41 @@ describe('F8 scoped agent tokens', () => {
     })
   })
 
+  it('updateSettings needs body:write for goalWeight and nutrition:write for targets', async () => {
+    const settingsOnly = await mintToken(alice, ['settings:write'])
+    const withBody = await mintToken(alice, ['settings:write', 'body:write'])
+    const withNutrition = await mintToken(alice, ['settings:write', 'nutrition:write'])
+    const goalWeight = { value: 80, unit: 'kg' }
+    const nutritionTargets = {
+      training: { kcal: 2800, proteinG: 180, fiberG: 30 },
+      rest: { kcal: 2400, proteinG: 180, fiberG: 30 },
+    }
+    const update = (token: string, patch: object) =>
+      mutate(token, 'updateSettings', { id: aliceId, patch })
+    expect(await update(settingsOnly.token, { goalWeight })).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'body:write' },
+    })
+    expect(await update(settingsOnly.token, { nutritionTargets })).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'nutrition:write' },
+    })
+    // Mixed with an allowed field, the whole mutation is refused and nothing changes.
+    const before = bodyOf('settings', aliceId)
+    expect((await update(settingsOnly.token, { unit: 'lb', goalWeight })).status).toBe(403)
+    expect((await update(withBody.token, { nutritionTargets })).status).toBe(403)
+    expect(bodyOf('settings', aliceId)).toEqual(before)
+    // Other fields need only settings:write; the extra scope opens its field.
+    expect((await update(settingsOnly.token, { unit: 'kg' })).status).toBe(200)
+    expect((await update(withBody.token, { goalWeight })).status).toBe(200)
+    expect((await update(withNutrition.token, { nutritionTargets })).status).toBe(200)
+    expect(bodyOf('settings', aliceId)).toMatchObject({ goalWeight, nutritionTargets })
+    // The owner's session holds every scope.
+    expect((await update(alice, { goalWeight: null, unit: 'kg' })).status).toBe(200)
+    for (const { id } of [settingsOnly, withBody, withNutrition])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('deleteWorkout requires workouts:delete', async () => {
     const writer = await mintToken(alice, ['workouts:write'])
     const deleter = await mintToken(alice, ['workouts:write', 'workouts:delete'])
@@ -529,6 +564,23 @@ describe('F10 agent review and revert', () => {
     expect(
       db.prepare('SELECT deleted_at FROM routine_items WHERE id = ?').get(itemId)?.deleted_at,
     ).not.toBeNull()
+  })
+
+  it('revert refuses to restore a supplement whose name was taken since', async () => {
+    const coach = await mintToken(alice, ['nutrition:write'])
+    const supplementId = newId()
+    await mutate(coach.token, 'createSupplement', { id: supplementId, name: 'Magnesium' })
+    const removal = newId()
+    await mutate(coach.token, 'deleteSupplement', { id: supplementId }, removal)
+    const again = newId()
+    expect((await mutate(alice, 'createSupplement', { id: again, name: 'magnesium' })).status).toBe(
+      200,
+    )
+    expect(await call('POST', `/v1/agent-mutations/${removal}/revert`, alice)).toEqual({
+      status: 409,
+      body: { error: 'revert_conflict', table: 'supplements', rowId: again },
+    })
+    expect(bodyOf('supplements', supplementId)?.deletedAt).not.toBeNull()
   })
 
   it('reverts an agent create by archiving the row, and an agent delete by restoring it', async () => {

@@ -92,7 +92,8 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
     const receipts = mutations.map(({ id, name, args }) => {
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
-      for (const action of mutationActions(name, definition.scope)) requireAction(actor, action)
+      for (const action of mutationActions(name, definition.scope, args))
+        requireAction(actor, action)
       // A day-keyed upsert answers with the existing row's id; without the read scope that id
       // would reveal which days already hold a row, so the caller gets null instead.
       const readScope = READ_SCOPE_OF_WRITE[definition.scope]

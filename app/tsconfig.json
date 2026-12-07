@@ -7,7 +7,13 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
-    "types": []
+    "types": [],
+    // react-native-view-shot lists its "react-native" export (raw .tsx source) before "types",
+    // so the react-native condition would type-check its source under this app's flags. Point
+    // the type checker at its published declarations instead; Metro still bundles the source.
+    "paths": {
+      "react-native-view-shot": ["./node_modules/react-native-view-shot/lib/index.d.ts"]
+    }
   },
   "include": ["**/*.ts", "**/*.tsx"]
 }

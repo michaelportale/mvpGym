@@ -163,6 +163,25 @@ describe('write tools', () => {
     }
   })
 
+  it('updateSettings states and enforces the scopes its owned fields need', async () => {
+    const { client } = await connect(['settings:write'])
+    const { tools } = await client.listTools()
+    const description = tools.find((t) => t.name === 'updateSettings')?.description
+    expect(description).toContain('Changing goalWeight also needs body:write')
+    expect(description).toContain('Changing nutritionTargets also needs nutrition:write')
+    const refused = await client.callTool({
+      name: 'updateSettings',
+      arguments: { id: ownerId, patch: { goalWeight: { value: 80, unit: 'kg' } } },
+    })
+    expect(refused.isError).toBe(true)
+    expect(payload(refused)).toMatchObject({ error: 'forbidden', scope: 'body:write', status: 403 })
+    const allowed = await client.callTool({
+      name: 'updateSettings',
+      arguments: { id: ownerId, patch: { unit: 'kg' } },
+    })
+    expect(allowed.isError, JSON.stringify(allowed)).toBeFalsy()
+  })
+
   it('read-only token exposes no write tools', async () => {
     const { client } = await connect(['training:read'])
     expect(await writeToolNames(client)).toEqual([])

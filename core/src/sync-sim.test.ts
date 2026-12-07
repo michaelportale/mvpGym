@@ -26,6 +26,8 @@ const SERVER_CODES = new Set([
   'invalid_input',
   'mutation_conflict',
   'in_use',
+  'duplicate_name',
+  'invalid_parent',
 ])
 /** Days the per-day ops write to; two clients often pick the same one. */
 const DAYS = ['2026-11-29', '2026-11-30', '2026-12-01']

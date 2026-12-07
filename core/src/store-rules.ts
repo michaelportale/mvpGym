@@ -28,7 +28,12 @@ export interface RowBackend {
   recordChange(table: TrainingTable, id: string, op: 'put' | 'delete'): void
 }
 
-export type TrainingStoreErrorCode = 'row_not_found' | 'id_taken' | 'in_use'
+export type TrainingStoreErrorCode =
+  | 'row_not_found'
+  | 'id_taken'
+  | 'in_use'
+  | 'duplicate_name'
+  | 'invalid_parent'
 
 export class TrainingStoreError extends Error {
   readonly code: TrainingStoreErrorCode
@@ -42,11 +47,19 @@ export class TrainingStoreError extends Error {
 
 /** How a mutation failure is reported on the wire, or null if it is not the mutation's fault. */
 export function rejectionOf(error: unknown): { status: 400 | 404 | 409; code: string } | null {
-  if (error instanceof TrainingStoreError)
-    return { status: error.code === 'row_not_found' ? 404 : 409, code: error.code }
+  if (error instanceof TrainingStoreError) {
+    const status =
+      error.code === 'row_not_found' ? 404 : error.code === 'invalid_parent' ? 400 : 409
+    return { status, code: error.code }
+  }
   if (error instanceof ZodError || error instanceof InvalidMutationError)
     return { status: 400, code: 'invalid_input' }
   return null
+}
+
+/** The form two supplement names are compared in: trimmed, case-insensitive. */
+export function supplementNameKey(name: unknown): string {
+  return String(name).normalize('NFC').trim().toLowerCase()
 }
 
 export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
@@ -54,6 +67,18 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
     const state = backend.get(table, id)
     if (!state || state.deletedAt !== null) throw new TrainingStoreError('row_not_found')
     return state.row
+  }
+
+  /** A supplement's name is unique among the user's live supplements, ignoring case and spaces. */
+  function validateUnique(table: TrainingTable, row: TrainingRow) {
+    if (table !== 'supplements') return
+    const key = supplementNameKey(row.name)
+    if (
+      backend
+        .list(table)
+        .some((other) => other.id !== row.id && supplementNameKey(other.name) === key)
+    )
+      throw new TrainingStoreError('duplicate_name')
   }
 
   function validateLinks(table: TrainingTable, row: TrainingRow, before?: TrainingRow) {
@@ -83,13 +108,14 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
 
   /**
    * A drop or burst hangs off a working set, and the right row of a per-side pair off its left
-   * row; either way the parent is a live set of the same workout and exercise.
+   * row; either way the parent is a live set of the same workout and exercise. A missing or
+   * unusable parent is `invalid_parent`, so the caller learns what to fix.
    */
   function validateParent(row: TrainingRow, before?: TrainingRow) {
     const kind = row.kind
     const parentId = row.parentId ?? null
     if ((kind === 'drop' || kind === 'burst') && parentId === null)
-      throw new TrainingStoreError('row_not_found')
+      throw new TrainingStoreError('invalid_parent')
     if (parentId === null) return
     if (
       before &&
@@ -98,10 +124,15 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
       before.exerciseId === row.exerciseId
     )
       return
-    if (parentId === row.id) throw new TrainingStoreError('row_not_found')
-    const parent = read('sets', String(parentId))
-    if (parent.workoutId !== row.workoutId || parent.exerciseId !== row.exerciseId)
-      throw new TrainingStoreError('row_not_found')
+    if (parentId === row.id) throw new TrainingStoreError('invalid_parent')
+    const parent = backend.get('sets', String(parentId))
+    if (
+      !parent ||
+      parent.deletedAt !== null ||
+      parent.row.workoutId !== row.workoutId ||
+      parent.row.exerciseId !== row.exerciseId
+    )
+      throw new TrainingStoreError('invalid_parent')
   }
 
   function remove(table: TrainingEntityTable, id: string) {
@@ -127,12 +158,14 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
     create(table, row) {
       if (backend.get(table, row.id)) throw new TrainingStoreError('id_taken')
       validateLinks(table, row)
+      validateUnique(table, row)
       backend.insert(table, row)
       backend.recordChange(table, row.id, 'put')
     },
     update(table, row) {
       const before = read(table, row.id)
       validateLinks(table, row, before)
+      validateUnique(table, row)
       backend.write(table, row)
       backend.recordChange(table, row.id, 'put')
     },
