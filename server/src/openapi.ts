@@ -612,8 +612,14 @@ export function openApi(passkeysEnabled: boolean) {
       ...operation(
         'getWhoopStatus',
         response(
-          'Whether this server has WHOOP set up and whether your WHOOP is connected',
-          object({ connected: { type: 'boolean' }, configured: { type: 'boolean' } }),
+          'Whether this server has WHOOP set up, whether your login may use it ' +
+            '(WHOOP_ALLOWED_LOGINS), and whether tokens are stored for you. Stored tokens on a ' +
+            'login that is no longer allowed still show as connected, so they can be disconnected',
+          object({
+            connected: { type: 'boolean' },
+            configured: { type: 'boolean' },
+            allowed: { type: 'boolean' },
+          }),
         ),
         { errors: ownerOnly },
       ),

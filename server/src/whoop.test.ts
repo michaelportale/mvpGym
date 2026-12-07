@@ -397,6 +397,7 @@ describe('WHOOP routes', () => {
     expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
       connected: false,
       configured: false,
+      allowed: false,
     })
     for (const [method, path, body] of [
       ['POST', '/v1/whoop/connect', undefined],
@@ -496,6 +497,7 @@ describe('WHOOP routes', () => {
     expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
       connected: true,
       configured: true,
+      allowed: true,
     })
     expect((await call('GET', '/v1/whoop/status', bob)).body.connected).toBe(false)
   })
@@ -613,7 +615,8 @@ describe('WHOOP routes', () => {
     expect(bobConnect).toMatchObject({ status: 403, body: { error: 'whoop_not_allowed' } })
     expect((await call('GET', '/v1/whoop/status', bob)).body).toEqual({
       connected: false,
-      configured: false,
+      configured: true,
+      allowed: false,
     })
     expect((await call('GET', DAYS, bob)).status).toBe(403)
     const aliceState = (await connectUrl(alice)).searchParams.get('state') ?? ''
@@ -623,6 +626,30 @@ describe('WHOOP routes', () => {
     expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
       connected: true,
       configured: true,
+      allowed: true,
+    })
+  })
+
+  it('reports tokens kept after an account leaves the allowlist, and lets it disconnect', async () => {
+    await connect()
+    await restart({ ...CONFIG, allowedLogins: new Set(['bob']) })
+    expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
+      connected: true,
+      configured: true,
+      allowed: false,
+    })
+    // Still no data, and no new connect, for a login that is not allowed.
+    expect((await call('GET', DAYS, alice)).status).toBe(403)
+    expect((await call('POST', '/v1/whoop/connect', alice)).status).toBe(403)
+    // But the stored row can be cleaned up: revoked upstream and deleted here.
+    expect((await call('POST', '/v1/whoop/disconnect', alice)).status).toBe(204)
+    expect(whoop.state.calls.at(-1)).toMatchObject({ method: 'DELETE', bearer: 'access-1' })
+    expect(storedSecret()).toBeNull()
+    expect(kinds().at(-1)).toEqual(['whoop.disconnected', {}])
+    expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
+      connected: false,
+      configured: true,
+      allowed: false,
     })
   })
 

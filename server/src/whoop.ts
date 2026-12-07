@@ -669,9 +669,17 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
   return {
     configured: config !== null,
 
-    status(userId: string): { connected: boolean; configured: boolean } {
-      const configured = config !== null && allowed(userId)
-      return { connected: configured && load(userId) !== null, configured }
+    /**
+     * `connected` reports stored tokens even for a login no longer in the allowlist, so the owner
+     * can still disconnect (revoke and delete) them; `allowed` says whether connect and data work.
+     */
+    status(userId: string): { connected: boolean; configured: boolean; allowed: boolean } {
+      const configured = config !== null
+      return {
+        connected: configured && load(userId) !== null,
+        configured,
+        allowed: configured && allowed(userId),
+      }
     },
 
     /** The authorize URL with a fresh one-use state bound to `userId` for 10 minutes. */
