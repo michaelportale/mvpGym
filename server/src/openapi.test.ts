@@ -466,19 +466,16 @@ describe('OpenAPI', () => {
       maxLength: MAX_REASON_LENGTH,
       description: expect.stringContaining('The owner sees it'),
     }
+    type Schema = z.core.JSONSchema.JSONSchema
     for (const { name } of trainingMutations) {
-      const direct = (
-        doc.paths[`/v1/mutations/${name}`]?.post as {
-          requestBody: { content: Record<string, { schema: z.core.JSONSchema.JSONSchema }> }
-        }
-      ).requestBody.content[json]?.schema
+      const direct = doc.paths[`/v1/mutations/${name}`]?.post?.requestBody?.content[json].schema
       expect(direct?.properties?.reason).toEqual(reason)
       expect(direct?.required).not.toContain('reason')
     }
     const pushed = doc.paths['/v1/sync/push']?.post?.requestBody?.content[json].schema
-    const queued = (
-      pushed?.properties?.mutations as { items: { oneOf: z.core.JSONSchema.JSONSchema[] } }
-    ).items.oneOf
+    const mutations = pushed?.properties?.mutations as { items?: { oneOf?: Schema[] } } | undefined
+    const queued = mutations?.items?.oneOf ?? []
+    expect(queued).toHaveLength(trainingMutations.length)
     for (const envelope of queued) {
       expect(envelope.properties?.reason).toEqual(reason)
       expect(envelope.required).not.toContain('reason')
