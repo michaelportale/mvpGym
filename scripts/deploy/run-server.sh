@@ -1,7 +1,7 @@
 #!/bin/zsh
 # The launchd program for the gym-next server: load the host's secrets.env when present, then
-# exec Node. deploy-server.sh installs it as bin/run-server.sh; the plist runs
-#   run-server.sh <release>/server/src/main.ts
+# exec Node. Each release carries its own copy; the plist runs
+#   <release>/scripts/deploy/run-server.sh <release>/server/src/main.ts
 # with the Node binary in GYM_NEXT_NODE. Prints no secret values.
 set -eu
 

@@ -4,8 +4,10 @@
 #
 # Prompts for the WHOOP client ID and secret with hidden input and never prints a secret. Keeps an
 # existing vault key: a new key makes every stored WHOOP token unreadable (owners reconnect). Writes
-# ~/Library/Application Support/gym-next/secrets.env, mode 600; bin/run-server.sh loads it at the
-# next restart (deploy-server.sh, or launchctl kickstart -k gui/$UID/dev.gym-next.server).
+# ~/Library/Application Support/gym-next/secrets.env, mode 600; the running release's
+# run-server.sh loads it at the next restart (deploy-server.sh, or
+# launchctl kickstart -k gui/$UID/dev.gym-next.server). Optionally add
+# export WHOOP_ALLOWED_LOGINS='login1,login2' to that file to limit WHOOP to those accounts.
 #
 # In the WHOOP developer dashboard, register the redirect URI $SERVER_URL/v1/whoop/callback, where
 # SERVER_URL is the server's private HTTPS address (Tailscale Serve).
