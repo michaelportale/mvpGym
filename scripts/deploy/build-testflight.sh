@@ -1,0 +1,76 @@
+#!/bin/zsh
+# Build the iPhone app at the current commit and upload it to TestFlight.
+# Usage: scripts/deploy/build-testflight.sh [--no-upload]
+#
+# Reads from .deploy.env at the repo root (git-ignored):
+#   SERVER_URL   the server address built into the app (expo.extra.serverUrl)
+#   APPLE_TEAM   the Apple developer team ID used for signing
+# The upload uses the Apple account signed in to Xcode. app/app.json is changed only for the
+# build and always restored, so the server address never reaches git. The build number is the
+# UTC time (YYYYMMDDHHMM), so each upload is higher than the last.
+set -eu
+setopt pipefail
+
+ROOT=${0:A:h:h:h}
+cd "$ROOT"
+[[ -f .deploy.env ]] && source ./.deploy.env
+: "${SERVER_URL:?set SERVER_URL in .deploy.env}"
+: "${APPLE_TEAM:?set APPLE_TEAM in .deploy.env}"
+UPLOAD=1
+[[ ${1:-} == --no-upload ]] && UPLOAD=0
+
+say() { print -r -- "testflight: $*" }
+
+[[ -z $(git status --porcelain) ]] || { say "commit or stash your changes first"; exit 1; }
+BUILD=$(date -u +%Y%m%d%H%M)
+OUT=$(mktemp -d)
+cp app/app.json "$OUT/app.json"
+trap 'cp "$OUT/app.json" "$ROOT/app/app.json"' EXIT
+say "build $BUILD of $(git log -1 --format='%h %s')"
+
+node -e '
+  const fs = require("node:fs")
+  const [file, url, build] = process.argv.slice(1)
+  const config = JSON.parse(fs.readFileSync(file, "utf8"))
+  config.expo.extra = { ...config.expo.extra, serverUrl: url }
+  config.expo.ios.buildNumber = build
+  fs.writeFileSync(file, JSON.stringify(config, null, 2) + "\n")
+' app/app.json "$SERVER_URL" "$BUILD"
+
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 # CocoaPods fails without a UTF-8 locale
+(cd app && npm ci --silent --no-audit --no-fund && npx expo prebuild --platform ios --clean)
+
+ARCHIVE="$OUT/mvpGym-$BUILD.xcarchive"
+say "archiving (several minutes; log: $OUT/archive.log)"
+xcodebuild -workspace app/ios/mvpGym.xcworkspace -scheme mvpGym -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
+  DEVELOPMENT_TEAM="$APPLE_TEAM" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates \
+  archive >"$OUT/archive.log" 2>&1 || { tail -20 "$OUT/archive.log"; say "archive failed"; exit 1; }
+
+built=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleVersion' "$ARCHIVE/Info.plist")
+[[ $built == "$BUILD" ]] || { say "archive has build $built, expected $BUILD"; exit 1; }
+config=$(find "$ARCHIVE/Products/Applications" -name app.config | head -1)
+grep -qF "\"serverUrl\":\"$SERVER_URL\"" "$config" || { say "server address missing from build"; exit 1; }
+say "archived: $ARCHIVE"
+
+if (( ! UPLOAD )); then
+  say "--no-upload: stopping before the upload"
+  exit 0
+fi
+
+cat >"$OUT/ExportOptions.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>method</key><string>app-store-connect</string>
+<key>destination</key><string>upload</string>
+<key>teamID</key><string>$APPLE_TEAM</string>
+<key>signingStyle</key><string>automatic</string>
+<key>manageAppVersionAndBuildNumber</key><false/>
+</dict></plist>
+EOF
+xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$OUT/ExportOptions.plist" \
+  -exportPath "$OUT/export" -allowProvisioningUpdates >"$OUT/upload.log" 2>&1 ||
+  { tail -20 "$OUT/upload.log"; say "upload failed"; exit 1; }
+grep -q 'Upload succeeded' "$OUT/upload.log" || { tail -20 "$OUT/upload.log"; say "upload not confirmed"; exit 1; }
+say "uploaded build $BUILD; TestFlight emails you when it has processed"
