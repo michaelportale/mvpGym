@@ -14,6 +14,7 @@ import {
   targetDrafts,
   tickSupplement,
   todayCard,
+  todaySummary,
   weekCard,
 } from './nutrition-model.ts'
 
@@ -237,5 +238,20 @@ describe('nutrition week and history', () => {
     expect(logged.map((d) => d.day)).toEqual(['2026-12-03'])
     expect(logged[0]?.summary).toBe('2100 kcal · 150 g protein')
     expect(days[0]?.summary).toBe('Not logged')
+  })
+})
+
+describe('nutrition summary on Today', () => {
+  it('today summary says not logged, then calories and protein against targets', () => {
+    const targets = {
+      training: { kcal: 2500, proteinG: 160, fiberG: null },
+      rest: { kcal: 2500, proteinG: 160, fiberG: null },
+    }
+    const { engine } = seeded(targets)
+    expect(todaySummary(todayCard(engine.view(), TODAY))).toBe('Not logged today')
+    saveDay(engine, { ...draftFor(engine.view(), TODAY), fields: full }, ctx, deps)
+    const line = todaySummary(todayCard(engine.view(), TODAY))
+    expect(line.startsWith('2100 of 2500 kcal · Protein 150')).toBe(true)
+    expect(line.endsWith('of 160 g')).toBe(true)
   })
 })

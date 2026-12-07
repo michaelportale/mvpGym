@@ -139,6 +139,15 @@ export function todayCard(view: RowReader, today: string): TodayCard {
   }
 }
 
+/** One line for the Today screen: "Not logged today", or calories then protein. */
+export function todaySummary(card: TodayCard): string {
+  if (card.headline === null) return card.empty ?? 'Not logged today'
+  const protein = card.rows.find((row) => row.field === 'proteinG')
+  if (protein === undefined) return card.headline
+  const target = protein.target === null ? '' : ` ${protein.target}`
+  return `${card.headline} · ${protein.label} ${protein.value}${target}`
+}
+
 export interface DayDraft {
   day: string
   dayType: DayType

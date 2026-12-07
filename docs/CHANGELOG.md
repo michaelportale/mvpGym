@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Nutrition on Today
+
+- Today shows one nutrition row under the weigh-in: "Not logged today", or calories then protein against today's targets (`todaySummary` in `app/src/features/body/nutrition-model.ts`). Tapping it opens Nutrition. This restores the Home nutrition line that §6.1 had dropped while nutrition was a non-goal (parity row A11).
+
 ## 2026-12-07 — Release automation
 
 - `.github/workflows/release.yml` builds the app and uploads it to TestFlight on a `macos-26` runner for pushes to `main` touching `app/` or `core/`, and on dispatch; one run at a time, never cancelled mid-upload, actions pinned to commit SHAs. Without the five secrets (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM`, `SERVER_URL`) it ends early with a notice.

@@ -17,12 +17,13 @@ import { AdjustScreen } from './AdjustScreen.tsx'
 import { type AgentChange, agentBanner } from './agent-model.ts'
 import { CoverageScreen } from './CoverageScreen.tsx'
 import { homeView, tapChip } from './home-model.ts'
+import { NutritionTodayCard } from './NutritionTodayCard.tsx'
 import { useHomeCtx } from './use-today.ts'
 import { WeighInCard } from './WeighInCard.tsx'
 
 /**
- * Today (§6): resume or next session, loop chips, today's weigh-in, what was done today, the
- * week tally and the coverage glance, plus a notice when an agent changed something.
+ * Today (§6): resume or next session, loop chips, today's weigh-in and nutrition, what was done
+ * today, the week tally and the coverage glance, plus a notice when an agent changed something.
  */
 export function TodayScreen() {
   const host = useHost()
@@ -123,6 +124,7 @@ export function TodayScreen() {
         />
       )}
       <WeighInCard ctx={ctx} />
+      <NutritionTodayCard today={ctx.today} />
       <WhoopTodayCard />
       <Card>
         <Text variant="headline" accessibilityRole="header">
