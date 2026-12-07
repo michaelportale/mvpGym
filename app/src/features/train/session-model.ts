@@ -7,6 +7,7 @@ import {
   assembleWorkouts,
   carryForwardPatches,
   checkSet,
+  cleanNumber,
   completeBlocker,
   convert,
   cursorSet,
@@ -49,6 +50,7 @@ import {
   restSecondsFor,
   restsAfterSet,
   rounds,
+  roundToIncrement,
   ruleValue,
   type SetKind,
   type SetLog,
@@ -58,6 +60,7 @@ import {
   startRest,
   startSessionMutations,
   type TrainingRow,
+  type Unit,
   undoneSets,
   type WarmupSet,
   type Workout,
@@ -449,15 +452,28 @@ export function freezeOf(view: RowReader, workoutId: string, opts: WriteOpts): '
 /** D4: the training defaults that live in synced settings; null means "use the register's". */
 export interface TrainingSettings {
   restSeconds: number | null
+  burstRestSeconds: number | null
   bar: Load | null
+  /** The gym's plate sizes (S15), heaviest first, in `unit`. */
+  plates: { unit: Unit; sizes: number[] } | null
 }
 
 export function trainingSettings(view: RowReader): TrainingSettings {
   const row = view.list('settings')[0]
-  const rest = row?.restSeconds
+  const seconds = (value: unknown) =>
+    typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
   const bar = row?.bar as { value?: unknown; unit?: unknown } | null | undefined
+  const plates = row?.plates as { sizes?: unknown; unit?: unknown } | null | undefined
+  const sizes = Array.isArray(plates?.sizes)
+    ? plates.sizes.filter((size): size is number => typeof size === 'number' && size > 0)
+    : []
   return {
-    restSeconds: typeof rest === 'number' && Number.isInteger(rest) && rest > 0 ? rest : null,
+    restSeconds: seconds(row?.restSeconds),
+    burstRestSeconds: seconds(row?.burstRestSeconds),
+    plates:
+      sizes.length > 0 && (plates?.unit === 'kg' || plates?.unit === 'lb')
+        ? { unit: plates.unit, sizes }
+        : null,
     bar:
       bar != null && typeof bar.value === 'number' && (bar.unit === 'kg' || bar.unit === 'lb')
         ? { value: bar.value, unit: bar.unit }
@@ -467,7 +483,8 @@ export function trainingSettings(view: RowReader): TrainingSettings {
 
 /**
  * S15: the per-side plates for `load` on this set, or null: not a barbell, no load, or a finished
- * workout being corrected. The bar is the settings bar (D4) in the load's unit, else the default.
+ * workout being corrected. The bar and plate sizes are the settings ones (D4) in the load's unit,
+ * else the defaults.
  */
 export function plateLineFor(
   view: RowReader,
@@ -481,12 +498,17 @@ export function plateLineFor(
     return null
   const exercise = lookupOf(view)(String(set.exerciseId))
   if (exercise === undefined || defaultBar(exercise, load.unit) === null) return null
-  const bar = trainingSettings(view).bar
-  return plateLine(
-    exercise,
-    load,
-    bar === null ? {} : { bar: convert(bar.value, bar.unit, load.unit) },
-  )
+  const { bar, plates } = trainingSettings(view)
+  return plateLine(exercise, load, {
+    ...(bar === null ? {} : { bar: convert(bar.value, bar.unit, load.unit) }),
+    ...(plates === null
+      ? {}
+      : {
+          plates: plates.sizes.map((size) =>
+            cleanNumber(roundToIncrement(convert(size, plates.unit, load.unit), 0.01)),
+          ),
+        }),
+  })
 }
 
 /**

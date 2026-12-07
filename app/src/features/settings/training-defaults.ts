@@ -1,0 +1,182 @@
+// Settings > Training defaults (D4): rest, burst rest, bar and plate sizes, written through the
+// existing `updateSettings` mutation. Blank means "use the register default" (null in the row).
+import {
+  cleanNumber,
+  convert,
+  defaultPlates,
+  type Load,
+  roundToIncrement,
+  ruleValue,
+  type SyncEngine,
+  type TrainingRow,
+  type Unit,
+} from '@gym-next/core'
+import { displayLoad } from '../train/format.ts'
+
+/** The four fields as typed. */
+export interface DefaultsDraft {
+  rest: string
+  burstRest: string
+  bar: string
+  plates: string
+}
+
+export type DefaultsField = keyof DefaultsDraft
+export type DefaultsErrors = Partial<Record<DefaultsField, string>>
+
+export interface DefaultsPatch {
+  restSeconds: number | null
+  burstRestSeconds: number | null
+  bar: Load | null
+  plates: { unit: Unit; sizes: number[] } | null
+}
+
+// The settings schema's bounds (core/src/training-schemas.ts settingsRow).
+const MAX_REST = 3600
+const MAX_BURST_REST = 600
+const MAX_PLATE = 100
+const MAX_PLATES = 20
+
+const PLATE_STEP = 0.01
+
+const sizesText = (sizes: readonly number[]) => sizes.join(', ')
+
+/** The register defaults, shown as placeholders so a blank field says what it means. */
+export function defaultsPlaceholders(unit: Unit): DefaultsDraft {
+  return {
+    rest: String(ruleValue('rest-defaults', 'restSeconds')),
+    burstRest: String(ruleValue('rest-defaults', 'burstRestSeconds')),
+    bar: String(ruleValue('load-increments', `${unit}Bar`)),
+    plates: sizesText(defaultPlates(unit)),
+  }
+}
+
+function positiveInt(value: unknown): string {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? String(value) : ''
+}
+
+/** The saved defaults as editable text in the settings unit; "" where none is set. */
+export function defaultsDraftOf(rows: readonly TrainingRow[], unit: Unit): DefaultsDraft {
+  const row = rows[0]
+  const bar = row?.bar as Load | null | undefined
+  const plates = row?.plates as { unit: Unit; sizes: number[] } | null | undefined
+  const shownBar = displayLoad(bar ?? null, unit)
+  return {
+    rest: positiveInt(row?.restSeconds),
+    burstRest: positiveInt(row?.burstRestSeconds),
+    bar: shownBar === null ? '' : String(shownBar.value),
+    plates:
+      plates == null || !Array.isArray(plates.sizes)
+        ? ''
+        : sizesText(
+            plates.sizes.map((size) =>
+              plates.unit === unit
+                ? size
+                : cleanNumber(roundToIncrement(convert(size, plates.unit, unit), PLATE_STEP)),
+            ),
+          ),
+  }
+}
+
+const NUMBER = /^\d+(\.\d+)?$/
+
+function parseNumber(text: string): number | null {
+  const trimmed = text.trim()
+  return NUMBER.test(trimmed) ? Number(trimmed) : null
+}
+
+function parseSeconds(text: string, max: number): number | null | undefined {
+  if (text.trim() === '') return null
+  const value = parseNumber(text)
+  return value !== null && Number.isInteger(value) && value >= 1 && value <= max ? value : undefined
+}
+
+function parsePlates(text: string): number[] | null | undefined {
+  const parts = text.split(/[,\s]+/).filter((part) => part !== '')
+  if (parts.length === 0) return null
+  const sizes: number[] = []
+  for (const part of parts) {
+    const value = parseNumber(part)
+    if (value === null || value <= 0 || value > MAX_PLATE) return undefined
+    if (!sizes.includes(value)) sizes.push(value)
+  }
+  return sizes.length <= MAX_PLATES ? sizes.sort((a, b) => b - a) : undefined
+}
+
+/** Validates the draft as the settings schema would; each bad field gets its own message. */
+export function parseDefaults(
+  draft: DefaultsDraft,
+  unit: Unit,
+): { ok: true; patch: DefaultsPatch } | { ok: false; errors: DefaultsErrors } {
+  const placeholder = defaultsPlaceholders(unit)
+  const errors: DefaultsErrors = {}
+  const restSeconds = parseSeconds(draft.rest, MAX_REST)
+  if (restSeconds === undefined)
+    errors.rest = `Enter whole seconds from 1 to ${MAX_REST}, or leave blank for ${placeholder.rest}.`
+  const burstRestSeconds = parseSeconds(draft.burstRest, MAX_BURST_REST)
+  if (burstRestSeconds === undefined)
+    errors.burstRest = `Enter whole seconds from 1 to ${MAX_BURST_REST}, or leave blank for ${placeholder.burstRest}.`
+  const barValue = draft.bar.trim() === '' ? null : parseNumber(draft.bar)
+  if (draft.bar.trim() !== '' && barValue === null)
+    errors.bar = `Enter a bar weight in ${unit}, or leave blank for ${placeholder.bar} ${unit}.`
+  const sizes = parsePlates(draft.plates)
+  if (sizes === undefined)
+    errors.plates = `Enter 1 to ${MAX_PLATES} plate sizes above 0 and up to ${MAX_PLATE}, separated by commas, or leave blank for the full set.`
+  if (
+    restSeconds === undefined ||
+    burstRestSeconds === undefined ||
+    sizes === undefined ||
+    errors.bar !== undefined
+  )
+    return { ok: false, errors }
+  return {
+    ok: true,
+    patch: {
+      restSeconds,
+      burstRestSeconds,
+      bar: barValue === null ? null : { value: barValue, unit },
+      plates: sizes === null ? null : { unit, sizes },
+    },
+  }
+}
+
+export type DefaultsWrite =
+  | { status: 'saved' }
+  | { status: 'unchanged' }
+  | { status: 'refused'; errors: DefaultsErrors }
+  | { status: 'failed'; error: unknown }
+
+const PATCH_KEY: Record<DefaultsField, keyof DefaultsPatch> = {
+  rest: 'restSeconds',
+  burstRest: 'burstRestSeconds',
+  bar: 'bar',
+  plates: 'plates',
+}
+
+/**
+ * Writes the fields whose text differs from `saved` (the draft as last read), so a bar shown
+ * converted into the settings unit is not rewritten when it was left alone.
+ */
+export function saveTrainingDefaults(
+  engine: SyncEngine,
+  settingsId: string,
+  draft: DefaultsDraft,
+  saved: DefaultsDraft,
+  unit: Unit,
+): DefaultsWrite {
+  const parsed = parseDefaults(draft, unit)
+  if (!parsed.ok) return { status: 'refused', errors: parsed.errors }
+  const patch: Partial<DefaultsPatch> = {}
+  for (const field of Object.keys(PATCH_KEY) as DefaultsField[]) {
+    if (draft[field].trim() === saved[field].trim()) continue
+    const key = PATCH_KEY[field]
+    Object.assign(patch, { [key]: parsed.patch[key] })
+  }
+  if (Object.keys(patch).length === 0) return { status: 'unchanged' }
+  try {
+    engine.mutate('updateSettings', { id: settingsId, patch })
+    return { status: 'saved' }
+  } catch (error) {
+    return { status: 'failed', error }
+  }
+}

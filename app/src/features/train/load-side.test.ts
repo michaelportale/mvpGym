@@ -62,6 +62,23 @@ describe('plate line (S15)', () => {
     expect(plateLineFor(s.engine.view(), s.workoutId, a, null)).toBeNull()
   })
 
+  it('uses the settings plate sizes, converted into the load unit', () => {
+    const s = session([{ exerciseId: BENCH }], { plates: { unit: 'kg', sizes: [20, 5] } })
+    const [a] = setIds(s.engine, s.workoutId) as [string]
+    expect(plateLineFor(s.engine.view(), s.workoutId, a, kg(70))).toMatchObject({
+      perSide: [20, 5],
+      remainder: 0,
+    })
+    // No 2.5s in this gym: 75 kg loads 70 kg.
+    expect(plateLineFor(s.engine.view(), s.workoutId, a, kg(75))).toMatchObject({
+      perSide: [20, 5],
+      remainder: 5,
+    })
+    expect(
+      plateLineFor(s.engine.view(), s.workoutId, a, { value: 135, unit: 'lb' })?.perSide,
+    ).toEqual([44.09])
+  })
+
   it('a non-barbell set and a finished workout being corrected show no plate line', () => {
     const s = sided()
     const [left] = setIds(s.engine, s.workoutId) as [string]

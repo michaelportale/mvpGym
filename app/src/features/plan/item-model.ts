@@ -29,6 +29,8 @@ export interface ItemContext {
   unit: Unit
   /** History, for the rule picker (Triple needs a bodyweight lift logged with load). */
   workouts: readonly Workout[]
+  /** The settings burst rest (D4) for a new rest-pause; absent or null uses the register's. */
+  burstRestSeconds?: number | null
 }
 
 export interface ItemDraft {
@@ -325,7 +327,7 @@ function reduce(draft: ItemDraft, action: ItemAction, ctx: ItemContext): ItemDra
             : {
                 kind: 'restPause',
                 totalReps: clamp(item.reps.max * 2, 2, 100),
-                restSeconds: ruleValue('rest-defaults', 'burstRestSeconds'),
+                restSeconds: ctx.burstRestSeconds ?? ruleValue('rest-defaults', 'burstRestSeconds'),
               },
       })
     case 'dropCount':

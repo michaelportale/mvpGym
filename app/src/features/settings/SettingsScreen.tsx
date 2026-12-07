@@ -33,6 +33,13 @@ import {
   saveGoalWeight,
 } from './account.ts'
 import { changeServer } from './server-change.ts'
+import {
+  type DefaultsDraft,
+  type DefaultsErrors,
+  defaultsDraftOf,
+  defaultsPlaceholders,
+  saveTrainingDefaults,
+} from './training-defaults.ts'
 
 const UNITS = [
   { unit: 'kg', title: 'Kilograms' },
@@ -52,6 +59,7 @@ export function SettingsScreen() {
         <>
           <AccountCard account={account} />
           <GoalCard account={account} />
+          <TrainingDefaultsCard account={account} />
         </>
       )}
       <TrainPrefsCard />
@@ -223,6 +231,99 @@ function GoalCard({ account }: { account: Account }) {
       <Text variant="caption" tone="secondary">
         Shown as a dashed line on the Progress body-weight chart. Leave blank for no goal.
       </Text>
+    </Card>
+  )
+}
+
+/**
+ * D4: rest, burst rest, bar and plate sizes, synced in the settings row. Blank uses the default
+ * shown as the placeholder. The session's rest timer and plate line read them.
+ */
+function TrainingDefaultsCard({ account }: { account: Account }) {
+  const host = useHost()
+  const view = useView()
+  const announcer = useAnnouncer()
+  const saved = defaultsDraftOf(view.list('settings'), account.unit)
+  const savedKey = JSON.stringify(saved)
+  const placeholder = defaultsPlaceholders(account.unit)
+  // Save reads the latest draft, so a tap right after fast typing loses nothing.
+  const [draft, setDraft, latestDraft] = useLatest<DefaultsDraft>(saved)
+  const [errors, setErrors] = useState<DefaultsErrors>({})
+  const [failed, setFailed] = useState<string | null>(null)
+  // A sync (or a unit change) that brings new defaults replaces the draft.
+  useEffect(() => setDraft(JSON.parse(savedKey) as DefaultsDraft), [savedKey, setDraft])
+
+  const field = (key: keyof DefaultsDraft) => (text: string) =>
+    setDraft((previous) => ({ ...previous, [key]: text }))
+
+  function save() {
+    const result = saveTrainingDefaults(host.engine, account.id, latestDraft(), saved, account.unit)
+    if (result.status === 'refused') {
+      setErrors(result.errors)
+      setFailed(null)
+      announcer.failure(Object.values(result.errors)[0] ?? 'Check the training defaults.')
+      return
+    }
+    setErrors({})
+    if (result.status === 'failed') {
+      setFailed('Not saved. Your phone could not store it.')
+      announcer.failure('Not saved. Your phone could not store it.')
+      return
+    }
+    setFailed(null)
+    announcer.success(
+      result.status === 'saved' ? 'Training defaults saved' : 'Training defaults unchanged',
+    )
+  }
+
+  return (
+    <Card>
+      <Text variant="headline" accessibilityRole="header">
+        Training defaults
+      </Text>
+      <TextField
+        label="Rest between sets, seconds"
+        value={draft.rest}
+        onChangeText={field('rest')}
+        keyboardType="number-pad"
+        placeholder={placeholder.rest}
+        error={errors.rest}
+      />
+      <TextField
+        label="Rest between rest-pause bursts, seconds"
+        value={draft.burstRest}
+        onChangeText={field('burstRest')}
+        keyboardType="number-pad"
+        placeholder={placeholder.burstRest}
+        error={errors.burstRest}
+      />
+      <TextField
+        label={`Bar weight in ${account.unit}`}
+        value={draft.bar}
+        onChangeText={field('bar')}
+        keyboardType="decimal-pad"
+        placeholder={placeholder.bar}
+        error={errors.bar}
+      />
+      <TextField
+        label={`Plate sizes in ${account.unit}, separated by commas`}
+        value={draft.plates}
+        onChangeText={field('plates')}
+        keyboardType="numbers-and-punctuation"
+        autoCorrect={false}
+        placeholder={placeholder.plates}
+        error={errors.plates}
+      />
+      <Text variant="caption" tone="secondary">
+        Leave a field blank for the default shown. The plate line under a barbell weight uses your
+        bar and plates; a routine's own rest still wins over the default.
+      </Text>
+      {failed !== null && (
+        <Text variant="caption" tone="danger">
+          {failed}
+        </Text>
+      )}
+      <Button variant="secondary" title="Save training defaults" onPress={save} />
     </Card>
   )
 }

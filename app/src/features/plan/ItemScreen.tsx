@@ -94,7 +94,12 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const [error, setError] = useState<string | null>(null)
   const [replacing, setReplacing] = useState(false)
   const workouts = workoutsOf(view)
-  const ctx = { exercise, unit, workouts }
+  const ctx = {
+    exercise,
+    unit,
+    workouts,
+    burstRestSeconds: trainingSettings(view).burstRestSeconds,
+  }
   const act = (action: ItemAction) => setDraft((d) => reduceItem(d, action, ctx))
   const item = draft.item
   const rule = item.progression
