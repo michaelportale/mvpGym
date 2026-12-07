@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Server moved to the Mac mini
+
+- The private server and its nightly backup job moved to an always-on Mac mini (loopback listener behind Tailscale Serve on 443). Cut-over: MacBook server stopped, snapshot restored on the mini, integrity and row counts matched. The MacBook services are retired, with their data kept for rollback.
+
 ## 2026-12-07 — Nightly backups
 
 - Nightly snapshot job on the private host: local and iCloud Drive copies (30 each), integrity-checked, notifies on failure. Restore drill passed: the iCloud copy booted a server with counts equal to live.
