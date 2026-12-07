@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-06 — Owner decisions
+
+- Scopes: an `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES`); OpenAPI and MCP tool descriptions say so.
+- Undo keeps the restored version's writer: undoing an agent's edit of an agent-written set leaves it unconfirmed and off friend cards; only the owner's own write confirms it. No migration.
+- Supplements: a name matching a live supplement (trimmed, case-insensitive) is refused with `409 duplicate_name` in the shared store rules; an undo will not restore a supplement whose name was taken since.
+- Drop and burst sets without a usable parent fail with `400 invalid_parent` instead of `row_not_found`; the set schema documents `parentId`.
+- Not done: an agent `reason` on mutations needs a new `mutations` column (a migration), held for the owner's decision.
+
 ## 2026-12-06 — Review fixes for the app PR
 
 - Server: a friend card rebuild no longer fails a push unless SQLite rolled the write back; a failed `ROLLBACK` after SQLite already rolled back no longer replaces the original error; friendship lookups count only `accepted` rows.

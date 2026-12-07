@@ -117,7 +117,11 @@ server order is correct for that and needs no library.
 The P2 transport accepts direct mutations or atomic batches of up to 100. Each mutation has a
 client-generated UUIDv7 distinct from the row ID. Receipts are keyed by owner and mutation ID.
 Replaying the same request returns the persisted result. Reusing that ID with different
-arguments is a conflict. Pull reads one consistent snapshot, advances over scanned events, and
+arguments is a conflict. Store-rule refusals carry their own codes: `404 row_not_found`,
+`409 id_taken`, `in_use` and `duplicate_name` (a live supplement of the same owner already has
+the name, compared trimmed and case-insensitive), and `400 invalid_parent` (a drop or burst set
+needs `parentId` naming a live set of the same workout and exercise). Pull reads one
+consistent snapshot, advances over scanned events, and
 returns current rows or tombstones. The bundled catalogue is available separately. Archiving a
 workout or routine emits tombstones for its child rows. Existing references to archived custom
 exercises or routines preserve training history.
@@ -184,7 +188,10 @@ app, the API and the agents cannot drift apart.
   day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
   `settings:write`, `body:write`, `nutrition:write`. `deleteWorkout` and `deleteSet` need
-  `workouts:write` and `workouts:delete`; grant the delete scope deliberately. A coach preset
+  `workouts:write` and `workouts:delete`; grant the delete scope deliberately. An
+  `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes
+  `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES` in `core/`, checked by
+  `mutationActions`; stated in each OpenAPI operation and MCP tool description). A coach preset
   is `training:read` + `routines:write`. No scope grants WHOOP data, and none ever will without
   the owner asking.
 - **`GET /v1/me`** tells any bearer who it is and which scopes it holds (MCP uses it to offer
@@ -209,7 +216,12 @@ appended to `changes`, so clients pull the revert like any other write. A revert
 `409 revert_conflict` (naming `table` and `rowId`) if a later change touched one of those rows or
 undoing would reach a row the mutation did not touch, and with `409 already_reverted` after the
 first. Revert is the one write that is not a registered mutation: it restores server-captured
-rows rather than accepting new input, and only an owner session can call it.
+rows rather than accepting new input, and only an owner session can call it. A restored row keeps
+the attribution of the version it restores: undoing an agent's edit of an agent-written set
+leaves the set agent-written, and only the owner's own write confirms it. No column records the
+writer of a change; it is derived from `changes` and the token mutations' `applied_seq` (a token
+mutation's write is the row's last change at or before it, an undo's write the row's first change
+after the undone mutation).
 
 ### MCP
 
@@ -263,8 +275,9 @@ read cards and nothing else; `can()` has no path from a friendship to `workouts`
   lifts (`FRIEND_CARD_MAIN_LIFTS`).
 - `friendCardWorkouts` drops warm-ups and unconfirmed implausible sets. A set counts as
   confirmed when the person wrote it (the app asks before logging a flagged set). A set whose
-  latest write came from an agent token, not since undone, is unconfirmed and is dropped when
-  `checkSet` flags it against the kept history. An undo also rebuilds the card.
+  current version an agent token wrote (an undo restores the undone version's writer) is
+  unconfirmed and is dropped when `checkSet` flags it against the kept history. An undo also
+  rebuilds the card.
 - A card older than an hour is rebuilt when read, so the weekly streak never goes stale. The
   server has no time zone, so weeks are UTC weeks.
 - The share card is drawn on the phone from its own replica and never touches the server.
