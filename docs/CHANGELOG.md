@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Cited Why sheets and strength balance
+
+- The register cites sources for the first time: Ribeiro 2020 (warm-up loads, full text read), Enes 2026 (warm-up volume) and Robinson 2024 (effort proximity), plus Bartolomei 2020, Baker and Newton 2004 and van den Hoek 2024 for strength ratios. Every entry now carries a plain label; on a cited entry it says how the app sets its exact numbers, and the Why sheet shows it.
+- The 4 reps-in-reserve note is described as a convention, not a research threshold, and reworded as information. It already never fired on warm-ups; behaviour is unchanged.
+- Core: `structuralBalance` gives bench ÷ row, bench ÷ pull-up (needs a weigh-in), squat ÷ deadlift, bench ÷ squat (one band joining the men's and women's ranges, since sex is not known) and overhead press ratios (number only), each with a balanced, borderline or unusual band and its register entry.
+- Progress shows Strength balance with a Why link per ratio when any ratio can be computed, and the share-of-sets view otherwise.
+
 ## 2026-12-07 — Apple Health
 
 - The app adds the HealthKit bridge `@kingstinct/react-native-healthkit` 16.2.0 with its peer `react-native-nitro-modules` 0.37.2 (owner-approved, exact pins). Its config plugin adds the `com.apple.developer.healthkit` entitlement (no background delivery) and the two Health usage strings.
