@@ -337,32 +337,40 @@ Store Connect API key instead of the Xcode account. There is no public deploymen
 Actions runs typecheck, lint and tests on PRs.
 
 Release automation: `.github/workflows/release.yml` runs `build-testflight.sh` on a `macos-26`
-runner for every push to `main` that touches `app/` or `core/`, and on manual dispatch; one
-release runs at a time and none is cancelled mid-upload. Root and `app/` dependencies are
+runner (Xcode pinned with `DEVELOPER_DIR`, now 26.6) for every push to `main` that touches
+`app/`, `core/`, either lockfile or `build-testflight.sh`, and on manual dispatch from `main`
+only; one release runs at a time and none is cancelled mid-upload. Root and `app/` dependencies are
 installed before the key exists, with no secrets in the environment, and the build runs with
 `SKIP_NPM_CI=1` so no install script runs beside the key (Expo prebuild, CocoaPods and Metro still
 run package code during the build). The key is written to a 0600 temp file
-and deleted when the job ends. Until all five secrets exist the job ends early with a notice and
-uploads nothing. macOS minutes count 10x against a private repository's Actions quota, so each
+and deleted when the job ends. A small `ubuntu-latest` gate job checks the five secrets first;
+until all exist it names the missing ones in a notice and the macOS job does not start. macOS minutes count 10x against a private repository's Actions quota, so each
 release costs roughly ten times its wall-clock minutes. `.github/workflows/testflight-expiry.yml`
 runs weekly: if no release run uploaded a build in the last 75 days (TestFlight builds expire
 after 90), it opens one "TestFlight build expires soon" issue. Local uploads are not seen by it,
 so after a local upload the issue may still open; close it by hand.
 Owner setup, once:
 
-1. App Store Connect → Users and Access → Integrations → Team Keys: generate a key with the Admin
-   role; download the `.p8` (only once) and note its key ID and the issuer ID. Admin is needed
-   because the runner has no signing certificate: the upload signs with a cloud-managed
-   distribution certificate, which only Admin (or Account Holder) access may use.
+1. App Store Connect → Users and Access → Integrations → Team Keys: generate a key with the App
+   Manager role; download the `.p8` (only once) and note its key ID and the issuer ID. The runner
+   has no signing certificate, so the upload signs with a cloud-managed distribution certificate,
+   which Apple documents for Admin (or Account Holder) access. If the first manual run fails at
+   export signing, revoke the key and recreate it as Admin. Trade-off: an Admin key can also
+   manage users and every app, and it sits on disk while third-party build code runs (Expo
+   config plugins, CocoaPods, Metro, Xcode build phases), so a compromised dependency could take
+   more with it. Record which role worked here.
 2. Add the secrets: `gh secret set ASC_KEY_ID`, `gh secret set ASC_ISSUER_ID`,
    `gh secret set ASC_KEY_P8 < AuthKey_<id>.p8`, `gh secret set APPLE_TEAM` and
    `gh secret set SERVER_URL`. Without `--body`, `gh secret set` prompts for the value, which
    keeps it out of shell history. Then delete the local `.p8` or keep it in a password manager.
-3. Prove it with one manual run (Actions → release → Run workflow, or `gh workflow run release.yml`)
-   and confirm the build reaches TestFlight; until then the automation is unproven.
+3. Before relying on pushes (and before the next `app/` merge), run one manual dispatch
+   (Actions → release → Run workflow, or `gh workflow run release.yml --ref main`) and confirm
+   the build reaches TestFlight. Until then the automation is unproven. Watch its duration and
+   raise `timeout-minutes` (60) if it runs past about 40 minutes.
 
 Risk: each fresh runner has no development certificate, so the archive step may create a new
-Apple Development certificate per run, and a team has a small cap on them. If a run fails on
+Apple Development certificate per run, and a team has a small cap on them; after a few releases
+the archive can fail on the cap. If a run fails on
 signing or the cap, revoke the stale "Created via API" development certificates in Certificates,
 Identifiers & Profiles; if it keeps happening, switch to manual signing: store a distribution
 certificate (`.p12` and password) and App Store profile as secrets and import them into a
