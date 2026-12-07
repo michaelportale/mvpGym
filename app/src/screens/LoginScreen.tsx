@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost } from '../app-context.tsx'
 import { spacing } from '../theme/tokens.ts'
-import { Button, Screen, Text, TextField } from '../ui/index.ts'
+import { Button, Screen, Text, TextField, useLatest } from '../ui/index.ts'
 
 const ERRORS = {
   bad_credentials: 'Wrong login or password.',
@@ -13,16 +13,19 @@ const ERRORS = {
 export function LoginScreen() {
   const host = useHost()
   const announcer = useAnnouncer()
-  const [login, setLogin] = useState('')
-  const [password, setPassword] = useState('')
+  // Sign in reads the latest text: fast typing then Sign in loses nothing.
+  const [login, setLogin, latestLogin] = useLatest('')
+  const [password, setPassword, latestPassword] = useLatest('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function submit() {
-    if (busy || login === '' || password === '') return
+    const name = latestLogin()
+    const secret = latestPassword()
+    if (busy || name === '' || secret === '') return
     setBusy(true)
     setError(null)
-    const result = await host.signIn(login.trim(), password)
+    const result = await host.signIn(name.trim(), secret)
     setBusy(false)
     if (result === 'ok') {
       setPassword('')

@@ -2,7 +2,16 @@ import { EQUIPMENT, MOVEMENT_ROLES, MUSCLES, type Muscle } from '@gym-next/core'
 import { useState } from 'react'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
-import { Button, Card, confirm, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
+import {
+  Button,
+  Card,
+  confirm,
+  ListRow,
+  Screen,
+  Text,
+  TextField,
+  useLatest,
+} from '../../ui/index.ts'
 import { newRowId } from '../train/use-train.ts'
 import {
   blankForm,
@@ -41,7 +50,8 @@ export function CustomExerciseScreen({
   const haptics = useHaptics()
   const existing =
     exerciseId === null ? undefined : ownExercises(view).find((e) => e.id === exerciseId)
-  const [form, setForm] = useState<CustomForm>(() =>
+  // Save reads the latest form: fast typing then Save loses nothing.
+  const [form, setForm, latestForm] = useLatest<CustomForm>(() =>
     existing === undefined ? blankForm() : formOf(existing),
   )
   const [tried, setTried] = useState(false)
@@ -57,13 +67,14 @@ export function CustomExerciseScreen({
 
   function save() {
     setTried(true)
-    const result = saveCustom(host.engine, form, exerciseId, { newId: newRowId })
+    const typed = latestForm()
+    const result = saveCustom(host.engine, typed, exerciseId, { newId: newRowId })
     if (result.status === 'invalid') return fail('Fix the marked fields first.')
     if (result.status === 'failed') {
       haptics.play('write-failed')
       return fail('Could not save on this phone. Try again.')
     }
-    announcer.success(`${form.name.trim()} saved`)
+    announcer.success(`${typed.name.trim()} saved`)
     nav.pop()
     if (exerciseId === null) onCreated?.(result.id)
   }

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
-import { Button, Card, confirm, ListRow, Text, TextField } from '../../ui/index.ts'
+import { Button, Card, confirm, ListRow, Text, TextField, useLatest } from '../../ui/index.ts'
 import { newRowId, useUnit } from '../train/use-train.ts'
 import {
   canRemoveToday,
@@ -18,7 +18,8 @@ export function WeighInCard({ ctx }: { ctx: { nowIso: string; today: string } })
   const line = todayLine(view, host.engine.pending(), ctx.today, unit)
   const removable = canRemoveToday(view, ctx.today)
   const [editing, setEditing] = useState(false)
-  const [typed, setTyped] = useState('')
+  // Save reads typed(): the text as typed so far, even before the field re-renders.
+  const [shown, setTyped, typed] = useLatest('')
   const [error, setError] = useState<string | null>(null)
 
   function fail(message: string) {
@@ -27,7 +28,7 @@ export function WeighInCard({ ctx }: { ctx: { nowIso: string; today: string } })
   }
 
   function save() {
-    const result = saveTodayWeighIn(host.engine, typed, unit, ctx, { newId: newRowId })
+    const result = saveTodayWeighIn(host.engine, typed(), unit, ctx, { newId: newRowId })
     if (result.status === 'saved') {
       setTyped('')
       setEditing(false)
@@ -85,12 +86,12 @@ export function WeighInCard({ ctx }: { ctx: { nowIso: string; today: string } })
         <>
           <TextField
             label={`Weight in ${unit}`}
-            value={typed}
+            value={shown}
             onChangeText={setTyped}
             keyboardType="decimal-pad"
             {...(error === null ? {} : { error })}
           />
-          <Button title="Save weight" disabled={typed.trim() === ''} onPress={save} />
+          <Button title="Save weight" disabled={shown.trim() === ''} onPress={save} />
           {line !== null && <Button variant="secondary" title="Cancel" onPress={cancel} />}
         </>
       )}

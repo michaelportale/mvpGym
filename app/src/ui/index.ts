@@ -18,6 +18,7 @@ export {
   TodayIcon,
 } from './icons.tsx'
 export { ListRow, type ListRowProps } from './ListRow.tsx'
+export { createLatestValue, type LatestValue, type Update, useLatest } from './latest-value.ts'
 export { Screen, type ScreenProps } from './Screen.tsx'
 export { Sheet, type SheetProps } from './Sheet.tsx'
 export { Stepper, type StepperProps } from './Stepper.tsx'

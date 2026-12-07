@@ -21,6 +21,7 @@ import {
   Stepper,
   Text,
   TextField,
+  useLatest,
 } from '../../ui/index.ts'
 import { loadText } from '../train/format.ts'
 import { ReplacementSheet } from '../train/ReplacementSheet.tsx'
@@ -88,7 +89,8 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const unit = useUnit()
   const announcer = useAnnouncer()
   const haptics = useHaptics()
-  const [draft, setDraft] = useState<ItemDraft>(() => openDraft(engineItem, unit))
+  // Save reads the latest draft: fast typing then Save loses nothing.
+  const [draft, setDraft, latestDraft] = useLatest<ItemDraft>(() => openDraft(engineItem, unit))
   const [error, setError] = useState<string | null>(null)
   const [replacing, setReplacing] = useState(false)
   const workouts = workoutsOf(view)
@@ -111,7 +113,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   }
 
   function save() {
-    const result = saveItem(host.engine, engineItem, draft)
+    const result = saveItem(host.engine, engineItem, latestDraft())
     if (result.status === 'saved' || result.status === 'unchanged') {
       if (result.status === 'saved') {
         haptics.play('saved')

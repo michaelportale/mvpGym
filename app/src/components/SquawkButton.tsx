@@ -5,7 +5,7 @@ import { activeWorkoutId } from '../nav/routes.ts'
 import { appSqlDb, appVersion } from '../platform.ts'
 import { recordSquawk } from '../squawk/squawk.ts'
 import { colors, MIN_TARGET, spacing } from '../theme/tokens.ts'
-import { Button, Sheet, SquawkIcon, Tap, TextField } from '../ui/index.ts'
+import { Button, Sheet, SquawkIcon, Tap, TextField, useLatest } from '../ui/index.ts'
 
 /** F3: one tap notes "this annoyed me" with the screen, open workout, pending count and version. */
 export function SquawkButton({ screen }: { screen: string }) {
@@ -13,14 +13,14 @@ export function SquawkButton({ screen }: { screen: string }) {
   const view = useView()
   const announcer = useAnnouncer()
   const [open, setOpen] = useState(false)
-  const [note, setNote] = useState('')
+  const [note, setNote, latestNote] = useLatest('')
 
   function save() {
     try {
       recordSquawk(appSqlDb(), {
         at: new Date().toISOString(),
         screen,
-        note,
+        note: latestNote(),
         context: {
           workoutId: activeWorkoutId(view.list('workouts')),
           pending: host.status().pending,

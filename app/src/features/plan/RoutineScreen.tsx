@@ -15,6 +15,7 @@ import {
   Sheet,
   Text,
   TextField,
+  useLatest,
 } from '../../ui/index.ts'
 import { lookupOf } from '../train/session-model.ts'
 import { newRowId, useStartSession, useUnit } from '../train/use-train.ts'
@@ -43,7 +44,7 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
   const start = useStartSession()
   const feedback = useWriteFeedback()
   const [picking, setPicking] = useState(false)
-  const [renaming, setRenaming] = useState<string | null>(null)
+  const [renaming, setRenaming, latestRenaming] = useLatest<string | null>(null)
   const routine = routineOf(view, routineId)
   const lookup = lookupOf(view)
 
@@ -76,8 +77,9 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
   }
 
   function saveName() {
-    if (renaming === null) return
-    const result = renameRoutine(host.engine, routineId, renaming)
+    const typed = latestRenaming()
+    if (typed === null) return
+    const result = renameRoutine(host.engine, routineId, typed)
     if (result.status === 'refused') {
       feedback.report({ status: 'refused', reason: 'Enter a name for the routine.' })
       return
