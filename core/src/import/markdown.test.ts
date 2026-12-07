@@ -195,7 +195,7 @@ describe('parseMarkdownNote', () => {
   it('reads the older table shape: unit in the load cell, no effort column, default name', () => {
     const result = parseMarkdownNote('dir/Log - 2030-01-08 - Pull Y.md', OLD_STYLE)
     if (result.kind !== 'workout') throw new Error(result.kind)
-    expect(result.session.sourceKey).toBe('markdown|2030-01-08|')
+    expect(result.session.sourceKey).toBe('markdown|2030-01-08||Log - 2030-01-08 - Pull Y.md')
     expect(result.session.name).toBe('Pull Y')
     expect(result.session.timezone).toBeNull()
     expect(result.session.sets).toEqual([
@@ -286,6 +286,116 @@ describe('statedRir', () => {
     expect(statedRir('1 RIR then 0 RIR')).toBeNull()
     expect(statedRir('Almost failure')).toBeNull()
     expect(statedRir('Unreported')).toBeNull()
+  })
+
+  it('refuses decimals and qualified values rather than reading part of them', () => {
+    for (const text of [
+      '1.5 RIR',
+      'RIR 1.5',
+      '<1 RIR',
+      '>2 RIR',
+      '≤1 RIR',
+      '≥2 RIR',
+      '~2 RIR',
+      '2+ RIR',
+      '2 RIR? unsure',
+      'RIR ~2',
+      'RIR <1',
+      'about ?2 RIR',
+    ]) {
+      expect(statedRir(text), text).toBeNull()
+    }
+  })
+
+  it('a refused value is reported as a rir note on its row', () => {
+    const text = `${note('type: workout\ndate: 2030-01-07\nstatus: complete\nload_unit: kg')}
+| Exercise | Set | Load | Actual reps | Effort |
+| --- | --- | --- | --- | --- |
+| Row | 1 | 50 | 10 | 1.5 RIR |
+`
+    const result = parseMarkdownNote('r.md', text)
+    if (result.kind !== 'workout') throw new Error(result.kind)
+    expect(result.session.sets[0]?.rir).toBeNull()
+    expect(result.notes).toEqual([{ file: 'r.md', line: 12, field: 'rir', exercise: 'Row' }])
+  })
+})
+
+describe('parseMarkdownNote edge cases', () => {
+  const head = 'type: workout\ndate: 2030-01-07\nstatus: complete\nload_unit: kg'
+  const table = (rows: string) => `${note(head)}
+| Exercise | Set | Load | Convention | Actual reps |
+| --- | --- | --- | --- | --- |
+${rows}`
+  const parse = (text: string, file = 'e.md') => {
+    const result = parseMarkdownNote(file, text)
+    if (result.kind !== 'workout') throw new Error(result.kind)
+    return result
+  }
+
+  it('reads load meaning only from explicit per-hand / per-arm / per-side / each-side phrasing', () => {
+    const means = (convention: string) =>
+      parse(table(`| Row | 1 | 50 | ${convention} | 10 |`)).session.sets[0]?.loadMeans
+    expect(means('Per hand')).toBe('each')
+    expect(means('lb per arm')).toBe('each')
+    expect(means('Loaded per side')).toBe('each')
+    expect(means('each side')).toBe('each')
+    expect(means('Total')).toBe('total')
+    expect(means('Cable setting, same each set')).toBeUndefined()
+    expect(means('Total of both dumbbells (25 per hand)')).toBeUndefined()
+    expect(means('Cable setting')).toBeUndefined()
+  })
+
+  it('skips a row whose cell count differs from the header count', () => {
+    const result = parse(table('| Row | 1 | 50 | a | b | 10 |\n| Curl | 1 | 10 | Per hand | 12 |'))
+    expect(result.skipped).toEqual([
+      { file: 'e.md', line: 12, reason: 'misaligned_row', exercise: 'Row' },
+    ])
+    expect(result.session.sets.map((s) => s.exercise)).toEqual(['Curl'])
+  })
+
+  it('cluster reps under one load are skipped with their own reason', () => {
+    const result = parse(table('| Row | 1 | 50 | Total | 8 + 4 |\n| Curl | 1 | 10 | Total | 12 |'))
+    expect(result.skipped).toEqual([
+      { file: 'e.md', line: 12, reason: 'cluster_reps', exercise: 'Row' },
+    ])
+  })
+
+  it('reads only tables directly in the Actual section, stopping at a deeper heading', () => {
+    const text = `---\n${head}\n---\n
+## Actual working sets
+
+None logged.
+
+### Planned
+
+| Exercise | Set | Load | Actual reps |
+| --- | --- | --- | --- |
+| Row | 1 | 50 | 10 |
+`
+    expect(parseMarkdownNote('p.md', text)).toEqual({
+      kind: 'skipped',
+      skipped: [{ file: 'p.md', reason: 'no_sets' }],
+    })
+  })
+
+  it('a note without a source key uses its file name in the fallback key', () => {
+    const am = parse(table('| Row | 1 | 50 | Total | 10 |'), 'dir/Log - 2030-01-07 - AM.md')
+    const pm = parse(table('| Row | 1 | 50 | Total | 10 |'), 'dir/Log - 2030-01-07 - PM.md')
+    expect(am.session.sourceKey).not.toBe(pm.session.sourceKey)
+    expect(am.session.sourceKey).toBe('markdown|2030-01-07||Log - 2030-01-07 - AM.md')
+  })
+
+  it('weigh-ins go through the app rule: rounded to 0.1, at most 1000 lb', () => {
+    const text = `---\ntype: measurements\n---\n
+| Date | Local time / timezone | Weight | Units |
+| --- | --- | --- | --- |
+| 2030-01-02 | 07:00 | 80.44 | kg |
+| 2030-01-03 | 07:00 | 1800 | lb |
+`
+    const result = parseMarkdownNote('w.md', text)
+    if (result.kind !== 'weigh-ins') throw new Error(result.kind)
+    expect(result.weighIns.map((w) => w.load)).toEqual([{ value: 80.4, unit: 'kg' }])
+    expect(result.skipped).toEqual([{ file: 'w.md', line: 8, reason: 'out_of_range' }])
   })
 })
 

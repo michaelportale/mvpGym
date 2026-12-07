@@ -84,8 +84,11 @@ export function planImport(
     mapping?: ExerciseMapping
     hash: (key: string) => Uint8Array
     newId: () => string
-    /** The device's UTC offset, or one per local date so DST changes are honoured. */
-    offsetMinutes: number | ((date: string) => number)
+    /**
+     * The device's UTC offset, or one per session at its local date and 'HH:MM' wall time, so DST
+     * changes and per-session zones are honoured.
+     */
+    offsetMinutes: number | ((date: string, time: string, session?: ParsedSession) => number)
   },
 ): { preview: ImportPreview; mutations: ImportMutation[] } {
   const known = new Map<string, string>()
@@ -173,12 +176,14 @@ export function planImport(
   const existing = new Map(opts.existing.map((w) => [w.id, signature(w.sets)]))
   const preview: ImportPreview = { new: 0, duplicate: 0, conflict: 0, conflicts: [], exercises: [] }
   const workoutMutations: ImportMutation[] = []
-  const offsetOn = (date: string) =>
+  const offsetOf = (session: ParsedSession) =>
     formatOffset(
-      typeof opts.offsetMinutes === 'number' ? opts.offsetMinutes : opts.offsetMinutes(date),
+      typeof opts.offsetMinutes === 'number'
+        ? opts.offsetMinutes
+        : opts.offsetMinutes(session.date, session.startTime ?? '12:00', session),
     )
   for (const session of sessions) {
-    const offset = offsetOn(session.date)
+    const offset = offsetOf(session)
     const startedAt = `${session.date}T${session.startTime ?? '12:00'}:00${offset}`
     let endedAt = startedAt
     if (session.endTime !== null && session.startTime !== null) {
@@ -252,7 +257,8 @@ export function planWeighIns(
   opts: {
     existingDays: ReadonlySet<string>
     newId: () => string
-    offsetMinutes: number | ((date: string) => number)
+    /** The UTC offset at a weigh-in's local date and 'HH:MM' wall time. */
+    offsetMinutes: number | ((date: string, time: string, weighIn?: WeighInImport) => number)
   },
 ): { new: number; existing: number; mutations: WeighInMutation[] } {
   const days = new Set(opts.existingDays)
@@ -265,7 +271,9 @@ export function planWeighIns(
     }
     days.add(weighIn.day)
     const offset = formatOffset(
-      typeof opts.offsetMinutes === 'number' ? opts.offsetMinutes : opts.offsetMinutes(weighIn.day),
+      typeof opts.offsetMinutes === 'number'
+        ? opts.offsetMinutes
+        : opts.offsetMinutes(weighIn.day, weighIn.time ?? '12:00', weighIn),
     )
     mutations.push({
       name: 'setWeighIn',

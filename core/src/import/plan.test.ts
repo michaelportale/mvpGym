@@ -307,6 +307,39 @@ describe('planImport load meaning', () => {
   })
 })
 
+describe('per-item offsets', () => {
+  it('the offset callback gets each item with its own local wall time', () => {
+    const calls: string[] = []
+    const a = session({ sourceKey: 'a', startTime: null, endTime: null })
+    const b = session({ sourceKey: 'b', startTime: '01:30', endTime: null })
+    const started = args(
+      planImport([a, b], {
+        ...base(),
+        offsetMinutes: (date, time, item) => {
+          calls.push(`${date} ${time} ${item?.sourceKey}`)
+          return item?.sourceKey === 'a' ? 60 : -300
+        },
+      }).mutations,
+      'startWorkout',
+    )
+    expect(calls).toEqual(['2026-11-02 12:00 a', '2026-11-02 01:30 b'])
+    expect(started.map((w) => w.startedAt)).toEqual([
+      '2026-11-02T12:00:00+01:00',
+      '2026-11-02T01:30:00-05:00',
+    ])
+    const seen: string[] = []
+    planWeighIns([{ day: '2026-11-02', load: { value: 80, unit: 'kg' }, time: '06:45' }], {
+      existingDays: new Set(),
+      newId: idGenerator(),
+      offsetMinutes: (date, time) => {
+        seen.push(`${date} ${time}`)
+        return 0
+      },
+    })
+    expect(seen).toEqual(['2026-11-02 06:45'])
+  })
+})
+
 describe('planWeighIns', () => {
   it('plans one manual weigh-in per new day and leaves existing days alone', () => {
     const plan = planWeighIns(

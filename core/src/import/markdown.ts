@@ -7,6 +7,7 @@
 import type { LoadMeans } from '../exercise.ts'
 import { dayIndex } from '../local-day.ts'
 import type { Unit } from '../units.ts'
+import { parseWeighInInput } from '../weigh-in.ts'
 import type { Load } from '../workout.ts'
 import type { ParsedSession, ParsedSet } from './csv.ts'
 
@@ -23,6 +24,9 @@ export type MarkdownSkipReason =
   | 'unreported_load'
   | 'unreported_reps'
   | 'unclear_reps'
+  | 'cluster_reps'
+  | 'misaligned_row'
+  | 'out_of_range'
   | 'unclear_load'
   | 'duplicate_session'
   | 'unknown_unit'
@@ -98,21 +102,32 @@ function cells(line: string): string[] {
 
 const isDivider = (line: string) => /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-*:?\s*\|?$/.test(line.trim())
 
-/** The first table under each `## ` heading, keyed by the heading text. */
-function sections(text: string): { heading: string; table: Table | null }[] {
+interface Section {
+  /** 0 for text before the first heading. */
+  level: number
+  heading: string
+  table: Table | null
+}
+
+/**
+ * The first table in each section. Any heading (`#` to `######`) ends the section before it, so a
+ * table under a deeper heading never belongs to the `##` section above it.
+ */
+function sections(text: string): Section[] {
   const lines = text.split(/\r?\n/)
-  const out: { heading: string; table: Table | null }[] = []
-  let current: { heading: string; table: Table | null; done: boolean } | null = null
+  let current: Section & { done: boolean } = { level: 0, heading: '', table: null, done: false }
+  const out: Section[] = [current]
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string
-    const heading = /^##\s+(.*)$/.exec(line)
-    if (heading && !line.startsWith('###')) {
-      current = { heading: (heading[1] as string).trim(), table: null, done: false }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+    if (heading) {
+      const level = (heading[1] as string).length
+      current = { level, heading: (heading[2] as string).trim(), table: null, done: false }
       out.push(current)
       continue
     }
-    if (current === null || current.done || !line.trim().startsWith('|')) {
-      if (current?.table && !line.trim().startsWith('|')) current.done = true
+    if (current.done || !line.trim().startsWith('|')) {
+      if (current.table && !line.trim().startsWith('|')) current.done = true
       continue
     }
     if (current.table === null) {
@@ -159,20 +174,38 @@ function unitOf(text: string): Unit | null {
   return (match[1] as string).toLowerCase().startsWith('kg') ? 'kg' : 'lb'
 }
 
-/** Per hand / arm / side means each implement or side carries the load; 'total' is the sum. */
+const EACH_RE = /\b(?:per|each)[- ]?(?:hand|arm|side|dumbbell|leg)\b/i
+const TOTAL_RE = /\btotal\b/i
+
+/**
+ * Explicit per hand / arm / side (or "each side") phrasing is 'each'; "total" is 'total'. A cell
+ * that says both, or neither, leaves the meaning unknown.
+ */
 function loadMeansOf(text: string): LoadMeans | undefined {
-  if (/\bper[- ]?(hand|arm|side|dumbbell|leg)\b|\beach\b/i.test(text)) return 'each'
-  if (/\btotal\b/i.test(text)) return 'total'
-  return undefined
+  const each = EACH_RE.test(text)
+  const total = TOTAL_RE.test(text)
+  if (each === total) return undefined
+  return each ? 'each' : 'total'
 }
 
 const RIR_RANGE_RE = /\d\s*(?:[-–—]|to)\s*\d+\s*RIR\b|\bRIR\s*(?:of\s*)?\d+\s*(?:[-–—]|to)\s*\d/i
-const RIR_RE = /\b(\d+)\s*RIR\b|\bRIR\s*(?:of\s*)?(\d+)\b/gi
+/** A number next to "RIR" with any qualifier around it: "<1 RIR", "2+ RIR", "RIR ~2", "1.5 RIR?". */
+const RIR_RE =
+  /([<>≤≥~+?]?)\s*(\d+(?:[.,]\d+)?)\s*([+?]?)\s*RIR\b\s*(\??)|\bRIR\s*(?:of\s*)?([<>≤≥~?]?)\s*(\d+(?:[.,]\d+)?)([+?]?)/gi
 
-/** A single RIR stated as a number ("1 RIR", "RIR 2"); a range, two values or prose are not. */
+/**
+ * A single RIR stated as a whole number ("1 RIR", "RIR 2"). A range, two values, a decimal or a
+ * qualified value (< > ≤ ≥ ~ + ?) is not one number, so it gives null rather than a guess.
+ */
 export function statedRir(text: string): number | null {
   if (RIR_RANGE_RE.test(text)) return null
-  const values = new Set([...text.matchAll(RIR_RE)].map((m) => Number(m[1] ?? m[2])))
+  const values = new Set<number>()
+  for (const m of text.matchAll(RIR_RE)) {
+    const value = m[2] ?? m[6] ?? ''
+    const qualifiers = [m[1], m[3], m[4], m[5], m[7]].join('')
+    if (qualifiers !== '' || !/^\d+$/.test(value)) return null
+    values.add(Number(value))
+  }
   return values.size === 1 ? ([...values][0] as number) : null
 }
 
@@ -197,7 +230,9 @@ function readSetRow(
   const loadParts = loadText.split(/\s*(?:→|->)\s*/)
   const repParts = repsText.split(/\s*\+\s*/)
   const dropped = loadParts.length > 1 || repParts.length > 1
-  if (dropped && loadParts.length !== repParts.length) return { skip: 'unreported_reps', exercise }
+  // "8 + 4" under one load is rest-pause or cluster reps, which a set cannot hold.
+  if (loadParts.length === 1 && repParts.length > 1) return { skip: 'cluster_reps', exercise }
+  if (dropped && loadParts.length !== repParts.length) return { skip: 'unclear_reps', exercise }
   const leadLoad = loadParts[0] as string
   const leadReps = repParts[0] as string
 
@@ -234,7 +269,7 @@ function readSetRow(
   }
 }
 
-/** "Fitness - 2026-11-02 - Push A.md" → "Push A". */
+/** "Log - 2030-01-06 - Legs X.md" → "Legs X". */
 function nameFromFile(file: string): string | null {
   const base = file.replace(/^.*[\\/]/, '').replace(/\.md$/i, '')
   const match = /\d{4}-\d{2}-\d{2}\s*[-–—]\s*(.+)$/.exec(base)
@@ -272,12 +307,15 @@ export function parseMarkdownNote(file: string, text: string): MarkdownNoteResul
   const skipped: MarkdownSkip[] = []
   const notes: MarkdownNote[] = []
   const tables: Record<ParsedSet['kind'], ParsedSet[]> = { warmup: [], working: [] }
-  for (const { heading, table } of sections(text)) {
-    const kind = /^actual warm-?ups?\b/i.test(heading)
-      ? 'warmup'
-      : /^actual working sets?\b/i.test(heading)
-        ? 'working'
-        : null
+  for (const { level, heading, table } of sections(text)) {
+    const kind =
+      level !== 2
+        ? null
+        : /^actual warm-?ups?\b/i.test(heading)
+          ? 'warmup'
+          : /^actual working sets?\b/i.test(heading)
+            ? 'working'
+            : null
     if (kind === null || table === null) continue
     const columns = setColumns(table.headers)
     if (columns === null) {
@@ -285,6 +323,16 @@ export function parseMarkdownNote(file: string, text: string): MarkdownNoteResul
       continue
     }
     for (const row of table.rows) {
+      if (row.cells.length !== table.headers.length) {
+        const exercise = (row.cells[columns.exercise] ?? '').trim()
+        skipped.push({
+          file,
+          line: row.line,
+          reason: 'misaligned_row',
+          ...(exercise === '' ? {} : { exercise }),
+        })
+        continue
+      }
       const result = readSetRow(row.cells, columns, kind, defaultUnit)
       if ('skip' in result) {
         skipped.push({
@@ -315,7 +363,7 @@ export function parseMarkdownNote(file: string, text: string): MarkdownNoteResul
   const timezone = front.fields.get('timezone')
   const sourceKey =
     front.fields.get('source_session_key') ||
-    ['markdown', date, front.fields.get('session') ?? ''].join('|')
+    ['markdown', date, front.fields.get('session') ?? '', file.replace(/^.*[\\/]/, '')].join('|')
   return {
     kind: 'workout',
     session: {
@@ -360,9 +408,9 @@ function parseWeighIns(
   text: string,
   fields: Map<string, string>,
 ): MarkdownNoteResult {
-  const table = sectionsWithPreamble(text).find(
-    (t) => t.headers[0] === 'date' && t.headers.includes('weight'),
-  )
+  const table = sections(text)
+    .map((section) => section.table)
+    .find((t) => t !== null && t.headers[0] === 'date' && t.headers.includes('weight'))
   if (!table) return { kind: 'skipped', skipped: [{ file, reason: 'missing_columns' }] }
   const at = (name: (h: string) => boolean) => table.headers.findIndex(name)
   const weightAt = at((h) => h === 'weight')
@@ -379,13 +427,19 @@ function parseWeighIns(
     }
     const weightText = (row.cells[weightAt] ?? '').trim()
     const number = new RegExp(`^(${NUMBER})\\s*(kgs?|lbs?)?$`, 'i').exec(weightText)
-    if (!number || Number(number[1]) <= 0) {
+    if (!number) {
       skipped.push({ file, line: row.line, reason: 'unreported_weight' })
       continue
     }
     const unit = unitOf(number[2] ?? '') ?? (unitAt === -1 ? null : unitOf(row.cells[unitAt] ?? ''))
     if (unit === null) {
       skipped.push({ file, line: row.line, reason: 'unknown_unit' })
+      continue
+    }
+    // The app's own rule: rounded to 0.1 in the entered unit, above 0 and at most 1000 lb.
+    const load = parseWeighInInput(number[1] as string, unit)
+    if (load === null) {
+      skipped.push({ file, line: row.line, reason: 'out_of_range' })
       continue
     }
     const timeText = timeAt === -1 ? '' : (row.cells[timeAt] ?? '')
@@ -395,20 +449,12 @@ function parseWeighIns(
       file,
       line: row.line,
       day,
-      load: { value: Number(number[1]), unit },
+      load,
       time: clock ? `${(clock[1] as string).padStart(2, '0')}:${clock[2]}` : null,
       timezone: zone,
     })
   }
   return { kind: 'weigh-ins', weighIns, skipped }
-}
-
-/** Every table in the text, headed or not. */
-function sectionsWithPreamble(text: string): Table[] {
-  return sections(`## \n${text}`)
-    .map((s) => s.table)
-    .filter((t): t is Table => t !== null)
-    .map((t) => ({ ...t, rows: t.rows.map((r) => ({ ...r, line: r.line - 1 })) }))
 }
 
 export interface MarkdownImport {
