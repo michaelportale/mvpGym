@@ -145,7 +145,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const drafts = store.draftsFor(workoutId)
   // S19: the List marker the user set ("Set current"), advanced after each log; not persisted.
   const [pointer, setPointer] = useState<string | null>(null)
-  const session = sessionView(view, workoutId, drafts, pointer)
+  const session = sessionView(view, workoutId, drafts, pointer, store)
   const layout = readLayout(store, workoutId)
   const prefs = readPrefs(store)
   const rest = readRest(store, workoutId)

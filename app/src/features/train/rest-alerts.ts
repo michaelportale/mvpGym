@@ -65,7 +65,7 @@ export function alertSnapshotOf(
 ): { desired: AlertRequest | null; openWorkoutId: string | null } {
   const openWorkoutId = activeWorkoutId(view)
   if (openWorkoutId === null) return { desired: null, openWorkoutId }
-  const session = sessionView(view, openWorkoutId, store.draftsFor(openWorkoutId))
+  const session = sessionView(view, openWorkoutId, store.draftsFor(openWorkoutId), null, store)
   const next = nextLine(session)
   return {
     desired: desiredAlert(store.rest(openWorkoutId), { workoutId: openWorkoutId, next }, nowMs),

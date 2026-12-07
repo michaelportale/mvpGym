@@ -66,6 +66,7 @@ export interface ItemSpec {
   progression?: ProgressionRule
   group?: string | null
   intensifier?: Intensifier | null
+  note?: string | null
 }
 
 export function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
@@ -83,7 +84,7 @@ export function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
       targetRir: spec.targetRir ?? null,
       restSeconds: spec.restSeconds === undefined ? 120 : spec.restSeconds,
       progression: spec.progression ?? { kind: 'none' },
-      note: null,
+      note: spec.note ?? null,
       group: spec.group ?? null,
       intensifier: spec.intensifier ?? null,
       stationId: null,
@@ -141,7 +142,7 @@ export const start = (engine: SyncEngine, routineId: string, now = at('18:30:00'
   startFromRoutine(engine, routineId, { now: () => now, newId })
 
 export function view(engine: SyncEngine, workoutId: string, store?: SessionStore): SessionView {
-  const v = sessionView(engine.view(), workoutId, store?.draftsFor(workoutId) ?? [])
+  const v = sessionView(engine.view(), workoutId, store?.draftsFor(workoutId) ?? [], null, store)
   if (v === null) throw new Error('no session')
   return v
 }

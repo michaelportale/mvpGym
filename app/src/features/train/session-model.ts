@@ -269,14 +269,50 @@ function blocks(rows: readonly SetRowData[]): SetRowData[][] {
   return out
 }
 
-/** The n-th block of an exercise maps to the n-th routine item of that exercise. */
-function itemsForBlocks(routine: Routine | null, groups: readonly SetRowData[][]) {
+/** C2: the device-local record of this-workout swaps (S20); absent on another device. */
+type SwapSources = Pick<SessionStore, 'swapSource'>
+
+/** The exercise a this-workout swap replaced, or null; best effort (the store is local). */
+function swapSourceOf(swaps: SwapSources | undefined, workoutId: string) {
+  return (exerciseId: string): string | null => {
+    try {
+      return swaps?.swapSource(workoutId, exerciseId) ?? null
+    } catch {
+      return null
+    }
+  }
+}
+
+/**
+ * The n-th block of an exercise maps to the n-th routine item of that exercise. C2: a block
+ * swapped this workout only, with no item of its own left, keeps the item of the exercise it
+ * replaced (its rest, note and RIR); when the replaced exercise's logged sets sit right before
+ * it (one block split by the swap), both halves share that item.
+ */
+function itemsForBlocks(
+  routine: Routine | null,
+  groups: readonly SetRowData[][],
+  sourceOf: (exerciseId: string) => string | null = () => null,
+) {
   const seen = new Map<string, number>()
+  const itemsOf = (id: string) => routine?.items.filter((item) => item.exerciseId === id) ?? []
+  let previous: { key: string; item: RoutineItem | null } | null = null
   return groups.map((rows) => {
     const exerciseId = rows[0]?.exerciseId ?? ''
-    const n = seen.get(exerciseId) ?? 0
-    seen.set(exerciseId, n + 1)
-    return routine?.items.filter((item) => item.exerciseId === exerciseId)[n] ?? null
+    let key = exerciseId
+    const visited = new Set([key])
+    while (itemsOf(key).length <= (seen.get(key) ?? 0)) {
+      const from = sourceOf(key)
+      if (from === null || visited.has(from)) break
+      visited.add(from)
+      key = from
+    }
+    if (key !== exerciseId && previous?.key === key) return previous.item
+    const n = seen.get(key) ?? 0
+    seen.set(key, n + 1)
+    const item = itemsOf(key)[n] ?? null
+    previous = { key, item }
+    return item
   })
 }
 
@@ -289,19 +325,25 @@ function routineOf(view: RowReader, routineId: string | null): Routine | null {
 /**
  * The session as the screens show it. `pointer` is a set the user made current (S19 "Set
  * current", or the marker advanced after a log); it is used while that set is still undone.
+ * `swaps` (the session store) lets a this-workout swap keep its routine item (C2).
  */
 export function sessionView(
   view: RowReader,
   workoutId: string,
   drafts: readonly Draft[] = [],
   pointer: string | null = null,
+  swaps?: SwapSources,
 ): SessionView | null {
   const workout = workoutOf(view, workoutId)
   if (workout === null) return null
   const lookup = lookupOf(view)
   const rows = setRowsOf(view, workoutId)
   const grouped = blocks(rows)
-  const items = itemsForBlocks(routineOf(view, workout.routineId), grouped)
+  const items = itemsForBlocks(
+    routineOf(view, workout.routineId),
+    grouped,
+    swapSourceOf(swaps, workoutId),
+  )
   const draftOf = new Map(drafts.map((d) => [d.setId, d]))
   const groups = grouped.map((block, index): ExerciseGroup => {
     const first = block[0] as SetRowData
@@ -362,12 +404,20 @@ export function sessionView(
 }
 
 /** Routine items with no block in the session (removed, say): they can be added back, planned. */
-export function missingItems(view: RowReader, workoutId: string): RoutineItem[] {
+export function missingItems(
+  view: RowReader,
+  workoutId: string,
+  swaps?: SwapSources,
+): RoutineItem[] {
   const workout = view.read('workouts', workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
   if (routine === null) return []
   const used = new Set(
-    itemsForBlocks(routine, blocks(setRowsOf(view, workoutId))).flatMap((i) => (i ? [i.id] : [])),
+    itemsForBlocks(
+      routine,
+      blocks(setRowsOf(view, workoutId)),
+      swapSourceOf(swaps, workoutId),
+    ).flatMap((i) => (i ? [i.id] : [])),
   )
   return routine.items.filter((item) => !used.has(item.id))
 }
@@ -453,6 +503,7 @@ export function restAfterLog(
   workoutId: string,
   setId: string,
   nowMs: number,
+  swaps?: SwapSources,
 ): Rest | null {
   const rows = setRowsOf(view, workoutId)
   const set = rows.find((row) => row.id === setId)
@@ -462,7 +513,7 @@ export function restAfterLog(
   const workout = view.read('workouts', workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
   const grouped = blocks(rows)
-  const items = itemsForBlocks(routine, grouped)
+  const items = itemsForBlocks(routine, grouped, swapSourceOf(swaps, workoutId))
   const at = grouped.findIndex((block) => block.some((row) => row.id === setId))
   const item = items[at] ?? null
   // The session's superset (planned or made in session): its members' items, longest rest wins.
@@ -1030,7 +1081,7 @@ export function completeSet(
       try {
         if (result.status === 'saved') {
           store.clearDraft(setId)
-          rest = restAfterLog(engine.view(), set.workoutId, setId, Date.parse(opts.now))
+          rest = restAfterLog(engine.view(), set.workoutId, setId, Date.parse(opts.now), store)
           const previous = store.rest(set.workoutId)
           if (rest !== null) store.saveRest(rest)
           else if (previous !== null && isOver(previous, Date.parse(opts.now)))

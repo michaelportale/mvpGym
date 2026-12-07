@@ -5,6 +5,7 @@ import {
   completeSet,
   editSet,
   loadHint,
+  missingItems,
   previewPlanSwap,
   setStation,
   swapInWorkout,
@@ -275,5 +276,74 @@ describe('stations in a workout (§7)', () => {
     // A load edit never moves the station either; changing it needs a swap.
     editSet(s.engine, first.id, { reps: 4 }, { now })
     expect(rows(s)[0]?.stationId).toBe(stationId)
+  })
+})
+
+describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
+  function prescribed() {
+    const s = onDb()
+    const { routineId, itemIds } = routine(
+      s.engine,
+      [{ exerciseId: BENCH, sets: 3, restSeconds: 150, targetRir: 2, note: 'Pause on chest' }],
+      'Push',
+    )
+    const workoutId = start(s.engine, routineId)
+    return { ...s, routineId, itemIds, workoutId }
+  }
+
+  it('the swapped block keeps the item note and target RIR, logged part or not', () => {
+    const s = prescribed()
+    const first = view(s.engine, s.workoutId).groups[0]?.sets[0]?.id ?? ''
+    s.engine.mutate('updateSet', { id: first, patch: { load: { value: 80, unit: 'kg' } } })
+    expect(completeSet(s.engine, first, 'as_prescribed', { now, confirmed: true }).status).toBe(
+      'logged',
+    )
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const groups = view(s.engine, s.workoutId, s.store).groups
+    expect(groups.map((g) => g.exerciseId)).toEqual([BENCH, DB_BENCH])
+    expect(groups.map((g) => g.item?.id)).toEqual([s.itemIds[0], s.itemIds[0]])
+    expect(groups[1]?.item).toMatchObject({ note: 'Pause on chest', targetRir: 2 })
+    // The item is in use, so it is not offered back as missing.
+    expect(missingItems(s.engine.view(), s.workoutId, s.store)).toEqual([])
+  })
+
+  it('logging a swapped set starts the item rest', () => {
+    const s = prescribed()
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const swapped = view(s.engine, s.workoutId, s.store).groups[0]
+    expect(swapped?.item?.id).toBe(s.itemIds[0])
+    const id = swapped?.sets[0]?.id ?? ''
+    s.engine.mutate('updateSet', { id, patch: { load: { value: 30, unit: 'kg' } } })
+    const result = completeSet(s.engine, id, 'as_prescribed', {
+      now,
+      store: s.store,
+      confirmed: true,
+    })
+    expect(result).toMatchObject({
+      status: 'logged',
+      rest: { deadlineMs: Date.parse(now) + 150_000 },
+    })
+  })
+
+  it('accepting "Also update plan" still maps the block to the updated item', () => {
+    const s = prescribed()
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const preview = previewPlanSwap(s.engine.view(), s.itemIds[0] ?? '', DB_BENCH, null)
+    if (preview === null) throw new Error('no preview')
+    expect(acceptPlanSwap(s.engine, preview).status).toBe('saved')
+    const [group] = view(s.engine, s.workoutId, s.store).groups
+    expect(group?.item).toMatchObject({
+      id: s.itemIds[0],
+      exerciseId: DB_BENCH,
+      restSeconds: 150,
+      targetRir: 2,
+      note: 'Pause on chest',
+    })
+  })
+
+  it('without the swap record (another device) the block has no item, as before', () => {
+    const s = prescribed()
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    expect(view(s.engine, s.workoutId).groups[0]?.item).toBeNull()
   })
 })
