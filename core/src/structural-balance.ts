@@ -1,0 +1,221 @@
+// Strength ratios between related lifts (structural balance), from best estimated 1-rep maxes in a
+// trailing window. Only like-for-like lifts are compared: each side is a fixed list of catalogue
+// exercises, and anything else (custom, dumbbell, machine, Smith, incline, front squat, chin-up,
+// assisted) gives no ratio. Bands come from the register; outside the balanced band reads
+// "borderline" or "unusual", never "weak", and no injury claim is made.
+
+import { bestE1RM, estimate1RM } from './e1rm.ts'
+import { loadMeansOf } from './exercise.ts'
+import { dayIndex, localDate, MS_PER_DAY } from './local-day.ts'
+import type { ExerciseLookup } from './prs.ts'
+import { REGISTER, type Register, type RuleId, ruleValue } from './science.ts'
+import { isDone, isFinished, type Load, loadKg, type SetLog, type Workout } from './workout.ts'
+
+export type LiftGroup = 'bench' | 'row' | 'pullup' | 'squat' | 'deadlift' | 'press'
+
+/** The catalogue exercises each side may use, chosen by hand and on purpose kept narrow. */
+export const BALANCE_LIFTS: Readonly<Record<LiftGroup, readonly string[]>> = {
+  bench: ['Barbell_Bench_Press_-_Medium_Grip'],
+  row: ['Bent_Over_Barbell_Row', 'Seated_Cable_Rows'],
+  pullup: ['Pullups', 'Weighted_Pull_Ups'],
+  squat: ['Barbell_Squat'],
+  deadlift: ['Barbell_Deadlift', 'Sumo_Deadlift'],
+  press: ['Standing_Military_Press', 'Barbell_Shoulder_Press'],
+}
+
+const GROUP_WORDS: Readonly<Record<LiftGroup, string>> = {
+  bench: 'bench press',
+  row: 'row',
+  pullup: 'pull-up',
+  squat: 'squat',
+  deadlift: 'deadlift',
+  press: 'overhead press',
+}
+
+export type RatioId =
+  | 'bench-row'
+  | 'bench-pullup'
+  | 'squat-deadlift'
+  | 'bench-squat'
+  | 'press-bench'
+  | 'press-pullup'
+
+interface RatioDef {
+  id: RatioId
+  top: LiftGroup
+  bottom: LiftGroup
+  /** The banded rule, or null for a ratio shown without a verdict. */
+  rule: RuleId | null
+}
+
+const RATIOS: readonly RatioDef[] = [
+  { id: 'bench-row', top: 'bench', bottom: 'row', rule: 'balance-bench-row' },
+  { id: 'bench-pullup', top: 'bench', bottom: 'pullup', rule: 'balance-bench-pullup' },
+  { id: 'squat-deadlift', top: 'squat', bottom: 'deadlift', rule: 'balance-squat-deadlift' },
+  { id: 'bench-squat', top: 'bench', bottom: 'squat', rule: 'balance-bench-squat' },
+  { id: 'press-bench', top: 'press', bottom: 'bench', rule: null },
+  { id: 'press-pullup', top: 'press', bottom: 'pullup', rule: null },
+]
+
+export type BalanceBand = 'balanced' | 'borderline' | 'unusual'
+
+export interface RatioSide {
+  exerciseId: string
+  name: string
+  /** Best estimated 1-rep max in kg; for the pull-up, body weight plus added load. */
+  e1rmKg: number
+}
+
+export interface StrengthRatio {
+  id: RatioId
+  /** "Bench press ÷ row". */
+  title: string
+  /** Rounded to 2 decimals; the band is read from this rounded value. */
+  value: number
+  /** Null for overhead press ratios, which have no study data. */
+  band: BalanceBand | null
+  /** The register entry that explains this ratio. */
+  rule: RuleId
+  /** One plain sentence: the value, the band in words and the range it was compared with. */
+  text: string
+  top: RatioSide
+  bottom: RatioSide
+}
+
+export interface BalanceWeighIn {
+  day: string
+  load: Load
+}
+
+export interface StructuralBalanceOptions {
+  now: number
+  /** The device's UTC offset in minutes, used to date weigh-ins. */
+  timeZoneOffset: number
+  register?: Register
+}
+
+const round2 = (value: number) => Math.round(value * 100) / 100
+
+/** A pull-up set's estimate: body weight plus any added load. */
+function pullupE1rm(set: SetLog, bodyKg: number, register: Register): number | null {
+  if (set.reps === null) return null
+  const added = set.load === null ? 0 : loadKg(set.load)
+  if (added === null || added < 0) return null
+  return estimate1RM(bodyKg + added, set.reps, set.rir, { register })
+}
+
+function bestSide(
+  group: LiftGroup,
+  sets: readonly SetLog[],
+  lookup: ExerciseLookup,
+  bodyKg: number | null,
+  register: Register,
+): RatioSide | null {
+  let best: RatioSide | null = null
+  for (const id of BALANCE_LIFTS[group]) {
+    const exercise = lookup(id)
+    if (exercise === undefined || exercise.source !== 'catalogue') continue
+    if (loadMeansOf(exercise) !== 'total' || exercise.perSide) continue
+    let kg: number | null = null
+    if (group === 'pullup') {
+      if (bodyKg === null || exercise.loadKind === 'assisted') continue
+      for (const set of sets) {
+        if (set.exerciseId !== id || set.kind !== 'working' || !isDone(set)) continue
+        const estimate = pullupE1rm(set, bodyKg, register)
+        if (estimate !== null && (kg === null || estimate > kg)) kg = estimate
+      }
+    } else {
+      kg = bestE1RM(sets, exercise, { register })?.kg ?? null
+    }
+    if (kg !== null && (best === null || kg > best.e1rmKg))
+      best = { exerciseId: id, name: exercise.name, e1rmKg: kg }
+  }
+  return best
+}
+
+function bandOf(value: number, rule: RuleId, register: Register): BalanceBand {
+  const at = (key: string) => ruleValue(rule, key, register)
+  if (value >= at('balancedLow') && value <= at('balancedHigh')) return 'balanced'
+  if (value >= at('borderlineLow') && value <= at('borderlineHigh')) return 'borderline'
+  return 'unusual'
+}
+
+function textOf(
+  title: string,
+  value: number,
+  band: BalanceBand | null,
+  rule: RuleId | null,
+  register: Register,
+): string {
+  if (band === null || rule === null)
+    return `${title}: ${value}. No comparison range: we found no study data for this pair.`
+  const low = ruleValue(rule, 'balancedLow', register)
+  const high = ruleValue(rule, 'balancedHigh', register)
+  const range = `the studied range of ${low} to ${high}`
+  if (band === 'balanced') return `${title}: ${value}. Balanced: inside ${range}.`
+  const side = value > high ? 'above' : 'below'
+  const word = band === 'borderline' ? 'Borderline' : 'Unusual'
+  return `${title}: ${value}. ${word}: ${side} ${range}.`
+}
+
+/**
+ * Ratios between related lifts from done working sets (never warm-ups) in finished workouts of
+ * the register's window. A ratio needs both sides; the pull-up also needs a weigh-in in the
+ * window (the latest one stands in for body weight). Unknown lifts give no ratio.
+ */
+export function structuralBalance(
+  workouts: readonly Workout[],
+  lookup: ExerciseLookup,
+  weighIns: readonly BalanceWeighIn[],
+  opts: StructuralBalanceOptions,
+): StrengthRatio[] {
+  const register = opts.register ?? REGISTER
+  if (!Number.isFinite(opts.now)) throw new RangeError(`invalid now: ${opts.now}`)
+  const windowDays = ruleValue('structural-balance', 'windowWeeks', register) * 7
+  const since = opts.now - windowDays * MS_PER_DAY
+  const sets = workouts
+    .filter((w) => {
+      const started = Date.parse(w.startedAt)
+      return isFinished(w) && started >= since && started <= opts.now
+    })
+    .flatMap((w) => w.sets)
+
+  const today = dayIndex(localDate(opts.now, opts.timeZoneOffset)) ?? 0
+  let latest: { index: number; kg: number } | null = null
+  for (const weighIn of weighIns) {
+    const index = dayIndex(weighIn.day)
+    const kg = loadKg(weighIn.load)
+    if (index === null || kg === null || !(kg > 0)) continue
+    if (index > today || index <= today - windowDays) continue
+    if (latest === null || index > latest.index) latest = { index, kg }
+  }
+  const bodyKg = latest?.kg ?? null
+
+  const sides = new Map<LiftGroup, RatioSide | null>()
+  const side = (group: LiftGroup) => {
+    if (!sides.has(group)) sides.set(group, bestSide(group, sets, lookup, bodyKg, register))
+    return sides.get(group) ?? null
+  }
+
+  const ratios: StrengthRatio[] = []
+  for (const def of RATIOS) {
+    const top = side(def.top)
+    const bottom = side(def.bottom)
+    if (top === null || bottom === null) continue
+    const value = round2(top.e1rmKg / bottom.e1rmKg)
+    const band = def.rule === null ? null : bandOf(value, def.rule, register)
+    const words = `${GROUP_WORDS[def.top]} ÷ ${GROUP_WORDS[def.bottom]}`
+    const title = words.charAt(0).toUpperCase() + words.slice(1)
+    ratios.push({
+      id: def.id,
+      title,
+      value,
+      band,
+      rule: def.rule ?? 'structural-balance',
+      text: textOf(title, value, band, def.rule, register),
+      top,
+      bottom,
+    })
+  }
+  return ratios
+}
