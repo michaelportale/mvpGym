@@ -168,8 +168,8 @@ const PATCH_KEY: Record<DefaultsField, keyof DefaultsPatch> = {
 }
 
 /**
- * Writes the fields whose text differs from `saved` (the draft as last read), so a bar shown
- * converted into the settings unit is not rewritten when it was left alone.
+ * Checks and writes only the fields whose text differs from `saved` (the draft as last read), so
+ * a bar shown converted into the settings unit is not rewritten when it was left alone.
  */
 export function saveTrainingDefaults(
   engine: SyncEngine,
@@ -178,11 +178,21 @@ export function saveTrainingDefaults(
   saved: DefaultsDraft,
   unit: Unit,
 ): DefaultsWrite {
-  const parsed = parseDefaults(draft, unit)
+  const fields = Object.keys(PATCH_KEY) as DefaultsField[]
+  const changed = fields.filter((field) => draft[field].trim() !== saved[field].trim())
+  // Only edited fields are checked: a stored value the form would refuse (an agent's write, a
+  // unit conversion) must not block saving something else. Unedited ones parse as blank.
+  const pick = (field: DefaultsField) => (changed.includes(field) ? draft[field] : '')
+  const checked: DefaultsDraft = {
+    rest: pick('rest'),
+    burstRest: pick('burstRest'),
+    bar: pick('bar'),
+    plates: pick('plates'),
+  }
+  const parsed = parseDefaults(checked, unit)
   if (!parsed.ok) return { status: 'refused', errors: parsed.errors }
   const patch: Partial<DefaultsPatch> = {}
-  for (const field of Object.keys(PATCH_KEY) as DefaultsField[]) {
-    if (draft[field].trim() === saved[field].trim()) continue
+  for (const field of changed) {
     const key = PATCH_KEY[field]
     Object.assign(patch, { [key]: parsed.patch[key] })
   }

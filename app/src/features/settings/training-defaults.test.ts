@@ -117,4 +117,21 @@ describe('training defaults (D4)', () => {
     ).toMatchObject({ status: 'refused', errors: { rest: expect.any(String) } })
     expect(rows()[0]?.restSeconds).toBe(150)
   })
+
+  it('a stored value the form would refuse does not block saving another field', () => {
+    // An agent (or a unit conversion) left a plate below the form's 0.25 minimum.
+    const s = withSettings(onDb(), { plates: { unit: 'kg', sizes: [20, 0.1] } })
+    const rows = () => s.engine.view().list('settings')
+    const id = rows()[0]?.id as string
+    const saved = defaultsDraftOf(rows(), 'kg')
+    expect(saved.plates).toBe('20, 0.1')
+    expect(saveTrainingDefaults(s.engine, id, { ...saved, rest: '120' }, saved, 'kg')).toEqual({
+      status: 'saved',
+    })
+    expect(rows()[0]).toMatchObject({ restSeconds: 120, plates: { unit: 'kg', sizes: [20, 0.1] } })
+    // Editing the plates themselves still checks them.
+    expect(
+      saveTrainingDefaults(s.engine, id, { ...saved, plates: '20, 0.2' }, saved, 'kg'),
+    ).toMatchObject({ status: 'refused', errors: { plates: expect.any(String) } })
+  })
 })
