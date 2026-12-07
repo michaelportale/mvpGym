@@ -5,6 +5,7 @@ Newest first. Facts only; see git history for detail.
 ## 2026-12-07 — Encrypted iCloud backups
 
 - The nightly backup copied plaintext SQLite snapshots (token hashes, personal workout data) to iCloud Drive. It now copies only `gym-next-<ts>.db.age`, encrypted with age to the host's public recipient; the private key stays off the host. Local snapshots stay plaintext. The script is now in the repo (`scripts/deploy/nightly-backup.sh`) and each deploy installs it. Round trip checked: encrypt, decrypt, `restore-check`.
+- iCloud pruning never ran: macOS lets launchd jobs read and write known iCloud Drive paths but not list folders, so the glob found nothing and copies piled up while the log still said "copied to iCloud". The script now verifies each copy by path and prunes from a local list of copied names (`backups/icloud-copies.txt`). Installed on the host and checked with a launchd kickstart. The 10 plaintext `gym-next-*.db` copies from before encryption are still in iCloud.
 
 ## 2026-12-07 — Exercise search ranking
 

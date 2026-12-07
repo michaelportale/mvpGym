@@ -394,7 +394,8 @@ Backups: a launchd job (03:30, run on wake if missed) runs `scripts/deploy/night
 `scripts/backup.ts`, checks it with `scripts/restore-check.ts` and keeps 30 plaintext snapshots
 locally for fast restores. iCloud Drive gets only an age-encrypted copy,
 `gym-next-<ts>.db.age` (30 kept), encrypted to the host's public age recipient file; the private
-key is kept off the host. It posts a macOS notification on failure. To restore from iCloud:
+key is kept off the host. launchd jobs cannot list iCloud folders, so the script prunes iCloud
+from its own list of copied names (`backups/icloud-copies.txt`, oldest first), never a glob. It posts a macOS notification on failure. To restore from iCloud:
 `age -d -i key.txt gym-next-<ts>.db.age > app.db`, then
 `node scripts/restore-check.ts app.db` before stopping the server and swapping the file in. A restore drill (start the
 server on a copied snapshot, compare row counts with live) is run when the host changes.
