@@ -2,7 +2,7 @@ import { isReminderTime } from '@gym-next/core'
 import { useState } from 'react'
 import { useAnnouncer } from '../../app-context.tsx'
 import { appNotifications, appReminderStore } from '../../platform.ts'
-import { Card, ListRow, Text, TextField } from '../../ui/index.ts'
+import { Card, ListRow, Text, TextField, useLatest } from '../../ui/index.ts'
 import { turnRemindersOn } from './reminders-model.ts'
 
 /** Settings > Notifications (F11, D24, D34): local reminders on planned days and the nudge. */
@@ -10,7 +10,7 @@ export function RemindersCard() {
   const store = appReminderStore()
   const announcer = useAnnouncer()
   const [settings, setSettings] = useState(store.get)
-  const [time, setTime] = useState(settings.time)
+  const [time, setTime, latestTime] = useLatest(settings.time)
   const [message, setMessage] = useState<string | null>(null)
 
   function save(next: typeof settings) {
@@ -59,8 +59,9 @@ export function RemindersCard() {
             value={time}
             onChangeText={setTime}
             onEndEditing={() => {
-              if (isReminderTime(time.trim())) {
-                save({ ...settings, time: time.trim() })
+              const typed = latestTime().trim()
+              if (isReminderTime(typed)) {
+                save({ ...settings, time: typed })
                 setMessage(null)
               } else setMessage('Enter a time like 07:30 or 18:00.')
             }}

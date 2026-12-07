@@ -6,7 +6,7 @@ import { useAnnouncer, useNow, useView } from '../../app-context.tsx'
 import { shareText, shareViewImage } from '../../native/share.ts'
 import { appApi } from '../../platform.ts'
 import { deviceOffset, whenText } from '../../time-words.ts'
-import { Button, Card, confirm, Empty, Screen, Text, TextField } from '../../ui/index.ts'
+import { Button, Card, confirm, Empty, Screen, Text, TextField, useLatest } from '../../ui/index.ts'
 import { accountFrom } from '../settings/account.ts'
 import {
   acceptCode,
@@ -40,7 +40,7 @@ export function FriendsScreen() {
   const offset = deviceOffset(now)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null)
-  const [typed, setTyped] = useState('')
+  const [typed, setTyped, latestTyped] = useLatest('')
   const [typedError, setTypedError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const cardRef = useRef<ViewInstance>(null)
@@ -70,11 +70,12 @@ export function FriendsScreen() {
   }
 
   async function accept() {
-    const error = codeError(typed)
+    const typedCode = latestTyped()
+    const error = codeError(typedCode)
     setTypedError(error)
     if (error !== null) return
     setBusy(true)
-    const result = await acceptCode(appApi(), typed)
+    const result = await acceptCode(appApi(), typedCode)
     setBusy(false)
     if (result.kind === 'ok') {
       setTyped('')

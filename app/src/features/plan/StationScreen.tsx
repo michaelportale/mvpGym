@@ -4,7 +4,16 @@ import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
-import { Button, Card, confirm, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
+import {
+  Button,
+  Card,
+  confirm,
+  ListRow,
+  Screen,
+  Text,
+  TextField,
+  useLatest,
+} from '../../ui/index.ts'
 import { lookupOf } from '../train/session-model.ts'
 import { newRowId } from '../train/use-train.ts'
 import { EQUIPMENT_NAMES } from './custom-exercise-model.ts'
@@ -28,7 +37,8 @@ export function StationScreen({ stationId }: { stationId: string | null }) {
   const announcer = useAnnouncer()
   const haptics = useHaptics()
   const existing = stationId === null ? undefined : stationsOf(view).find((s) => s.id === stationId)
-  const [form, setForm] = useState<StationForm>(() =>
+  // Save reads the latest form: fast typing then Save loses nothing.
+  const [form, setForm, latestForm] = useLatest<StationForm>(() =>
     existing === undefined ? blankStation() : stationForm(existing),
   )
   const [picking, setPicking] = useState(false)
@@ -45,13 +55,14 @@ export function StationScreen({ stationId }: { stationId: string | null }) {
 
   function save() {
     setTried(true)
-    const result = saveStation(host.engine, form, stationId, { newId: newRowId })
+    const typed = latestForm()
+    const result = saveStation(host.engine, typed, stationId, { newId: newRowId })
     if (result.status === 'invalid') return fail('Fix the marked fields first.')
     if (result.status === 'failed') {
       haptics.play('write-failed')
       return fail('Could not save on this phone. Try again.')
     }
-    announcer.success(`${form.name.trim()} saved`)
+    announcer.success(`${typed.name.trim()} saved`)
     nav.pop()
   }
 

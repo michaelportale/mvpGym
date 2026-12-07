@@ -4,7 +4,17 @@ import { movedAnnouncement, moveLabel, moveRefusedAnnouncement } from '../../a11
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
-import { Button, Card, confirm, Empty, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
+import {
+  Button,
+  Card,
+  confirm,
+  Empty,
+  ListRow,
+  Screen,
+  Text,
+  TextField,
+  useLatest,
+} from '../../ui/index.ts'
 import { newRowId, useStartSession } from '../train/use-train.ts'
 import { CustomExercisesScreen } from './CustomExercisesScreen.tsx'
 import {
@@ -28,20 +38,21 @@ export function PlanScreen() {
   const announcer = useAnnouncer()
   const start = useStartSession()
   const feedback = useWriteFeedback()
-  const [name, setName] = useState('')
+  const [name, setName, latestName] = useLatest('')
   const [nameError, setNameError] = useState<string | null>(null)
   const routines = planRoutines(view)
   const schedule = scheduleView(view, scheduleCtx())
   const held = heldPlanEdits(host.engine)
 
   function create() {
-    const result = createRoutine(host.engine, name, { newId: newRowId })
+    const typed = latestName()
+    const result = createRoutine(host.engine, typed, { newId: newRowId })
     if (result.status === 'refused') {
       setNameError('Enter a name for the routine.')
       announcer.failure('Enter a name for the routine.')
       return
     }
-    if (feedback.report(result, `${name.trim()} created`)) {
+    if (feedback.report(result, `${typed.trim()} created`)) {
       setName('')
       setNameError(null)
       if (result.status === 'saved') nav.push(<RoutineScreen routineId={result.id} />)

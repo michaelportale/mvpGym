@@ -4,13 +4,23 @@ import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { appServerUrl, buildServerUrl, setAppServerUrl } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
-import { Button, Card, confirm, Empty, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
+import {
+  Button,
+  Card,
+  confirm,
+  Empty,
+  ListRow,
+  Screen,
+  Text,
+  TextField,
+  useLatest,
+} from '../../ui/index.ts'
 import { AgentAccessScreen } from '../agents/AgentAccessScreen.tsx'
 import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
 import { DiagnosticsScreen } from '../diagnostics/DiagnosticsScreen.tsx'
 import { checkServer } from '../diagnostics/diagnostics-model.ts'
 import { FriendsScreen } from '../friends/FriendsScreen.tsx'
-import { HEALTH_UNAVAILABLE } from '../health/health-status.ts'
+import { HealthCard } from '../health/HealthCard.tsx'
 import { ImportScreen } from '../import/ImportScreen.tsx'
 import { RemindersCard } from '../reminders/RemindersCard.tsx'
 import { SessionsScreen } from '../sessions/SessionsScreen.tsx'
@@ -81,13 +91,7 @@ export function SettingsScreen() {
           onPress={() => nav.push(<DiagnosticsScreen />)}
         />
       </Card>
-      <Card>
-        <Text variant="headline" accessibilityRole="header">
-          Apple Health
-        </Text>
-        <ListRow title="Apple Health" value="Unavailable" />
-        <Text tone="secondary">{HEALTH_UNAVAILABLE}</Text>
-      </Card>
+      <HealthCard />
       <ServerCard />
       <ListRow
         title="Sessions and devices"
@@ -115,10 +119,10 @@ export function SettingsScreen() {
 function AccountCard({ account }: { account: Account }) {
   const host = useHost()
   const announcer = useAnnouncer()
-  const [name, setName] = useState(account.displayName)
+  const [name, setName, latestName] = useLatest(account.displayName)
   const [error, setError] = useState<string | null>(null)
   // A sync that brings a new name replaces the draft.
-  useEffect(() => setName(account.displayName), [account.displayName])
+  useEffect(() => setName(account.displayName), [account.displayName, setName])
 
   function update(patch: Partial<Pick<Account, 'displayName' | 'unit'>>, done: string) {
     try {
@@ -132,7 +136,7 @@ function AccountCard({ account }: { account: Account }) {
   }
 
   function saveName() {
-    const trimmed = name.trim()
+    const trimmed = latestName().trim()
     const invalid = displayNameError(trimmed)
     if (invalid !== null) {
       setError(invalid)
@@ -181,17 +185,18 @@ function GoalCard({ account }: { account: Account }) {
   const view = useView()
   const announcer = useAnnouncer()
   const saved = goalWeightOf(view.list('settings'), account.unit)
-  const [typed, setTyped] = useState(saved)
+  const [typed, setTyped, latestTyped] = useLatest(saved)
   const [error, setError] = useState<string | null>(null)
   // A sync (or a unit change) that brings a new goal replaces the draft.
-  useEffect(() => setTyped(saved), [saved])
+  useEffect(() => setTyped(saved), [saved, setTyped])
 
   function save() {
-    if (typed.trim() === saved) return
-    const result = saveGoalWeight(host.engine, account.id, typed, account.unit)
+    const text = latestTyped()
+    if (text.trim() === saved) return
+    const result = saveGoalWeight(host.engine, account.id, text, account.unit)
     if (result.status === 'saved') {
       setError(null)
-      announcer.success(typed.trim() === '' ? 'Goal weight cleared' : 'Goal weight saved')
+      announcer.success(text.trim() === '' ? 'Goal weight cleared' : 'Goal weight saved')
       return
     }
     const message =
@@ -229,7 +234,7 @@ function GoalCard({ account }: { account: Account }) {
 function ServerCard() {
   const host = useHost()
   const announcer = useAnnouncer()
-  const [typed, setTyped] = useState(appServerUrl)
+  const [typed, setTyped, latestTyped] = useLatest(appServerUrl)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const inUse = appServerUrl()
@@ -279,7 +284,7 @@ function ServerCard() {
         autoCorrect={false}
         keyboardType="url"
         returnKeyType="done"
-        onSubmitEditing={() => void change(typed)}
+        onSubmitEditing={() => void change(latestTyped())}
         error={error}
       />
       <Text variant="caption" tone="secondary">
@@ -289,7 +294,7 @@ function ServerCard() {
         variant="secondary"
         title={busy ? 'Checking…' : 'Change server'}
         disabled={busy || typed.trim() === inUse}
-        onPress={() => void change(typed)}
+        onPress={() => void change(latestTyped())}
       />
       {inUse !== buildServerUrl() && (
         <Button

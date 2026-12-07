@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Apple Health
+
+- The app adds the HealthKit bridge `@kingstinct/react-native-healthkit` 16.2.0 with its peer `react-native-nitro-modules` 0.37.2 (owner-approved, exact pins). Its config plugin adds the `com.apple.developer.healthkit` entitlement (no background delivery) and the two Health usage strings.
+- `native/expo-health.ts` implements `HealthPort` with Apple's sync identifier and sync version keys; an undecodable anchor maps to `HealthAnchorError`. Where HealthKit is not available the adapter is null and Settings shows Health as unavailable.
+- Settings → Apple Health: on/off (off can also remove everything mvpGym wrote), the status lines and Retry. A pass runs on enable, on Retry, on foreground (with the sync's one-minute throttle) and 3 s after local changes or a sync settle.
+- Review fixes: a missing row removes its Health copy only once the replica is complete (a history reset no longer deletes everything mvpGym wrote); a future-dated or refused body-mass reading is skipped so the import anchor always moves; an unsaved HealthKit write is a failure; Settings shows save access per type and says when it was denied; the card refreshes when a pass ends; the remove-everything prompt says it reaches every device on the Apple Account.
+- Forms read the latest typed text on save (`ui/latest-value.ts`), so fast typing then Save no longer stores a truncated value.
+
 ## 2026-12-07 — App gaps
 
 - A this-workout swap keeps the routine item's rest, note, target RIR, planned drop percent, progression step and warm-up step for the rest of the session. The mapping uses the device-local swap record; another device falls back to no item. "Also update plan" is unchanged.

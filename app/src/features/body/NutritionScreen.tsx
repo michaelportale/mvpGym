@@ -14,6 +14,7 @@ import {
   Sheet,
   Text,
   TextField,
+  useLatest,
 } from '../../ui/index.ts'
 import { shortDate } from '../today/adjust-model.ts'
 import { useHomeCtx } from '../today/use-today.ts'
@@ -100,7 +101,10 @@ export function NutritionScreen() {
 
 function DaySheet({ day, today, onClose }: { day: string; today: string; onClose: () => void }) {
   const host = useHost()
-  const [draft, setDraft] = useState<DayDraft>(() => draftFor(host.engine.view(), day))
+  // Edits build on, and Save reads, the latest draft: fast typing then Save loses nothing.
+  const [draft, setDraft, latestDraft] = useLatest<DayDraft>(() =>
+    draftFor(host.engine.view(), day),
+  )
   const { error, report } = useReport()
   return (
     <Sheet visible title={day === today ? 'Today' : shortDate(day)} onClose={onClose}>
@@ -110,7 +114,7 @@ function DaySheet({ day, today, onClose }: { day: string; today: string; onClose
             key={type}
             label={DAY_TYPE_TEXT[type]}
             selected={draft.dayType === type}
-            onPress={() => setDraft({ ...draft, dayType: type })}
+            onPress={() => setDraft((d) => ({ ...d, dayType: type }))}
           />
         ))}
       </View>
@@ -120,7 +124,7 @@ function DaySheet({ day, today, onClose }: { day: string; today: string; onClose
           label={field === 'kcal' ? 'Calories (kcal)' : `${NUTRIENT_LABEL[field]} (g)`}
           value={draft.fields[field]}
           onChangeText={(text) =>
-            setDraft({ ...draft, fields: { ...draft.fields, [field]: text } })
+            setDraft((d) => ({ ...d, fields: { ...d.fields, [field]: text } }))
           }
           keyboardType="decimal-pad"
         />
@@ -128,7 +132,7 @@ function DaySheet({ day, today, onClose }: { day: string; today: string; onClose
       <TextField
         label="Note"
         value={draft.note}
-        onChangeText={(note) => setDraft({ ...draft, note })}
+        onChangeText={(note) => setDraft((d) => ({ ...d, note }))}
         maxLength={500}
         multiline
       />
@@ -136,7 +140,7 @@ function DaySheet({ day, today, onClose }: { day: string; today: string; onClose
       <Button
         title="Save"
         onPress={() => {
-          if (report(saveDay(host.engine, draft, { today }, deps), 'Day saved')) onClose()
+          if (report(saveDay(host.engine, latestDraft(), { today }, deps), 'Day saved')) onClose()
         }}
       />
     </Sheet>
@@ -146,7 +150,7 @@ function DaySheet({ day, today, onClose }: { day: string; today: string; onClose
 function SupplementsCard({ day }: { day: string }) {
   const host = useHost()
   const view = useView()
-  const [name, setName] = useState('')
+  const [name, setName, latestName] = useLatest('')
   const [managing, setManaging] = useState(false)
   const { error, report } = useReport()
   const list = supplementsFor(view, day)
@@ -193,7 +197,8 @@ function SupplementsCard({ day }: { day: string }) {
             title="Add"
             disabled={name.trim() === ''}
             onPress={() => {
-              if (report(addSupplement(host.engine, name, deps), `${name.trim()} added`))
+              const typed = latestName()
+              if (report(addSupplement(host.engine, typed, deps), `${typed.trim()} added`))
                 setName('')
             }}
           />
@@ -289,8 +294,8 @@ function HistoryCard({ today, onEdit }: { today: string; onEdit: (day: string) =
 function TargetsSheet({ onClose }: { onClose: () => void }) {
   const host = useHost()
   // What this sheet last saw or wrote per field: an edit is compared with it, not with sync.
-  const [opened, setOpened] = useState(() => targetDrafts(host.engine.view()))
-  const [typed, setTyped] = useState(opened)
+  const [, setOpened, latestOpened] = useLatest(() => targetDrafts(host.engine.view()))
+  const [typed, setTyped, latestTyped] = useLatest(() => latestOpened())
   const { error, report } = useReport()
   return (
     <Sheet visible title="Targets" onClose={onClose}>
@@ -307,13 +312,14 @@ function TargetsSheet({ onClose }: { onClose: () => void }) {
               placeholder="No target"
               keyboardType="decimal-pad"
               onChangeText={(text) =>
-                setTyped({ ...typed, [type]: { ...typed[type], [field]: text } })
+                setTyped((t) => ({ ...t, [type]: { ...t[type], [field]: text } }))
               }
               onEndEditing={() => {
-                const result = saveTargetEdit(host.engine, opened, typed, type, field)
+                const now = latestTyped()
+                const result = saveTargetEdit(host.engine, latestOpened(), now, type, field)
                 if (result.status === 'unchanged') return
                 if (report(result, 'Target saved'))
-                  setOpened({ ...opened, [type]: { ...opened[type], [field]: typed[type][field] } })
+                  setOpened((o) => ({ ...o, [type]: { ...o[type], [field]: now[type][field] } }))
               }}
             />
           ))}

@@ -14,6 +14,7 @@ import {
   Sheet,
   Text,
   TextField,
+  useLatest,
 } from '../../ui/index.ts'
 import { TrendChart } from '../charts/TrendChart.tsx'
 import { DEFAULT_RANGE, RANGE_WORDS, RANGES, type Range } from '../progress/progress-model.ts'
@@ -149,10 +150,13 @@ function MeasurementSheet({
 }) {
   const host = useHost()
   const announcer = useAnnouncer()
-  const [draft, setDraft] = useState<SheetDraft>(() => sheetDraft(host.engine.view(), day, today))
+  // Edits build on, and Save reads, the latest draft: fast typing then Save loses nothing.
+  const [draft, setDraft, latestDraft] = useLatest<SheetDraft>(() =>
+    sheetDraft(host.engine.view(), day, today),
+  )
   const [error, setError] = useState<string | null>(null)
   const set = (field: MeasurementField, text: string) =>
-    setDraft({ ...draft, fields: { ...draft.fields, [field]: text } })
+    setDraft((d) => ({ ...d, fields: { ...d.fields, [field]: text } }))
   return (
     <Sheet
       visible
@@ -163,7 +167,7 @@ function MeasurementSheet({
         <TextField
           label="Date (YYYY-MM-DD)"
           value={draft.day}
-          onChangeText={(text) => setDraft({ ...draft, day: text.trim() })}
+          onChangeText={(text) => setDraft((d) => ({ ...d, day: text.trim() }))}
           autoCorrect={false}
         />
       )}
@@ -180,7 +184,7 @@ function MeasurementSheet({
       <Button
         title="Save"
         onPress={() => {
-          const result = saveMeasurement(host.engine, draft, { today }, { newId: newRowId })
+          const result = saveMeasurement(host.engine, latestDraft(), { today }, { newId: newRowId })
           if (result.status === 'saved') {
             announcer.success('Measurements saved')
             onClose()

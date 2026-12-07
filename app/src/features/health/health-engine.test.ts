@@ -1,4 +1,4 @@
-import type { SyncEngine, Unit } from '@gym-next/core'
+import { InvalidMutationError, type SyncEngine, type Unit } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { type BodyMassSample, createFakeHealth, FAKE_BUNDLE } from '../../native/health.ts'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'
@@ -26,6 +26,8 @@ function setup(unit: Unit = 'kg') {
   const store = createHealthStore(nodeSqlDb(':memory:'))
   const port = createFakeHealth()
   const clock = { now: Date.parse('2026-12-05T18:00:00Z'), offset: 60 }
+  /** Whether the replica is known complete (the last sync finished cleanly, none running). */
+  const base = { trusted: true }
   const health = createHealthEngine({
     port,
     store,
@@ -37,6 +39,7 @@ function setup(unit: Unit = 'kg') {
     offsetMinutes: () => clock.offset,
     unit: () => unit,
     newId,
+    replicaComplete: () => base.trusted,
   })
   const workout = (day = TODAY) =>
     history(box.engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], day)
@@ -54,7 +57,7 @@ function setup(unit: Unit = 'kg') {
       .view()
       .list('weigh_ins')
       .find((r) => r.day === day)
-  return { session, box, store, port, clock, health, workout, weigh, entry }
+  return { session, box, store, port, clock, base, health, workout, weigh, entry }
 }
 
 const sample = (
@@ -82,7 +85,7 @@ describe('health engine', () => {
     expect(port.calls).toEqual([])
     expect(status).toEqual({
       on: false,
-      write: 'unknown',
+      access: { workouts: 'unknown', bodyMass: 'unknown' },
       workouts: 0,
       weighIns: 0,
       waiting: 0,
@@ -239,13 +242,36 @@ describe('health engine', () => {
     expect((await health.status()).on).toBe(false)
   })
 
+  it('engine: listeners hear each pass end, enable and disable, until they unsubscribe', async () => {
+    const { health, port, workout } = setup()
+    let heard = 0
+    const stop = health.subscribe(() => {
+      heard += 1
+    })
+    await health.enable()
+    const afterEnable = heard
+    expect(afterEnable).toBeGreaterThan(0)
+    // A pass that fails still ends; the card must see its error.
+    port.failing.add('saveWorkout')
+    workout()
+    await health.run()
+    expect(heard).toBe(afterEnable + 1)
+    expect((await health.status()).error).not.toBeNull()
+    await health.disable({ remove: false })
+    expect(heard).toBeGreaterThan(afterEnable + 1)
+    const before = heard
+    stop()
+    await health.run()
+    expect(heard).toBe(before)
+  })
+
   it('engine: the status read never throws; a failing adapter reads as unknown', async () => {
     const { health, port } = setup()
     await health.enable()
-    port.write = new Error('locked')
-    expect((await health.status()).write).toBe('unknown')
-    port.write = 'off'
-    expect((await health.status()).write).toBe('off')
+    port.access = new Error('locked')
+    expect((await health.status()).access).toEqual({ workouts: 'unknown', bodyMass: 'unknown' })
+    port.access = { workouts: 'on', bodyMass: 'off' }
+    expect((await health.status()).access).toEqual({ workouts: 'on', bodyMass: 'off' })
   })
 
   it('engine: a request-access failure leaves Health off with the error in status', async () => {
@@ -317,6 +343,42 @@ describe('health weight export', () => {
     expect(entry(TODAY)).toBeUndefined()
     await health.run()
     expect(port.calls).toContain(`deleteBySyncId mvpgym-bw-${TODAY}`)
+  })
+})
+
+describe('health export after a replica reset', () => {
+  it('reset: an emptied replica removes nothing from Health until a sync completes', async () => {
+    const { health, port, store, box, session, base, workout, weigh } = setup()
+    workout()
+    weigh(TODAY, 80)
+    await health.enable()
+    expect(port.objects.size).toBe(2)
+    // A history reset wipes the base; it refills page by page and the phone goes offline.
+    const replica = createSqliteReplica(session.db)
+    replica.drop(replica.pending().map((m) => m.id))
+    replica.resetBase()
+    box.engine = relaunch(session).engine
+    expect(box.engine.view().list('workouts')).toEqual([])
+    base.trusted = false
+    port.calls.length = 0
+    await health.run()
+    expect(port.calls.filter((c) => c.startsWith('delete'))).toEqual([])
+    expect(port.objects.size).toBe(2)
+    expect(store.links().map((l) => l.state)).toEqual(['exported', 'exported'])
+  })
+
+  it('reset: once the replica is complete, a row that is really gone is removed', async () => {
+    const { health, port, box, base, weigh } = setup()
+    weigh(TODAY, 80)
+    await health.enable()
+    base.trusted = false
+    box.engine.mutate('removeWeighIn', { day: TODAY })
+    await health.run()
+    expect(port.calls).not.toContain(`deleteBySyncId mvpgym-bw-${TODAY}`)
+    base.trusted = true
+    await health.run()
+    expect(port.calls).toContain(`deleteBySyncId mvpgym-bw-${TODAY}`)
+    expect(port.objects.size).toBe(0)
   })
 })
 
@@ -437,6 +499,48 @@ describe('health import', () => {
     expect(store.state().anchor).toBe('anchor-1')
   })
 
+  it('import: a future-dated reading is skipped and the anchor still moves past it', async () => {
+    const { health, port, store, entry } = setup()
+    // A scale with a bad clock: two days ahead of the phone.
+    port.addSample(sample('bad', '2026-12-07T07:00:00+01:00', 79))
+    port.addSample(sample('s1', '2026-12-05T07:00:00+01:00', 80))
+    await health.enable()
+    expect(entry(TODAY)).toMatchObject({ healthSampleId: 's1' })
+    expect(entry('2026-12-07')).toBeUndefined()
+    expect(store.state()).toMatchObject({ anchor: 'anchor-2', lastError: null })
+    expect(store.readings().map((r) => r.sampleId)).toEqual(['s1'])
+    port.addSample(sample('s2', '2026-12-05T08:00:00+01:00', 81))
+    await health.run()
+    expect(entry(TODAY)).toMatchObject({ healthSampleId: 's2' })
+    expect(store.state().anchor).toBe('anchor-3')
+  })
+
+  it('import: a reading the store refuses is skipped, not retried, and the anchor moves', async () => {
+    const { health, port, store, box, entry } = setup()
+    port.addSample(sample('s1', '2026-12-05T07:00:00+01:00', 80))
+    const real = box.engine
+    let attempts = 0
+    box.engine = {
+      ...real,
+      view: () => real.view(),
+      mutate: (name, args) => {
+        if (name === 'setWeighIn') {
+          attempts += 1
+          throw new InvalidMutationError('Day is in the future')
+        }
+        return real.mutate(name, args)
+      },
+    }
+    await health.enable()
+    expect(entry(TODAY)).toBeUndefined()
+    expect(store.state().anchor).toBe('anchor-1')
+    expect(attempts).toBe(1)
+    port.addSample(sample('s2', '2026-12-04T07:00:00+01:00', 79))
+    await health.run()
+    expect(attempts).toBe(1)
+    expect(store.state().anchor).toBe('anchor-2')
+  })
+
   it('import: a malformed anchor is read past once and replaced', async () => {
     const { health, port, store, entry } = setup()
     await health.enable()
@@ -468,7 +572,9 @@ describe('health import', () => {
     port.addSample(sample('s1', '2026-12-05T22:30:00Z', 80))
     await health.enable()
     expect(store.readings()).toMatchObject([{ sampleId: 's1', day: '2026-12-05' }])
+    // Travel east and wait past midnight there: the reading is not ahead of the phone's day.
     clock.offset = 120
+    clock.now = Date.parse('2026-12-05T22:45:00Z')
     port.addSample(sample('s2', '2026-12-05T22:30:00Z', 81))
     await health.run()
     const days = Object.fromEntries(store.readings().map((r) => [r.sampleId, r.day]))

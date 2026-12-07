@@ -3,9 +3,11 @@
 // pass in flight makes no further Health call after its current one. Local saving never waits on
 // any of this.
 import {
+  InvalidMutationError,
   localDate,
   type RowReader,
   type TrainingMutationName,
+  TrainingStoreError,
   type Unit,
   weighInRow,
 } from '@gym-next/core'
@@ -34,6 +36,12 @@ export interface HealthEngineDeps {
   /** The settings unit imported weigh-ins are stored in. */
   unit(): Unit
   newId(): string
+  /**
+   * True only while the replica is known complete: the last sync finished cleanly and none is
+   * running. A missing row deletes its Health copy only then, since a history reset empties the
+   * replica and refills it page by page (offline in between, every row looks deleted).
+   */
+  replicaComplete(): boolean
 }
 
 export interface HealthEngine {
@@ -44,9 +52,16 @@ export interface HealthEngine {
   /** A pass now, or one follow-up after the pass in flight. */
   run(): Promise<void>
   status(): Promise<HealthStatus>
+  /** Fires when a pass ends (cleanly or not) and when Health is turned on or off. */
+  subscribe(listener: () => void): () => void
 }
 
 const STOP = Symbol('health-stopped')
+/** The store rejected the mutation itself (validation), as opposed to failing to store it. */
+const refused = (error: unknown) =>
+  error instanceof InvalidMutationError ||
+  error instanceof TrainingStoreError ||
+  (error instanceof Error && error.name === 'ZodError')
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
@@ -54,6 +69,16 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
   let generation = 0
   let running: Promise<void> | null = null
   let again = false
+  const listeners = new Set<() => void>()
+  const notify = () => {
+    for (const listener of [...listeners]) {
+      try {
+        listener()
+      } catch {
+        // A listener's failure never breaks a pass.
+      }
+    }
+  }
   /** Adapter saves still in flight; remove-all waits for them so none lands after it. */
   const saving = new Set<Promise<void>>()
   const tracked = (p: Promise<void>): Promise<void> => {
@@ -79,6 +104,9 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
     for (const action of exportPlan(kind, items, [...links.values()], deps.nowMs())) {
       guard(gen)
       const updatedAtMs = deps.nowMs()
+      // A missing row is not proof of a deletion until the replica is complete; keep the link.
+      const gone = action.kind === 'drop' || (action.kind === 'remove' && action.next === 'drop')
+      if (gone && !deps.replicaComplete()) continue
       if (action.kind === 'drop') {
         store.dropLink(kind, action.key)
       } else if (action.kind === 'skip') {
@@ -149,23 +177,31 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
       unit: deps.unit(),
       ownBundle: port.ownBundle(),
       offsetMinutes: deps.offsetMinutes(),
+      today: today(),
     })
     if (plan.blind) return
     for (const action of plan.actions) {
-      if (action.kind === 'set')
-        deps.sync.mutate('setWeighIn', {
-          id: deps.newId(),
-          day: action.day,
-          load: action.load,
-          measuredAt: action.measuredAt,
-          source: 'health',
-          healthSampleId: action.sampleId,
-        })
-      else
-        deps.sync.mutate('removeWeighIn', {
-          day: action.day,
-          onlyHealthSampleId: action.sampleId,
-        })
+      try {
+        if (action.kind === 'set')
+          deps.sync.mutate('setWeighIn', {
+            id: deps.newId(),
+            day: action.day,
+            load: action.load,
+            measuredAt: action.measuredAt,
+            source: 'health',
+            healthSampleId: action.sampleId,
+          })
+        else
+          deps.sync.mutate('removeWeighIn', {
+            day: action.day,
+            onlyHealthSampleId: action.sampleId,
+          })
+      } catch (error) {
+        // A reading the store refuses is skipped (its cache entry is already marked imported,
+        // so it is not retried) and the anchor still moves; any other failure (storage) stops
+        // the pass so the next one retries from the same anchor.
+        if (!refused(error)) throw error
+      }
     }
     // The anchor moves only once the resulting mutations are queued.
     store.transaction(() => {
@@ -203,7 +239,11 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
       try {
         do {
           again = false
-          await pass()
+          try {
+            await pass()
+          } finally {
+            notify()
+          }
         } while (again)
       } finally {
         running = null
@@ -219,6 +259,7 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
         await port.requestAccess()
       } catch (error) {
         if (gen === generation) store.setState({ enabled: false, lastError: message(error) })
+        notify()
         return
       }
       if (gen !== generation) return
@@ -235,6 +276,7 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
     async disable({ remove }) {
       ++generation
       store.setState({ enabled: false })
+      notify()
       if (!remove) return
       try {
         // A save already handed to Health could land after the delete and be left behind.
@@ -252,21 +294,29 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
           store.setState({ removeError: message(error) })
         })
       }
+      notify()
     },
 
     run,
 
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+
     async status() {
       const state = store.state()
-      let write: HealthStatus['write'] = 'unknown'
+      let access: HealthStatus['access'] = { workouts: 'unknown', bodyMass: 'unknown' }
       if (state.enabled) {
         try {
-          write = await port.writeAccess()
+          access = await port.writeAccess()
         } catch {
-          write = 'unknown'
+          // Unknown, not off: the status read never throws.
         }
       }
-      return statusOf(state, store.links(), write)
+      return statusOf(state, store.links(), access)
     },
   }
 }

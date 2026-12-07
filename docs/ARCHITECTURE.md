@@ -354,8 +354,12 @@ workflow will build the iOS app and upload it to TestFlight.
 - Exercise stills: `npm run stills` fetches the catalogue's images at the pinned upstream commit
   into the data directory (SHA-256 checked against a committed manifest); signed-in clients read
   them from `GET /v1/exercise-images/:id/:n` and cache them on the phone.
-- Apple Health sync is logic behind a `HealthPort`; the HealthKit bridge waits for the
-  capability on the App ID.
+- Apple Health sync is logic behind a `HealthPort` (`features/health/`, tested with a fake); the
+  only module importing the HealthKit bridge (`@kingstinct/react-native-healthkit`) is
+  `native/expo-health.ts`. It is off until turned on in Settings; where HealthKit is not
+  available Settings shows it as unavailable. A row missing from the replica deletes its Health
+  copy only while the replica is known complete (a clean sync this launch, none running), so a
+  history reset never empties Health.
 - Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases

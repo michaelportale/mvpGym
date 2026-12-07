@@ -16,6 +16,7 @@ import {
   Sheet,
   Text,
   TextField,
+  useLatest,
 } from '../../ui/index.ts'
 import {
   COACH_PRESET,
@@ -149,14 +150,15 @@ function CreateTokenSheet({
   onClose: () => void
   onCreated: (name: string, secret: string) => void
 }) {
-  const [name, setName] = useState('Coach')
-  const [scopes, setScopes] = useState<readonly string[]>(COACH_PRESET)
-  const [days, setDays] = useState(String(DEFAULT_EXPIRY_DAYS))
+  // Create reads the latest fields: fast typing then Create loses nothing.
+  const [name, setName, latestName] = useLatest('Coach')
+  const [scopes, setScopes, latestScopes] = useLatest<readonly string[]>(COACH_PRESET)
+  const [days, setDays, latestDays] = useLatest(String(DEFAULT_EXPIRY_DAYS))
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const form = { name, scopes, expiresInDays: Number(days) }
 
   async function create() {
+    const form = { name: latestName(), scopes: latestScopes(), expiresInDays: Number(latestDays()) }
     const invalid = tokenFormError(form)
     if (invalid !== null) {
       setError(invalid)
