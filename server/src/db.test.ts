@@ -320,3 +320,18 @@ it('migration v3 to v4 keeps every existing row and adds the friends tables', ()
     db.close()
   }
 })
+
+it('rethrows the original error when SQLite already rolled the transaction back', () => {
+  const db = openDatabase(path())
+  try {
+    expect(() =>
+      transaction(db, () => {
+        db.exec('ROLLBACK')
+        throw new Error('disk full')
+      }),
+    ).toThrow('disk full')
+    expect(db.isTransaction).toBe(false)
+  } finally {
+    db.close()
+  }
+})

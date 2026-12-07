@@ -526,6 +526,33 @@ describe('session model: in-session editing (S3)', () => {
     expect(view(engine, workoutId).groups.map((g) => g.sets.length)).toEqual([3, 3])
   })
 
+  it('sets added to a block keep its station', () => {
+    const { engine, workoutId } = logged()
+    const station = newId()
+    engine.mutate('createStation', {
+      id: station,
+      name: 'Rack 1',
+      maker: null,
+      model: null,
+      equipment: 'barbell',
+      exerciseIds: [SQUAT],
+      loadConvention: 'total',
+    })
+    const [a, b, c] = setIds(engine, workoutId) as [string, string, string]
+    for (const id of [a, b, c]) engine.mutate('updateSet', { id, patch: { stationId: station } })
+    const stationOf = (id: string) => engine.view().read('sets', id)?.stationId
+    const added = addSet(engine, a, { newId }, opts)
+    if (added.status !== 'saved') throw new Error(added.status)
+    const drop = addDrop(engine, a, { newId }, opts)
+    if (drop.status !== 'saved') throw new Error(drop.status)
+    const squats = engine
+      .view()
+      .list('sets')
+      .filter((r) => r.workoutId === workoutId && r.exerciseId === SQUAT)
+    expect(squats).toHaveLength(5)
+    expect(squats.map((r) => stationOf(String(r.id)))).toEqual(Array(5).fill(station))
+  })
+
   it('an added exercise lands after the current exercise and starts unlogged', () => {
     const { engine, workoutId } = logged()
     const [a] = setIds(engine, workoutId) as [string]

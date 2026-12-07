@@ -38,6 +38,12 @@ export function WeighInCard({ ctx }: { ctx: { nowIso: string; today: string } })
     fail(result.status === 'refused' ? result.reason : 'Not saved. Your phone could not store it.')
   }
 
+  function cancel() {
+    setTyped('')
+    setEditing(false)
+    setError(null)
+  }
+
   async function remove() {
     const ok = await confirm({
       title: "Remove today's weight?",
@@ -46,8 +52,10 @@ export function WeighInCard({ ctx }: { ctx: { nowIso: string; today: string } })
     })
     if (!ok) return
     const result = removeTodayWeighIn(host.engine, ctx.today)
-    if (result.status === 'saved') announcer.success('Weight removed')
-    else fail(result.status === 'refused' ? result.reason : 'Not removed. Try again.')
+    if (result.status === 'saved') {
+      setError(null)
+      announcer.success('Weight removed')
+    } else fail(result.status === 'refused' ? result.reason : 'Not removed. Try again.')
   }
 
   return (
@@ -67,6 +75,11 @@ export function WeighInCard({ ctx }: { ctx: { nowIso: string; today: string } })
           {removable && (
             <Button variant="secondary" title="Remove today's weight" onPress={remove} />
           )}
+          {error !== null && (
+            <Text variant="secondary" tone="danger" accessibilityRole="alert">
+              {error}
+            </Text>
+          )}
         </>
       ) : (
         <>
@@ -78,6 +91,7 @@ export function WeighInCard({ ctx }: { ctx: { nowIso: string; today: string } })
             {...(error === null ? {} : { error })}
           />
           <Button title="Save weight" disabled={typed.trim() === ''} onPress={save} />
+          {line !== null && <Button variant="secondary" title="Cancel" onPress={cancel} />}
         </>
       )}
     </Card>

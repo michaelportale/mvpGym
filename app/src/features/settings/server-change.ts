@@ -40,6 +40,11 @@ export async function changeServer(input: {
     }
   if (input.pending > 0 && !(await input.confirmPending())) return { kind: 'cancelled' }
   input.signOut()
-  input.apply(parsed.url)
+  try {
+    input.apply(parsed.url)
+  } catch {
+    // The sign-out already happened, so say so rather than blaming the address check.
+    return { kind: 'refused', reason: 'Signed out; the address could not be saved.' }
+  }
   return { kind: 'changed', url: parsed.url }
 }

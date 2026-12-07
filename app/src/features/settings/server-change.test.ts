@@ -40,6 +40,26 @@ describe('server address change (D23, F15)', () => {
     expect(steps).toEqual([`check ${NEW}`, 'signOut', `apply ${NEW}`])
   })
 
+  it('an address that cannot be saved after sign-out says so, not that the check failed', async () => {
+    const steps: string[] = []
+    const result = await changeServer({
+      typed: NEW,
+      current: OLD,
+      pending: 0,
+      check: async () => reachable,
+      confirmPending: async () => true,
+      signOut: () => steps.push('signOut'),
+      apply: () => {
+        throw new Error('storage full')
+      },
+    })
+    expect(result).toEqual({
+      kind: 'refused',
+      reason: 'Signed out; the address could not be saved.',
+    })
+    expect(steps).toEqual(['signOut'])
+  })
+
   it('an unreachable or unhealthy address is never saved and nothing is signed out', async () => {
     for (const check of [{ kind: 'unreachable' }, { kind: 'unhealthy' }] as ServerCheck[]) {
       const steps: string[] = []

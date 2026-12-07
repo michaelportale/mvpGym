@@ -1137,6 +1137,8 @@ function newSetRows(
     reps: number | null
     /** The block's superset group, so a new row never splits a superset. */
     group?: string | null
+    /** The block's station, so a set added mid-session stays at the same machine. */
+    stationId?: string | null
   },
   perSide: boolean,
   positions: number[],
@@ -1152,7 +1154,7 @@ function newSetRows(
     rir: null,
     completedAt: null,
     group: template.group ?? null,
-    stationId: null,
+    stationId: template.stationId ?? null,
   }
   const first = newId()
   if (!perSide)
@@ -1244,7 +1246,7 @@ function addChild(
             parentId: main.id,
             side: null,
             group: main.group ?? null,
-            stationId: null,
+            stationId: main.stationId ?? null,
           },
         ],
         1,
@@ -1639,6 +1641,7 @@ export function addWarmups(
                 load: step.load,
                 reps: step.reps,
                 group: groupOf(block),
+                stationId: firstWorking.stationId ?? null,
               },
               perSide,
               positions.slice(i * per, (i + 1) * per),

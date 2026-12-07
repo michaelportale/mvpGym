@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-06 — Review fixes for the app PR
+
+- Server: a friend card rebuild no longer fails a push unless SQLite rolled the write back; a failed `ROLLBACK` after SQLite already rolled back no longer replaces the original error; friendship lookups count only `accepted` rows.
+- App review round: sign-out survives a failed keychain delete; an overnight finish confirms undone sets; a swap refuses split parent/child links; re-added Triple items size from history; a set deleted under an open editor reports as gone; the import preview and reminders recompute after local edits; the replacement picker excludes the replaced exercise.
+- App minors: workouts stamped `Z` count on the device's local day (Today past days, weekly volume); sets and warm-ups added mid-session keep the block's station; a weigh-in edit can be cancelled and a failed remove shows its error; deleting a photo removes its row before its file and survives a failed file delete; a server address that cannot be saved after sign-out says so.
+
 ## 2026-12-05 — mvpGym app screens
 
 - App UI on the scaffold: theme tokens, UI kit, spoken labels and an own tab navigator; Train (sessions, rest timer and alerts, warm-ups, RIR, supersets, drop-sets, rest-pause, plates, per-side, Focus and List views), Plan (routines, item rules incl. pyramids, schedule, custom exercises, stations), Exercises (search, detail, history, muscle map, stills), Today (next session, weigh-in, coverage, adjust ahead, swaps with reasons), Progress (history, lifts, trends, balance as share of sets, body weight with goal line, weigh-ins, nutrition, measurements, phone-only photos), Settings (diagnostics, export, squawks, agent tokens and review, sessions, reminders, CSV import with remap).

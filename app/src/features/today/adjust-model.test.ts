@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
 import { planOf, saveLoop, setMode, setWeekdayRoutine } from '../plan/schedule-model.ts'
-import { BENCH, CURL, history, onDb, routine, SQUAT, start } from '../train/train-fixtures.ts'
+import {
+  BENCH,
+  CURL,
+  history,
+  newId,
+  onDb,
+  routine,
+  SQUAT,
+  start,
+} from '../train/train-fixtures.ts'
 import {
   acceptPreview,
   adjustInit,
@@ -96,5 +105,22 @@ describe('adjust ahead (§9)', () => {
     expect(pastDays(s.engine.view(), ctx)[0]?.mark).toBe('missed')
     expect(markPastDay(s.engine, '2026-11-30', null, ctx).status).toBe('saved')
     expect(planOf(s.engine.view())?.dayMarks).toEqual({})
+  })
+
+  it('a UTC-stamped workout counts on the device local day it happened', () => {
+    const s = withPlan(onDb())
+    const a = routine(s.engine, [{ exerciseId: SQUAT }], 'Push').routineId
+    setMode(s.engine, 'week', { confirmed: false })
+    setWeekdayRoutine(s.engine, 'mon', a)
+    // 23:30 UTC on Sunday 29 Nov is 00:30 on Monday 30 Nov at +01:00: Monday was trained.
+    s.engine.mutate('startWorkout', {
+      id: newId(),
+      routineId: a,
+      startedAt: '2026-11-29T23:30:00.000Z',
+      endedAt: null,
+      name: 'Agent',
+      note: null,
+    })
+    expect(pastDays(s.engine.view(), ctx)).toEqual([])
   })
 })

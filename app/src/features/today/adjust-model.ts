@@ -8,8 +8,10 @@ import {
   type DurationOptions,
   dayIndex,
   estimateDuration,
+  localDayOf,
   markDay,
   OVERRIDE_WINDOW_DAYS,
+  offsetMinutesOf,
   type Proposal,
   proposeAdjustment,
   type RowReader,
@@ -244,7 +246,9 @@ export function pastDays(
   if (plan === null) return []
   const routines = routinesOf(view)
   const live = new Set(routines.map((r) => r.id))
-  const trained = new Set(workoutsOf(view).map((w) => w.startedAt.slice(0, 10)))
+  const trained = new Set(
+    workoutsOf(view).map((w) => localDayOf(w.startedAt, offsetMinutesOf(ctx.nowIso) ?? 0)),
+  )
   const out: { date: string; label: string; name: string; mark: DayMark | null }[] = []
   for (let d = 7; d >= 1; d--) {
     const date = addDays(ctx.today, -d)

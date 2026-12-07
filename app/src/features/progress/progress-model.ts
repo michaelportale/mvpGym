@@ -14,6 +14,7 @@ import {
   type ExerciseLookup,
   type LiftBest,
   listWorkoutSummaries,
+  localDayOf,
   MIN_TREND_WEIGH_INS,
   MUSCLES,
   type Muscle,
@@ -412,7 +413,7 @@ function volumeSection(
   const plannedValue = (row: VolumeLine) => planned[row.muscle]?.fractional ?? 0
   rows.sort((a, b) => value(b) - value(a) || plannedValue(b) - plannedValue(a))
   const earliest = workouts.reduce<string | null>((min, w) => {
-    const day = w.startedAt.slice(0, 10)
+    const day = localDayOf(w.startedAt, offsetMinutesOf(ctx.nowIso) ?? 0)
     return min === null || day < min ? day : min
   }, null)
   return {

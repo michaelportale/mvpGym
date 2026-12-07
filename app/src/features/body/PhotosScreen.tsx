@@ -94,8 +94,11 @@ export function PhotosScreen() {
               destructive: true,
             })
             if (!ok) return
-            for (const id of chosen) remove(id)
-            setPicked([])
+            try {
+              for (const id of chosen) remove(id)
+            } finally {
+              setPicked([])
+            }
           }}
         />
       )}

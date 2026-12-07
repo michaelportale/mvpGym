@@ -269,6 +269,20 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
     expect(last.canGoBack).toBe(false)
   })
 
+  it('a UTC-stamped workout is placed on its device local day for the earliest week', () => {
+    const s = withPlan(onDb(), { mode: 'week' })
+    // 23:30 UTC on Sunday 29 Nov is Monday 30 Nov at +01:00, so it is inside the shown week.
+    s.engine.mutate('startWorkout', {
+      id: newId(),
+      routineId: null,
+      startedAt: '2026-11-29T23:30:00.000Z',
+      endedAt: null,
+      name: 'Agent',
+      note: null,
+    })
+    expect(createProgressModel().build(s.engine.view(), ctx).volume.canGoBack).toBe(false)
+  })
+
   it('weekly volume percent is real past the plan while the bar is capped at full', () => {
     const s = withPlan(onDb(), { mode: 'week' })
     const { routineId } = routine(s.engine, [{ exerciseId: BENCH, sets: 2 }])

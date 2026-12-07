@@ -169,6 +169,32 @@ describe('supersets (S12)', () => {
     expect(moveExercise(s.engine, s.workoutId, c1, 'up', opts(s), true).status).toBe('refused')
   })
 
+  it('warm-ups added to a block keep its station', () => {
+    const s = pair()
+    fill(s, 100)
+    const station = newId()
+    s.engine.mutate('createStation', {
+      id: station,
+      name: 'Bench 1',
+      maker: null,
+      model: null,
+      equipment: 'barbell',
+      exerciseIds: [BENCH],
+      loadConvention: 'total',
+    })
+    for (const r of s.engine.view().list('sets'))
+      if (r.exerciseId === BENCH)
+        s.engine.mutate('updateSet', { id: String(r.id), patch: { stationId: station } })
+    const benchKey = view(s.engine, s.workoutId).groups[1]?.key as string
+    expect(addWarmups(s.engine, s.workoutId, benchKey, { newId }, opts(s)).status).toBe('saved')
+    const warmups = s.engine
+      .view()
+      .list('sets')
+      .filter((r) => r.kind === 'warmup')
+    expect(warmups.length).toBeGreaterThan(0)
+    expect(warmups.every((r) => r.exerciseId === BENCH && r.stationId === station)).toBe(true)
+  })
+
   it('warm-ups are offered on a superset member and keep the superset together', () => {
     const s = pair()
     fill(s, 100)

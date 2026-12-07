@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createApp } from './app.ts'
 import { type Actor, can, createAuth, TOKEN_SCOPES } from './auth.ts'
 import { openDatabase } from './db.ts'
-import { createFriends, FRIEND_CODE_TTL_MS } from './friends.ts'
+import { createFriends, FRIEND_CODE_TTL_MS, refreshFriendCard } from './friends.ts'
 import { tokenHash } from './secrets.ts'
 
 const uid = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
@@ -172,6 +172,19 @@ describe('F13 friends', () => {
         .prepare('SELECT count(*) AS n FROM friend_codes WHERE user_id = ? AND used_at IS NULL')
         .get(aliceId)?.n,
     ).toBe(1)
+  })
+
+  it('a pending friendship grants no card access and cannot be ended as a friend', async () => {
+    const [a, b] = aliceId < bobId ? [aliceId, bobId] : [bobId, aliceId]
+    const id = newId()
+    db.prepare(
+      "INSERT INTO friendships (id, user_a, user_b, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
+    ).run(id, a, b, iso(Date.now()))
+    expect(await cardsOf(alice)).toEqual([])
+    expect(await cardsOf(bob)).toEqual([])
+    refreshFriendCard(db, aliceId, Date.now())
+    expect(db.prepare('SELECT 1 FROM friend_cards WHERE user_id = ?').get(aliceId)).toBeUndefined()
+    expect((await call('DELETE', `/v1/friends/${id}`, alice)).status).toBe(404)
   })
 
   it('code expires', () => {

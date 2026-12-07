@@ -26,6 +26,18 @@ export function localDate(isoOrMs: string | number, offsetMinutes: number): stri
 }
 
 /**
+ * The local calendar day a stored timestamp falls on. A stamp with its own offset keeps it (the
+ * session's zone travels with it); a `Z` stamp, as agent writes may be, lands on
+ * the day it falls on at the device's offset rather than the UTC day. That offset is today's, so
+ * a `Z` stamp from the other side of a DST change can still land a day off within an hour of
+ * midnight; core has no zone database to do better.
+ */
+export function localDayOf(stamp: string, deviceOffsetMinutes: number): string {
+  const own = /[zZ]$/.test(stamp) ? null : offsetMinutesOf(stamp)
+  return localDate(stamp, own ?? deviceOffsetMinutes)
+}
+
+/**
  * An instant written as an ISO timestamp at a fixed UTC offset, e.g. `2026-12-05T21:00:00.000+01:00`.
  * The app writes session times this way, never with `Z`, so the session's zone travels with it.
  */

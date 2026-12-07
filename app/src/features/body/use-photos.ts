@@ -46,8 +46,11 @@ export function usePhotos(): {
       return result
     },
     remove(id) {
-      deletePhoto(id, d)
-      changed()
+      try {
+        deletePhoto(id, d)
+      } finally {
+        changed()
+      }
     },
   }
 }
