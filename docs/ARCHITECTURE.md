@@ -157,8 +157,9 @@ gate on linear and double), pyramids, supersets, drop-sets and rest-pause (`inte
 per-side pairs, warm-ups, rest timer, plates and steppers. Planning: schedule (week or rotation
 loop, overrides, pass), coverage, future adjustments (a dated override queue only), roles,
 explained replacements, custom exercises and a Today summary. Body and nutrition: weigh-in
-trend, measurements, nutrition targets. `core/src/import/` parses workout CSV exports into
-deduplicated mutations for `scripts/import-history.ts`.
+trend, measurements, nutrition targets. `core/src/import/` parses workout CSV exports and
+markdown training notes (`markdown.ts`: frontmatter plus the actual warm-up and working-set
+tables, and a weigh-in table) into deduplicated mutations for `scripts/import-history.ts`.
 
 **Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
 server before restoring a snapshot and start it again after restoration. Each server instance

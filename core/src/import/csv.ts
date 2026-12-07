@@ -2,6 +2,7 @@
 // is one set. Headers match ignoring case and punctuation, first match wins. Our own parser; no
 // dependency. Distance and duration are recognised but cannot be stored as sets.
 
+import type { LoadMeans } from '../exercise.ts'
 import { dayIndex } from '../local-day.ts'
 import type { Unit } from '../units.ts'
 import type { Load } from '../workout.ts'
@@ -44,6 +45,8 @@ export interface ParsedSet {
   load: Load | null
   reps: number | null
   rir: number | null
+  /** What the load means when the source says so (per hand / side, or total); else absent. */
+  loadMeans?: LoadMeans
 }
 
 export interface ParsedSession {

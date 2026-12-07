@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { CATALOGUE } from '../catalogue.ts'
-import { exerciseInput, setRow, workoutRow } from '../training-schemas.ts'
+import { exerciseInput, setRow, weighInRow, workoutRow } from '../training-schemas.ts'
 import type { ParsedSession } from './csv.ts'
-import { type ImportMutation, importWorkoutId, planImport } from './plan.ts'
+import { type ImportMutation, importWorkoutId, planImport, planWeighIns } from './plan.ts'
 
 /** A stand-in hash for tests: deterministic bytes from the key (real callers inject SHA-256). */
 function fakeHash(key: string): Uint8Array {
@@ -270,5 +270,114 @@ describe('planImport', () => {
       preview: { new: 0, duplicate: 0, conflict: 0, conflicts: [], exercises: [] },
       mutations: [],
     })
+  })
+})
+
+describe('planImport load meaning', () => {
+  const set = (exercise: string, loadMeans?: 'each' | 'total') => ({
+    exercise,
+    kind: 'working' as const,
+    load: { value: 10, unit: 'kg' as const },
+    reps: 10,
+    rir: null,
+    ...(loadMeans === undefined ? {} : { loadMeans }),
+  })
+
+  it('a new custom exercise records loads per hand only when every source set says so', () => {
+    const { mutations } = planImport(
+      [
+        session({
+          sets: [set('Zebra Curl', 'each'), set('Zebra Curl', 'each'), set('Odd Press', 'each')],
+        }),
+        session({
+          sourceKey: 'other',
+          date: '2026-11-03',
+          sets: [set('Odd Press'), set('Plain Row', 'total')],
+        }),
+      ],
+      base(),
+    )
+    const created = args(mutations, 'createExercise')
+    expect(created.map((c) => [c.name, c.loadMeans])).toEqual([
+      ['Zebra Curl', 'each'],
+      ['Odd Press', undefined],
+      ['Plain Row', undefined],
+    ])
+    for (const c of created) expect(() => exerciseInput.parse(c)).not.toThrow()
+  })
+})
+
+describe('per-item offsets', () => {
+  it('the offset callback gets each item with its own local wall time', () => {
+    const calls: string[] = []
+    const a = session({ sourceKey: 'a', startTime: null, endTime: null })
+    const b = session({ sourceKey: 'b', startTime: '01:30', endTime: null })
+    const started = args(
+      planImport([a, b], {
+        ...base(),
+        offsetMinutes: (date, time, item) => {
+          calls.push(`${date} ${time} ${item?.sourceKey}`)
+          return item?.sourceKey === 'a' ? 60 : -300
+        },
+      }).mutations,
+      'startWorkout',
+    )
+    expect(calls).toEqual(['2026-11-02 12:00 a', '2026-11-02 01:30 b'])
+    expect(started.map((w) => w.startedAt)).toEqual([
+      '2026-11-02T12:00:00+01:00',
+      '2026-11-02T01:30:00-05:00',
+    ])
+    const seen: string[] = []
+    planWeighIns([{ day: '2026-11-02', load: { value: 80, unit: 'kg' }, time: '06:45' }], {
+      existingDays: new Set(),
+      newId: idGenerator(),
+      offsetMinutes: (date, time) => {
+        seen.push(`${date} ${time}`)
+        return 0
+      },
+    })
+    expect(seen).toEqual(['2026-11-02 06:45'])
+  })
+})
+
+describe('planWeighIns', () => {
+  it('plans one manual weigh-in per new day and leaves existing days alone', () => {
+    const plan = planWeighIns(
+      [
+        { day: '2026-11-01', load: { value: 80.5, unit: 'kg' }, time: '07:15' },
+        { day: '2026-11-02', load: { value: 177, unit: 'lb' }, time: null },
+        { day: '2026-11-03', load: { value: 80, unit: 'kg' }, time: null },
+      ],
+      {
+        existingDays: new Set(['2026-11-03']),
+        newId: idGenerator(),
+        offsetMinutes: (day) => (day === '2026-11-01' ? -240 : -300),
+      },
+    )
+    expect(plan.new).toBe(2)
+    expect(plan.existing).toBe(1)
+    expect(plan.mutations).toEqual([
+      {
+        name: 'setWeighIn',
+        args: {
+          id: '01900000-0000-7000-8000-000000000001',
+          day: '2026-11-01',
+          load: { value: 80.5, unit: 'kg' },
+          measuredAt: '2026-11-01T07:15:00-04:00',
+          source: 'manual',
+        },
+      },
+      {
+        name: 'setWeighIn',
+        args: {
+          id: '01900000-0000-7000-8000-000000000002',
+          day: '2026-11-02',
+          load: { value: 177, unit: 'lb' },
+          measuredAt: '2026-11-02T12:00:00-05:00',
+          source: 'manual',
+        },
+      },
+    ])
+    for (const m of plan.mutations) expect(() => weighInRow.parse(m.args)).not.toThrow()
   })
 })
