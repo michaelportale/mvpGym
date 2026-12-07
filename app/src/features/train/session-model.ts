@@ -102,6 +102,8 @@ type UndoOp =
 export interface UndoToken {
   workoutId: string
   ops: UndoOp[]
+  /** S1: device-local drafts the action cleared, so Undo can put them back. */
+  drafts?: Draft[]
 }
 
 export type Saved = { status: 'saved'; undo: UndoToken }
@@ -707,9 +709,10 @@ function recordingWriter(engine: SyncEngine, token: UndoToken): Writer {
 
 /**
  * The writes that reverse `token`. Deleted sets come back with the same values under new ids (a
- * deleted id cannot be reused), and parentId links are remapped to the new ids.
+ * deleted id cannot be reused), and parentId links are remapped to the new ids. Returns the
+ * old-to-new id of each set put back.
  */
-function reverse(w: Writer, token: UndoToken, newId: () => string): void {
+function reverse(w: Writer, token: UndoToken, newId: () => string): Map<string, string> {
   const removed = token.ops
     .flatMap((op) => (op.kind === 'removed' ? [op.row] : []))
     .sort((a, b) => a.position - b.position)
@@ -728,6 +731,7 @@ function reverse(w: Writer, token: UndoToken, newId: () => string): void {
     else if (op.kind === 'item') w.updateItem(op.id, op.before)
     else if (op.kind === 'started') w.deleteWorkout(op.id)
   }
+  return ids
 }
 
 /**
@@ -764,18 +768,72 @@ export function undoneLogOf(token: UndoToken): string | null {
   return null
 }
 
-/** Undo one action: refused while frozen, and all-or-nothing like the action itself. */
+/**
+ * Undo one action: refused while frozen, and all-or-nothing like the action itself. S1: typed
+ * values survive it. `editor` (the open editor's typed values) is kept as a draft, and drafts the
+ * action cleared come back, each only on a set that is there and not done after the undo; a set
+ * the undo removes keeps no draft.
+ */
 export function undo(
   engine: SyncEngine,
   token: UndoToken,
   deps: { newId: () => string },
-  opts: WriteOpts,
+  opts: WriteOpts & { editor?: EditorValues | null },
 ): Saved | Refusal {
   return guarded(engine, token.workoutId, opts, () => {
-    const result = transact(engine, token.workoutId, (w) => reverse(w, token, deps.newId))
-    if (result.status === 'saved') settleRest(engine.view(), opts.store, token.workoutId)
+    let ids = new Map<string, string>()
+    const result = transact(engine, token.workoutId, (w) => {
+      ids = reverse(w, token, deps.newId)
+    })
+    if (result.status === 'saved') {
+      settleRest(engine.view(), opts.store, token.workoutId)
+      restoreDrafts(engine.view(), opts, token, ids)
+    }
     return result
   })
+}
+
+/** After an undo: put back the cleared drafts and keep the open editor's values (S1). */
+function restoreDrafts(
+  view: RowReader,
+  opts: WriteOpts & { editor?: EditorValues | null },
+  token: UndoToken,
+  ids: ReadonlyMap<string, string>,
+): void {
+  const store = opts.store
+  if (store === undefined) return
+  const open = (setId: string) => {
+    const row = view.read('sets', setId)
+    return row !== undefined && row.workoutId === token.workoutId && row.completedAt == null
+  }
+  try {
+    store.transaction(() => {
+      for (const op of token.ops) if (op.kind === 'added') store.clearDraft(op.id)
+      for (const draft of token.drafts ?? []) {
+        const setId = ids.get(draft.setId) ?? draft.setId
+        if (open(setId)) store.saveDraft({ ...draft, setId })
+      }
+      const editor = opts.editor ?? null
+      if (editor !== null && open(editor.setId)) {
+        const { setId, ...values } = editor
+        keepDraft(store, { id: setId, workoutId: token.workoutId }, values, Date.parse(opts.now))
+      }
+    })
+  } catch {
+    // Drafts are device-local and best effort; the undo itself is written.
+  }
+}
+
+/** Forgets the drafts of `setIds`, recording them on the action's token for Undo (S1). */
+function clearDrafts(store: SessionStore, token: UndoToken, setIds: readonly string[]): void {
+  const cleared = setIds.flatMap((id) => {
+    const draft = store.draft(id)
+    return draft === null ? [] : [draft]
+  })
+  store.transaction(() => {
+    for (const id of setIds) store.clearDraft(id)
+  })
+  if (cleared.length > 0) token.drafts = [...(token.drafts ?? []), ...cleared]
 }
 
 /** D2 freeze check before any write of an open session. */
@@ -1080,7 +1138,7 @@ export function completeSet(
     if (store) {
       try {
         if (result.status === 'saved') {
-          store.clearDraft(setId)
+          clearDrafts(store, result.undo, [setId])
           rest = restAfterLog(engine.view(), set.workoutId, setId, Date.parse(opts.now), store)
           const previous = store.rest(set.workoutId)
           if (rest !== null) store.saveRest(rest)
@@ -1335,9 +1393,11 @@ function deleteRows(
   if (result.status === 'saved' && opts.store) {
     const store = opts.store
     try {
-      store.transaction(() => {
-        for (const row of rows) store.clearDraft(row.id)
-      })
+      clearDrafts(
+        store,
+        result.undo,
+        rows.map((row) => row.id),
+      )
     } catch {
       // A stale draft for a deleted set is never shown.
     }
@@ -1977,7 +2037,12 @@ export function swapInWorkout(
         })
     })
     if (result.status === 'saved') {
-      for (const row of open) opts.store?.clearDraft(row.id)
+      if (opts.store)
+        clearDrafts(
+          opts.store,
+          result.undo,
+          open.map((row) => row.id),
+        )
       try {
         opts.store?.setSwapSource(workoutId, toExerciseId, fromExerciseId)
       } catch {

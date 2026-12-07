@@ -1303,3 +1303,71 @@ describe('fix round 2: editor state', () => {
     expect(view(engine, workoutId).currentSetId).toBe(a)
   })
 })
+
+describe('undo keeps typed values (S1 drafts)', () => {
+  const now = at('18:41:00')
+  const T = Date.parse(now)
+  const typed = { load: { value: 105, unit: 'kg' as const }, reps: 4 }
+
+  it('undoing a log keeps the open editor values and puts back the logged set draft', () => {
+    const { engine, store, workoutId, ids } = dbSession()
+    const [a, b] = ids as [string, string]
+    keepDraft(store, { id: a, workoutId }, typed, T)
+    const logged = completeSet(engine, a, 'as_prescribed', { now, confirmed: false, store })
+    if (logged.status !== 'logged') throw new Error(logged.status)
+    expect(store.draft(a)).toBeNull()
+    // The user types into set b (not kept), then undoes the log of set a.
+    const editor = { setId: b, load: { value: 110, unit: 'kg' as const }, reps: 3 }
+    expect(undo(engine, logged.undo, { newId }, { now, store, editor }).status).toBe('saved')
+    expect(store.draft(a)).toMatchObject({ ...typed, notSaved: false })
+    expect(store.draft(b)).toMatchObject({ load: editor.load, reps: 3, notSaved: false })
+    const sets =
+      sessionView(engine.view(), workoutId, store.draftsFor(workoutId))?.groups[0]?.sets ?? []
+    expect(sets.map((s) => s.draft?.load?.value ?? null)).toEqual([105, 110, null])
+  })
+
+  it('undoing a delete restores the draft on the set it brings back, and keeps the others', () => {
+    const { engine, store, workoutId, ids } = dbSession()
+    const [a, , c] = ids as [string, string, string]
+    keepDraft(store, { id: a, workoutId }, typed, T)
+    keepDraft(store, { id: c, workoutId }, { load: { value: 95, unit: 'kg' }, reps: 6 }, T)
+    const deleted = deleteSet(engine, c, { now, store })
+    if (deleted.status !== 'saved') throw new Error(deleted.status)
+    expect(store.draft(c)).toBeNull()
+    expect(undo(engine, deleted.undo, { newId }, { now, store }).status).toBe('saved')
+    const sets =
+      sessionView(engine.view(), workoutId, store.draftsFor(workoutId))?.groups[0]?.sets ?? []
+    expect(sets).toHaveLength(3)
+    expect(sets[0]?.draft).toMatchObject(typed)
+    // The set comes back under a new id, with its draft.
+    expect(sets[2]?.id).not.toBe(c)
+    expect(sets[2]?.draft).toMatchObject({ load: { value: 95, unit: 'kg' }, reps: 6 })
+  })
+
+  it('a set the undo removes keeps no draft, typed or kept', () => {
+    const { engine, store, workoutId, ids } = dbSession()
+    const added = addSet(engine, ids[0] as string, { newId }, { now, store })
+    if (added.status !== 'saved') throw new Error(added.status)
+    const extra = sessionView(engine.view(), workoutId, store.draftsFor(workoutId))?.groups[0]
+      ?.sets[3]?.id as string
+    keepDraft(store, { id: extra, workoutId }, typed, T)
+    const editor = { setId: extra, ...typed }
+    expect(undo(engine, added.undo, { newId }, { now, store, editor }).status).toBe('saved')
+    expect(engine.view().read('sets', extra)).toBeUndefined()
+    expect(store.draft(extra)).toBeNull()
+    expect(store.draftsFor(workoutId)).toEqual([])
+  })
+
+  it('a refused undo (frozen) writes no draft', () => {
+    const { engine, store, ids } = dbSession()
+    const [a, b] = ids as [string, string]
+    const logged = completeSet(engine, a, 'as_prescribed', { now, confirmed: false, store })
+    if (logged.status !== 'logged') throw new Error(logged.status)
+    const nextDay = '2026-12-06T09:00:00.000+01:00'
+    const editor = { setId: b, ...typed }
+    expect(undo(engine, logged.undo, { newId }, { now: nextDay, store, editor }).status).toBe(
+      'frozen',
+    )
+    expect(store.draft(b)).toBeNull()
+  })
+})

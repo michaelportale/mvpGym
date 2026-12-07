@@ -622,7 +622,13 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
                 title="Undo"
                 accessibilityHint={`Undoes: ${last.label}`}
                 onPress={() => {
-                  const result = undo(engine, last.token, { newId: newRowId }, opts())
+                  // S1: values typed in the open editor (Focus) are kept as its draft.
+                  const result = undo(
+                    engine,
+                    last.token,
+                    { newId: newRowId },
+                    { ...opts(), editor: editorValues.current },
+                  )
                   if (settle(result, `Undone: ${last.label}`)) {
                     setLast(null)
                     // The marker goes back to the set the undo reopened (or to the cursor rule).
