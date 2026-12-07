@@ -180,6 +180,23 @@ describe('cards', () => {
     expect(kg.lifts).toEqual([{ name: 'Bench Press', value: '116.7 kg' }])
     expect(kg.stats).toEqual(['3-week streak', '2.5 sessions a week', '12 workouts'])
     expect(kg.prs).toEqual(['Bench Press: heaviest load 100 kg, 4 Dec'])
+    const assisted = cardView(
+      {
+        ...card,
+        recentPrs: [
+          {
+            exerciseId: 'custom-dip',
+            exerciseName: 'Assisted Dip',
+            metric: 'assistance',
+            value: 30,
+            achievedAt: '2026-12-04T10:00:00.000Z',
+          },
+        ],
+      },
+      'kg',
+      'Bob',
+    )
+    expect(assisted.prs).toEqual(['Assisted Dip: least assistance 30 kg, 4 Dec'])
     const lb = cardView(card, 'lb', 'Bob')
     expect(lb.lifts).toEqual([{ name: 'Bench Press', value: '257.2 lb' }])
     expect(lb.label).toBe(

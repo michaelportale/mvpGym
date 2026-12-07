@@ -1966,8 +1966,11 @@ export function discardWorkout(
   return { status: 'discarded' }
 }
 
-/** The finish summary's PRs carry the exercise name for display. */
-export type SummaryPr = PrEvent & { exerciseName: string }
+/**
+ * The finish summary's PRs carry the exercise name for display, and whether the load is
+ * assistance (C8), so it reads "20 kg assist".
+ */
+export type SummaryPr = PrEvent & { exerciseName: string; assisted: boolean }
 
 export interface FinishSummary {
   name: string | null
@@ -1997,6 +2000,7 @@ export function finishSummary(view: RowReader, workoutId: string): FinishSummary
       .map((event) => ({
         ...event,
         exerciseName: lookup(event.exerciseId)?.name ?? 'Unknown exercise',
+        assisted: lookup(event.exerciseId)?.loadKind === 'assisted',
       })),
   }
 }

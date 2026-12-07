@@ -16,6 +16,7 @@ import { useUnit } from './use-train.ts'
 const METRIC: Record<PrMetric, string> = {
   e1rm: 'Best estimated max',
   load: 'Heaviest weight',
+  assistance: 'Least assistance',
   reps: 'Most reps',
   volume: 'Best set volume',
 }
@@ -68,7 +69,7 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
               key={`${pr.setId}-${pr.metric}`}
               title={pr.exerciseName}
               detail={METRIC[pr.metric]}
-              value={`${loadText(pr.load, unit)} × ${pr.reps}`}
+              value={`${loadText(pr.load, unit)}${pr.assisted ? ' assist' : ''} × ${pr.reps}`}
               valueLabel={performanceLabel(displayLoad(pr.load, unit), null, pr.reps)}
             />
           ))}

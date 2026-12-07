@@ -140,6 +140,24 @@ describe('exercisePRs', () => {
     expect(assistedPrs.heaviestLoad).toBeNull()
     expect(assistedPrs.bestSetVolume).toBeNull()
     expect(assistedPrs.mostReps).toMatchObject({ setId: 's3', reps: 10 })
+    expect(assistedPrs.leastAssistance).toMatchObject({ setId: 's3', kg: toKg(40, 'lb') })
+    expect(bwPrs.leastAssistance).toBeNull()
+  })
+
+  it('assisted: least assistance is the record, and more reps count only at the same or less', () => {
+    const w1 = mkWorkout('w1', '2026-11-01T10:00:00Z', [
+      mkSet('s1', 'assisted-pullup', kg(40), 10, '2026-11-01T10:10:00Z'),
+      mkSet('s2', 'assisted-pullup', kg(60), 15, '2026-11-01T10:12:00Z'), // more help: no reps PR
+      mkSet('s3', 'assisted-pullup', null, 20, '2026-11-01T10:14:00Z'), // unknown help: ignored
+    ])
+    const w2 = mkWorkout('w2', '2026-11-08T10:00:00Z', [
+      mkSet('s4', 'assisted-pullup', kg(30), 8, '2026-11-08T10:10:00Z'),
+      mkSet('s5', 'assisted-pullup', kg(40), 11, '2026-11-08T10:12:00Z'),
+    ])
+    const prs = exercisePRs([w2, w1], assisted)
+    expect(prs.leastAssistance).toMatchObject({ setId: 's4', kg: 30 })
+    expect(prs.mostReps).toMatchObject({ setId: 's5', reps: 11 })
+    expect(prs.heaviestLoad).toBeNull()
   })
 })
 
@@ -189,5 +207,29 @@ describe('findPrEvents', () => {
       value: 10,
       previousValue: null,
     })
+  })
+
+  it('assisted: less assistance is a PR, heavier assistance never is', () => {
+    const w1 = mkWorkout('w1', '2026-11-01T10:00:00Z', [
+      mkSet('s1', 'assisted-pullup', kg(40), 10, '2026-11-01T10:10:00Z'),
+    ])
+    const w2 = mkWorkout('w2', '2026-11-08T10:00:00Z', [
+      // Heavier assistance, more reps: neither a load, an assistance nor a reps PR.
+      mkSet('s2', 'assisted-pullup', kg(60), 14, '2026-11-08T10:10:00Z'),
+    ])
+    const w3 = mkWorkout('w3', '2026-11-15T10:00:00Z', [
+      mkSet('s3', 'assisted-pullup', kg(60), 16, '2026-11-15T10:10:00Z'),
+      // Same assistance as the record, more reps: a reps PR even after a bigger set above.
+      mkSet('s4', 'assisted-pullup', kg(40), 11, '2026-11-15T10:12:00Z'),
+    ])
+    const w4 = mkWorkout('w4', '2026-11-22T10:00:00Z', [
+      mkSet('s5', 'assisted-pullup', lb(55), 6, '2026-11-22T10:10:00Z'),
+    ])
+    const events = findPrEvents([w4, w3, w2, w1], lookup)
+    expect(events.map((e) => [e.workoutId, e.setId, e.metric, e.value, e.previousValue])).toEqual([
+      ['w3', 's4', 'reps', 11, 10],
+      ['w4', 's5', 'assistance', toKg(55, 'lb'), 40],
+    ])
+    expect(events.some((e) => e.metric === 'load')).toBe(false)
   })
 })

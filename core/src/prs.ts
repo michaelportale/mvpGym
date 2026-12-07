@@ -10,7 +10,11 @@ import {
   type Workout,
 } from './workout.ts'
 
-export type PrMetric = 'e1rm' | 'load' | 'reps' | 'volume'
+/**
+ * `assistance` is for assisted exercises (machine pull-ups, dips): the least assistance, where
+ * lower is better. Their `load` is the assistance, so it never earns a `load` PR.
+ */
+export type PrMetric = 'e1rm' | 'load' | 'assistance' | 'reps' | 'volume'
 
 export interface PrRecord {
   workoutId: string
@@ -39,6 +43,12 @@ export interface ExercisePRs {
   exerciseId: string
   bestE1rm: E1rmPr | null
   heaviestLoad: LoadPr | null
+  /** Assisted exercises only: the least assistance (kg), on any number of reps. */
+  leastAssistance: LoadPr | null
+  /**
+   * Most reps. On an assisted exercise a set must also use the same or less assistance than the
+   * standing record, so more help never buys a reps PR; a set with no assistance logged is skipped.
+   */
   mostReps: PrRecord | null
   bestSetVolume: VolumePr | null
 }
@@ -70,6 +80,7 @@ function emptyPRs(exerciseId: string): ExercisePRs {
     exerciseId,
     bestE1rm: null,
     heaviestLoad: null,
+    leastAssistance: null,
     mostReps: null,
     bestSetVolume: null,
   }
@@ -98,15 +109,27 @@ function considerSet(
     rir: set.rir,
   }
 
+  if (exercise.loadKind === 'assisted') {
+    if (set.load === null || kg === null) return
+    if (target.leastAssistance === null || kg < target.leastAssistance.kg - FLOAT_EPSILON) {
+      target.leastAssistance = { ...base, load: set.load, kg }
+    }
+    const recordKg = target.mostReps === null ? null : loadKg(target.mostReps.load)
+    if (
+      target.mostReps === null ||
+      (set.reps > target.mostReps.reps && recordKg !== null && kg <= recordKg + FLOAT_EPSILON)
+    ) {
+      target.mostReps = base
+    }
+    return
+  }
+
   if (target.mostReps === null || set.reps > target.mostReps.reps) {
     target.mostReps = base
   }
 
   if (set.load !== null && kg !== null && kg > 0) {
-    if (
-      exercise.loadKind !== 'assisted' &&
-      (target.heaviestLoad === null || kg > target.heaviestLoad.kg + FLOAT_EPSILON)
-    ) {
+    if (target.heaviestLoad === null || kg > target.heaviestLoad.kg + FLOAT_EPSILON) {
       target.heaviestLoad = { ...base, load: set.load, kg }
     }
 
@@ -194,15 +217,17 @@ export function findPrEvents(
       const exercise = lookupExercise(exerciseId)
       if (!exercise) continue
 
-      const sessionBest = emptyPRs(exerciseId)
-      for (const set of sets) {
-        considerSet(sessionBest, workout.id, set, exercise, options?.e1rm)
-      }
-
       let prev = running.get(exerciseId)
       if (!prev) {
         prev = emptyPRs(exerciseId)
         running.set(exerciseId, prev)
+      }
+
+      // Reps start from the standing record: on an assisted exercise each set must beat it at the
+      // same or less assistance, so the session's own biggest set is not enough on its own.
+      const sessionBest: ExercisePRs = { ...emptyPRs(exerciseId), mostReps: prev.mostReps }
+      for (const set of sets) {
+        considerSet(sessionBest, workout.id, set, exercise, options?.e1rm)
       }
 
       if (
@@ -239,9 +264,23 @@ export function findPrEvents(
       }
 
       if (
-        sessionBest.mostReps !== null &&
-        (prev.mostReps === null || sessionBest.mostReps.reps > prev.mostReps.reps)
+        sessionBest.leastAssistance !== null &&
+        (prev.leastAssistance === null ||
+          sessionBest.leastAssistance.kg < prev.leastAssistance.kg - FLOAT_EPSILON)
       ) {
+        recordEvent(
+          events,
+          exerciseId,
+          'assistance',
+          sessionBest.leastAssistance,
+          sessionBest.leastAssistance.kg,
+          prev.leastAssistance?.kg ?? null,
+          includeFirst,
+        )
+        prev.leastAssistance = sessionBest.leastAssistance
+      }
+
+      if (sessionBest.mostReps !== null && sessionBest.mostReps !== prev.mostReps) {
         recordEvent(
           events,
           exerciseId,

@@ -689,6 +689,8 @@ describe('session model: finish summary', () => {
       'Barbell Full Squat',
       'load',
     ])
+    // A barbell load is weight, not assistance.
+    expect(summary?.prs.every((p) => !p.assisted)).toBe(true)
   })
 })
 

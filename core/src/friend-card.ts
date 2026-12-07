@@ -74,8 +74,9 @@ export interface FriendCardOptions {
 const PR_PRIORITY: Record<PrMetric, number> = {
   e1rm: 0,
   load: 1,
-  reps: 2,
-  volume: 3,
+  assistance: 2,
+  reps: 3,
+  volume: 4,
 }
 
 const MS_PER_MINUTE = 60_000

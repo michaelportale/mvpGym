@@ -26,11 +26,13 @@ const mkExercise = (
 const squat = mkExercise('squat', 'Back Squat')
 const bench = mkExercise('bench', 'Bench Press')
 const pullup = mkExercise('pullup', 'Pull-Up', 'bodyweight')
+const assistedDip = mkExercise('assisted-dip', 'Assisted Dip', 'assisted')
 
 const map = new Map<string, Exercise>([
   [squat.id, squat],
   [bench.id, bench],
   [pullup.id, pullup],
+  [assistedDip.id, assistedDip],
 ])
 const lookup = (id: string) => map.get(id)
 
@@ -289,6 +291,35 @@ describe('buildFriendCard', () => {
     })
     expect(card.recentPrs).toHaveLength(1)
     expect(card.recentPrs[0]?.achievedAt).toBe('2026-11-25T10:10:00Z')
+  })
+
+  it('shows less assistance as a PR on an assisted exercise, never more', () => {
+    const workouts = [
+      mkWorkout('w1', '2026-11-10T10:00:00Z', [
+        mkSet('a1', 'assisted-dip', kg(40), 8, '2026-11-10T10:10:00Z'),
+      ]),
+      mkWorkout('w2', '2026-11-17T10:00:00Z', [
+        mkSet('a2', 'assisted-dip', kg(50), 12, '2026-11-17T10:10:00Z'),
+      ]),
+      mkWorkout('w3', '2026-11-24T10:00:00Z', [
+        mkSet('a3', 'assisted-dip', kg(30), 9, '2026-11-24T10:10:00Z'),
+      ]),
+    ]
+    const card = buildFriendCard(workouts, lookup, {
+      now: '2026-11-28T12:00:00Z',
+      mainLiftIds: [],
+      recentPrDays: 30,
+    })
+    // w3 is both an assistance and a reps PR; the card keeps the assistance one.
+    expect(card.recentPrs).toEqual([
+      {
+        exerciseId: 'assisted-dip',
+        exerciseName: 'Assisted Dip',
+        metric: 'assistance',
+        value: 30,
+        achievedAt: '2026-11-24T10:10:00Z',
+      },
+    ])
   })
 
   it('rejects invalid options', () => {
