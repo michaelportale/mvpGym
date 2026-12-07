@@ -57,25 +57,36 @@ describe('security events (F12)', () => {
   })
 
   it('token use: each agent token with its last use, most recent first', () => {
-    const token = (id: string, lastUsedAt: string | null, revokedAt: string | null = null) => ({
+    const token = (
+      id: string,
+      lastUsedAt: string | null,
+      revokedAt: string | null = null,
+      expiresAt = '2027-01-01T10:00:00.000Z',
+    ) => ({
       id,
       name: `Coach ${id}`,
       scopes: ['training:read'],
       createdAt: '2026-11-01T10:00:00.000Z',
-      expiresAt: '2027-01-01T10:00:00.000Z',
+      expiresAt,
       lastUsedAt,
       revokedAt,
     })
+    const now = Date.parse('2026-12-07T10:00:00.000Z')
     expect(
-      tokenUses([
-        token('a', null),
-        token('b', '2026-12-01T10:00:00.000Z', '2026-12-02T10:00:00.000Z'),
-        token('c', '2026-12-05T10:00:00.000Z'),
-      ]),
+      tokenUses(
+        [
+          token('a', null),
+          token('b', '2026-12-01T10:00:00.000Z', '2026-12-02T10:00:00.000Z'),
+          token('c', '2026-12-05T10:00:00.000Z'),
+          token('d', '2026-11-20T10:00:00.000Z', null, '2026-12-06T10:00:00.000Z'),
+        ],
+        now,
+      ),
     ).toEqual([
-      { id: 'c', name: 'Coach c', lastUsedAt: '2026-12-05T10:00:00.000Z', revoked: false },
-      { id: 'b', name: 'Coach b', lastUsedAt: '2026-12-01T10:00:00.000Z', revoked: true },
-      { id: 'a', name: 'Coach a', lastUsedAt: null, revoked: false },
+      { id: 'c', name: 'Coach c', lastUsedAt: '2026-12-05T10:00:00.000Z', status: null },
+      { id: 'b', name: 'Coach b', lastUsedAt: '2026-12-01T10:00:00.000Z', status: 'Revoked' },
+      { id: 'd', name: 'Coach d', lastUsedAt: '2026-11-20T10:00:00.000Z', status: 'Expired' },
+      { id: 'a', name: 'Coach a', lastUsedAt: null, status: null },
     ])
   })
 })

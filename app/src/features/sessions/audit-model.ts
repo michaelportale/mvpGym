@@ -87,18 +87,22 @@ export interface TokenUse {
   name: string
   /** null: never used. */
   lastUsedAt: string | null
-  revoked: boolean
+  /** Why the token no longer works, or null while it is live. */
+  status: 'Revoked' | 'Expired' | null
 }
 
 /** Every agent token with its last use, most recently used first, never-used last. */
-export function tokenUses(tokens: readonly TokenSummary[]): TokenUse[] {
+export function tokenUses(tokens: readonly TokenSummary[], nowMs: number): TokenUse[] {
   return tokens
-    .map((t) => ({
-      id: t.id,
-      name: t.name,
-      lastUsedAt: t.lastUsedAt,
-      revoked: t.revokedAt !== null,
-    }))
+    .map(
+      (t): TokenUse => ({
+        id: t.id,
+        name: t.name,
+        lastUsedAt: t.lastUsedAt,
+        status:
+          t.revokedAt !== null ? 'Revoked' : Date.parse(t.expiresAt) <= nowMs ? 'Expired' : null,
+      }),
+    )
     .sort((a, b) =>
       a.lastUsedAt === b.lastUsedAt
         ? 0

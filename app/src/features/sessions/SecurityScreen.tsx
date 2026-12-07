@@ -21,7 +21,7 @@ export function SecurityScreen() {
       setEvents(r.kind === 'ok' ? { kind: 'ok', value: r.events } : r),
     )
     void listTokens(api).then((r) =>
-      setTokens(r.kind === 'ok' ? { kind: 'ok', value: tokenUses(r.tokens) } : r),
+      setTokens(r.kind === 'ok' ? { kind: 'ok', value: tokenUses(r.tokens, Date.now()) } : r),
     )
   }, [])
   useEffect(refresh, [refresh])
@@ -76,7 +76,7 @@ export function SecurityScreen() {
             <ListRow
               key={t.id}
               title={t.name}
-              detail={t.revoked ? 'Revoked' : undefined}
+              detail={t.status ?? undefined}
               value={
                 t.lastUsedAt === null ? 'Never used' : `Last used ${whenText(t.lastUsedAt, offset)}`
               }
