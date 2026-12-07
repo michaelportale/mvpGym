@@ -473,12 +473,107 @@ describe('F10 agent review and revert', () => {
       appliedAt: expect.any(String),
       appliedSeq: expect.any(Number),
       revertedAt: null,
+      reason: null,
       rows: [{ table: 'routines', id: routineId }],
     })
     expect(res.body.mutations.every((m: { tokenId: string }) => m.tokenId)).toBe(true)
     // Bob sees none of Alice's agent changes.
     const bobs = await call('GET', '/v1/agent-mutations', bob)
     expect(bobs.body.mutations.some((m: { id: string }) => m.id === mutationId)).toBe(false)
+  })
+
+  // One token for the reason tests: an account holds at most 20 live tokens.
+  let plannerToken: { id: string; token: string } | undefined
+  const planner = async () => {
+    plannerToken ??= await mintToken(alice, ['routines:write'])
+    return plannerToken
+  }
+
+  it('shows the trimmed reason an agent gave, and a retry keeps the first reason', async () => {
+    const coach = await planner()
+    const mutationId = newId()
+    const args = { id: newId(), name: 'Deload', note: null }
+    const send = (reason: unknown) =>
+      call('POST', '/v1/mutations/createRoutine', coach.token, { id: mutationId, args, reason })
+    const first = await send('  Deload week after a missed session  ')
+    expect(first.status).toBe(200)
+    // Same id and args with another reason (or none) is the same write, not a conflict.
+    expect(await send('Different words')).toEqual(first)
+    expect(
+      (await call('POST', '/v1/mutations/createRoutine', coach.token, { id: mutationId, args }))
+        .body,
+    ).toEqual(first.body)
+    const listed = (await call('GET', '/v1/agent-mutations', alice)).body.mutations.find(
+      (m: { id: string }) => m.id === mutationId,
+    )
+    expect(listed.reason).toBe('Deload week after a missed session')
+    expect(listed.args).toEqual(args)
+  })
+
+  it('refuses an empty, blank, invisible, control-laden or over-long reason and writes nothing', async () => {
+    const coach = await planner()
+    const invalid = ['', '   ', '​​', '\u0000abc', 'two\nlines', 'x'.repeat(281), 42, null]
+    for (const reason of invalid) {
+      const id = newId()
+      const res = await call('POST', '/v1/mutations/createRoutine', coach.token, {
+        id: newId(),
+        args: { id, name: 'Nope', note: null },
+        reason,
+      })
+      expect(res, JSON.stringify(reason)).toEqual({ status: 400, body: { error: 'invalid_input' } })
+      expect(bodyOf('routines', id)).toBeUndefined()
+    }
+    // The same refusal through sync push: a NUL-led reason is a 400, never a 500 from SQLite.
+    for (const reason of ['\u0000abc', '​']) {
+      const id = newId()
+      const pushed = await call('POST', '/v1/sync/push', coach.token, {
+        mutations: [
+          { id: newId(), name: 'createRoutine', args: { id, name: 'Nope', note: null }, reason },
+        ],
+      })
+      expect(pushed, JSON.stringify(reason)).toEqual({
+        status: 400,
+        body: { error: 'invalid_input' },
+      })
+      expect(bodyOf('routines', id)).toBeUndefined()
+    }
+    const longest = await call('POST', '/v1/mutations/createRoutine', coach.token, {
+      id: newId(),
+      args: { id: newId(), name: 'Max', note: null },
+      reason: 'x'.repeat(280),
+    })
+    expect(longest.status).toBe(200)
+  })
+
+  it('carries a reason through sync push, for tokens and for the owner session', async () => {
+    const coach = await planner()
+    const agentWrite = newId()
+    const push = await call('POST', '/v1/sync/push', coach.token, {
+      mutations: [
+        {
+          id: agentWrite,
+          name: 'createRoutine',
+          args: { id: newId(), name: 'Pushed', note: null },
+          reason: 'Batch from the planner',
+        },
+      ],
+    })
+    expect(push.status).toBe(200)
+    const ownerWrite = newId()
+    const own = await call('POST', '/v1/mutations/createRoutine', alice, {
+      id: ownerWrite,
+      args: { id: newId(), name: 'Mine', note: null },
+      reason: 'Owner note',
+    })
+    expect(own.status).toBe(200)
+    const stored = (id: string) =>
+      db.prepare('SELECT reason FROM mutations WHERE id = ?').get(id)?.reason
+    expect(stored(agentWrite)).toBe('Batch from the planner')
+    expect(stored(ownerWrite)).toBe('Owner note')
+    const listed = (await call('GET', '/v1/agent-mutations', alice)).body.mutations
+    expect(listed.find((m: { id: string }) => m.id === agentWrite).reason).toBe(
+      'Batch from the planner',
+    )
   })
 
   it('revert restores prior field values via compensating updates', async () => {

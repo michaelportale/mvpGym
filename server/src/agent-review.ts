@@ -43,7 +43,7 @@ function isConstraintError(error: unknown): error is Error {
 export function createAgentReview(db: DatabaseSync, now: () => number = Date.now) {
   const listMutations = db.prepare(`
     SELECT mutations.id, mutations.name, mutations.args, mutations.token_id, api_tokens.name AS token_name,
-      mutations.applied_at, mutations.applied_seq, mutations.reverted_at
+      mutations.applied_at, mutations.applied_seq, mutations.reverted_at, mutations.reason
     FROM mutations LEFT JOIN api_tokens ON api_tokens.id = mutations.token_id
     WHERE mutations.user_id = ? AND mutations.actor_kind = 'token'
     ORDER BY mutations.applied_seq DESC, mutations.applied_at DESC, mutations.id DESC
@@ -77,6 +77,7 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       appliedAt: row.applied_at === null ? null : String(row.applied_at),
       appliedSeq: Number(row.applied_seq),
       revertedAt: row.reverted_at === null ? null : String(row.reverted_at),
+      reason: row.reason === null ? null : String(row.reason),
       rows: effectsOf
         .all(actor.userId, String(row.id))
         .map((effect) => ({ table: String(effect.table_name), id: String(effect.row_id) })),

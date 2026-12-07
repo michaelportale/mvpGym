@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Agent reasons
+
+- Migration v5: nullable `mutations.reason` (1 to 280 characters), no backfill.
+- Mutations take an optional `reason` beside `args` (direct, sync push and MCP write tools): trimmed, 1 to 280 characters. A retry with the same id keeps the first reason and is not a conflict. Agent review (`GET /v1/agent-mutations`) returns it; OpenAPI and the MCP tool schemas describe it.
+- Your own friend card: `GET /v1/friends/cards` also returns `own`, built by the server's rules, so it leaves out unconfirmed agent sets. The app shows it, and falls back to its local build with a note that it may include those sets when the server does not send it.
+
 ## 2026-12-07 — Deploy and TestFlight scripts
 
 - `scripts/deploy/deploy-server.sh`: backup, switch, health check, automatic rollback (rehearsed). `scripts/deploy/build-testflight.sh`: server address and build number only for the build, verified in the archive, uploaded with the Xcode account (rehearsed with `--no-upload`).

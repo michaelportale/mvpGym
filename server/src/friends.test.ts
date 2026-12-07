@@ -367,6 +367,32 @@ describe('F13 friends', () => {
     expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(100 * (1 + 5 / 30))
   })
 
+  it('your own card leaves out unconfirmed agent sets, as your friends see it', async () => {
+    const ownOf = async (token: string) => {
+      const res = await call('GET', '/v1/friends/cards', token)
+      expect(res.status).toBe(200)
+      return res.body.own as { computedAt: string; mainLifts: unknown[]; totalWorkouts: number }
+    }
+    // Built even with no friend yet, and not stored for anyone.
+    await workout(alice, [{ load: 100 }], Date.now() - 3 * DAY)
+    const alone = await ownOf(alice)
+    expect(benchOf(alone as never)).toBeCloseTo(100 * (1 + 5 / 30))
+    expect(db.prepare('SELECT count(*) AS n FROM friend_cards').get()?.n).toBe(0)
+
+    await befriend(alice, bob)
+    const agent = await mintToken(alice, ['training:read', 'workouts:write'])
+    const { setIds } = await workout(agent, [{ load: 1000 }], Date.now() - 2 * DAY)
+    const mine = await ownOf(alice)
+    const seen = (await cardsOf(bob))[0]?.card ?? null
+    expect(benchOf(mine as never)).toBeCloseTo(100 * (1 + 5 / 30))
+    expect({ ...mine, computedAt: null }).toEqual({ ...seen, computedAt: null })
+    // The owner's own edit confirms the agent's set, on both cards.
+    const setId = String(setIds[0])
+    expect((await mutate(alice, 'updateSet', { id: setId, patch: { reps: 5 } })).status).toBe(200)
+    expect(benchOf((await ownOf(alice)) as never)).toBeCloseTo(1000 * (1 + 5 / 30))
+    expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(1000 * (1 + 5 / 30))
+  })
+
   it('undoing an agent edit keeps the restored set attributed to the agent', async () => {
     await befriend(alice, bob)
     for (const days of [9, 8, 7]) await workout(alice, [{ load: 100 }], Date.now() - days * DAY)

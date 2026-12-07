@@ -81,15 +81,15 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
       'SELECT name,args,result,applied_seq FROM mutations WHERE user_id=? AND id=?',
     )
     const save = db.prepare(`
-      INSERT INTO mutations(user_id,id,name,args,result,applied_seq,actor_kind,token_id,applied_at)
-      VALUES(?,?,?,?,?,?,?,?,?)
+      INSERT INTO mutations(user_id,id,name,args,result,applied_seq,actor_kind,token_id,applied_at,reason)
+      VALUES(?,?,?,?,?,?,?,?,?,?)
     `)
     const saveEffect = db.prepare(`
       INSERT INTO mutation_effects(user_id,mutation_id,ord,table_name,row_id,before_body,before_deleted_at)
       VALUES(?,?,?,?,?,?,?)
     `)
     const startSeq = highSeq(db, actor.userId)
-    const receipts = mutations.map(({ id, name, args }) => {
+    const receipts = mutations.map(({ id, name, args, reason }) => {
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
       for (const action of mutationActions(name, definition.scope, args))
@@ -110,6 +110,8 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
         if (!isDeepStrictEqual(JSON.parse(JSON.stringify(previousArgs)), JSON.parse(argsJson))) {
           throw new HttpError(409, 'mutation_conflict')
         }
+        // The reason is not part of the mutation: a retry that rewords it is the same write and
+        // keeps the first reason.
         return {
           id,
           appliedSeq: Number(previous.applied_seq),
@@ -138,6 +140,7 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
         actor.kind,
         tokenId,
         now,
+        reason ?? null,
       )
       let ord = 0
       for (const effect of effects?.values() ?? [])

@@ -13,6 +13,7 @@ import {
   createSyncEngine,
   type Exercise,
   exerciseRow,
+  MAX_REASON_LENGTH,
   planSession,
   type RowReader,
   trainingMutations,
@@ -152,15 +153,59 @@ describe('write tools', () => {
     }
   })
 
-  it('tool input schema equals mutation inputSchema', async () => {
+  it('tool input schema is the mutation inputSchema plus an optional reason', async () => {
     const { client } = await connect(TOKEN_SCOPES)
     const { tools } = await client.listTools()
     expect(trainingMutations.length).toBeGreaterThan(20)
     for (const mutation of trainingMutations) {
       const tool = tools.find((t) => t.name === mutation.name)
-      expect(tool?.inputSchema, mutation.name).toEqual(mutation.inputSchema())
+      const schema = mutation.inputSchema()
+      expect(tool?.inputSchema, mutation.name).toEqual({
+        ...schema,
+        properties: {
+          ...schema.properties,
+          reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: MAX_REASON_LENGTH,
+            description: expect.stringContaining('The owner sees it'),
+          },
+        },
+      })
+      expect(tool?.inputSchema.required ?? []).not.toContain('reason')
       expect(tool?.description).toContain(mutation.scope)
+      expect(tool?.description).toContain('reason')
     }
+  })
+
+  it('sends the reason beside args, so the owner sees it and a retry is unchanged', async () => {
+    const { client } = await connect(['training:read', 'routines:write'])
+    const mutationId = newId()
+    const routineId = newId()
+    const args = { id: routineId, name: 'Agent plan', note: null }
+    const first = await client.callTool({
+      name: 'createRoutine',
+      arguments: { ...args, reason: '  Four-day split you asked for  ' },
+      _meta: { mutationId },
+    })
+    expect(first.isError, JSON.stringify(first)).toBeFalsy()
+    const retry = await client.callTool({
+      name: 'createRoutine',
+      arguments: { ...args, reason: 'Reworded' },
+      _meta: { mutationId },
+    })
+    expect(payload(retry)).toEqual(payload(first))
+    const review = await call('GET', '/v1/agent-mutations', owner)
+    const listed = review.body.mutations.find((m: { id: string }) => m.id === mutationId)
+    expect(listed).toMatchObject({ args, reason: 'Four-day split you asked for' })
+
+    const blank = await client.callTool({
+      name: 'createRoutine',
+      arguments: { id: newId(), name: 'Blank', note: null, reason: '  ' },
+    })
+    expect(blank.isError).toBe(true)
+    expect(payload(blank)).toMatchObject({ error: 'invalid_input' })
+    expect(String(payload(blank).issues)).toContain('reason')
   })
 
   it('updateSettings states and enforces the scopes its owned fields need', async () => {
