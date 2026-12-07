@@ -219,6 +219,7 @@ export function appHealth(host: EngineHost): HealthEngine | null {
               offsetMinutes: () => -new Date().getTimezoneOffset(),
               unit: () => accountFrom(host.engine.view().list('settings'))?.unit ?? 'kg',
               newId: () => uuidv7(Date.now(), randomBytes(10)),
+              replicaComplete: host.replicaComplete,
             }),
     }
   }

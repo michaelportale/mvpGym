@@ -34,6 +34,12 @@ export interface HealthEngineDeps {
   /** The settings unit imported weigh-ins are stored in. */
   unit(): Unit
   newId(): string
+  /**
+   * True only while the replica is known complete: the last sync finished cleanly and none is
+   * running. A missing row deletes its Health copy only then, since a history reset empties the
+   * replica and refills it page by page (offline in between, every row looks deleted).
+   */
+  replicaComplete(): boolean
 }
 
 export interface HealthEngine {
@@ -79,6 +85,9 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
     for (const action of exportPlan(kind, items, [...links.values()], deps.nowMs())) {
       guard(gen)
       const updatedAtMs = deps.nowMs()
+      // A missing row is not proof of a deletion until the replica is complete; keep the link.
+      const gone = action.kind === 'drop' || (action.kind === 'remove' && action.next === 'drop')
+      if (gone && !deps.replicaComplete()) continue
       if (action.kind === 'drop') {
         store.dropLink(kind, action.key)
       } else if (action.kind === 'skip') {

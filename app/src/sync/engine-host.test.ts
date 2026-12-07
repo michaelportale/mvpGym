@@ -417,6 +417,21 @@ describe('engine host', () => {
     })
   })
 
+  it('the replica counts as complete only after a clean sync this launch and while none runs', async () => {
+    const { host, server, timers, flush } = setup()
+    // A relaunch may follow a reset that was cut off half way through refilling the base.
+    expect(host.replicaComplete()).toBe(false)
+    host.requestSync()
+    timers.splice(0)[0]?.fn()
+    expect(host.replicaComplete()).toBe(false) // syncing
+    await settle()
+    expect(host.replicaComplete()).toBe(true)
+    server.fail(() => 'network_error')
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(host.replicaComplete()).toBe(false)
+  })
+
   it('offline with queued writes retries with backoff until a sync gets through', async () => {
     const { host, server, timers, flush, retry } = setup()
     server.fail(() => 'network_error')

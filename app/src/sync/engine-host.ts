@@ -25,6 +25,11 @@ export interface EngineHost {
   /** The engine, wrapped so a mutate, discard or retry notifies subscribers and requests a sync. */
   engine: SyncEngine
   status(): SyncStatus
+  /**
+   * True only when a sync finished cleanly since launch and none is running: then the replica
+   * holds the whole server history (a reset empties it and refills it page by page).
+   */
+  replicaComplete(): boolean
   /** Fires after mutate and sync. Returns the unsubscribe function. */
   subscribe(listener: () => void): () => void
   /** Debounced 2 s, never awaited by UI. A no-op while signed out. */
@@ -237,6 +242,7 @@ export function createEngineHost(deps: {
         historyResetAt,
       }
     },
+    replicaComplete: () => !running && lastOutcome === 'synced',
     subscribe(listener) {
       listeners.add(listener)
       return () => {

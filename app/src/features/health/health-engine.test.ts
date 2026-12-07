@@ -26,6 +26,8 @@ function setup(unit: Unit = 'kg') {
   const store = createHealthStore(nodeSqlDb(':memory:'))
   const port = createFakeHealth()
   const clock = { now: Date.parse('2026-12-05T18:00:00Z'), offset: 60 }
+  /** Whether the replica is known complete (the last sync finished cleanly, none running). */
+  const base = { trusted: true }
   const health = createHealthEngine({
     port,
     store,
@@ -37,6 +39,7 @@ function setup(unit: Unit = 'kg') {
     offsetMinutes: () => clock.offset,
     unit: () => unit,
     newId,
+    replicaComplete: () => base.trusted,
   })
   const workout = (day = TODAY) =>
     history(box.engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], day)
@@ -54,7 +57,7 @@ function setup(unit: Unit = 'kg') {
       .view()
       .list('weigh_ins')
       .find((r) => r.day === day)
-  return { session, box, store, port, clock, health, workout, weigh, entry }
+  return { session, box, store, port, clock, base, health, workout, weigh, entry }
 }
 
 const sample = (
@@ -317,6 +320,42 @@ describe('health weight export', () => {
     expect(entry(TODAY)).toBeUndefined()
     await health.run()
     expect(port.calls).toContain(`deleteBySyncId mvpgym-bw-${TODAY}`)
+  })
+})
+
+describe('health export after a replica reset', () => {
+  it('reset: an emptied replica removes nothing from Health until a sync completes', async () => {
+    const { health, port, store, box, session, base, workout, weigh } = setup()
+    workout()
+    weigh(TODAY, 80)
+    await health.enable()
+    expect(port.objects.size).toBe(2)
+    // A history reset wipes the base; it refills page by page and the phone goes offline.
+    const replica = createSqliteReplica(session.db)
+    replica.drop(replica.pending().map((m) => m.id))
+    replica.resetBase()
+    box.engine = relaunch(session).engine
+    expect(box.engine.view().list('workouts')).toEqual([])
+    base.trusted = false
+    port.calls.length = 0
+    await health.run()
+    expect(port.calls.filter((c) => c.startsWith('delete'))).toEqual([])
+    expect(port.objects.size).toBe(2)
+    expect(store.links().map((l) => l.state)).toEqual(['exported', 'exported'])
+  })
+
+  it('reset: once the replica is complete, a row that is really gone is removed', async () => {
+    const { health, port, box, base, weigh } = setup()
+    weigh(TODAY, 80)
+    await health.enable()
+    base.trusted = false
+    box.engine.mutate('removeWeighIn', { day: TODAY })
+    await health.run()
+    expect(port.calls).not.toContain(`deleteBySyncId mvpgym-bw-${TODAY}`)
+    base.trusted = true
+    await health.run()
+    expect(port.calls).toContain(`deleteBySyncId mvpgym-bw-${TODAY}`)
+    expect(port.objects.size).toBe(0)
   })
 })
 
