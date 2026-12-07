@@ -385,6 +385,14 @@ describe('workout detail', () => {
     ])
     expect(detail.prList).toContain('Barbell Full Squat: heaviest load')
     expect(workoutDetail(engine.view(), newId(), 'kg')).toBeNull()
+    expect(detail.inProgress).toBe(false)
+  })
+
+  it('a workout that is open again (Undo finish) shows as in progress, not for correction', () => {
+    const { engine } = onDb()
+    const id = history(engine, null, [{ exerciseId: SQUAT, kg: 110, reps: 5 }], '2026-12-01')
+    engine.mutate('updateWorkout', { id, patch: { endedAt: null } })
+    expect(workoutDetail(engine.view(), id, 'kg')?.inProgress).toBe(true)
   })
 })
 

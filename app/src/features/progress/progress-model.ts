@@ -525,6 +525,8 @@ const PR_WORDS: Readonly<Record<PrMetric, string>> = {
 
 export interface WorkoutDetail extends WorkoutLine {
   note: string | null
+  /** Open (never finished, or reopened by Undo finish): it is continued in Train, not corrected here. */
+  inProgress: boolean
   /** "Barbell Full Squat: heaviest load". */
   prList: string[]
   /** `spokenSets` holds each set line in words for VoiceOver, in the same order. */
@@ -611,6 +613,7 @@ export function workoutDetail(
   return {
     ...workoutLine(view, summary, unit),
     note: workout.note,
+    inProgress: workout.endedAt === null,
     prList,
     exercises: [...exercises.values()],
   }

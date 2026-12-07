@@ -32,7 +32,7 @@ const REFUSED = {
 /**
  * One past workout: when, how much, PRs, and each exercise's sets. Each set opens the set
  * editor to correct or delete it (S3: a finished workout can still be corrected); the whole
- * workout can be deleted.
+ * workout can be deleted. An open workout (one reopened by Undo finish) only links to Train.
  */
 export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
   const view = useView()
@@ -100,6 +100,14 @@ export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
       <Card>
         <ListRow title={detail.date} detail={detail.detail} detailLabel={detail.spokenDetail} />
         {detail.note !== null && <Text tone="secondary">{detail.note}</Text>}
+        {detail.inProgress && (
+          <>
+            <Text tone="secondary" accessibilityLiveRegion="polite">
+              In progress. Continue it in Train; it can be corrected here once it is finished.
+            </Text>
+            <Button title="Open Train" onPress={() => nav.switchTab('train')} />
+          </>
+        )}
       </Card>
       {detail.prList.length > 0 && (
         <Card>
@@ -119,6 +127,15 @@ export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
           </Text>
           {exercise.sets.map((set, i) => {
             const setId = exercise.setIds[i] as string
+            // An open workout is edited in its session, never here (no second editor on it).
+            if (detail.inProgress)
+              return (
+                <View key={setId} style={styles.row}>
+                  <Text variant="number" accessibilityLabel={exercise.spokenSets[i]}>
+                    {set}
+                  </Text>
+                </View>
+              )
             return (
               <Tap
                 key={setId}
@@ -140,14 +157,16 @@ export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
           {error}
         </Text>
       )}
-      <Button
-        variant="destructive"
-        title="Delete workout"
-        accessibilityHint="Asks first. Removes this workout and all its sets."
-        onPress={() => void deleteWorkout()}
-      />
+      {!detail.inProgress && (
+        <Button
+          variant="destructive"
+          title="Delete workout"
+          accessibilityHint="Asks first. Removes this workout and all its sets."
+          onPress={() => void deleteWorkout()}
+        />
+      )}
       <Sheet
-        visible={target !== null}
+        visible={target !== null && !detail.inProgress}
         title={target ? `${target.group.name}, ${setName(target.set)}` : 'Set'}
         onClose={close}
       >
