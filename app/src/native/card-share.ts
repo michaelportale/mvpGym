@@ -11,7 +11,7 @@ export interface CardSharePorts {
   release(uri: string): void
 }
 
-/** Shares the card as an image; falls back to `text` when the capture fails. */
+/** Shares the card as an image; falls back to `text` when the capture or the image share fails. */
 export async function shareCard(ports: CardSharePorts, text: string): Promise<'image' | 'text'> {
   let uri: string
   try {
@@ -22,6 +22,9 @@ export async function shareCard(ports: CardSharePorts, text: string): Promise<'i
   }
   try {
     await ports.shareImage(uri)
+  } catch {
+    await ports.shareText(text)
+    return 'text'
   } finally {
     try {
       ports.release(uri)

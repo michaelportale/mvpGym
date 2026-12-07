@@ -31,11 +31,11 @@ describe('sharing the friend card', () => {
     expect(ports.calls).toEqual(['text My card'])
   })
 
-  it('deletes the picture even when the share sheet fails, and reports the failure', async () => {
+  it('falls back to the text card when the picture share fails, and still deletes the picture', async () => {
     const ports = fakePorts(async () => 'file:///tmp/card.png')
     ports.shareImage = () => Promise.reject(new Error('share sheet failed'))
-    await expect(shareCard(ports, 'My card')).rejects.toThrow('share sheet failed')
-    expect(ports.calls).toEqual(['release file:///tmp/card.png'])
+    expect(await shareCard(ports, 'My card')).toBe('text')
+    expect(ports.calls).toEqual(['text My card', 'release file:///tmp/card.png'])
   })
 
   it('a failing release never hides a share that worked', async () => {
