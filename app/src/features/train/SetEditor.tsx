@@ -140,10 +140,20 @@ export function SetEditor({
           valueHint="Double tap to type the weight"
         />
       )}
-      {plateLine !== null && (
+      {plateLine !== null ? (
         <Text variant="secondary" accessibilityLiveRegion="polite">
           {plateLine}
         </Text>
+      ) : (
+        // Hold the line's room while typing a weight, so the keypad does not move under the
+        // finger when the first digit brings the plate line in. The load hint below holds it instead.
+        state.keypad?.field === 'load' &&
+        !set.done &&
+        loadHint === null && (
+          <Text variant="secondary" accessibilityElementsHidden importantForAccessibility="no">
+            {' '}
+          </Text>
+        )
       )}
       {loadHint !== null && shownLoad === null && (
         <Text variant="secondary" tone="secondary">
