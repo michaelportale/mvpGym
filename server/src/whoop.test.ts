@@ -17,6 +17,7 @@ import {
   openSecret,
   parseVaultKey,
   sealSecret,
+  takeWhoopConfig,
   vaultKeyId,
   WHOOP_API,
   WHOOP_SCOPES,
@@ -44,6 +45,8 @@ interface Call {
   method: string
   form: URLSearchParams | null
   bearer: string | null
+  signal: unknown
+  redirect: unknown
 }
 
 type Handler = (call: Call) => Response | Promise<Response>
@@ -115,8 +118,6 @@ function fakeWhoop() {
     return json(200, { records: page, ...(next && { next_token: next }) })
   }
   const transport: WhoopTransport = async (url, init) => {
-    expect(init.signal).toBeInstanceOf(AbortSignal)
-    expect(init.redirect).toBe('error')
     const headers = new Headers(init.headers)
     const bearer = /^Bearer (.+)$/.exec(headers.get('authorization') ?? '')?.[1] ?? null
     const call: Call = {
@@ -124,6 +125,8 @@ function fakeWhoop() {
       method: String(init.method),
       form: typeof init.body === 'string' ? new URLSearchParams(init.body) : null,
       bearer,
+      signal: init.signal,
+      redirect: init.redirect,
     }
     state.calls.push(call)
     if (url === WHOOP_TOKEN_URL) return (state.onToken ?? defaultToken)(call)
@@ -341,6 +344,19 @@ describe('configuration', () => {
       whoopConfigFrom({ ...env, WHOOP_REDIRECT_URI: 'http://localhost:3000/v1/whoop/callback' })
         .config,
     ).not.toBeNull()
+  })
+
+  it('takes the secrets out of the environment once read', () => {
+    const live: Record<string, string | undefined> = { ...env, OTHER: 'kept' }
+    const { config } = takeWhoopConfig(live)
+    expect(config?.clientSecret).toBe('secret')
+    expect(config?.vaultKey).toHaveLength(32)
+    expect(live).not.toHaveProperty('WHOOP_CLIENT_SECRET')
+    expect(live).not.toHaveProperty('GYM_NEXT_VAULT_KEY')
+    expect(live).toMatchObject({ WHOOP_CLIENT_ID: 'id', OTHER: 'kept' })
+    const partial: Record<string, string | undefined> = { WHOOP_CLIENT_SECRET: 'secret' }
+    expect(takeWhoopConfig(partial).config).toBeNull()
+    expect(partial).not.toHaveProperty('WHOOP_CLIENT_SECRET')
   })
 
   it('reads WHOOP_ALLOWED_LOGINS as a lower-case set; unset or empty allows everyone', () => {
@@ -885,6 +901,97 @@ describe('WHOOP refresh and days', () => {
     expect(first.get('start')).toBe('2026-12-03T00:00:00.000Z')
     expect(first.get('end')).toBe('2026-12-09T00:00:00.000Z')
     expect(new URL(recoveryPages[1]?.url ?? '').searchParams.get('nextToken')).toBe('1')
+  })
+
+  it('gives every upstream call a timeout signal and refuses redirects', async () => {
+    await connect()
+    clock += 2 * 3600_000
+    expect((await call('GET', DAYS, alice)).status).toBe(200)
+    expect((await call('POST', '/v1/whoop/disconnect', alice)).status).toBe(204)
+    const kindsOfCall = new Set(whoop.state.calls.map((c) => `${c.method} ${c.url.split('?')[0]}`))
+    expect(kindsOfCall).toEqual(
+      new Set([
+        `POST ${WHOOP_TOKEN_URL}`,
+        `GET ${WHOOP_API}cycle`,
+        `GET ${WHOOP_API}recovery`,
+        `GET ${WHOOP_API}activity/sleep`,
+        `DELETE ${WHOOP_API}user/access`,
+      ]),
+    )
+    for (const c of whoop.state.calls) {
+      expect(c.signal, c.url).toBeInstanceOf(AbortSignal)
+      expect(c.redirect, c.url).toBe('error')
+    }
+  })
+
+  it('stops reading an upstream body past 1 MiB', async () => {
+    await connect()
+    let pulled = 0
+    let cancelled = false
+    const chunk = new Uint8Array(64 * 1024).fill(32)
+    whoop.state.onData = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled += chunk.length
+            controller.enqueue(chunk)
+          },
+          cancel() {
+            cancelled = true
+          },
+        }),
+        { status: 200 },
+      )
+    const res = await call('GET', DAYS, alice)
+    expect(res).toMatchObject({ status: 502, body: { error: 'whoop_unavailable' } })
+    expect(cancelled).toBe(true)
+    expect(pulled).toBeLessThan(2 * 1024 * 1024)
+  })
+
+  it('a failed shared refresh reaches every waiter and frees the slot for the next try', async () => {
+    await connect()
+    clock += 2 * 3600_000
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    whoop.state.onToken = async () => {
+      await gate
+      return json(503, { error: 'temporarily_unavailable' })
+    }
+    const pending = Promise.all([1, 2, 3].map(() => call('GET', DAYS, alice)))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    const results = await pending
+    expect(results.map((r) => r.body)).toEqual([
+      { error: 'whoop_unavailable' },
+      { error: 'whoop_unavailable' },
+      { error: 'whoop_unavailable' },
+    ])
+    expect(tokenCalls().filter((c) => c.form?.get('grant_type') === 'refresh_token')).toHaveLength(
+      1,
+    )
+    // The slot is free: the next request refreshes again, and succeeds.
+    whoop.state.onToken = null
+    expect((await call('GET', DAYS, alice)).status).toBe(200)
+    expect(tokenCalls().filter((c) => c.form?.get('grant_type') === 'refresh_token')).toHaveLength(
+      2,
+    )
+
+    // A dead refresh token: every waiter is told it is disconnected.
+    clock += 2 * 3600_000
+    const gate2 = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    whoop.state.onToken = async () => {
+      await gate2
+      return json(400, { error: 'invalid_grant' })
+    }
+    const dead = Promise.all([1, 2, 3].map(() => call('GET', DAYS, alice)))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    expect((await dead).map((r) => r.status)).toEqual([409, 409, 409])
+    expect(kinds().filter(([kind]) => kind === 'whoop.refresh_revoked')).toHaveLength(1)
   })
 
   it('gives up on a pagination loop instead of spinning', async () => {

@@ -131,6 +131,19 @@ export function whoopConfigFrom(env: Record<string, string | undefined>): {
   }
 }
 
+/**
+ * `whoopConfigFrom`, then removes the client secret and vault key from `env` (the live
+ * `process.env` in main), so child processes and `ps eww` never see them.
+ */
+export function takeWhoopConfig(env: Record<string, string | undefined>) {
+  try {
+    return whoopConfigFrom(env)
+  } finally {
+    delete env.WHOOP_CLIENT_SECRET
+    delete env.GYM_NEXT_VAULT_KEY
+  }
+}
+
 // ---- Token vault -----------------------------------------------------------------------------
 
 export interface WhoopSecret {
@@ -339,6 +352,29 @@ const PAGES = {
 
 // ---- Service ---------------------------------------------------------------------------------
 
+/** The body as UTF-8 text, cancelling the stream as soon as it passes `MAX_UPSTREAM_BYTES`. */
+async function readCapped(res: Response): Promise<string> {
+  if (Number(res.headers.get('content-length')) > MAX_UPSTREAM_BYTES) {
+    await res.body?.cancel()
+    throw new Error('WHOOP response too large')
+  }
+  if (res.body === null) return ''
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > MAX_UPSTREAM_BYTES) {
+      await reader.cancel()
+      throw new Error('WHOOP response too large')
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 type ConnectFailure =
   | 'denied'
   | 'authorize_error'
@@ -455,8 +491,7 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
       redirect: 'error',
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     })
-    const text = await res.text()
-    if (text.length > MAX_UPSTREAM_BYTES) throw new Error('WHOOP response too large')
+    const text = await readCapped(res)
     let body: unknown = null
     try {
       body = text ? JSON.parse(text) : null
