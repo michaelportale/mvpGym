@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Nightly backups
+
+- Nightly snapshot job on the private host: local and iCloud Drive copies (30 each), integrity-checked, notifies on failure. Restore drill passed: the iCloud copy booted a server with counts equal to live.
+
 ## 2026-12-07 — TestFlight takeover
 
 - The app takes over the mvpGym TestFlight listing: bundle ID `io.github.michaelportale.opengym` (from the retired `openGym` app), build 2, `usesNonExemptEncryption: false`. `openGym` is retired; none of its code or data is used.
