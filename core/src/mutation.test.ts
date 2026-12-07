@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
-import { defineMutation } from './index.ts'
+import { defineMutation, MAX_REASON_LENGTH, mutationReason, trainingMutations } from './index.ts'
 
 type TestContext = { userId: string }
 type WrittenSet = { userId: string; reps: number; note: string }
@@ -77,5 +77,19 @@ describe('defineMutation', () => {
       },
       required: ['set'],
     })
+  })
+})
+
+describe('mutationReason', () => {
+  it('trims and bounds the reason by its trimmed length', () => {
+    expect(mutationReason.parse('  Deload week  ')).toBe('Deload week')
+    expect(mutationReason.parse(` ${'x'.repeat(MAX_REASON_LENGTH)} `)).toHaveLength(280)
+    for (const bad of ['', '   ', 'x'.repeat(MAX_REASON_LENGTH + 1), 7, null])
+      expect(mutationReason.safeParse(bad).success).toBe(false)
+  })
+
+  it('never collides with a mutation argument, since it travels beside args', () => {
+    for (const { args } of trainingMutations)
+      expect(Object.keys(args.shape)).not.toContain('reason')
   })
 })

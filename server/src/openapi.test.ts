@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs'
-import { MUTATION_ERRORS, SYNCED_TABLES, trainingMutations } from '@gym-next/core'
+import {
+  MAX_REASON_LENGTH,
+  MUTATION_ERRORS,
+  SYNCED_TABLES,
+  trainingMutations,
+} from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { openApi } from './openapi.ts'
@@ -451,6 +456,38 @@ describe('OpenAPI', () => {
       'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
         '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`.',
     )
+  })
+
+  it('describes the optional reason beside args and returns it in agent review', () => {
+    const doc = openApi(false)
+    const reason = {
+      type: 'string',
+      minLength: 1,
+      maxLength: MAX_REASON_LENGTH,
+      description: expect.stringContaining('The owner sees it'),
+    }
+    for (const { name } of trainingMutations) {
+      const direct = (
+        doc.paths[`/v1/mutations/${name}`]?.post as {
+          requestBody: { content: Record<string, { schema: z.core.JSONSchema.JSONSchema }> }
+        }
+      ).requestBody.content[json]?.schema
+      expect(direct?.properties?.reason).toEqual(reason)
+      expect(direct?.required).not.toContain('reason')
+    }
+    const pushed = doc.paths['/v1/sync/push']?.post?.requestBody?.content[json].schema
+    const queued = (
+      pushed?.properties?.mutations as { items: { oneOf: z.core.JSONSchema.JSONSchema[] } }
+    ).items.oneOf
+    for (const envelope of queued) {
+      expect(envelope.properties?.reason).toEqual(reason)
+      expect(envelope.required).not.toContain('reason')
+    }
+    const listed = doc.components.schemas.AgentMutation as z.core.JSONSchema.JSONSchema
+    expect(listed.required).toContain('reason')
+    expect(listed.properties?.reason).toMatchObject({
+      anyOf: [{ type: 'string', maxLength: MAX_REASON_LENGTH }, { type: 'null' }],
+    })
   })
 
   it('names every code a mutation can be refused with', () => {

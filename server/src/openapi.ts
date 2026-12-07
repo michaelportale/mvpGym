@@ -1,6 +1,7 @@
 import {
   ARCHIVE_TABLES,
   FIELD_SCOPES,
+  MAX_REASON_LENGTH,
   SYNCED_TABLES,
   TABLE_ROWS,
   trainingMutations,
@@ -210,6 +211,10 @@ export function openApi(passkeysEnabled: boolean) {
     appliedAt: nullable(dateTime),
     appliedSeq: cursor,
     revertedAt: nullable(dateTime),
+    reason: {
+      ...nullable({ ...string, minLength: 1, maxLength: MAX_REASON_LENGTH }),
+      description: 'Why the agent made the change, as it said; null when it gave none',
+    },
     rows: {
       type: 'array',
       items: object({ table: { type: 'string', enum: [...SYNCED_TABLES] }, id: string }),

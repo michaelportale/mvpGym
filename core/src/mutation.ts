@@ -1,5 +1,23 @@
 import { z } from 'zod'
 
+export const MAX_REASON_LENGTH = 280
+
+/**
+ * Why a caller (usually an agent) made a mutation, shown to the owner in agent review. It travels
+ * beside `args`, never inside: `args` is strictly parsed and compared on idempotent retry, so a
+ * reason there would be refused by every mutation and would turn a reworded retry into a conflict.
+ */
+export const mutationReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_REASON_LENGTH)
+  .describe(
+    `Optional: why you are making this change, in ${MAX_REASON_LENGTH} characters or fewer. ` +
+      'The owner sees it when reviewing agent writes. A retry with the same mutation id keeps ' +
+      'the first reason.',
+  )
+
 export function defineMutation<
   const Name extends string,
   const Scope extends string,
