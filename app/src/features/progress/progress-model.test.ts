@@ -337,6 +337,44 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
     ])
     expect(balance.rows[0]?.fill).toBe(1)
     expect(balance.rows[1]?.fill).toBe(0.5)
+    expect(balance.ratios).toEqual([])
+  })
+
+  it('strength balance shows ratios with their band in words and the rule to explain them', () => {
+    const { engine } = onDb()
+    const model = createProgressModel()
+    history(
+      engine,
+      null,
+      [
+        { exerciseId: BENCH, kg: 100, reps: 1 },
+        { exerciseId: 'Bent_Over_Barbell_Row', kg: 70, reps: 1 },
+        { exerciseId: SQUAT, kg: 140, reps: 1 },
+        { exerciseId: 'Pullups', kg: 10, reps: 1 },
+      ],
+      '2026-12-01',
+    )
+    const before = model.build(engine.view(), ctx).balance
+    expect(before.ratios.map((r) => [r.title, r.value, r.band, r.rule])).toEqual([
+      ['Bench press ÷ row', '1.43', 'Unusual', 'balance-bench-row'],
+      ['Bench press ÷ squat', '0.71', 'Balanced', 'balance-bench-squat'],
+    ])
+    expect(before.ratios[0]?.text).toBe(
+      'Bench press ÷ row: 1.43. Unusual: above the studied range of 0.85 to 1.2.',
+    )
+    expect(before.ratios[0]?.spoken).toBe(
+      'Bench press divided by row: 1.43. Unusual: above the studied range of 0.85 to 1.2.',
+    )
+    expect(before.ratios[0]?.basis).toBe(
+      'Barbell Bench Press - Medium Grip: 100 kg; Bent Over Barbell Row: 70 kg',
+    )
+    weighIn(engine, '2026-12-03', 90)
+    const after = model.build(engine.view(), ctx).balance
+    expect(after.ratios.find((r) => r.id === 'bench-pullup')).toMatchObject({
+      value: '1',
+      band: 'Balanced',
+    })
+    expect(JSON.stringify(after)).not.toMatch(/NaN|undefined|Infinity|weak/i)
   })
 })
 

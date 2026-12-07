@@ -54,7 +54,7 @@ export function ProgressScreen() {
         onWeek={setWeeksBack}
         onWhy={() => setWhy('coverage-counting')}
       />
-      <BalanceCard balance={progress.balance} onWhy={() => setWhy('coverage-counting')} />
+      <BalanceCard balance={progress.balance} onWhy={setWhy} />
       <WhyThisSheet id={why} onClose={() => setWhy(null)} />
     </Screen>
   )
@@ -305,7 +305,51 @@ function VolumeCard({
   )
 }
 
-function BalanceCard({ balance, onWhy }: { balance: ProgressView['balance']; onWhy: () => void }) {
+function BalanceCard({
+  balance,
+  onWhy,
+}: {
+  balance: ProgressView['balance']
+  onWhy: (id: RuleId) => void
+}) {
+  if (balance.ratios.length > 0) {
+    return (
+      <Card>
+        <Header title="Strength balance" />
+        <Text variant="secondary" tone="secondary">
+          Best estimated 1-rep maxes on matching lifts, last 12 weeks
+        </Text>
+        {balance.ratios.map((ratio) => (
+          <View key={ratio.id} style={styles.statRow}>
+            <View
+              accessible
+              accessibilityLabel={`${ratio.spoken} Based on ${ratio.basis}.`}
+              style={styles.ratioText}
+            >
+              <View style={styles.statLine}>
+                <Text style={styles.statLabel}>{ratio.title}</Text>
+                <Text variant="number">
+                  {ratio.value} · {ratio.band}
+                </Text>
+              </View>
+              <Text variant="secondary" tone="secondary">
+                {ratio.text}
+              </Text>
+              <Text variant="caption" tone="secondary">
+                {ratio.basis}
+              </Text>
+            </View>
+            <WhyLink
+              title="Why this range?"
+              accessibilityLabel={`Why? ${ratio.spoken}`}
+              onPress={() => onWhy(ratio.rule)}
+            />
+          </View>
+        ))}
+        <WhyLink title="How lifts are matched" onPress={() => onWhy('structural-balance')} />
+      </Card>
+    )
+  }
   return (
     <Card>
       <Header title="Muscle balance" />
@@ -329,7 +373,9 @@ function BalanceCard({ balance, onWhy }: { balance: ProgressView['balance']; onW
           <Bar fill={row.fill} />
         </View>
       ))}
-      {balance.rows.length > 0 && <WhyLink title="How sets are counted" onPress={onWhy} />}
+      {balance.rows.length > 0 && (
+        <WhyLink title="How sets are counted" onPress={() => onWhy('coverage-counting')} />
+      )}
     </Card>
   )
 }
@@ -339,6 +385,7 @@ const styles = StyleSheet.create({
   statRow: { gap: spacing.xs, paddingVertical: spacing.xs },
   statLine: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
   statLabel: { flex: 1 },
+  ratioText: { gap: spacing.xs },
   track: {
     height: sizes.bar,
     borderRadius: radii.pill,
