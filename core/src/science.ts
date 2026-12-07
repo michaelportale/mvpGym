@@ -21,6 +21,11 @@ export const RULE_IDS = [
   'coverage-counting',
   'coverage-aims',
   'session-duration',
+  'structural-balance',
+  'balance-bench-row',
+  'balance-bench-pullup',
+  'balance-squat-deadlift',
+  'balance-bench-squat',
 ] as const
 
 export type RuleId = (typeof RULE_IDS)[number]
@@ -43,8 +48,11 @@ export interface RegisterEntry {
   reason: string
   /** A cited source from APPROVED_SOURCES, or null. */
   source: string | null
-  /** Plain label for an uncited entry; null only while a citation awaits entry by the owner. */
-  label: PlainLabel | null
+  /**
+   * Plain label. For an uncited entry it is the source line. For a cited entry it says how the
+   * app's own numbers relate to the source (the study rarely fixes the exact figure).
+   */
+  label: PlainLabel
   strength: EvidenceStrength
   inference: string
   readingDepth: ReadingDepth
@@ -54,8 +62,34 @@ export interface RegisterEntry {
 
 export type Register = Record<RuleId, RegisterEntry>
 
-/** Sources the owner has read and approved. Empty until they are entered by hand. */
-export const APPROVED_SOURCES: readonly string[] = []
+const RIBEIRO_2020 =
+  'Ribeiro B, Pereira A, Neves PP, Sousa AC, Ferraz R, Marques MC, Marinho DA, Neiva HP. (2020). The Role of Specific Warm-up during Bench Press and Squat Exercises: A Novel Approach. Int J Environ Res Public Health, 17(18), 6882. doi:10.3390/ijerph17186882 (PMID 32971729)'
+const ENES_2026 =
+  'Enes A, Mohan AE, Piñero A, Hermann T, Sapuppo M, Coleman M, Korakakis PA, Wolf M, Souza-Junior TP, Swinton PA, Schoenfeld BJ. (2026). Warming up to improved performance? Effects of different specific warm-up protocols on neuromuscular performance in trained individuals. Sports Med Health Sci, 8(6), 691-697. doi:10.1016/j.smhs.2025.08.002 (PMID 43116191)'
+const ROBINSON_2024 =
+  'Robinson ZP, Pelland JC, Remmert JF, Refalo MC, Jukic I, Steele J, Zourdos MC. (2024). Exploring the Dose-Response Relationship Between Estimated Resistance Training Proximity to Failure, Strength Gain, and Muscle Hypertrophy: A Series of Meta-Regressions. Sports Med, 54(9), 2209-2231. doi:10.1007/s40279-024-02069-2 (PMID 38970765)'
+const BARTOLOMEI_2020 =
+  'Bartolomei S, Gatta G, Cortesi M. (2020). A Comparison between Elite Swimmers and Kayakers on Upper Body Push and Pull Strength and Power Performance. Int J Environ Res Public Health, 17(22), 8301. doi:10.3390/ijerph17228301 (PMID 33182691)'
+const BAKER_NEWTON_2004 =
+  'Baker DG, Newton RU. (2004). An analysis of the ratio and relationship between upper body pressing and pulling strength. J Strength Cond Res, 18(3), 594-598. doi:10.1519/R-12382.1 (PMID 15320678)'
+const VAN_DEN_HOEK_2024 =
+  'van den Hoek DJ, Beaumont PL, van den Hoek AK, Owen PJ, Garrett JM, Buhmann R, Latella C. (2024). Normative data for the squat, bench press and deadlift exercises in powerlifting: Data from 809,986 competition entries. J Sci Med Sport, 27(10), 734-742. doi:10.1016/j.jsams.2024.07.005 (PMID 39060209)'
+
+/**
+ * Sources an entry may cite, copied exactly from the 2026-12-07 citation check (each checked
+ * against its PubMed record). The owner approves this list in review.
+ */
+export const APPROVED_SOURCES: readonly string[] = [
+  RIBEIRO_2020,
+  ENES_2026,
+  ROBINSON_2024,
+  BARTOLOMEI_2020,
+  BAKER_NEWTON_2004,
+  VAN_DEN_HOEK_2024,
+]
+
+const POWERLIFTERS =
+  'Drug-tested, unequipped powerlifters in competition (90th-percentile lifters aged 18 to 35)'
 
 const convention = {
   source: null,
@@ -68,24 +102,28 @@ const convention = {
 export const REGISTER: Register = {
   'warmup-loads': {
     claim: 'Warm-ups ramp at 40% and 80% of the first working load, 6 reps each.',
-    reason: 'Lighter sets first let you rehearse the movement before the heavy work.',
-    source: null,
-    label: null,
+    reason:
+      'In a trial, a short ramp to about 80% of the working weight did better than a light set alone. The benefit was small.',
+    source: RIBEIRO_2020,
+    label: 'Our inference',
     strength: 'limited',
-    inference: 'The exact percentages are our choice within what the limited evidence allows.',
-    readingDepth: 'not recorded',
-    population: null,
+    inference:
+      'The percentages and reps copy the trial, where the working load was 80% of a 1-rep max; using them at any working load is our choice. Open suggestion, not applied: 2 to 3 reps for the 80% set when the working load is near your max, as other trials used 3 to 4.',
+    readingDepth: 'full text',
+    population: '40 resistance-trained men aged 19 to 30, on a Smith machine',
     values: { firstPercent: 40, secondPercent: 80, reps: 6 },
   },
   'warmup-volume': {
     claim: 'The app suggests at most 2 warm-up sets; you can add more yourself.',
-    reason: 'A short ramp prepares you without tiring you before the working sets.',
-    source: null,
-    label: null,
+    reason:
+      'In a trial with sets of about 10 reps, 2 warm-up sets were no better than 1, and differences were small.',
+    source: ENES_2026,
+    label: 'Convention',
     strength: 'limited',
-    inference: 'Two sets is our default; more is fine if you want them.',
-    readingDepth: 'not recorded',
-    population: null,
+    inference:
+      'No study we found shows a benefit beyond 2 sets; near-maximal loads may still call for more, smaller steps.',
+    readingDepth: 'abstract',
+    population: '29 trained adults',
     values: { maxSuggested: 2 },
   },
   'warmup-prompt': {
@@ -186,14 +224,17 @@ export const REGISTER: Register = {
   },
   'effort-proximity': {
     claim:
-      'A working set with 4 or more reps in reserve looks far from failure; the picker tops out at 5.',
-    reason: 'Sets far from failure may give less training effect.',
-    source: null,
-    label: null,
+      'A working set logged with 4 or more reps in reserve gets a note; warm-ups never do. The picker tops out at 5.',
+    reason:
+      'Muscle growth tends to rise steadily as sets end closer to failure, with no cliff at any one number. Strength gains looked similar across a wide range.',
+    source: ROBINSON_2024,
+    label: 'Convention',
     strength: 'exploratory',
-    inference: 'The note informs you and never changes the load by itself.',
-    readingDepth: 'not recorded',
-    population: null,
+    inference:
+      'The cut-off of 4 is our convention, not a threshold from research: the effect is a gradual slope. Halperin 2022 found people misjudge reps to failure, more so further from it, so ratings beyond about 3 are rough. The note informs you and never changes the load by itself.',
+    readingDepth: 'abstract',
+    population:
+      'Healthy adults, trained and untrained, across 26 muscle-growth and 55 strength studies',
     values: { farFromFailureRir: 4, maxChip: 5 },
   },
   'weekly-volume': {
@@ -319,6 +360,68 @@ export const REGISTER: Register = {
       bandHighMinutes: 90,
     },
   },
+  'structural-balance': {
+    claim:
+      'Strength ratios divide best estimated 1-rep maxes from the last 12 weeks on matching lifts only: barbell bench press, barbell or seated cable row, pull-up with body weight, barbell back squat, barbell deadlift and barbell overhead press. Overhead press ratios show the number with no verdict.',
+    reason: 'Comparing related lifts can show one lagging behind the other.',
+    ...convention,
+    inference:
+      'The lift matching is our conservative choice; any other lift gives no ratio. No study we found links a lift ratio to injury, so none is claimed. Overhead press ratios have no study data, so no range is given.',
+    values: { windowWeeks: 12 },
+  },
+  'balance-bench-row': {
+    claim:
+      'Bench press divided by row reads balanced from 0.85 to 1.2, borderline down to 0.75 or up to 1.35, and unusual outside that.',
+    reason:
+      'Elite athletes in these studies pressed about as much as they pulled, or a little less.',
+    source: BARTOLOMEI_2020,
+    label: 'Convention',
+    strength: 'limited',
+    inference:
+      'The balanced range spans ratios of 0.82 to 1.22 reported here and in Crisafulli 2025 and Augustsson 2024; the borderline edges are our convention. Those studies used a prone bench pull or supine row, not a bent-over or cable row, which can shift the ratio.',
+    readingDepth: 'abstract',
+    population: '28 elite male swimmers and kayakers',
+    values: { balancedLow: 0.85, balancedHigh: 1.2, borderlineLow: 0.75, borderlineHigh: 1.35 },
+  },
+  'balance-bench-pullup': {
+    claim:
+      'Bench press divided by pull-up (body weight plus added load) reads balanced from 0.85 to 1.15, borderline down to 0.75 or up to 1.3, and unusual outside that. It needs a weigh-in.',
+    reason: 'Players in this study pressed about as much as they pulled, with individual spread.',
+    source: BAKER_NEWTON_2004,
+    label: 'Convention',
+    strength: 'limited',
+    inference:
+      'The study found a mean of about 0.98 with individuals up to 15% either side; the borderline edges are our convention. Your latest weigh-in in the window stands in for body weight.',
+    readingDepth: 'abstract',
+    population: '42 professional and semi-professional rugby league players',
+    values: { balancedLow: 0.85, balancedHigh: 1.15, borderlineLow: 0.75, borderlineHigh: 1.3 },
+  },
+  'balance-squat-deadlift': {
+    claim:
+      'Squat divided by deadlift reads balanced from 0.8 to 0.95, borderline down to 0.7 or up to 1.05, and unusual outside that.',
+    reason: 'Strong lifters typically squat a little less than they deadlift.',
+    source: VAN_DEN_HOEK_2024,
+    label: 'Convention',
+    strength: 'limited',
+    inference:
+      'The centre is our arithmetic on the 90th-percentile figures (about 0.87 for men and 0.85 for women), a ratio of percentiles rather than of individuals; the edges are our convention.',
+    readingDepth: 'abstract',
+    population: POWERLIFTERS,
+    values: { balancedLow: 0.8, balancedHigh: 0.95, borderlineLow: 0.7, borderlineHigh: 1.05 },
+  },
+  'balance-bench-squat': {
+    claim:
+      'Bench press divided by squat reads balanced from 0.5 to 0.8, borderline down to 0.4 or up to 0.9, and unusual outside that.',
+    reason: 'Strong lifters typically bench a bit over half to about two thirds of their squat.',
+    source: VAN_DEN_HOEK_2024,
+    label: 'Convention',
+    strength: 'limited',
+    inference:
+      'Our arithmetic on the 90th-percentile figures gives about 0.69 for men and 0.60 for women. The app does not know your sex, so the range joins the two bands (men 0.6 to 0.8, women 0.5 to 0.7); the edges are our convention.',
+    readingDepth: 'abstract',
+    population: POWERLIFTERS,
+    values: { balancedLow: 0.5, balancedHigh: 0.8, borderlineLow: 0.4, borderlineHigh: 0.9 },
+  },
 }
 
 /** Reads one number from a register entry; throws when the key is missing. */
@@ -333,6 +436,8 @@ export interface WhyThis {
   claim: string
   reason: string
   sourceLine: string | null
+  /** For a cited entry, how the app's own numbers relate to the source; null otherwise. */
+  numbersLine: string | null
   strength: EvidenceStrength
   population: string | null
   closing: string
@@ -344,8 +449,10 @@ const CLOSING = 'General training information, not medical advice.'
 export function whyThis(id: RuleId, register: Register = REGISTER): WhyThis {
   const entry = register[id]
   const sourceLine = entry.source ?? entry.label
-  const lines = [entry.claim, entry.reason]
-  if (sourceLine !== null) lines.push(sourceLine)
+  const numbersLine =
+    entry.source === null ? null : `The app's exact numbers: ${entry.label.toLowerCase()}.`
+  const lines = [entry.claim, entry.reason, sourceLine]
+  if (numbersLine !== null) lines.push(numbersLine)
   lines.push(`Strength of evidence: ${entry.strength}`)
   if (entry.population !== null) lines.push(`Studied in: ${entry.population}`)
   lines.push(CLOSING)
@@ -354,6 +461,7 @@ export function whyThis(id: RuleId, register: Register = REGISTER): WhyThis {
     claim: entry.claim,
     reason: entry.reason,
     sourceLine,
+    numbersLine,
     strength: entry.strength,
     population: entry.population,
     closing: CLOSING,
