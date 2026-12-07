@@ -357,7 +357,9 @@ workflow will build the iOS app and upload it to TestFlight.
 - Apple Health sync is logic behind a `HealthPort` (`features/health/`, tested with a fake); the
   only module importing the HealthKit bridge (`@kingstinct/react-native-healthkit`) is
   `native/expo-health.ts`. It is off until turned on in Settings; where HealthKit is not
-  available Settings shows it as unavailable.
+  available Settings shows it as unavailable. A row missing from the replica deletes its Health
+  copy only while the replica is known complete (a clean sync this launch, none running), so a
+  history reset never empties Health.
 - Owners can opt to import their own exported workout history and custom exercises.
 
 ## Phases
