@@ -988,6 +988,7 @@ function childLoadPatches(
   view: RowReader,
   rows: readonly SetRowData[],
   changes: readonly { id: string; patch: { load?: Load } }[],
+  swaps?: SwapSources,
 ): { id: string; patch: { load: Load } }[] {
   const out: { id: string; patch: { load: Load } }[] = []
   for (const { id, patch } of changes) {
@@ -1000,8 +1001,8 @@ function childLoadPatches(
       return (
         planDrops(
           { load: before, reps: null },
-          dropPlan(view, rows, main),
-          stepFor(view, rows, main, before.unit),
+          dropPlan(view, rows, main, swaps),
+          stepFor(view, rows, main, before.unit, swaps),
         )[0]?.load ?? null
       )
     }
@@ -1024,18 +1025,28 @@ function childLoadPatches(
   return out
 }
 
-/** The block's routine item, if the session came from a routine. */
-function itemOfRow(view: RowReader, rows: readonly SetRowData[], row: SetRowData) {
+/** The block's routine item, if the session came from a routine (C2: kept across a swap). */
+function itemOfRow(
+  view: RowReader,
+  rows: readonly SetRowData[],
+  row: SetRowData,
+  swaps?: SwapSources,
+) {
   const workout = view.read('workouts', row.workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
   const grouped = blocks(rows)
   const at = grouped.findIndex((block) => block.some((r) => r.id === row.id))
-  return itemsForBlocks(routine, grouped)[at] ?? null
+  return itemsForBlocks(routine, grouped, swapSourceOf(swaps, row.workoutId))[at] ?? null
 }
 
 /** One drop at the item's planned percent, else the register default (`drop-defaults`). */
-function dropPlan(view: RowReader, rows: readonly SetRowData[], main: SetRowData) {
-  const planned = itemOfRow(view, rows, main)?.intensifier
+function dropPlan(
+  view: RowReader,
+  rows: readonly SetRowData[],
+  main: SetRowData,
+  swaps?: SwapSources,
+) {
+  const planned = itemOfRow(view, rows, main, swaps)?.intensifier
   const percent =
     planned?.kind === 'drop' ? planned.percent : ruleValue('drop-defaults', 'dropPercent')
   return { kind: 'drop' as const, count: 1, percent }
@@ -1047,8 +1058,9 @@ function stepFor(
   rows: readonly SetRowData[],
   row: SetRowData,
   unit: 'kg' | 'lb',
+  swaps?: SwapSources,
 ): Load {
-  const progression = itemOfRow(view, rows, row)?.progression
+  const progression = itemOfRow(view, rows, row, swaps)?.progression
   if (progression !== undefined && 'step' in progression) return progression.step
   return defaultStep(lookupOf(view)(row.exerciseId) ?? { primary: [] }, unit)
 }
@@ -1119,10 +1131,15 @@ export function completeSet(
         : [],
     )
     patches.push(
-      ...childLoadPatches(view, rows, [
-        ...(values.load === null ? [] : [{ id: setId, patch: { load: values.load } }]),
-        ...patches,
-      ]),
+      ...childLoadPatches(
+        view,
+        rows,
+        [
+          ...(values.load === null ? [] : [{ id: setId, patch: { load: values.load } }]),
+          ...patches,
+        ],
+        opts.store,
+      ),
     )
     const result = transact(engine, set.workoutId, (w) => {
       w.updateSet(setId, {
@@ -1205,10 +1222,12 @@ export function editSet(
     ...carriedLoads,
     ...(loadChange == null
       ? []
-      : childLoadPatches(engine.view(), rows, [
-          { id: setId, patch: { load: loadChange } },
-          ...carriedLoads,
-        ])),
+      : childLoadPatches(
+          engine.view(),
+          rows,
+          [{ id: setId, patch: { load: loadChange } }, ...carriedLoads],
+          opts.store,
+        )),
   ]
   return guarded(engine, set.workoutId, opts, () => {
     const result = transact(engine, set.workoutId, (w) => {
@@ -1331,8 +1350,8 @@ function addChild(
       kind === 'drop'
         ? (planDrops(
             { load: previous.load, reps: main.reps },
-            dropPlan(view, rows, main),
-            stepFor(view, rows, main, previous.load?.unit ?? 'kg'),
+            dropPlan(view, rows, main, opts.store),
+            stepFor(view, rows, main, previous.load?.unit ?? 'kg', opts.store),
           )[0] ?? { load: null, reps: main.reps })
         : { load: previous.load, reps: nextBurstReps(previous.reps ?? 1) }
     const afterId = (children.at(-1) ?? main).id
@@ -1689,6 +1708,7 @@ export function warmupPrompt(
   workoutId: string,
   blockKey: string,
   drafts: readonly Draft[] = [],
+  swaps?: SwapSources,
 ): WarmupSet[] | null {
   const rows = setRowsOf(view, workoutId)
   const grouped = blocks(rows)
@@ -1701,7 +1721,7 @@ export function warmupPrompt(
     return null
   const workout = view.read('workouts', workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
-  const item = itemsForBlocks(routine, grouped)[index] ?? null
+  const item = itemsForBlocks(routine, grouped, swapSourceOf(swaps, workoutId))[index] ?? null
   const itemStep = item !== null && 'step' in item.progression ? item.progression.step : null
   const draftLoads = new Map(drafts.map((draft) => [draft.setId, draft.load]))
   return warmupPromptFor(
@@ -1728,7 +1748,13 @@ export function addWarmups(
 ): Saved | Refusal | { status: 'none' } {
   return guarded(engine, workoutId, opts, (): Saved | Refusal | { status: 'none' } => {
     const view = engine.view()
-    const ramp = warmupPrompt(view, workoutId, blockKey, opts.store?.draftsFor(workoutId) ?? [])
+    const ramp = warmupPrompt(
+      view,
+      workoutId,
+      blockKey,
+      opts.store?.draftsFor(workoutId) ?? [],
+      opts.store,
+    )
     if (ramp === null) return { status: 'none' }
     const rows = setRowsOf(view, workoutId)
     const block = blockOf(rows, blockKey)

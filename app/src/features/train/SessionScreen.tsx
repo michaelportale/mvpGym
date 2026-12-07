@@ -565,7 +565,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
                   group={group}
                   partners={partnersOf(session, group)}
                   unit={unit}
-                  warmup={warmupPrompt(view, workoutId, group.key, drafts)}
+                  warmup={warmupPrompt(view, workoutId, group.key, drafts, store)}
                   onAddWarmups={() => {
                     const result = addWarmups(
                       engine,

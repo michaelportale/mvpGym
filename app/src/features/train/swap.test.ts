@@ -10,6 +10,7 @@ import {
   setStation,
   swapInWorkout,
   undo,
+  warmupPrompt,
 } from './session-model.ts'
 import {
   BENCH,
@@ -19,6 +20,7 @@ import {
   perSideExercise,
   relaunch,
   routine,
+  SQUAT,
   start,
   view,
 } from './train-fixtures.ts'
@@ -345,5 +347,68 @@ describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
     const s = prescribed()
     swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
     expect(view(s.engine, s.workoutId).groups[0]?.item).toBeNull()
+  })
+
+  const planned = {
+    sets: 2,
+    intensifier: { kind: 'drop' as const, count: 1, percent: 50 },
+    progression: {
+      kind: 'linear' as const,
+      step: { value: 7, unit: 'kg' as const },
+      deload: null,
+    },
+  }
+  const kg = (value: number) => ({ value, unit: 'kg' as const })
+
+  /** A session on one item of `exerciseId`; with `swapTo`, swapped this workout only. */
+  function plannedSession(exerciseId: string, swapTo?: string) {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId, ...planned }])
+    const workoutId = start(s.engine, routineId)
+    if (swapTo !== undefined)
+      expect(
+        swapInWorkout(s.engine, workoutId, exerciseId, swapTo, { now, store: s.store }),
+      ).toEqual(expect.objectContaining({ status: 'saved' }))
+    const first = view(s.engine, workoutId, s.store).groups[0]
+    const edited = editSet(
+      s.engine,
+      first?.sets[0]?.id ?? '',
+      { load: kg(100) },
+      {
+        now,
+        store: s.store,
+      },
+    )
+    expect(edited.status).toBe('saved')
+    return { ...s, workoutId, key: first?.key ?? '', setId: first?.sets[0]?.id ?? '' }
+  }
+
+  it('a drop under a swapped set uses the item percent and progression step', () => {
+    const swapped = plannedSession(BENCH, DB_BENCH)
+    const direct = plannedSession(DB_BENCH)
+    const dropLoads = (s: ReturnType<typeof plannedSession>) => {
+      // The planned drop follows the main set's new load; "+ Drop" plans one more below it.
+      expect(addDrop(s.engine, s.setId, { newId }, { now, store: s.store }).status).toBe('saved')
+      return view(s.engine, s.workoutId, s.store)
+        .groups[0]?.sets.filter((x) => x.kind === 'drop' && x.parentId === s.setId)
+        .map((x) => x.load)
+    }
+    // 100 kg less 50 %, floored to the item's 7 kg step: 49, then 21.
+    expect(dropLoads(direct)).toEqual([kg(49), kg(21)])
+    expect(dropLoads(swapped)).toEqual([kg(49), kg(21)])
+  })
+
+  it('a swapped block offers warm-ups on the item progression step', () => {
+    const swapped = plannedSession(BENCH, SQUAT)
+    const direct = plannedSession(SQUAT)
+    const ramp = warmupPrompt(direct.engine.view(), direct.workoutId, direct.key, [])
+    expect(ramp).not.toBeNull()
+    expect(
+      warmupPrompt(swapped.engine.view(), swapped.workoutId, swapped.key, [], swapped.store),
+    ).toEqual(ramp)
+    // Without the swap record the register step is used, so the ramp differs.
+    expect(warmupPrompt(swapped.engine.view(), swapped.workoutId, swapped.key, [])).not.toEqual(
+      ramp,
+    )
   })
 })
