@@ -48,7 +48,7 @@ cp "$enc" "$CLOUD/$name" || fail "iCloud copy"
 # Prune iCloud to KEEP copies without listing it: macOS lets launchd jobs read and write iCloud
 # Drive paths they already know but not list folders, so a glob there finds nothing. Instead keep
 # our own list of copied names (oldest first) and delete by full path. Seed a missing list from an
-# interactive shell: ls "$CLOUD"/gym-next-*.db.age | xargs -n1 basename | sort > "$LIST"
+# interactive shell: (cd "$CLOUD" && ls gym-next-*.db.age) > "$LIST"
 LIST="$G/backups/icloud-copies.txt"
 copies=()
 [ -f "$LIST" ] && copies=(${(f)"$(<"$LIST")"})
@@ -62,4 +62,7 @@ while (( ${#copies} > KEEP )); do
 done
 print -rl -- $copies >"$LIST.tmp" && mv -f -- "$LIST.tmp" "$LIST" || fail "write $LIST"
 [ -z "$stuck" ] || fail "iCloud prune: could not delete $stuck"
+# The host monitor alerts when this goes stale: the local snapshot alone can be fresh while the
+# off-site copy fails, and the monitor (a launchd job) cannot list iCloud to see for itself.
+date +%s >"$G/backups/icloud-last-ok"
 echo "$(date -u +%FT%TZ) encrypted copy to iCloud: $name (${#copies} kept, $pruned pruned)"
