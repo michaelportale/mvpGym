@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Training defaults, assisted PRs, dev build
+
+- Settings → Training defaults edits rest, burst rest, bar weight and plate sizes through `updateSettings`, validated like the settings schema with inline errors (plates at least 0.25; a comma between digits is refused as ambiguous); blank uses the default. The session plate line uses the saved plate sizes (converted into the load's unit; sizes that round to nothing are dropped, and the defaults are used when none remain or core refuses them), and a new rest-pause item starts from the saved burst rest. Core `platesPerSide` refuses plates below 0.001 instead of looping.
+- Assisted exercises earn an `assistance` PR (least assistance; lower is better). A reps PR on an assisted exercise needs more reps than every earlier set on the same or less assistance (and no better set that session), whatever the set order; heavier assistance never earns a load PR. An assisted set with no assistance logged reads as unassisted (0 kg), as Your lifts already read it. The finish summary, friend card, workout detail and MCP lift stats show it; the OpenAPI friend card `metric` enum gains `assistance`.
+- `app/app.config.ts`: unless `APP_VARIANT=production`, the bundle ID gains `.dev` and the name " Dev", so a dev build installs beside the TestFlight app. `build-testflight.sh` builds the production variant and fails unless the archive's `CFBundleIdentifier` is `io.github.michaelportale.opengym`.
+- Settings → Security lists your own events from `GET /v1/audit`, newest first (sign-ins, failed sign-ins, agent token events and the rest), and each agent token's last use from `GET /v1/tokens`.
+
 ## 2026-12-07 — Markdown history import
 
 - Core: `parseMarkdownNote` / `parseMarkdownNotes` read session notes (YAML frontmatter, `## Actual warm-ups` and `## Actual working sets` tables; every other table is ignored) and a weigh-in table. Only `type: workout` with `status: complete` is read. A row whose load or reps is unreported or unclear is skipped and reported with its line and reason, never guessed; a linked drop set keeps its lead segment and reports the drop; effort sets RIR only when it states one number. Per hand / arm / side conventions set `loadMeans: 'each'` on the parsed set, and a new custom exercise gets it when every source set agrees. Machine and cable settings are kept as entered.
