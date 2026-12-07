@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Session safety and workout correction
+
+- Finish always asks first, even when every set is done. The finish summary offers Undo finish: one `SyncEngine.transaction` clears `endedAt` and puts back the not-done sets the finish deleted (new ids, same places), then their drafts; it returns to the live session. Refused while another workout is open.
+- Progress → workout: each set row opens the set editor (save, mark not done, log again, delete) through the session-model writes; Delete workout asks first and uses `deleteWorkout`.
+- The session exercise menu has How to and history (pushes the exercise detail screen). Focus view has a More button for that menu, plus Add exercise and the session note.
+- Two adjacent blocks of one exercise (two routine items, or an exercise added after itself) stay separate. The device-local session store records each set's block (`local_set_blocks`, no contract change); sets added later join their neighbour. On another device such blocks still read as one.
+- The engine host announces a `SyncEngine.transaction` once when the outermost level ends (also after a rollback that wrote), instead of once per write.
+
 ## 2026-12-07 — Apple Health
 
 - The app adds the HealthKit bridge `@kingstinct/react-native-healthkit` 16.2.0 with its peer `react-native-nitro-modules` 0.37.2 (owner-approved, exact pins). Its config plugin adds the `com.apple.developer.healthkit` entitlement (no background delivery) and the two Health usage strings.
