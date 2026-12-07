@@ -1,0 +1,102 @@
+#!/bin/zsh
+# Deploy the server at a git ref to the private host over SSH, with backup, health check and
+# automatic rollback. Usage: scripts/deploy/deploy-server.sh [ref]   (default: origin/main)
+#
+# Reads DEPLOY_HOST (ssh target, e.g. user@host) from .deploy.env at the repo root (git-ignored).
+# Host layout (under ~/Library/Application Support/gym-next): node/<version>/, releases/<sha>/,
+# data/app.db, bin/nightly-backup.sh, and the launchd agent dev.gym-next.server.
+# HEALTH_PATH (default /openapi.json) must answer 200 after the restart; set it to a missing path
+# to rehearse a rollback (the rollback itself is always checked on /openapi.json).
+set -eu
+setopt pipefail
+
+ROOT=${0:A:h:h:h}
+cd "$ROOT"
+[[ -f .deploy.env ]] && source ./.deploy.env
+: "${DEPLOY_HOST:?set DEPLOY_HOST in .deploy.env}"
+HEALTH_PATH=${HEALTH_PATH:-/openapi.json}
+REF=${1:-origin/main}
+KEEP_RELEASES=3
+
+say() { print -r -- "deploy: $*" }
+
+git fetch -q origin
+SHA=$(git rev-parse --verify "$REF^{commit}")
+say "deploying $(git log -1 --format='%h %s' "$SHA")"
+
+# 1. Build the release locally: server code plus production dependencies.
+STAGE=$(mktemp -d)
+trap 'rm -rf -- "$STAGE"' EXIT
+git archive "$SHA" core server mcp package.json package-lock.json scripts/backup.ts \
+  scripts/restore-check.ts | tar -x -C "$STAGE"
+(cd "$STAGE" && npm ci --omit=dev --silent --no-audit --no-fund)
+
+# 2. Copy it to the host. A release folder is never changed after it is copied.
+G='Library/Application Support/gym-next'
+if ssh "$DEPLOY_HOST" "test -d ~/'$G'/releases/$SHA"; then
+  say "release $SHA is already on the host"
+else
+  ssh "$DEPLOY_HOST" "mkdir -p ~/'$G'/releases/$SHA.partial"
+  rsync -a "$STAGE/" "$DEPLOY_HOST:${G// /\\ }/releases/$SHA.partial/"
+  ssh "$DEPLOY_HOST" "mv ~/'$G'/releases/$SHA.partial ~/'$G'/releases/$SHA"
+fi
+
+# 3. On the host: back up, switch, restart, check; roll back when the check fails.
+ssh "$DEPLOY_HOST" SHA="$SHA" HEALTH_PATH="$HEALTH_PATH" KEEP="$KEEP_RELEASES" zsh -s <<'REMOTE'
+set -eu
+G="$HOME/Library/Application Support/gym-next"
+PLIST="$HOME/Library/LaunchAgents/dev.gym-next.server.plist"
+ARG=':ProgramArguments:1'
+PORT=$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:PORT' "$PLIST")
+OLD=$(/usr/libexec/PlistBuddy -c "Print $ARG" "$PLIST")
+NEW="$G/releases/$SHA/server/src/main.ts"
+say() { print -r -- "host: $*" }
+
+healthy() { # path
+  for _ in {1..15}; do
+    sleep 1
+    [[ $(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT$1") == 200 ]] &&
+      return 0
+  done
+  return 1
+}
+
+restart() {
+  launchctl bootout "gui/$(id -u)/dev.gym-next.server" 2>/dev/null || true
+  for _ in {1..10}; do
+    launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+if [[ $OLD == "$NEW" ]]; then
+  say "already running $SHA; restarting only"
+fi
+out=$(zsh "$G/bin/nightly-backup.sh") || { print -r -- "$out"; say "backup failed: not deploying"; exit 1; }
+say "${out%%$'\n'*}"
+
+/usr/libexec/PlistBuddy -c "Set $ARG $NEW" "$PLIST"
+restart || { say "restart failed"; }
+if healthy "$HEALTH_PATH"; then
+  say "healthy on $SHA"
+else
+  say "health check failed: rolling back to ${OLD:h:h:h:t}"
+  /usr/libexec/PlistBuddy -c "Set $ARG $OLD" "$PLIST"
+  restart
+  if healthy /openapi.json; then
+    say "rolled back. If the new release migrated the database, restore the backup above."
+  else
+    say "ROLLBACK FAILED: the server is down. See ~/Library/Logs/gym-next/stderr.log"
+  fi
+  exit 1
+fi
+
+# Keep the running release and the newest others, KEEP in all.
+running=${NEW:h:h:h:t}
+cd "$G/releases"
+for old in ${(f)"$(ls -1t | grep -v -e '\.partial$' -e "^$running\$" | tail -n +$KEEP)"}; do
+  [[ -n $old && -d $old ]] && rm -rf -- "$G/releases/$old" && say "pruned release $old"
+done
+REMOTE
+say "done"
