@@ -235,7 +235,19 @@ function migrateToV4(db: DatabaseSync): void {
   `)
 }
 
-const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3, migrateToV4]
+/**
+ * Contract v5: the optional reason an agent (or the owner) gave for a mutation, shown in agent
+ * review. Its own column because `args` is re-parsed and compared on idempotent retry, `result`
+ * is the receipt, and the audit log is capped. Existing mutations keep null.
+ */
+function migrateToV5(db: DatabaseSync): void {
+  db.exec(`
+    ALTER TABLE mutations ADD COLUMN reason TEXT
+      CHECK(reason IS NULL OR length(reason) BETWEEN 1 AND 280);
+  `)
+}
+
+const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3, migrateToV4, migrateToV5]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** Upgrade step by step to `target` (tests stop early to seed an older schema). */
