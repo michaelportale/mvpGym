@@ -109,7 +109,7 @@ export function FriendsScreen() {
           Friends see this card and nothing else: no sets, notes or body data.
         </Text>
         <ShareCard ref={cardRef} view={cardView(mine, unit, name, offset)} />
-        {shown.note !== null && load.kind !== 'loading' && (
+        {shown.note !== null && (
           <Text variant="caption" tone="secondary">
             {shown.note}
           </Text>
