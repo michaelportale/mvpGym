@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
-import { enableOutcome, HEALTH_ACCESS_HINT, statusLines, statusOf } from './health-status.ts'
+import {
+  enableOutcome,
+  HEALTH_ACCESS_HINT,
+  statusLines,
+  statusOf,
+  TURN_OFF_PROMPT,
+} from './health-status.ts'
 import { createHealthStore, type HealthLink } from './health-store.ts'
 
 const link = (over: Partial<HealthLink>): HealthLink => ({
@@ -111,5 +117,11 @@ describe('health status', () => {
         ok: false,
         message: `Apple Health on, but Health access is off. ${HEALTH_ACCESS_HINT}`,
       })
+  })
+
+  it('turning off says removal reaches every device on the Apple Account', () => {
+    expect(TURN_OFF_PROMPT.message).toContain('from every device signed in to your Apple Account')
+    expect(TURN_OFF_PROMPT.message).toContain('Your training in mvpGym is kept either way.')
+    expect(TURN_OFF_PROMPT.remove).toBe('Also remove everything mvpGym wrote to Health')
   })
 })

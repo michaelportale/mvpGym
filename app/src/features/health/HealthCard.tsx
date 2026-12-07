@@ -8,6 +8,7 @@ import {
   HEALTH_UNAVAILABLE,
   type HealthStatus,
   statusLines,
+  TURN_OFF_PROMPT,
 } from './health-status.ts'
 
 /** Settings → Apple Health (B2): the switch, what was sent, and Retry. */
@@ -100,13 +101,13 @@ export function HealthCard() {
 function askTurnOff(): Promise<boolean | null> {
   return new Promise((resolve) => {
     Alert.alert(
-      'Turn off Apple Health?',
-      'mvpGym stops sending and reading at once. Your training in mvpGym is kept either way.',
+      TURN_OFF_PROMPT.title,
+      TURN_OFF_PROMPT.message,
       [
         { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
-        { text: 'Turn off', onPress: () => resolve(false) },
+        { text: TURN_OFF_PROMPT.keep, onPress: () => resolve(false) },
         {
-          text: 'Also remove everything mvpGym wrote to Health',
+          text: TURN_OFF_PROMPT.remove,
           style: 'destructive',
           onPress: () => resolve(true),
         },

@@ -74,5 +74,16 @@ export function enableOutcome(status: HealthStatus): { ok: boolean; message: str
   return { ok: true, message: 'Apple Health on' }
 }
 
+/** The turn-off question. Removal deletes this app's objects in Health, which Health syncs away. */
+export const TURN_OFF_PROMPT = {
+  title: 'Turn off Apple Health?',
+  message:
+    'mvpGym stops sending and reading at once. Your training in mvpGym is kept either way. ' +
+    'Removing deletes the workouts and weigh-ins mvpGym wrote to Health, from every device ' +
+    'signed in to your Apple Account.',
+  keep: 'Turn off',
+  remove: 'Also remove everything mvpGym wrote to Health',
+}
+
 /** HealthKit is not available on this device (for example an iPad without the Health app). */
 export const HEALTH_UNAVAILABLE = 'Apple Health is not available on this device.'
