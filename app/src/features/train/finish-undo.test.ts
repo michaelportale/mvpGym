@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   activeWorkoutId,
   completeSet,
+  deleteSet,
+  discardWorkout,
+  editSet,
   finishWorkout,
   keepDraft,
   reopenWorkout,
@@ -125,5 +128,42 @@ describe('undo finish (reopen)', () => {
     expect(reopenWorkout(s.engine, finished.undo, { newId }, opts(s)).status).toBe('failed')
     expect(s.engine.view().list('sets').length).toBe(sets)
     expect(s.engine.view().read('workouts', s.workoutId)?.endedAt).not.toBeNull()
+  })
+})
+
+describe('correcting a finished workout (Progress, workout detail)', () => {
+  it('a set can be edited, marked not done and logged again, or deleted, days later', () => {
+    const s = session()
+    completeSet(s.engine, s.ids[1] as string, 'as_prescribed', { ...opts(s), confirmed: false })
+    finishWorkout(s.engine, s.workoutId, opts(s, '19:00:00'))
+    const later = { now: '2026-12-08T09:00:00.000+01:00' }
+    const [a, b] = s.ids as [string, string]
+    expect(editSet(s.engine, a, { reps: 3 }, later).status).toBe('saved')
+    expect(s.engine.view().read('sets', a)?.reps).toBe(3)
+    expect(editSet(s.engine, a, { done: false }, later).status).toBe('saved')
+    expect(
+      completeSet(
+        s.engine,
+        a,
+        { load: { value: 100, unit: 'kg' }, reps: 5 },
+        {
+          ...later,
+          confirmed: true,
+        },
+      ).status,
+    ).toBe('logged')
+    expect(deleteSet(s.engine, b, later).status).toBe('saved')
+    expect(s.engine.view().read('sets', b)).toBeUndefined()
+    // The exercise keeps its last set; deleting the workout removes it all.
+    expect(deleteSet(s.engine, a, later)).toEqual({ status: 'last_set' })
+  })
+
+  it('the whole workout can be deleted', () => {
+    const s = session()
+    finishWorkout(s.engine, s.workoutId, opts(s, '19:00:00'))
+    expect(discardWorkout(s.engine, s.workoutId, { store: s.store })).toEqual({
+      status: 'discarded',
+    })
+    expect(s.engine.view().read('workouts', s.workoutId)).toBeUndefined()
   })
 })
