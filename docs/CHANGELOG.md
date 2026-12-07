@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — App gaps
+
+- A this-workout swap keeps the routine item's rest, note, target RIR, planned drop percent, progression step and warm-up step for the rest of the session. The mapping uses the device-local swap record; another device falls back to no item. "Also update plan" is unchanged.
+- Undo keeps typed values. The open editor's typed values stay as a draft, and drafts that the undone log, delete or swap cleared come back on sets that are open after the undo (re-created sets included). A set the undo removes keeps no draft.
+- CSV import writes each workout in one local transaction. A storage failure leaves nothing of that workout, so re-import finds it new instead of a conflict. The failure message says how many workouts were imported.
+- Core: `SyncEngine.transaction(fn)` runs its mutates in one storage transaction. A throw rolls back the queue and the cached view.
+
 ## 2026-12-07 — Server moved to the Mac mini
 
 - The private server and its nightly backup job moved to an always-on Mac mini (loopback listener behind Tailscale Serve on 443). Cut-over: MacBook server stopped, snapshot restored on the mini, integrity and row counts matched. The MacBook services are retired, with their data kept for rollback.
