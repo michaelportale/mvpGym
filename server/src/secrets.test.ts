@@ -4,7 +4,7 @@ import { hashPassword, newSessionToken, tokenHash, verifyPassword } from './secr
 const password = '  jõu💪訓練  '
 // Generated independently with Python hashlib.scrypt for the v1 parameters.
 const saltHex = '000102030405060708090a0b0c0d0e0f'
-const keyHex = 'd0d5915f9bc34c87289424df03760cdfad537d51c77fcc64065871edbc75d231'
+const keyHex = 'd0d5915f9bc34c87289424df03760cdfad537d51c77fcc64065871edbc75d231' // gitleaks:allow (scrypt test vector for a fixed fixture password, not a secret)
 const stored = `scrypt-v1$${saltHex}$${keyHex}`
 
 describe('password secrets', () => {
