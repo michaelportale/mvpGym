@@ -127,4 +127,13 @@ describe('createTrainingTx', () => {
     tx.remove('supplements', 'a')
     expect(codeOf(() => tx.create('supplements', { id: 'd', name: 'Creatine' }))).toBeUndefined()
   })
+
+  it('treats composed and decomposed accents as the same supplement name', () => {
+    const { backend } = memoryBackend()
+    const tx = createTrainingTx(backend, NOW)
+    tx.create('supplements', { id: 'a', name: 'Cr\u00e9atine' })
+    expect(codeOf(() => tx.create('supplements', { id: 'b', name: 'Cre\u0301atine' }))).toBe(
+      'duplicate_name',
+    )
+  })
 })

@@ -59,7 +59,7 @@ export function rejectionOf(error: unknown): { status: 400 | 404 | 409; code: st
 
 /** The form two supplement names are compared in: trimmed, case-insensitive. */
 export function supplementNameKey(name: unknown): string {
-  return String(name).trim().toLowerCase()
+  return String(name).normalize('NFC').trim().toLowerCase()
 }
 
 export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
