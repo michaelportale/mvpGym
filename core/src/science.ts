@@ -89,7 +89,7 @@ export const APPROVED_SOURCES: readonly string[] = [
 ]
 
 const POWERLIFTERS =
-  'Drug-tested, unequipped powerlifters in competition (90th-percentile lifters aged 18 to 35)'
+  'Drug-tested, unequipped powerlifters in competition aged 18 to 35 (median lifters)'
 
 const convention = {
   source: null,
@@ -400,28 +400,30 @@ export const REGISTER: Register = {
   'balance-squat-deadlift': {
     claim:
       'Squat divided by deadlift reads balanced from 0.8 to 0.95, borderline down to 0.7 or up to 1.05, and unusual outside that.',
-    reason: 'Strong lifters typically squat a little less than they deadlift.',
+    reason:
+      'In competition powerlifting, the median lifter aged 18 to 35 squats about 0.83 (women) to 0.87 (men) of their deadlift.',
     source: VAN_DEN_HOEK_2024,
     label: 'Convention',
     strength: 'limited',
     inference:
-      'The centre is our arithmetic on the 90th-percentile figures (about 0.87 for men and 0.85 for women), a ratio of percentiles rather than of individuals; the edges are our convention.',
-    readingDepth: 'abstract',
+      "From the paper's 50th-percentile tables (Tables 3 and 4: squat 1.72 and deadlift 2.06 times body weight for women, 2.28 and 2.63 for men) we get 0.83 and 0.87. That is a ratio of medians, not the median of individual ratios. Both fall inside the range; its edges are our convention.",
+    readingDepth: 'full text',
     population: POWERLIFTERS,
     values: { balancedLow: 0.8, balancedHigh: 0.95, borderlineLow: 0.7, borderlineHigh: 1.05 },
   },
   'balance-bench-squat': {
     claim:
-      'Bench press divided by squat reads balanced from 0.5 to 0.8, borderline down to 0.4 or up to 0.9, and unusual outside that.',
-    reason: 'Strong lifters typically bench a bit over half to about two thirds of their squat.',
+      'Bench press divided by squat reads balanced from 0.46 to 0.78, borderline down to 0.36 or up to 0.88, and unusual outside that.',
+    reason:
+      'In competition powerlifting, the median lifter aged 18 to 35 benches about 0.56 (women) to 0.68 (men) of their squat.',
     source: VAN_DEN_HOEK_2024,
     label: 'Convention',
     strength: 'limited',
     inference:
-      'Our arithmetic on the 90th-percentile figures gives about 0.69 for men and 0.60 for women. The app does not know your sex, so the range joins the two bands (men 0.6 to 0.8, women 0.5 to 0.7); the edges are our convention.',
-    readingDepth: 'abstract',
+      "From the paper's 50th-percentile tables (Tables 3 and 4: bench 0.96 and squat 1.72 times body weight for women, 1.56 and 2.28 for men) we get 0.56 and 0.68, a ratio of medians rather than of individuals. The app does not know your sex, so the range joins 0.1 either side of each (women 0.46 to 0.66, men 0.58 to 0.78); the edges are our convention.",
+    readingDepth: 'full text',
     population: POWERLIFTERS,
-    values: { balancedLow: 0.5, balancedHigh: 0.8, borderlineLow: 0.4, borderlineHigh: 0.9 },
+    values: { balancedLow: 0.46, balancedHigh: 0.78, borderlineLow: 0.36, borderlineHigh: 0.88 },
   },
 }
 

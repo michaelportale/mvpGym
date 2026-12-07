@@ -259,7 +259,7 @@ describe('structuralBalance', () => {
     expect(byId(ratios, 'bench-pullup')).toBeUndefined()
   })
 
-  it('squat ÷ deadlift and bench ÷ squat use the union band', () => {
+  it('squat ÷ deadlift and bench ÷ squat use the median-based union band', () => {
     const ratios = structuralBalance(
       [workout(1, [set(SQUAT, 140), set(DEADLIFT, 180), set(BENCH, 75)])],
       lookup,
@@ -268,8 +268,62 @@ describe('structuralBalance', () => {
     )
     expect(byId(ratios, 'squat-deadlift')).toMatchObject({ value: 0.78, band: 'borderline' })
     expect(byId(ratios, 'bench-squat')).toMatchObject({ value: 0.54, band: 'balanced' })
-    expect(ruleValue('balance-bench-squat', 'balancedLow')).toBe(0.5)
-    expect(ruleValue('balance-bench-squat', 'balancedHigh')).toBe(0.8)
+    expect(REGISTER['balance-squat-deadlift'].readingDepth).toBe('full text')
+    expect(REGISTER['balance-bench-squat'].readingDepth).toBe('full text')
+  })
+
+  describe('band edges of every banded ratio', () => {
+    const cases = [
+      {
+        id: 'bench-row',
+        rule: 'balance-bench-row',
+        edges: [0.75, 0.85, 1.2, 1.35],
+        make: (top: number) => [set(BENCH, top), set(ROW, 100)],
+      },
+      {
+        id: 'bench-pullup',
+        rule: 'balance-bench-pullup',
+        edges: [0.75, 0.85, 1.15, 1.3],
+        make: (top: number) => [set(BENCH, top), set(PULLUP, null)],
+      },
+      {
+        id: 'squat-deadlift',
+        rule: 'balance-squat-deadlift',
+        edges: [0.7, 0.8, 0.95, 1.05],
+        make: (top: number) => [set(SQUAT, top), set(DEADLIFT, 100)],
+      },
+      {
+        id: 'bench-squat',
+        rule: 'balance-bench-squat',
+        edges: [0.36, 0.46, 0.78, 0.88],
+        make: (top: number) => [set(BENCH, top), set(SQUAT, 100)],
+      },
+    ] as const
+    for (const c of cases) {
+      it(c.id, () => {
+        const keys = ['borderlineLow', 'balancedLow', 'balancedHigh', 'borderlineHigh']
+        expect(keys.map((key) => ruleValue(c.rule, key))).toEqual(c.edges)
+        const band = (value: number) =>
+          byId(
+            structuralBalance(
+              [workout(1, c.make(Math.round(value * 1000) / 10))],
+              lookup,
+              [weighIn('2026-12-01', 100)],
+              opts,
+            ),
+            c.id,
+          )?.band
+        const [bLow, low, high, bHigh] = c.edges
+        expect(band(bLow - 0.01)).toBe('unusual')
+        expect(band(bLow)).toBe('borderline')
+        expect(band(low - 0.01)).toBe('borderline')
+        expect(band(low)).toBe('balanced')
+        expect(band(high)).toBe('balanced')
+        expect(band(high + 0.01)).toBe('borderline')
+        expect(band(bHigh)).toBe('borderline')
+        expect(band(bHigh + 0.01)).toBe('unusual')
+      })
+    }
   })
 
   it('overhead press ratios show the number with no band', () => {
