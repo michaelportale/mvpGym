@@ -239,7 +239,7 @@ export function tapChip(
   engine: SyncEngine,
   home: Pick<HomeView, 'chips'>,
   routineId: string,
-  deps: { now: () => string; newId: () => string },
+  deps: Parameters<typeof startFromRoutine>[2],
 ): { status: 'started'; workoutId: string } | { status: 'ignored' } {
   const chip = home.chips.find((c) => c.routineId === routineId)
   if (chip === undefined || chip.done) return { status: 'ignored' }

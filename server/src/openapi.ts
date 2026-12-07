@@ -241,7 +241,7 @@ export function openApi(passkeysEnabled: boolean) {
       type: 'array',
       items: object({
         ...lift,
-        metric: { type: 'string', enum: ['e1rm', 'load', 'reps', 'volume'] },
+        metric: { type: 'string', enum: ['e1rm', 'load', 'assistance', 'reps', 'volume'] },
         value: { type: 'number' },
       }),
     },

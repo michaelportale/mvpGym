@@ -10,7 +10,7 @@ import {
   type SetKind,
   type Unit,
 } from '@gym-next/core'
-import { NOT_SET, type SetRowState } from '../../a11y/labels.ts'
+import { loadWords, NOT_SET, repsWords, type SetRowState } from '../../a11y/labels.ts'
 
 const DISPLAY_STEP = 0.1
 
@@ -22,6 +22,29 @@ export function displayLoad(load: Load | null, unit: Unit): Load | null {
     value: cleanNumber(roundToIncrement(convert(load.value, load.unit, unit), DISPLAY_STEP)),
     unit,
   }
+}
+
+/**
+ * A finish-summary PR's set, shown and spoken: "30 kg assist × 8" on an assisted exercise (C8),
+ * whose load is the assistance; an assisted set with none logged reads as no assistance.
+ */
+export function prSetText(
+  pr: { load: Load | null; reps: number; assisted: boolean },
+  unit: Unit,
+): { text: string; label: string } {
+  const shown = displayLoad(pr.load, unit)
+  const reps = repsWords(pr.reps)
+  if (!pr.assisted)
+    return {
+      text: `${loadText(pr.load, unit)} × ${pr.reps}`,
+      label: `${loadWords(shown, null)}, ${reps}`,
+    }
+  return shown === null
+    ? { text: `No assist × ${pr.reps}`, label: `no assistance, ${reps}` }
+    : {
+        text: `${shown.value} ${shown.unit} assist × ${pr.reps}`,
+        label: `${loadWords(shown, null)} of assistance, ${reps}`,
+      }
 }
 
 /** "100 kg", or "20 lb each" for a per-hand load (S18); "No weight" when empty. */

@@ -66,11 +66,28 @@ export interface SessionStore {
   recordSwap(workoutId: string, setIds: readonly string[], fromExerciseId: string): string[]
   /** Forgets the swap record of these sets (an undone swap). */
   clearSwaps(setIds: readonly string[]): void
+  /** This session's swap records as [setId, fromExerciseId] (kept on a finish's Undo). */
+  swapsFor(workoutId: string): [string, string][]
+  /**
+   * The exercise block (routine item or added exercise) each set of this session was made for,
+   * by set id, so two adjacent blocks of the same exercise stay apart. Sets added to a block
+   * later have none and join their neighbour. Never synced: on another device such blocks read
+   * as one.
+   */
+  setBlocks(workoutId: string): Map<string, string>
+  /** Records the block of each set; a set already recorded is overwritten. */
+  assignBlocks(workoutId: string, entries: readonly (readonly [string, string])[]): void
   /** Today: the newest agent change (applied seq) the owner has seen; 0 when none. */
   agentSeenSeq(): number
   setAgentSeenSeq(seq: number): void
-  /** Finish or discard: forget the session's drafts, UI state, rest, flags and layout. */
-  dropSession(workoutId: string): void
+  /**
+   * Finish or discard: forget the session's drafts, UI state, rest, flags, layout, swaps and
+   * blocks. A finish keeps the blocks (`keepBlocks`), so the finished workout still reads as the
+   * same blocks when it is corrected later.
+   */
+  dropSession(workoutId: string, opts?: { keepBlocks?: boolean }): void
+  /** Every workout this store holds anything for (to forget the ones that are gone). */
+  workoutIds(): string[]
   /** One write for several changes (backgrounding writes the draft and the UI state together). */
   transaction<T>(fn: () => T): T
 }
@@ -117,7 +134,9 @@ const fromRecord = (r: DraftRecord): Draft => ({
 /**
  * The store's own schema version, kept in its own table (the replica owns PRAGMA user_version).
  * 1: drafts, UI state, rest, flags. 2: drafts gain `rir`. 3: swap records per set
- * (`local_set_swaps`) replace the per-exercise `local_session_swaps`.
+ * (`local_set_swaps`) replace the per-exercise `local_session_swaps`. Additive tables created
+ * with IF NOT EXISTS need no bump: `local_set_blocks` (the block each set was made for, kept after
+ * a finish until the workout is gone) was added that way.
  */
 const STORE_VERSION = 3
 
@@ -174,6 +193,11 @@ export function createSessionStore(db: SqlDb): SessionStore {
     set_id TEXT PRIMARY KEY,
     workout_id TEXT NOT NULL,
     from_exercise_id TEXT NOT NULL
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS local_set_blocks (
+    set_id TEXT PRIMARY KEY,
+    workout_id TEXT NOT NULL,
+    block_id TEXT NOT NULL
   )`)
   const pref = (key: string) =>
     db.get<{ value: string }>('SELECT value FROM local_prefs WHERE key = ?', key)?.value
@@ -338,6 +362,25 @@ export function createSessionStore(db: SqlDb): SessionStore {
         for (const setId of setIds) db.run('DELETE FROM local_set_swaps WHERE set_id = ?', setId)
       })
     },
+    setBlocks(workoutId) {
+      const rows = db.all<{ set_id: string; block_id: string }>(
+        'SELECT set_id, block_id FROM local_set_blocks WHERE workout_id = ?',
+        workoutId,
+      )
+      return new Map(rows.map((r) => [r.set_id, r.block_id]))
+    },
+    assignBlocks(workoutId, entries) {
+      db.transaction(() => {
+        for (const [setId, blockId] of entries)
+          db.run(
+            `INSERT INTO local_set_blocks (set_id, workout_id, block_id) VALUES (?, ?, ?)
+             ON CONFLICT(set_id) DO UPDATE SET block_id = excluded.block_id`,
+            setId,
+            workoutId,
+            blockId,
+          )
+      })
+    },
     agentSeenSeq() {
       const seq = Number(pref('agentSeenSeq') ?? 0)
       return Number.isFinite(seq) ? seq : 0
@@ -349,8 +392,28 @@ export function createSessionStore(db: SqlDb): SessionStore {
         String(seq),
       )
     },
-    dropSession(workoutId) {
+    swapsFor(workoutId) {
+      return db
+        .all<{ set_id: string; from_exercise_id: string }>(
+          'SELECT set_id, from_exercise_id FROM local_set_swaps WHERE workout_id = ? ORDER BY rowid',
+          workoutId,
+        )
+        .map((r) => [r.set_id, r.from_exercise_id])
+    },
+    workoutIds() {
+      return db
+        .all<{ workout_id: string }>(
+          `SELECT workout_id FROM local_drafts UNION SELECT workout_id FROM local_session_ui
+           UNION SELECT workout_id FROM local_rest UNION SELECT workout_id FROM local_session_flags
+           UNION SELECT workout_id FROM local_session_layout
+           UNION SELECT workout_id FROM local_set_swaps UNION SELECT workout_id FROM local_set_blocks`,
+        )
+        .map((r) => r.workout_id)
+    },
+    dropSession(workoutId, opts) {
       db.transaction(() => {
+        if (opts?.keepBlocks !== true)
+          db.run('DELETE FROM local_set_blocks WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_set_swaps WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_layout WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_drafts WHERE workout_id = ?', workoutId)

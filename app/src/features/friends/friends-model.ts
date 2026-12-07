@@ -47,6 +47,7 @@ const LIFT_NAMES: Readonly<Record<string, string>> = {
 const PR_WORDS: Readonly<Record<PrMetric, string>> = {
   e1rm: 'estimated 1-rep max',
   load: 'heaviest load',
+  assistance: 'least assistance',
   reps: 'most reps',
   volume: 'most volume',
 }

@@ -73,6 +73,10 @@ describe('platesPerSide', () => {
   it('rejects bad bars, plates and loads', () => {
     expect(() => platesPerSide(L(100), -1, KG)).toThrow(RangeError)
     expect(() => platesPerSide(L(100), 20, [0])).toThrow(RangeError)
+    // Below the 0.001 the maths works in: rejected rather than looping forever.
+    expect(() => platesPerSide(L(100), 20, [0.0004])).toThrow(/at least 0.001/)
+    expect(() => platesPerSide(L(100), 20, [20, 0.0001])).toThrow(/at least 0.001/)
+    expect(platesPerSide(L(20.002), 20, [0.001]).perSide).toEqual([0.001])
     expect(() => platesPerSide(L(Number.NaN), 20, KG)).toThrow(RangeError)
   })
 })

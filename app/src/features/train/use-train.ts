@@ -64,7 +64,8 @@ export function useStartSession() {
   const nav = useNav()
   const announcer = useAnnouncer()
   const haptics = useHaptics()
-  const deps = { now: deviceNow, newId: newRowId }
+  const store = useSessionStore()
+  const deps = { now: deviceNow, newId: newRowId, store }
   /** `start` reports whether it opened a session (false: it did something else, e.g. a chip). */
   function run(start: () => boolean): StartOutcome {
     let opened = false

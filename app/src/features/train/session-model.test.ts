@@ -14,6 +14,7 @@ import { nodeSqlDb } from '../../storage/node-sql-db.ts'
 import type { SqlDb } from '../../storage/sql-db.ts'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
 import { clockAt } from './clock.ts'
+import { prSetText } from './format.ts'
 import {
   activeWorkout,
   addBurst,
@@ -630,7 +631,12 @@ describe('session model: in-session editing (S3)', () => {
     const [a] = setIds(engine, workoutId) as [string]
     completeSet(engine, a, 'as_prescribed', { ...opts, confirmed: false })
     const finished = finishWorkout(engine, workoutId, { now: at('19:00:00') })
-    expect(finished).toEqual({ status: 'finished', deleted: 5, endedAt: at('19:00:00') })
+    expect(finished).toEqual({
+      status: 'finished',
+      deleted: 5,
+      endedAt: at('19:00:00'),
+      undo: expect.objectContaining({ token: expect.objectContaining({ workoutId }) }),
+    })
     expect(activeWorkout(engine.view())).toBeNull()
     const sets = engine
       .view()
@@ -689,6 +695,45 @@ describe('session model: finish summary', () => {
       'Barbell Full Squat',
       'load',
     ])
+    // A barbell load is weight, not assistance.
+    expect(summary?.prs.every((p) => !p.assisted)).toBe(true)
+  })
+
+  it('an assisted exercise shows less assistance as a PR, marked as assistance', () => {
+    const storage = createMemoryReplicaStorage()
+    const engine = engineOver(storage)
+    const dip = newId()
+    engine.mutate('createExercise', {
+      id: dip,
+      name: 'Assisted Dip',
+      equipment: 'machine',
+      primary: ['triceps'],
+      secondary: [],
+      mechanic: 'compound',
+      loadKind: 'assisted',
+      perSide: false,
+      instructions: [],
+      images: [],
+    })
+    const { routineId } = routine(engine, [{ exerciseId: dip }])
+    history(engine, routineId, 40, [dip])
+    const workoutId = start(engine, routineId)
+    const [a] = setIds(engine, workoutId) as [string]
+    completeSet(
+      engine,
+      a,
+      { load: { value: 30, unit: 'kg' }, reps: 5 },
+      { now: at('18:35:00'), confirmed: false },
+    )
+    finishWorkout(engine, workoutId, { now: at('19:15:00') })
+    const prs = finishSummary(engine.view(), workoutId)?.prs ?? []
+    expect(
+      prs.map((p) => [p.exerciseName, p.metric, p.value, p.previousValue, p.assisted]),
+    ).toEqual([['Assisted Dip', 'assistance', 30, 40, true]])
+    expect(prSetText(prs[0] as (typeof prs)[number], 'kg')).toEqual({
+      text: '30 kg assist × 5',
+      label: '30 kilograms of assistance, 5 reps',
+    })
   })
 })
 
@@ -1029,7 +1074,7 @@ describe('session model: adding from a routine item (S3)', () => {
 })
 
 describe('session model: finish decision and guards', () => {
-  it('finishDecision: frozen shows the sheet, nothing done discards, undone confirms, else finishes', () => {
+  it('finishDecision: frozen shows the sheet, nothing done discards, anything else confirms', () => {
     const { engine, routineId } = setup([{ exerciseId: SQUAT, sets: 2 }])
     history(engine, routineId, 100, [SQUAT])
     const workoutId = start(engine, routineId, '2026-12-05T21:00:00.000+01:00')
@@ -1044,7 +1089,8 @@ describe('session model: finish decision and guards', () => {
       kind: 'frozen',
     })
     completeSet(engine, b, 'as_prescribed', { ...at2130, confirmed: false })
-    expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'finish' })
+    // Every set done still asks first: one stray tap never ends the workout.
+    expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'confirm', undone: 0 })
     finishWorkout(engine, workoutId, at2130)
     expect(finishDecision(engine.view(), workoutId, at2130)).toEqual({ kind: 'gone' })
   })

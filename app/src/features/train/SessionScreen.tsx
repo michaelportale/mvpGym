@@ -29,6 +29,7 @@ import {
   TextField,
   useLatest,
 } from '../../ui/index.ts'
+import { ExerciseDetailScreen } from '../exercises/ExerciseDetailScreen.tsx'
 import { stationChoices, stationName } from '../plan/stations-model.ts'
 import { AddExerciseSheet } from './AddExerciseSheet.tsx'
 import { deviceNow } from './clock.ts'
@@ -75,6 +76,7 @@ import {
   type EditorValues,
   type Entry,
   type ExerciseGroup,
+  editorSetGone,
   editSet,
   finishDecision,
   finishWorkout,
@@ -248,7 +250,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     }
     if (!('undo' in result)) {
       // A gone set's editor has nothing left to edit: close it, then say why.
-      if (result.status === 'gone') closeEditor()
+      if (result.status === 'gone' && editorSetGone(engine.view(), editing)) closeEditor()
       const message = REFUSED_TEXT[result.status]
       announcer.say(message)
       setError(message)
@@ -320,21 +322,34 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       if (ok) discardNow()
       return
     }
-    if (decision.kind === 'confirm') {
-      const sets = `${decision.undone} ${decision.undone === 1 ? 'set' : 'sets'}`
-      const ok = await confirm({
-        title: `${sets} not done`,
-        message: `Finishing deletes the ${sets} not done, so your history holds only the work you did.`,
-        confirmLabel: `Delete ${sets} and finish`,
-        destructive: true,
-      })
-      if (!ok) return
-    }
+    const sets = `${decision.undone} ${decision.undone === 1 ? 'set' : 'sets'}`
+    // Always asked, even with every set done, so one stray tap never ends the workout. Finish
+    // from the overnight sheet was already a deliberate choice there; only deletions still ask.
+    const ok =
+      (end !== undefined && decision.undone === 0) ||
+      (await confirm(
+        decision.undone > 0
+          ? {
+              title: `${sets} not done`,
+              message: `Finishing deletes the ${sets} not done, so your history holds only the work you did. You can undo this for 10 minutes on the next screen.`,
+              confirmLabel: `Delete ${sets} and finish`,
+              destructive: true,
+            }
+          : {
+              title: 'Finish this workout?',
+              message: 'Every set is done. You can undo this for 10 minutes on the next screen.',
+              confirmLabel: 'Finish',
+            },
+      ))
+    if (!ok) return
     const result = finishWorkout(engine, workoutId, { ...opts(), ...(end ? { end } : {}) })
     if (result.status === 'failed') fail()
     if (result.status === 'finished') {
       setFrozen(false)
-      nav.push(<FinishSummaryScreen workoutId={workoutId} />)
+      // An earlier action's Undo would act on the finished workout; Undo finish replaces it.
+      setLast(null)
+      setPointer(null)
+      nav.push(<FinishSummaryScreen workoutId={workoutId} undo={result.undo} />)
     }
   }
 
@@ -539,7 +554,23 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       )}
       <View style={styles.fill}>
         {layout === 'focus' ? (
-          <FocusView session={session} editor={editorFor} bottomInset={dockHeight} />
+          <FocusView
+            session={session}
+            editor={editorFor}
+            bottomInset={dockHeight}
+            onMore={setMenuFor}
+            footer={
+              <>
+                <Button variant="secondary" title="Add exercise" onPress={() => setAdding(true)} />
+                <SessionNote
+                  note={session.workout.note}
+                  onSave={(text) =>
+                    settle(setSessionNote(engine, workoutId, text, opts()), 'Note saved')
+                  }
+                />
+              </>
+            }
+          />
         ) : (
           <ScrollView
             ref={scroll}
@@ -630,6 +661,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
                     { newId: newRowId },
                     { ...opts(), editor: editorValues.current },
                   )
+                  // Gone: the rows it would touch were removed, so it can never apply.
+                  if (result.status === 'gone') setLast(null)
                   if (settle(result, `Undone: ${last.label}`)) {
                     setLast(null)
                     // The marker goes back to the set the undo reopened (or to the cursor rule).
@@ -732,6 +765,10 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         onRemove={(group) => {
           setMenuFor(null)
           void removeGroup(group)
+        }}
+        onHowTo={(group) => {
+          setMenuFor(null)
+          nav.push(<ExerciseDetailScreen exerciseId={group.exerciseId} />)
         }}
       />
 
@@ -1153,7 +1190,7 @@ function ExerciseCard({
           variant="secondary"
           title="More"
           accessibilityLabel={`More for ${group.name}`}
-          accessibilityHint="Supersets, note and remove"
+          accessibilityHint="How to, history, supersets, swap, station, note and remove"
           onPress={onMore}
         />
         {finished && <Button variant="secondary" title="Fold" onPress={() => setOpen(false)} />}
@@ -1175,6 +1212,7 @@ function ExerciseMenu({
   stationsFor,
   onStation,
   onRemove,
+  onHowTo,
 }: {
   group: ExerciseGroup | null
   session: SessionView
@@ -1189,6 +1227,8 @@ function ExerciseMenu({
   stationsFor: (group: ExerciseGroup) => readonly unknown[]
   onStation: (group: ExerciseGroup) => void
   onRemove: (group: ExerciseGroup) => void
+  /** The exercise's steps, media and history (ExerciseDetailScreen). */
+  onHowTo: (group: ExerciseGroup) => void
 }) {
   const at = group === null ? -1 : session.groups.findIndex((g) => g.key === group.key)
   const sameGroup = (g: ExerciseGroup | undefined) =>
@@ -1201,6 +1241,13 @@ function ExerciseMenu({
     <Sheet visible={group !== null} title={group?.name ?? 'Exercise'} onClose={onClose}>
       {group !== null && (
         <View style={styles.sheet}>
+          <Button
+            variant="secondary"
+            title="How to and history"
+            accessibilityLabel={`How to and history for ${group.name}`}
+            accessibilityHint="Opens its steps, media and past sets; the session stays open"
+            onPress={() => onHowTo(group)}
+          />
           {hasNext && (
             <Button
               variant="secondary"
@@ -1272,16 +1319,27 @@ function FocusView({
   session,
   editor,
   bottomInset,
+  onMore,
+  footer,
 }: {
   session: SessionView
   editor: (target: { group: ExerciseGroup; set: SessionSet }, focus: FocusControls) => ReactNode
   /** The docks' height, so the last controls scroll clear of them. */
   bottomInset: number
+  /** Opens the shown exercise's menu (the same one List uses). */
+  onMore: (group: ExerciseGroup) => void
+  /** Add exercise and the session note, below the pager. */
+  footer: ReactNode
 }) {
   const [pointer, setPointer] = useState<string | null>(() => focusStart(session))
   const target = findSet(session, pointer) ?? findSet(session, focusStart(session))
   if (target === null)
-    return <Empty title="No exercises yet" message="Add the first exercise to start logging." />
+    return (
+      <View style={styles.list}>
+        <Empty title="No exercises yet" message="Add the first exercise to start logging." />
+        {footer}
+      </View>
+    )
   const { group, set } = target
   const index = session.order.indexOf(set.id)
   const controls: FocusControls = { skip: () => setPointer(focusStep(session, set.id, 1)) }
@@ -1299,6 +1357,13 @@ function FocusView({
           {`${setName(set)}${set.kind === 'warmup' || total === 0 ? '' : ` of ${total}`}`}
           {set.done ? ', done' : ''}
         </Text>
+        <Button
+          variant="secondary"
+          title="More"
+          accessibilityLabel={`More for ${group.name}`}
+          accessibilityHint="How to, history, supersets, swap, station, note and remove"
+          onPress={() => onMore(group)}
+        />
       </View>
       <View style={styles.actions}>
         <Button
@@ -1330,6 +1395,7 @@ function FocusView({
           onPress={() => setPointer(focusExercise(session, set.id, 1))}
         />
       </View>
+      {footer}
     </ScrollView>
   )
 }
