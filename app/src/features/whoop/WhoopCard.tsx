@@ -3,7 +3,16 @@ import { AppState, Linking } from 'react-native'
 import { useAnnouncer } from '../../app-context.tsx'
 import { appApi } from '../../platform.ts'
 import { Button, Card, confirm, ListRow, Text } from '../../ui/index.ts'
-import { disconnectWhoop, startWhoopConnect, type WhoopStatus, whoopStatus } from './whoop-model.ts'
+import {
+  disconnectWhoop,
+  onWhoopChange,
+  startWhoopConnect,
+  type WhoopStatus,
+  whoopStatus,
+} from './whoop-model.ts'
+
+/** WHOOP cards name WHOOP's own failures (502/503) instead of "can't reach the server". */
+const whoopApi = () => appApi({ serverErrors: true })
 
 /** Settings → WHOOP: connect in the browser, the status, and disconnect. */
 export function WhoopCard() {
@@ -12,22 +21,27 @@ export function WhoopCard() {
   const [busy, setBusy] = useState(false)
 
   const refresh = useCallback(async () => {
-    setStatus(await whoopStatus(appApi()))
+    setStatus(await whoopStatus(whoopApi()))
   }, [])
 
-  // Connecting finishes in the browser, so look again whenever the app comes back.
+  // Connecting finishes in the browser and then the app, so look again whenever the app comes
+  // back and when the completion link lands.
   useEffect(() => {
     void refresh()
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void refresh()
     })
-    return () => sub.remove()
+    const off = onWhoopChange(() => void refresh())
+    return () => {
+      sub.remove()
+      off()
+    }
   }, [refresh])
 
   async function connect() {
     setBusy(true)
     try {
-      const outcome = await startWhoopConnect(appApi(), (url) => Linking.openURL(url))
+      const outcome = await startWhoopConnect(whoopApi(), (url) => Linking.openURL(url))
       if (outcome.kind === 'failed') announcer.failure(outcome.message)
     } finally {
       setBusy(false)
@@ -44,7 +58,7 @@ export function WhoopCard() {
     if (!ok) return
     setBusy(true)
     try {
-      const outcome = await disconnectWhoop(appApi())
+      const outcome = await disconnectWhoop(whoopApi())
       if (outcome.kind === 'done') announcer.success('WHOOP disconnected')
       else announcer.failure(outcome.message)
     } finally {

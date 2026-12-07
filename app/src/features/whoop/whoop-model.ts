@@ -1,8 +1,42 @@
-// WHOOP over the owner API (session only). The server holds the WHOOP tokens; the phone only
-// asks for status, opens the authorize URL in the browser, and reads per-day numbers.
+// WHOOP over the owner API (session only). The server holds the WHOOP tokens; the phone asks
+// for status, opens the authorize URL in the browser, finishes the connect from the
+// mvpgym://whoop/complete link with its own session, and reads per-day numbers.
 import { isoAtOffset } from '@gym-next/core'
-import type { Api } from '../../api/api-client.ts'
+import type { Api, ApiResult } from '../../api/api-client.ts'
 import { failureWords, type Outcome } from '../../api/api-words.ts'
+
+/** Server codes the WHOOP routes answer, in plain words (F1: no raw codes on screen). */
+const WHOOP_WORDS: Readonly<Record<string, string>> = {
+  whoop_unavailable: "WHOOP isn't answering right now. Try again later.",
+  whoop_misconfigured: 'WHOOP refused this server’s app settings. Check them on the server.',
+  whoop_not_configured: 'WHOOP is not set up on your server.',
+  whoop_not_allowed: 'WHOOP is not enabled for this account.',
+  invalid_state:
+    'That WHOOP link expired, was already used, or was started on another account. Tap Connect WHOOP again.',
+  whoop_exchange_failed: "WHOOP didn't accept the sign-in. Tap Connect WHOOP again.",
+}
+
+/** WHOOP's own words for a WHOOP route's failure; the shared words otherwise. */
+export function whoopFailure(result: Exclude<ApiResult, { kind: 'ok' }>): string {
+  return (
+    (result.kind === 'refused' && result.code !== null && WHOOP_WORDS[result.code]) ||
+    failureWords(result)
+  )
+}
+
+const listeners = new Set<() => void>()
+
+/** Both WHOOP cards refresh when a connect finishes or a disconnect lands. */
+export function onWhoopChange(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+function whoopChanged(): void {
+  for (const listener of [...listeners]) listener()
+}
 
 export type WhoopStatus =
   | { kind: 'ok'; connected: boolean; configured: boolean }
@@ -10,7 +44,7 @@ export type WhoopStatus =
 
 export async function whoopStatus(api: Api): Promise<WhoopStatus> {
   const result = await api.get('/v1/whoop/status')
-  if (result.kind !== 'ok') return { kind: 'failed', message: failureWords(result) }
+  if (result.kind !== 'ok') return { kind: 'failed', message: whoopFailure(result) }
   const body = result.body as { connected?: unknown; configured?: unknown } | null
   return { kind: 'ok', connected: body?.connected === true, configured: body?.configured === true }
 }
@@ -33,7 +67,7 @@ export async function startWhoopConnect(
   open: (url: string) => Promise<unknown>,
 ): Promise<Outcome> {
   const result = await api.post('/v1/whoop/connect')
-  if (result.kind !== 'ok') return { kind: 'failed', message: failureWords(result) }
+  if (result.kind !== 'ok') return { kind: 'failed', message: whoopFailure(result) }
   const url = (result.body as { url?: unknown } | null)?.url
   if (!isWhoopAuthorizeUrl(url))
     return { kind: 'failed', message: 'The server sent an unexpected WHOOP link.' }
@@ -47,7 +81,53 @@ export async function startWhoopConnect(
 
 export async function disconnectWhoop(api: Api): Promise<Outcome> {
   const result = await api.post('/v1/whoop/disconnect')
-  return result.kind === 'ok' ? { kind: 'done' } : { kind: 'failed', message: failureWords(result) }
+  if (result.kind !== 'ok') return { kind: 'failed', message: whoopFailure(result) }
+  whoopChanged()
+  return { kind: 'done' }
+}
+
+const CODE = /^[A-Za-z0-9._~-]{1,2048}$/
+const STATE = /^[A-Za-z0-9_-]{43}$/
+const COMPLETE_PREFIX = 'mvpgym://whoop/complete?'
+
+/** The code and state from `mvpgym://whoop/complete?code=…&state=…`, or null for anything else. */
+export function parseCompleteLink(url: unknown): { code: string; state: string } | null {
+  if (typeof url !== 'string' || url.length > 4096 || !url.startsWith(COMPLETE_PREFIX)) return null
+  const fields = new Map<string, string>()
+  for (const pair of url.slice(COMPLETE_PREFIX.length).split('&')) {
+    const at = pair.indexOf('=')
+    if (at < 0) return null
+    const name = pair.slice(0, at)
+    if ((name !== 'code' && name !== 'state') || fields.has(name)) return null
+    try {
+      fields.set(name, decodeURIComponent(pair.slice(at + 1)))
+    } catch {
+      return null
+    }
+  }
+  const code = fields.get('code')
+  const state = fields.get('state')
+  if (code === undefined || state === undefined || !CODE.test(code) || !STATE.test(state))
+    return null
+  return { code, state }
+}
+
+/**
+ * Finishes a connect from the completion link with this phone's session. null: not a completion
+ * link, or one already handled (a launch URL is reported again on every `getInitialURL`).
+ */
+export async function completeWhoopLink(
+  api: Api,
+  url: unknown,
+  handled: Set<string>,
+): Promise<Outcome | null> {
+  const link = parseCompleteLink(url)
+  if (link === null || handled.has(link.state)) return null
+  handled.add(link.state)
+  const result = await api.post('/v1/whoop/complete', link)
+  if (result.kind !== 'ok') return { kind: 'failed', message: whoopFailure(result) }
+  whoopChanged()
+  return { kind: 'done' }
 }
 
 export interface WhoopDay {
@@ -141,7 +221,7 @@ export async function loadWhoopToday(
       message:
         result.kind === 'offline'
           ? "WHOOP didn't load. It will try again next time you open the app."
-          : failureWords(result),
+          : whoopFailure(result),
     }
   return { kind: 'ok', lines: whoopTodayLines(parseDays(result.body), days.today, days.yesterday) }
 }

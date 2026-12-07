@@ -3,17 +3,23 @@ import { AppState } from 'react-native'
 import { appApi } from '../../platform.ts'
 import { deviceOffset } from '../../time-words.ts'
 import { Card, ListRow, Text } from '../../ui/index.ts'
-import { loadWhoopToday, localDays, type WhoopToday } from './whoop-model.ts'
+import { useWhoopLinks } from './use-whoop-links.ts'
+import { loadWhoopToday, localDays, onWhoopChange, type WhoopToday } from './whoop-model.ts'
 
-/** Today → WHOOP: today's recovery and sleep, yesterday's strain. Nothing when not connected. */
+/**
+ * Today → WHOOP: today's recovery and sleep, yesterday's strain. Nothing when not connected.
+ * Also hosts the handler that finishes a connect from the mvpgym://whoop/complete link.
+ */
 export function WhoopTodayCard() {
   const [state, setState] = useState<WhoopToday>({ kind: 'hidden' })
+  useWhoopLinks()
 
   useEffect(() => {
     let live = true
     const load = () => {
       const now = Date.now()
-      void loadWhoopToday(appApi(), localDays(now, deviceOffset(now))).then((next) => {
+      const api = appApi({ serverErrors: true })
+      void loadWhoopToday(api, localDays(now, deviceOffset(now))).then((next) => {
         if (live) setState(next)
       })
     }
@@ -21,9 +27,11 @@ export function WhoopTodayCard() {
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') load()
     })
+    const off = onWhoopChange(load)
     return () => {
       live = false
       sub.remove()
+      off()
     }
   }, [])
 

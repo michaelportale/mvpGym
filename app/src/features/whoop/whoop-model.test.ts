@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { fakeApi } from '../../test-support/fake-api.ts'
 import {
+  completeWhoopLink,
   disconnectWhoop,
   isWhoopAuthorizeUrl,
   loadWhoopToday,
   localDays,
+  onWhoopChange,
+  parseCompleteLink,
   startWhoopConnect,
   type WhoopDay,
+  whoopFailure,
   whoopStatus,
   whoopTodayLines,
 } from './whoop-model.ts'
@@ -164,5 +168,107 @@ describe('WHOOP on Today', () => {
     expect(
       await loadWhoopToday(down, { today: '2026-12-07', yesterday: '2026-12-06' }),
     ).toMatchObject({ kind: 'failed' })
+  })
+})
+
+const STATE = `${'A'.repeat(20)}_-${'b'.repeat(21)}`
+const LINK = `mvpgym://whoop/complete?code=ory_ac_x.y-1~&state=${STATE}`
+
+describe('WHOOP completion link', () => {
+  it('reads only a well-formed completion link', () => {
+    expect(parseCompleteLink(LINK)).toEqual({ code: 'ory_ac_x.y-1~', state: STATE })
+    expect(parseCompleteLink(`mvpgym://whoop/complete?state=${STATE}&code=c%2Dd`)).toEqual({
+      code: 'c-d',
+      state: STATE,
+    })
+    for (const bad of [
+      null,
+      'https://evil.test/?code=a&state=b',
+      `mvpgym://whoop/other?code=a&state=${STATE}`,
+      'mvpgym://whoop/complete?code=a',
+      'mvpgym://whoop/complete?code=a&state=short',
+      `mvpgym://whoop/complete?code=a&code=b&state=${STATE}`,
+      `mvpgym://whoop/complete?code=a%20b&state=${STATE}`,
+      `mvpgym://whoop/complete?code=%E0%A4%A&state=${STATE}`,
+      `mvpgym://whoop/complete?code=a&state=${STATE}&extra=1`,
+      `mvpgym://whoop/complete?code=&state=${STATE}`,
+    ])
+      expect(parseCompleteLink(bad), String(bad)).toBeNull()
+  })
+
+  it('finishes the connect with the session, once per state, and announces the change', async () => {
+    const api = fakeApi({
+      'POST /v1/whoop/complete': { kind: 'ok', status: 200, body: { connected: true } },
+    })
+    const handled = new Set<string>()
+    let changes = 0
+    const off = onWhoopChange(() => {
+      changes += 1
+    })
+    expect(await completeWhoopLink(api, LINK, handled)).toEqual({ kind: 'done' })
+    expect(api.calls).toEqual([
+      {
+        method: 'POST',
+        path: '/v1/whoop/complete',
+        body: { code: 'ory_ac_x.y-1~', state: STATE },
+      },
+    ])
+    expect(changes).toBe(1)
+    // The same link again (getInitialURL on a remount) is ignored.
+    expect(await completeWhoopLink(api, LINK, handled)).toBeNull()
+    // Anything that is not a completion link is not ours.
+    expect(await completeWhoopLink(api, 'mvpgym://elsewhere', handled)).toBeNull()
+    off()
+    expect(api.calls).toHaveLength(1)
+  })
+
+  it('explains a refused completion in WHOOP words', async () => {
+    const refused = (code: string, status = 400) =>
+      fakeApi({ 'POST /v1/whoop/complete': { kind: 'refused', status, code } })
+    expect(await completeWhoopLink(refused('invalid_state'), LINK, new Set())).toEqual({
+      kind: 'failed',
+      message:
+        'That WHOOP link expired, was already used, or was started on another account. Tap Connect WHOOP again.',
+    })
+    expect(await completeWhoopLink(refused('whoop_exchange_failed', 502), LINK, new Set())).toEqual(
+      {
+        kind: 'failed',
+        message: "WHOOP didn't accept the sign-in. Tap Connect WHOOP again.",
+      },
+    )
+  })
+})
+
+describe('WHOOP errors', () => {
+  it('names WHOOP server errors instead of saying the server is unreachable', async () => {
+    const refused = (code: string, status: number) => ({ kind: 'refused' as const, status, code })
+    expect(whoopFailure(refused('whoop_unavailable', 502))).toBe(
+      "WHOOP isn't answering right now. Try again later.",
+    )
+    expect(whoopFailure(refused('whoop_misconfigured', 503))).toBe(
+      'WHOOP refused this server’s app settings. Check them on the server.',
+    )
+    expect(whoopFailure(refused('whoop_not_configured', 503))).toBe(
+      'WHOOP is not set up on your server.',
+    )
+    expect(whoopFailure(refused('whoop_not_allowed', 403))).toBe(
+      'WHOOP is not enabled for this account.',
+    )
+    expect(whoopFailure({ kind: 'offline' })).toBe(
+      "Can't reach the server. Try again when you're online.",
+    )
+    const api = fakeApi({
+      'GET /v1/whoop/status': status(true),
+      'GET /v1/whoop/days?from=2026-12-06&to=2026-12-07': refused('whoop_unavailable', 502),
+    })
+    expect(await loadWhoopToday(api, { today: '2026-12-07', yesterday: '2026-12-06' })).toEqual({
+      kind: 'failed',
+      message: "WHOOP isn't answering right now. Try again later.",
+    })
+    const connect = fakeApi({ 'POST /v1/whoop/connect': refused('whoop_not_allowed', 403) })
+    expect(await startWhoopConnect(connect, async () => {})).toEqual({
+      kind: 'failed',
+      message: 'WHOOP is not enabled for this account.',
+    })
   })
 })
