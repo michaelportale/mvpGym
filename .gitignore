@@ -19,3 +19,6 @@ app/ios/
 app/android/
 app/.expo/
 app/dist/
+
+# Local deploy settings (host, server address, team): never committed
+.deploy.env
