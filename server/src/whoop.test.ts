@@ -713,6 +713,41 @@ describe('WHOOP refresh and days', () => {
     expect((await call('GET', '/v1/whoop/status', alice)).body.connected).toBe(false)
   })
 
+  it('treats any other 400/401 from the refresh grant as a dead refresh token', async () => {
+    const answers: [string, () => Response][] = [
+      ['401 token_inactive', () => json(401, { error: 'token_inactive' })],
+      ['400 with no body', () => new Response(null, { status: 400 })],
+      ['400 with a non-JSON body', () => new Response('nope', { status: 400 })],
+      ['401 invalid_token', () => json(401, { error: 'invalid_token' })],
+    ]
+    for (const [name, answer] of answers) {
+      await connect()
+      clock += 2 * 3600_000
+      whoop.state.onToken = answer
+      const res = await call('GET', DAYS, alice)
+      expect(res, name).toMatchObject({ status: 409, body: { error: 'whoop_not_connected' } })
+      expect(storedSecret(), name).toBeNull()
+      expect(kinds().at(-1), name).toEqual(['whoop.refresh_revoked', {}])
+      expect((await call('GET', '/v1/whoop/status', alice)).body.connected, name).toBe(false)
+      whoop.state.onToken = null
+      clock = START
+    }
+  })
+
+  it('keeps the tokens on invalid_client and answers 503 whoop_misconfigured', async () => {
+    await connect()
+    clock += 2 * 3600_000
+    whoop.state.onToken = () => json(401, { error: 'invalid_client' })
+    expect(await call('GET', DAYS, alice)).toMatchObject({
+      status: 503,
+      body: { error: 'whoop_misconfigured' },
+    })
+    whoop.state.onToken = () => json(400, { error: 'invalid_client' })
+    expect((await call('GET', DAYS, alice)).status).toBe(503)
+    expect(storedSecret()?.refresh).toBe('refresh-1')
+    expect(kinds().map(([kind]) => kind)).not.toContain('whoop.refresh_revoked')
+  })
+
   it('keeps the tokens on a 5xx or network failure and answers 502', async () => {
     await connect()
     clock += 2 * 3600_000
@@ -723,8 +758,7 @@ describe('WHOOP refresh and days', () => {
     })
     whoop.state.onToken = () => Promise.reject(new TypeError('timeout'))
     expect((await call('GET', DAYS, alice)).status).toBe(502)
-    // A non-invalid_grant 4xx (a client misconfiguration) keeps them too.
-    whoop.state.onToken = () => json(401, { error: 'invalid_client' })
+    whoop.state.onToken = () => json(429, { error: 'rate_limited' })
     expect((await call('GET', DAYS, alice)).status).toBe(502)
     expect(storedSecret()?.refresh).toBe('refresh-1')
     whoop.state.onToken = null

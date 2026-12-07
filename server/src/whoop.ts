@@ -356,6 +356,7 @@ interface PendingState {
 const notConfigured = () => new HttpError(503, 'whoop_not_configured')
 const unavailable = () => new HttpError(502, 'whoop_unavailable')
 const notConnected = () => new HttpError(409, 'whoop_not_connected')
+const misconfigured = () => new HttpError(503, 'whoop_misconfigured')
 const invalidState = () => new HttpError(400, 'invalid_state')
 const exchangeFailed = () => new HttpError(502, 'whoop_exchange_failed')
 
@@ -520,15 +521,16 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
         throw unavailable()
       }
       if (result.status === 400 || result.status === 401) {
-        if (obj(result.body)?.error === 'invalid_grant') {
-          // The refresh token is dead (revoked in WHOOP, or rotated away): forget it.
-          transaction(db, () => {
-            if (deleteRowIf.run(userId, current.nonce).changes === 1)
-              recordAudit(db, iso(now()), userId, 'whoop.refresh_revoked')
-          })
-          throw notConnected()
-        }
-        throw unavailable()
+        // Our own client credentials are wrong: the refresh token may well be fine, keep it.
+        if (obj(result.body)?.error === 'invalid_client') throw misconfigured()
+        // Anything else (invalid_grant, token_inactive, no body…) means the refresh token is dead:
+        // revoked in WHOOP, or rotated away by a refresh whose answer never reached us. Forget it,
+        // so the owner is told to reconnect instead of seeing errors forever.
+        transaction(db, () => {
+          if (deleteRowIf.run(userId, current.nonce).changes === 1)
+            recordAudit(db, iso(now()), userId, 'whoop.refresh_revoked')
+        })
+        throw notConnected()
       }
       const next = result.status === 200 ? tokenSet(result.body) : null
       if (next === null) throw unavailable()

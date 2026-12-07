@@ -51,7 +51,9 @@ const errorDescriptions = {
   429: 'Too many attempts',
   500: 'Internal error',
   502: 'WHOOP could not be reached or answered unexpectedly (whoop_unavailable)',
-  503: 'WHOOP is not set up on this server (whoop_not_configured)',
+  503:
+    'WHOOP is not set up on this server (whoop_not_configured), or WHOOP refused its client ' +
+    'credentials (whoop_misconfigured)',
 }
 type ErrorStatus = keyof typeof errorDescriptions
 
