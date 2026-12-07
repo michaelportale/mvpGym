@@ -7,11 +7,13 @@
 #   APPLE_TEAM   the Apple developer team ID used for signing
 # The upload uses the Apple account signed in to Xcode. app/app.json is changed only for the
 # build and always restored, so the server address never reaches git. The build number is the
-# UTC time (YYYYMMDDHHMM), so each upload is higher than the last.
+# UTC time (YYYYMMDDHHMM), so each upload is higher than the last. APP_VARIANT=production makes
+# app/app.config.ts keep the store bundle ID and name; any other build gets the `.dev` variant.
 set -eu
 setopt pipefail
 
 ROOT=${0:A:h:h:h}
+BUNDLE_ID=io.github.michaelportale.opengym
 cd "$ROOT"
 [[ -f .deploy.env ]] && source ./.deploy.env
 : "${SERVER_URL:?set SERVER_URL in .deploy.env}"
@@ -38,6 +40,7 @@ node -e '
 ' app/app.json "$SERVER_URL" "$BUILD"
 
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 # CocoaPods fails without a UTF-8 locale
+export APP_VARIANT=production # the store bundle ID, not the .dev one (app/app.config.ts)
 (cd app && npm ci --silent --no-audit --no-fund && npx expo prebuild --platform ios --clean)
 
 ARCHIVE="$OUT/mvpGym-$BUILD.xcarchive"
@@ -49,6 +52,8 @@ xcodebuild -workspace app/ios/mvpGym.xcworkspace -scheme mvpGym -configuration R
 
 built=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleVersion' "$ARCHIVE/Info.plist")
 [[ $built == "$BUILD" ]] || { say "archive has build $built, expected $BUILD"; exit 1; }
+bundle=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleIdentifier' "$ARCHIVE/Info.plist")
+[[ $bundle == "$BUNDLE_ID" ]] || { say "archive has bundle ID $bundle, expected $BUNDLE_ID"; exit 1; }
 config=$(find "$ARCHIVE/Products/Applications" -name app.config | head -1)
 grep -qF "\"serverUrl\":\"$SERVER_URL\"" "$config" || { say "server address missing from build"; exit 1; }
 say "archived: $ARCHIVE"
