@@ -298,7 +298,16 @@ Backups: a launchd job (03:30, run on wake if missed) takes a `VACUUM INTO` snap
 `scripts/backup.ts`, checks it with `scripts/restore-check.ts`, keeps 30 locally and copies it to
 iCloud Drive (30 kept), and posts a macOS notification on failure. A restore drill (start the
 server on a copied snapshot, compare row counts with live) is run when the host changes.
-Litestream is a possible later upgrade. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
+Litestream is a possible later upgrade.
+
+Shipping: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
+locally (production dependencies), copies it to the host, takes a backup, points the launchd
+agent at it, restarts and checks `/openapi.json`; on failure it restores the previous release and
+says to restore the backup if a migration ran. It keeps three releases.
+`scripts/deploy/build-testflight.sh [--no-upload]` archives the app with the server address and a
+UTC-time build number written into `app/app.json` for the build only, checks both in the archive,
+and uploads with the Xcode account. Both read host, address and team from the git-ignored
+`.deploy.env`. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
 workflow will build the iOS app and upload it to TestFlight.
 
 ## Independent app and data import
