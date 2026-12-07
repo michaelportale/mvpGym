@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   acceptPlanSwap,
   addDrop,
+  addExercise,
   completeSet,
   editSet,
   loadHint,
   missingItems,
   previewPlanSwap,
+  removeExercise,
   setStation,
   swapInWorkout,
   undo,
@@ -434,5 +436,37 @@ describe('the swap record follows the swapped rows (PR #16 review)', () => {
       [DB_BENCH, DB_BENCH],
     ])
     expect(missingItems(s.engine.view(), workoutId, s.store)).toEqual([])
+  })
+
+  it('undoing a swap forgets it, so the exercise added later has no item', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH }])
+    const workoutId = start(s.engine, routineId)
+    const ids = view(s.engine, workoutId).groups[0]?.sets.map((set) => set.id) ?? []
+    const swapped = swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    if (swapped.status !== 'saved') throw new Error(swapped.status)
+    expect(undo(s.engine, swapped.undo, { newId }, { now, store: s.store }).status).toBe('saved')
+    expect(ids.map((id) => s.store.swappedFrom(id))).toEqual(ids.map(() => null))
+    expect(
+      addExercise(s.engine, workoutId, DB_BENCH, { newId }, { now, store: s.store }).status,
+    ).toBe('saved')
+    expect(items(s, workoutId)).toEqual([
+      [BENCH, BENCH],
+      [DB_BENCH, null],
+    ])
+  })
+
+  it('undoing a delete of swapped sets keeps them swapped', () => {
+    const s = onDb()
+    const { routineId, itemIds } = routine(s.engine, [{ exerciseId: BENCH }, { exerciseId: SQUAT }])
+    const workoutId = start(s.engine, routineId)
+    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const first = view(s.engine, workoutId, s.store).groups[0]?.sets[0]?.id ?? ''
+    const removed = removeExercise(s.engine, workoutId, first, { now, store: s.store })
+    if (removed.status !== 'saved') throw new Error(removed.status)
+    expect(undo(s.engine, removed.undo, { newId }, { now, store: s.store }).status).toBe('saved')
+    const [group] = view(s.engine, workoutId, s.store).groups
+    expect(group?.sets[0]?.id).not.toBe(first)
+    expect(group?.item?.id).toBe(itemIds[0])
   })
 })

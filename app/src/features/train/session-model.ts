@@ -104,6 +104,8 @@ export interface UndoToken {
   ops: UndoOp[]
   /** S1: device-local drafts the action cleared, so Undo can put them back. */
   drafts?: Draft[]
+  /** C2: sets whose swap record this action wrote, so Undo can forget it. */
+  swapped?: string[]
 }
 
 export type Saved = { status: 'saved'; undo: UndoToken }
@@ -779,10 +781,37 @@ export function undo(
     })
     if (result.status === 'saved') {
       settleRest(engine.view(), opts.store, token.workoutId)
+      settleSwaps(opts.store, token, ids)
       restoreDrafts(engine.view(), opts, token, ids)
     }
     return result
   })
+}
+
+/**
+ * C2 after an undo: an undone swap forgets its record; a set put back under a new id keeps the
+ * record of the set it replaces; a set the undo removed has none.
+ */
+function settleSwaps(
+  store: SessionStore | undefined,
+  token: UndoToken,
+  ids: ReadonlyMap<string, string>,
+): void {
+  if (store === undefined) return
+  try {
+    store.transaction(() => {
+      store.clearSwaps([
+        ...(token.swapped ?? []),
+        ...token.ops.flatMap((op) => (op.kind === 'added' ? [op.id] : [])),
+      ])
+      for (const [before, after] of ids) {
+        const from = store.swappedFrom(before)
+        if (from !== null) store.recordSwap(token.workoutId, [after], from)
+      }
+    })
+  } catch {
+    // The record is device-local and best effort; without it the block maps by its exercise.
+  }
 }
 
 /** After an undo: put back the cleared drafts and keep the open editor's values (S1). */
@@ -2062,11 +2091,12 @@ export function swapInWorkout(
           open.map((row) => row.id),
         )
       try {
-        opts.store?.recordSwap(
+        const recorded = opts.store?.recordSwap(
           workoutId,
           open.map((row) => row.id),
           fromExerciseId,
         )
+        if (recorded !== undefined && recorded.length > 0) result.undo.swapped = recorded
       } catch {
         // The hint is a convenience; the empty load is the guard (S20).
       }
