@@ -3,15 +3,26 @@ import { useEffect, useState } from 'react'
 import { AppState, StyleSheet, View } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { AppProvider } from './src/app-context.tsx'
+import { holdExpoSplash } from './src/native/expo-splash.ts'
+import { bootBehindSplash } from './src/native/splash.ts'
 import { Navigator } from './src/nav/Navigator.tsx'
 import { createAppHost } from './src/platform.ts'
 import { LoginScreen } from './src/screens/LoginScreen.tsx'
 import { useSyncStatus } from './src/sync/use-sync-status.ts'
 import { colors } from './src/theme/tokens.ts'
 
+// At module scope, before the first render (expo-splash-screen's advice). The splash goes once
+// App's first frame has committed (the effect below), when boot throws, or at the failsafe.
+const splash = holdExpoSplash()
+
 export default function App() {
-  const [host] = useState(createAppHost)
+  // Boot: open the SQLite replica and build the sync host, both synchronous.
+  const [host] = useState(() => bootBehindSplash(splash, createAppHost))
   const status = useSyncStatus(host)
+
+  useEffect(() => {
+    splash.release()
+  }, [])
 
   useEffect(() => {
     host.requestSync()

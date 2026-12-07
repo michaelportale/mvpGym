@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ViewInstance } from 'react-native'
 import { friendCodeLabel } from '../../a11y/labels.ts'
 import { useAnnouncer, useNow, useView } from '../../app-context.tsx'
-import { shareText } from '../../native/share.ts'
+import { shareText, shareViewImage } from '../../native/share.ts'
 import { appApi } from '../../platform.ts'
 import { deviceOffset, whenText } from '../../time-words.ts'
 import { Button, Card, confirm, Empty, Screen, Text, TextField } from '../../ui/index.ts'
@@ -41,6 +42,7 @@ export function FriendsScreen() {
   const [typed, setTyped] = useState('')
   const [typedError, setTypedError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const cardRef = useRef<ViewInstance>(null)
   const refresh = useCallback(() => {
     void listFriends(appApi()).then(setLoad)
   }, [])
@@ -99,12 +101,12 @@ export function FriendsScreen() {
         <Text variant="secondary" tone="secondary">
           Friends see this card and nothing else: no sets, notes or body data.
         </Text>
-        <ShareCard view={cardView(mine, unit, name, offset)} />
+        <ShareCard ref={cardRef} view={cardView(mine, unit, name, offset)} />
         <Button
           variant="secondary"
           title="Share card"
-          accessibilityHint="Opens the share sheet with your card as text"
-          onPress={() => void shareText(cardShareText(mine, unit, name, offset))}
+          accessibilityHint="Opens the share sheet with a picture of your card"
+          onPress={() => void shareViewImage(cardRef, cardShareText(mine, unit, name, offset))}
         />
       </Card>
       <Card>
