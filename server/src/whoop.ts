@@ -514,10 +514,18 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
     })
   }
 
-  /** A usable token response, or null. Requires every requested scope. */
-  function tokenSet(body: unknown): { secret: WhoopSecret; expiresAt: number } | null {
+  /**
+   * A usable token response, or null. Requires every requested scope. A refresh passes the stored
+   * scope as `kept`, used only when the answer leaves `scope` out entirely: dropping a rotated pair
+   * over a missing field would kill the old refresh token too.
+   */
+  function tokenSet(
+    body: unknown,
+    kept?: string,
+  ): { secret: WhoopSecret; expiresAt: number } | null {
     const t = obj(body)
-    const scope = typeof t?.scope === 'string' ? t.scope : ''
+    const scope =
+      typeof t?.scope === 'string' ? t.scope : t?.scope === undefined && kept ? kept : ''
     const granted = new Set(scope.split(' '))
     if (
       typeof t?.access_token !== 'string' ||
@@ -567,7 +575,7 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
         })
         throw notConnected()
       }
-      const next = result.status === 200 ? tokenSet(result.body) : null
+      const next = result.status === 200 ? tokenSet(result.body, current.secret.scope) : null
       if (next === null) throw unavailable()
       // Persist the rotated pair before anyone uses the new access token.
       const row = sealed(cfg, userId, next.secret, next.expiresAt)

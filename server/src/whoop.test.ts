@@ -750,6 +750,39 @@ describe('WHOOP refresh and days', () => {
     }
   })
 
+  it('keeps the stored scope when a refresh answer leaves scope out, and uses the new pair', async () => {
+    await connect()
+    clock += 2 * 3600_000
+    whoop.state.onToken = () => {
+      whoop.state.live.add('access-9')
+      return json(200, {
+        access_token: 'access-9',
+        refresh_token: 'refresh-9',
+        expires_in: 3600,
+        token_type: 'bearer',
+      })
+    }
+    expect((await call('GET', DAYS, alice)).status).toBe(200)
+    expect(storedSecret()).toEqual({ access: 'access-9', refresh: 'refresh-9', scope: ALL_SCOPES })
+    const bearers = whoop.state.calls
+      .filter((c) => c.url.startsWith(WHOOP_API))
+      .map((c) => c.bearer)
+    expect(bearers.every((b) => b === 'access-9')).toBe(true)
+
+    // A scope that is present but narrower is still refused, and the stored pair is kept.
+    clock += 2 * 3600_000
+    whoop.state.onToken = () =>
+      json(200, {
+        access_token: 'access-10',
+        refresh_token: 'refresh-10',
+        expires_in: 3600,
+        token_type: 'bearer',
+        scope: 'offline',
+      })
+    expect((await call('GET', DAYS, alice)).status).toBe(502)
+    expect(storedSecret()?.refresh).toBe('refresh-9')
+  })
+
   it('keeps the tokens on invalid_client and answers 503 whoop_misconfigured', async () => {
     await connect()
     clock += 2 * 3600_000
