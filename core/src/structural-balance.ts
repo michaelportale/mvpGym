@@ -23,6 +23,13 @@ export const BALANCE_LIFTS: Readonly<Record<LiftGroup, readonly string[]>> = {
   press: ['Standing_Military_Press', 'Barbell_Shoulder_Press', 'Seated_Barbell_Military_Press'],
 }
 
+/**
+ * Groups whose lifts load differently (a barbell against a cable stack). They take the first lift
+ * in list order that has an estimate rather than the heaviest, so a barbell row is always used
+ * over a cable row when both exist. Other groups' lifts load alike and take the heaviest.
+ */
+const FIRST_WITH_DATA: ReadonlySet<LiftGroup> = new Set(['row'])
+
 const GROUP_WORDS: Readonly<Record<LiftGroup, string>> = {
   bench: 'bench press',
   row: 'row',
@@ -162,6 +169,7 @@ function bestSide(
     }
     if (kg !== null && (best === null || kg > best.e1rmKg))
       best = { exerciseId: id, name: exercise.name, e1rmKg: kg }
+    if (best !== null && FIRST_WITH_DATA.has(group)) return best
   }
   return best
 }

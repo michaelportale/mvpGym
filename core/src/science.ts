@@ -362,7 +362,7 @@ export const REGISTER: Register = {
   },
   'structural-balance': {
     claim:
-      'Strength ratios divide best estimated 1-rep maxes from the last 12 weeks on matching lifts only: barbell bench press, barbell or seated cable row, pull-up with body weight, barbell back squat, barbell deadlift and barbell overhead press. Overhead press ratios show the number with no verdict.',
+      'Strength ratios divide best estimated 1-rep maxes from the last 12 weeks on matching lifts only: barbell bench press, barbell row (seated cable row only when there is no barbell row), pull-up with body weight, barbell back squat, barbell deadlift and barbell overhead press. Overhead press ratios show the number with no verdict.',
     reason: 'Comparing related lifts can show one lagging behind the other.',
     ...convention,
     inference:

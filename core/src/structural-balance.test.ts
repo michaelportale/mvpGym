@@ -129,8 +129,8 @@ describe('structuralBalance', () => {
     expect(ratio?.band).toBe('balanced')
   })
 
-  it('uses the better of the mapped rows and the best e1RM over the window', () => {
-    const ratios = structuralBalance(
+  it('prefers the barbell row over the cable row and takes the best e1RM over the window', () => {
+    const both = structuralBalance(
       [
         workout(10, [set(BENCH, 90), set(ROW, 80)]),
         workout(2, [set(BENCH, 100), set(CABLE_ROW, 110)]),
@@ -139,10 +139,75 @@ describe('structuralBalance', () => {
       [],
       opts,
     )
-    const ratio = byId(ratios, 'bench-row')
+    const ratio = byId(both, 'bench-row')
     expect(ratio?.top.e1rmKg).toBe(100)
-    expect(ratio?.bottom).toMatchObject({ exerciseId: CABLE_ROW, e1rmKg: 110 })
-    expect(ratio?.value).toBe(0.91)
+    expect(ratio?.bottom).toMatchObject({ exerciseId: ROW, e1rmKg: 80 })
+    expect(ratio?.value).toBe(1.25)
+    const cableOnly = structuralBalance(
+      [workout(2, [set(BENCH, 100), set(CABLE_ROW, 110)])],
+      lookup,
+      [],
+      opts,
+    )
+    expect(byId(cableOnly, 'bench-row')?.bottom).toMatchObject({ exerciseId: CABLE_ROW })
+  })
+
+  it('takes the best of equal-loading variants: competition bench, full squat, sumo deadlift', () => {
+    const ratios = structuralBalance(
+      [
+        workout(3, [
+          set(BENCH, 90),
+          set('Bench_Press_-_Powerlifting', 100),
+          set(SQUAT, 120),
+          set('Barbell_Full_Squat', 130),
+          set(DEADLIFT, 150),
+          set('Sumo_Deadlift', 160),
+          set('Seated_Barbell_Military_Press', 65),
+          set('Barbell_Shoulder_Press', 60),
+        ]),
+      ],
+      lookup,
+      [],
+      opts,
+    )
+    expect(byId(ratios, 'bench-squat')?.top.exerciseId).toBe('Bench_Press_-_Powerlifting')
+    expect(byId(ratios, 'bench-squat')?.bottom.exerciseId).toBe('Barbell_Full_Squat')
+    expect(byId(ratios, 'squat-deadlift')).toMatchObject({
+      value: 0.81,
+      bottom: { exerciseId: 'Sumo_Deadlift', e1rmKg: 160 },
+    })
+    expect(byId(ratios, 'press-bench')).toMatchObject({
+      value: 0.65,
+      top: { exerciseId: 'Seated_Barbell_Military_Press' },
+    })
+  })
+
+  it('weighted pull-ups add their load to body weight', () => {
+    const ratios = structuralBalance(
+      [workout(2, [set(BENCH, 120), set('Weighted_Pull_Ups', 30), set(PULLUP, 10)])],
+      lookup,
+      [weighIn('2026-12-01', 90)],
+      opts,
+    )
+    expect(byId(ratios, 'bench-pullup')?.bottom).toMatchObject({
+      exerciseId: 'Weighted_Pull_Ups',
+      e1rmKg: 120,
+    })
+    expect(byId(ratios, 'bench-pullup')?.value).toBe(1)
+  })
+
+  it('reads lb sets and an lb weigh-in in kg', () => {
+    const lb = (exerciseId: string, value: number | null) =>
+      set(exerciseId, null, { load: value === null ? null : { value, unit: 'lb' } })
+    const ratios = structuralBalance(
+      [workout(2, [lb(BENCH, 225), lb(ROW, 225), lb(PULLUP, null)])],
+      lookup,
+      [{ day: '2026-12-01', load: { value: 225, unit: 'lb' } }],
+      opts,
+    )
+    expect(byId(ratios, 'bench-row')?.value).toBe(1)
+    expect(byId(ratios, 'bench-pullup')?.value).toBe(1)
+    expect(byId(ratios, 'bench-row')?.top.e1rmKg).toBeCloseTo(102.06, 2)
   })
 
   it('ignores warm-ups, undone sets, open workouts and anything outside 12 weeks', () => {
