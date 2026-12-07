@@ -37,7 +37,7 @@ if ssh "$DEPLOY_HOST" "test -d ~/'$G'/releases/$SHA"; then
   say "release $SHA is already on the host"
 else
   ssh "$DEPLOY_HOST" "mkdir -p ~/'$G'/releases/$SHA.partial"
-  rsync -a "$STAGE/" "$DEPLOY_HOST:${G// /\\ }/releases/$SHA.partial/"
+  rsync -a --delete "$STAGE/" "$DEPLOY_HOST:${G// /\\ }/releases/$SHA.partial/"
   ssh "$DEPLOY_HOST" "mv ~/'$G'/releases/$SHA.partial ~/'$G'/releases/$SHA"
 fi
 
