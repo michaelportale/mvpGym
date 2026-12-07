@@ -66,6 +66,9 @@ export function AgentChangesScreen() {
             <Text tone="secondary">
               {`By ${row.who}${row.when === null ? '' : `, ${whenText(row.when, offset)}`}${row.reverted ? ' · undone' : ''}`}
             </Text>
+            {row.reason !== null && (
+              <Text accessibilityLabel={`Agent's reason: ${row.reason}`}>{`“${row.reason}”`}</Text>
+            )}
             {messages[row.id] !== undefined && (
               <Text accessibilityLiveRegion="polite">{messages[row.id]}</Text>
             )}

@@ -14,6 +14,8 @@ export interface AgentMutation {
   appliedAt: string | null
   appliedSeq: number
   revertedAt: string | null
+  /** Why the agent made the change, in its own words; null when it gave none. */
+  reason: string | null
 }
 
 export interface AgentChangeRow {
@@ -25,6 +27,8 @@ export interface AgentChangeRow {
   when: string | null
   reverted: boolean
   canRevert: boolean
+  /** The agent's reason, shown as given; null when it gave none. */
+  reason: string | null
 }
 
 export const REVIEW_LIMIT = 50
@@ -48,6 +52,8 @@ export async function listAgentMutations(
         appliedAt: typeof m.appliedAt === 'string' ? m.appliedAt : null,
         appliedSeq: m.appliedSeq,
         revertedAt: typeof m.revertedAt === 'string' ? m.revertedAt : null,
+        // Older servers send no reason; anything but a non-blank string reads as none.
+        reason: typeof m.reason === 'string' && m.reason.trim() !== '' ? m.reason : null,
       },
     ]
   })
@@ -65,6 +71,7 @@ export function agentChangeRows(
     when: m.appliedAt,
     reverted: m.revertedAt !== null,
     canRevert: m.revertedAt === null,
+    reason: m.reason,
   }))
 }
 
