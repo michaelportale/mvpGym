@@ -76,6 +76,7 @@ import {
   type EditorValues,
   type Entry,
   type ExerciseGroup,
+  editorSetGone,
   editSet,
   finishDecision,
   finishWorkout,
@@ -249,7 +250,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     }
     if (!('undo' in result)) {
       // A gone set's editor has nothing left to edit: close it, then say why.
-      if (result.status === 'gone') closeEditor()
+      if (result.status === 'gone' && editorSetGone(engine.view(), editing)) closeEditor()
       const message = REFUSED_TEXT[result.status]
       announcer.say(message)
       setError(message)
