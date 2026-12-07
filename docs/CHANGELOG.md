@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Training defaults, assisted PRs, dev build
+
+- Settings → Training defaults edits rest, burst rest, bar weight and plate sizes through `updateSettings`, validated like the settings schema with inline errors; blank uses the default. The session plate line uses the saved plate sizes (converted into the load's unit), and a new rest-pause item starts from the saved burst rest.
+- Assisted exercises earn an `assistance` PR (least assistance; lower is better). A reps PR on an assisted exercise needs the same or less assistance than the standing record, and heavier assistance never earns a load PR. The finish summary, friend card, workout detail and MCP lift stats show it; the OpenAPI friend card `metric` enum gains `assistance`.
+- `app/app.config.ts`: unless `APP_VARIANT=production`, the bundle ID gains `.dev` and the name " Dev", so a dev build installs beside the TestFlight app. `build-testflight.sh` builds the production variant and fails unless the archive's `CFBundleIdentifier` is `io.github.michaelportale.opengym`.
+- Settings → Security lists your own events from `GET /v1/audit`, newest first: sign-ins, failed sign-ins, agent token events and the rest.
+
 ## 2026-12-07 — Apple Health
 
 - The app adds the HealthKit bridge `@kingstinct/react-native-healthkit` 16.2.0 with its peer `react-native-nitro-modules` 0.37.2 (owner-approved, exact pins). Its config plugin adds the `com.apple.developer.healthkit` entitlement (no background delivery) and the two Health usage strings.
