@@ -28,7 +28,7 @@ export interface RowBackend {
   recordChange(table: TrainingTable, id: string, op: 'put' | 'delete'): void
 }
 
-export type TrainingStoreErrorCode = 'row_not_found' | 'id_taken' | 'in_use'
+export type TrainingStoreErrorCode = 'row_not_found' | 'id_taken' | 'in_use' | 'duplicate_name'
 
 export class TrainingStoreError extends Error {
   readonly code: TrainingStoreErrorCode
@@ -49,11 +49,28 @@ export function rejectionOf(error: unknown): { status: 400 | 404 | 409; code: st
   return null
 }
 
+/** The form two supplement names are compared in: trimmed, case-insensitive. */
+export function supplementNameKey(name: unknown): string {
+  return String(name).trim().toLowerCase()
+}
+
 export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
   function read(table: TrainingTable, id: string): TrainingRow {
     const state = backend.get(table, id)
     if (!state || state.deletedAt !== null) throw new TrainingStoreError('row_not_found')
     return state.row
+  }
+
+  /** A supplement's name is unique among the user's live supplements, ignoring case and spaces. */
+  function validateUnique(table: TrainingTable, row: TrainingRow) {
+    if (table !== 'supplements') return
+    const key = supplementNameKey(row.name)
+    if (
+      backend
+        .list(table)
+        .some((other) => other.id !== row.id && supplementNameKey(other.name) === key)
+    )
+      throw new TrainingStoreError('duplicate_name')
   }
 
   function validateLinks(table: TrainingTable, row: TrainingRow, before?: TrainingRow) {
@@ -127,12 +144,14 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
     create(table, row) {
       if (backend.get(table, row.id)) throw new TrainingStoreError('id_taken')
       validateLinks(table, row)
+      validateUnique(table, row)
       backend.insert(table, row)
       backend.recordChange(table, row.id, 'put')
     },
     update(table, row) {
       const before = read(table, row.id)
       validateLinks(table, row, before)
+      validateUnique(table, row)
       backend.write(table, row)
       backend.recordChange(table, row.id, 'put')
     },

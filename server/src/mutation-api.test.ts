@@ -550,3 +550,14 @@ it('refuses to delete an exercise a routine still uses with in_use', async () =>
   expect(response.status).toBe(409)
   expect(await response.json()).toEqual({ error: 'in_use' })
 })
+
+it('refuses a supplement named like a live one with duplicate_name, per owner', async () => {
+  await accepted(await mutate('createSupplement', { id: id(60), name: 'Creatine' }))
+  const response = await mutate('createSupplement', { id: id(61), name: '  CREATINE ' })
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: 'duplicate_name' })
+  // Another owner's list and a removed supplement do not block the name.
+  await accepted(await mutate('createSupplement', { id: id(62), name: 'Creatine' }, bob))
+  await accepted(await mutate('deleteSupplement', { id: id(60) }))
+  await accepted(await mutate('createSupplement', { id: id(63), name: 'creatine' }))
+})

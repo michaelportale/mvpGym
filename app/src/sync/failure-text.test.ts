@@ -48,6 +48,13 @@ describe('failureText', () => {
     }
   })
 
+  it('says a held supplement clashes with a name already on the list', () => {
+    const args = { id: W, name: 'Creatine' }
+    expect(failureText(held('createSupplement', args, 'duplicate_name'), view)).toBe(
+      'New supplement: Creatine: that name is already on your list.',
+    )
+  })
+
   it('names a held set by its position, exercise, load and reps', () => {
     const args = {
       id: S,

@@ -19,6 +19,7 @@ const REASONS: Readonly<Record<string, string>> = {
   mutation_conflict: 'the server already has a different change under the same name',
   id_taken: 'the server already has that item',
   in_use: 'the server refused it (it is still in use elsewhere)',
+  duplicate_name: 'that name is already on your list',
   payload_too_large: 'the server refused it (it was too large)',
   replay_error: 'it could not be applied on this phone',
 }

@@ -110,4 +110,21 @@ describe('createTrainingTx', () => {
     expect(() => tx.update('sets', { ...set('s1', 'w', 0), reps: 5 })).not.toThrow()
     expect(codeOf(() => tx.update('sets', set('s1', 'w', 0, 'ex2')))).toBe('row_not_found')
   })
+
+  it('refuses a supplement named like a live one, ignoring case and spaces', () => {
+    const { backend } = memoryBackend()
+    const tx = createTrainingTx(backend, NOW)
+    tx.create('supplements', { id: 'a', name: 'Creatine' })
+    expect(codeOf(() => tx.create('supplements', { id: 'b', name: '  creatine ' }))).toBe(
+      'duplicate_name',
+    )
+    tx.create('supplements', { id: 'c', name: 'Fish oil' })
+    expect(codeOf(() => tx.update('supplements', { id: 'c', name: 'CREATINE' }))).toBe(
+      'duplicate_name',
+    )
+    // Keeping or recasing its own name is fine; a removed supplement frees its name.
+    expect(codeOf(() => tx.update('supplements', { id: 'a', name: 'creatine' }))).toBeUndefined()
+    tx.remove('supplements', 'a')
+    expect(codeOf(() => tx.create('supplements', { id: 'd', name: 'Creatine' }))).toBeUndefined()
+  })
 })

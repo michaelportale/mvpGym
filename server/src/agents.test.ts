@@ -566,6 +566,23 @@ describe('F10 agent review and revert', () => {
     ).not.toBeNull()
   })
 
+  it('revert refuses to restore a supplement whose name was taken since', async () => {
+    const coach = await mintToken(alice, ['nutrition:write'])
+    const supplementId = newId()
+    await mutate(coach.token, 'createSupplement', { id: supplementId, name: 'Magnesium' })
+    const removal = newId()
+    await mutate(coach.token, 'deleteSupplement', { id: supplementId }, removal)
+    const again = newId()
+    expect((await mutate(alice, 'createSupplement', { id: again, name: 'magnesium' })).status).toBe(
+      200,
+    )
+    expect(await call('POST', `/v1/agent-mutations/${removal}/revert`, alice)).toEqual({
+      status: 409,
+      body: { error: 'revert_conflict', table: 'supplements', rowId: again },
+    })
+    expect(bodyOf('supplements', supplementId)?.deletedAt).not.toBeNull()
+  })
+
   it('reverts an agent create by archiving the row, and an agent delete by restoring it', async () => {
     const agent = await mintToken(alice, ['workouts:write', 'workouts:delete'])
     const workoutId = newId()

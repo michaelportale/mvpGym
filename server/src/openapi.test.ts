@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { SYNCED_TABLES, trainingMutations } from '@gym-next/core'
+import { MUTATION_ERRORS, SYNCED_TABLES, trainingMutations } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { openApi } from './openapi.ts'
@@ -266,7 +266,7 @@ describe('OpenAPI', () => {
     expect(doc.components.schemas.Error).toEqual({
       type: 'object',
       properties: {
-        error: { type: 'string' },
+        error: { type: 'string', description: expect.stringContaining('409') },
         scope: { type: 'string', description: expect.any(String) },
         table: { type: 'string', description: expect.any(String) },
         rowId: { type: 'string', description: expect.any(String) },
@@ -451,5 +451,12 @@ describe('OpenAPI', () => {
       'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
         '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`.',
     )
+  })
+
+  it('names every code a mutation can be refused with', () => {
+    const doc = openApi(false)
+    const error = doc.components.schemas.Error as { properties: { error: { description: string } } }
+    for (const code of Object.values(MUTATION_ERRORS).flat())
+      expect(error.properties.error.description).toContain(code)
   })
 })

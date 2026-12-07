@@ -50,6 +50,11 @@ const errorDescriptions = {
 }
 type ErrorStatus = keyof typeof errorDescriptions
 
+const ERROR_CODES =
+  'A stable code. A mutation can be refused with 400 invalid_input, invalid_json or ' +
+  'unknown_mutation; 404 row_not_found; 409 id_taken, in_use, mutation_conflict or ' +
+  'duplicate_name (a live supplement already has that name, ignoring case and surrounding ' +
+  'spaces); or 413 payload_too_large'
 const jsonErrors = [400, 413, 415] as const
 const writeErrors = [...jsonErrors, 401, 403, 404, 409] as const
 const noStore = { 'Cache-Control': { schema: { type: 'string', const: 'no-store' } } } as const
@@ -162,7 +167,7 @@ export function openApi(passkeysEnabled: boolean) {
   schemas.Error = {
     type: 'object',
     properties: {
-      error: string,
+      error: { ...string, description: ERROR_CODES },
       scope: { ...string, description: 'On 403: the scope or action the credential lacks' },
       table: { ...string, description: 'On 409 revert_conflict: the table of the blocking row' },
       rowId: { ...string, description: 'On 409 revert_conflict: the ID of the blocking row' },
