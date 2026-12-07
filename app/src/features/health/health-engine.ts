@@ -282,15 +282,15 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
 
     async status() {
       const state = store.state()
-      let write: HealthStatus['write'] = 'unknown'
+      let access: HealthStatus['access'] = { workouts: 'unknown', bodyMass: 'unknown' }
       if (state.enabled) {
         try {
-          write = await port.writeAccess()
+          access = await port.writeAccess()
         } catch {
-          write = 'unknown'
+          // Unknown, not off: the status read never throws.
         }
       }
-      return statusOf(state, store.links(), write)
+      return statusOf(state, store.links(), access)
     },
   }
 }

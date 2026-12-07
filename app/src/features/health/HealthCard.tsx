@@ -3,7 +3,12 @@ import { Alert } from 'react-native'
 import { useAnnouncer, useHost, useViewVersion } from '../../app-context.tsx'
 import { appHealth } from '../../platform.ts'
 import { Button, Card, ListRow, Text } from '../../ui/index.ts'
-import { HEALTH_UNAVAILABLE, type HealthStatus, statusLines } from './health-status.ts'
+import {
+  enableOutcome,
+  HEALTH_UNAVAILABLE,
+  type HealthStatus,
+  statusLines,
+} from './health-status.ts'
 
 /** Settings → Apple Health (B2): the switch, what was sent, and Retry. */
 export function HealthCard() {
@@ -50,9 +55,9 @@ export function HealthCard() {
     if (!status.on) {
       // Asked here, in Settings, never on a workout screen.
       await act(() => health.enable())
-      const next = await health.status()
-      if (next.on) announcer.success('Apple Health on')
-      else announcer.failure('Apple Health not turned on')
+      const outcome = enableOutcome(await health.status())
+      if (outcome.ok) announcer.success(outcome.message)
+      else announcer.failure(outcome.message)
       return
     }
     const remove = await askTurnOff()

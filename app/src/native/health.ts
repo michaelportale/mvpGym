@@ -4,7 +4,16 @@
 // the tests drive.
 import type { Load } from '@gym-next/core'
 
-export type HealthWriteAccess = 'on' | 'off' | 'unknown'
+export type HealthAccessState = 'on' | 'off' | 'unknown'
+
+/**
+ * Write access per type, as HealthKit reports it. Read access is not here: HealthKit never tells
+ * an app whether reading was allowed (a denial just looks like no data).
+ */
+export interface HealthWriteAccess {
+  workouts: HealthAccessState
+  bodyMass: HealthAccessState
+}
 
 /** Apple's sync identifier prefix for everything this app writes. */
 export const SYNC_ID_PREFIX = 'mvpgym-'
@@ -57,7 +66,7 @@ export class HealthAnchorError extends Error {
 export interface HealthPort {
   /** Asks for write workout + body mass and read body mass. Rejects when the request fails. */
   requestAccess(): Promise<void>
-  /** Write access as HealthKit reports it (read denial is not detectable). */
+  /** Write access per type as HealthKit reports it (read denial is not detectable). */
   writeAccess(): Promise<HealthWriteAccess>
   /** Saves with sync id and version metadata; Health keeps one object per sync id. */
   saveWorkout(workout: HealthWorkoutSave): Promise<void>
@@ -88,7 +97,8 @@ export interface FakeHealth extends HealthPort {
   addSample(sample: BodyMassSample): void
   /** Deletes a sample in Health; the next anchored query reports it once. */
   deleteSample(id: string): void
-  write: HealthWriteAccess | Error
+  /** What writeAccess answers, or rejects with. */
+  access: HealthWriteAccess | Error
   /** Methods that reject. */
   failing: Set<string>
   /** While set, every save waits for it. */
@@ -115,7 +125,7 @@ export function createFakeHealth(): FakeHealth {
       gone.add(id)
       deletedSince.push(id)
     },
-    write: 'on',
+    access: { workouts: 'on', bodyMass: 'on' },
     failing: new Set(),
     gate: null,
     badAnchor: false,
@@ -126,8 +136,8 @@ export function createFakeHealth(): FakeHealth {
     },
     async writeAccess() {
       fake.calls.push('writeAccess')
-      if (fake.write instanceof Error) throw fake.write
-      return fake.write
+      if (fake.access instanceof Error) throw fake.access
+      return fake.access
     },
     async saveWorkout(workout) {
       fake.calls.push(`saveWorkout ${workout.syncId}@${workout.version}`)

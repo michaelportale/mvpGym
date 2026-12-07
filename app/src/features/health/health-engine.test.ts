@@ -85,7 +85,7 @@ describe('health engine', () => {
     expect(port.calls).toEqual([])
     expect(status).toEqual({
       on: false,
-      write: 'unknown',
+      access: { workouts: 'unknown', bodyMass: 'unknown' },
       workouts: 0,
       weighIns: 0,
       waiting: 0,
@@ -245,10 +245,10 @@ describe('health engine', () => {
   it('engine: the status read never throws; a failing adapter reads as unknown', async () => {
     const { health, port } = setup()
     await health.enable()
-    port.write = new Error('locked')
-    expect((await health.status()).write).toBe('unknown')
-    port.write = 'off'
-    expect((await health.status()).write).toBe('off')
+    port.access = new Error('locked')
+    expect((await health.status()).access).toEqual({ workouts: 'unknown', bodyMass: 'unknown' })
+    port.access = { workouts: 'on', bodyMass: 'off' }
+    expect((await health.status()).access).toEqual({ workouts: 'on', bodyMass: 'off' })
   })
 
   it('engine: a request-access failure leaves Health off with the error in status', async () => {

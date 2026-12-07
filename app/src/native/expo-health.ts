@@ -15,6 +15,7 @@ import HealthKit, {
 import {
   type BodyMassPage,
   type BodyMassSample,
+  type HealthAccessState,
   HealthAnchorError,
   type HealthPort,
   type HealthWriteAccess,
@@ -59,13 +60,10 @@ export function createExpoHealth(): HealthPort | null {
     },
 
     async writeAccess(): Promise<HealthWriteAccess> {
-      const statuses = [
-        HealthKit.authorizationStatusFor(WORKOUT),
-        HealthKit.authorizationStatusFor(BODY_MASS),
-      ]
-      if (statuses.every((s) => s === AuthorizationStatus.sharingAuthorized)) return 'on'
-      if (statuses.includes(AuthorizationStatus.sharingDenied)) return 'off'
-      return 'unknown'
+      return {
+        workouts: accessOf(HealthKit.authorizationStatusFor(WORKOUT)),
+        bodyMass: accessOf(HealthKit.authorizationStatusFor(BODY_MASS)),
+      }
     },
 
     async saveWorkout(workout) {
@@ -142,6 +140,12 @@ export function createExpoHealth(): HealthPort | null {
 
     ownBundle: () => HealthKit.currentAppSource().bundleIdentifier,
   }
+}
+
+function accessOf(status: AuthorizationStatus): HealthAccessState {
+  if (status === AuthorizationStatus.sharingAuthorized) return 'on'
+  if (status === AuthorizationStatus.sharingDenied) return 'off'
+  return 'unknown'
 }
 
 /** The start of a local day "YYYY-MM-DD" on this phone. */

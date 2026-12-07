@@ -5,7 +5,8 @@ import type { HealthLink, HealthState } from './health-store.ts'
 
 export interface HealthStatus {
   on: boolean
-  write: HealthWriteAccess
+  /** Write access per type; read access is never reported by HealthKit. */
+  access: HealthWriteAccess
   workouts: number
   weighIns: number
   waiting: number
@@ -16,14 +17,14 @@ export interface HealthStatus {
 export function statusOf(
   state: HealthState,
   links: readonly HealthLink[],
-  write: HealthWriteAccess,
+  access: HealthWriteAccess,
 ): HealthStatus {
   const count = (kind: HealthLink['kind']) =>
     links.filter((l) => l.kind === kind && l.state === 'exported').length
   const linkError = links.find((l) => l.state === 'pending' && l.error !== null)?.error ?? null
   return {
     on: state.enabled,
-    write,
+    access,
     workouts: count('w'),
     weighIns: count('bw'),
     waiting: links.filter((l) => l.state === 'pending').length,
@@ -38,7 +39,14 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export function statusLines(status: HealthStatus): string[] {
   const lines = [
     status.on ? 'Apple Health is on' : 'Apple Health is off',
-    `Write access: ${status.write}`,
+    ...(status.on
+      ? [
+          `Workouts: saving ${status.access.workouts}`,
+          `Body weight: saving ${status.access.bodyMass}`,
+          'Body weight: reading not shown (Apple keeps it private)',
+          ...(denied(status) ? [HEALTH_ACCESS_HINT] : []),
+        ]
+      : []),
     `${plural(status.workouts, 'workout', 'workouts')} in Health`,
     `${plural(status.weighIns, 'weigh-in', 'weigh-ins')} in Health`,
   ]
@@ -46,6 +54,24 @@ export function statusLines(status: HealthStatus): string[] {
   if (status.error !== null) lines.push(`Last error: ${status.error}`)
   if (status.skipped > 0) lines.push(`${status.skipped} skipped: the workout ends before it starts`)
   return lines
+}
+
+/** Where to allow access again once it was denied (HealthKit never asks twice). */
+export const HEALTH_ACCESS_HINT =
+  'To allow it, open the Health app, tap your profile picture, then Apps, then mvpGym.'
+
+const denied = (status: HealthStatus) =>
+  status.access.workouts === 'off' || status.access.bodyMass === 'off'
+
+/** What to announce after turning Health on: on is only on when no type was denied. */
+export function enableOutcome(status: HealthStatus): { ok: boolean; message: string } {
+  if (!status.on) return { ok: false, message: 'Apple Health not turned on' }
+  if (denied(status))
+    return {
+      ok: false,
+      message: `Apple Health on, but Health access is off. ${HEALTH_ACCESS_HINT}`,
+    }
+  return { ok: true, message: 'Apple Health on' }
 }
 
 /** HealthKit is not available on this device (for example an iPad without the Health app). */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
-import { statusLines, statusOf } from './health-status.ts'
+import { enableOutcome, HEALTH_ACCESS_HINT, statusLines, statusOf } from './health-status.ts'
 import { createHealthStore, type HealthLink } from './health-store.ts'
 
 const link = (over: Partial<HealthLink>): HealthLink => ({
@@ -53,10 +53,12 @@ describe('health status', () => {
     removeError: null,
   }
 
-  it('status: off, on, write unknown, waiting with error, skipped and counts read correctly', () => {
-    expect(statusLines(statusOf({ ...state, enabled: false }, [], 'unknown'))).toEqual([
+  const unknown = { workouts: 'unknown', bodyMass: 'unknown' } as const
+  const on = { workouts: 'on', bodyMass: 'on' } as const
+
+  it('status: off, on, access per type, waiting with error, skipped and counts read correctly', () => {
+    expect(statusLines(statusOf({ ...state, enabled: false }, [], unknown))).toEqual([
       'Apple Health is off',
-      'Write access: unknown',
       '0 workouts in Health',
       '0 weigh-ins in Health',
     ])
@@ -67,10 +69,11 @@ describe('health status', () => {
       link({ key: 'd', state: 'skipped' }),
       link({ kind: 'bw', key: '2026-12-05' }),
     ]
-    const status = statusOf(state, links, 'off')
+    const access = { workouts: 'on', bodyMass: 'off' } as const
+    const status = statusOf(state, links, access)
     expect(status).toEqual({
       on: true,
-      write: 'off',
+      access,
       workouts: 2,
       weighIns: 1,
       waiting: 1,
@@ -79,13 +82,34 @@ describe('health status', () => {
     })
     expect(statusLines(status)).toEqual([
       'Apple Health is on',
-      'Write access: off',
+      'Workouts: saving on',
+      'Body weight: saving off',
+      'Body weight: reading not shown (Apple keeps it private)',
+      HEALTH_ACCESS_HINT,
       '2 workouts in Health',
       '1 weigh-in in Health',
       '1 waiting',
       'Last error: Health save failed',
       '1 skipped: the workout ends before it starts',
     ])
-    expect(statusOf({ ...state, enabled: false, removeError: 'x' }, [], 'unknown').error).toBe('x')
+    expect(statusOf({ ...state, enabled: false, removeError: 'x' }, [], unknown).error).toBe('x')
+  })
+
+  it('enable outcome: on only when no type is denied; a denial says how to allow it', () => {
+    expect(enableOutcome(statusOf({ ...state, enabled: false }, [], unknown))).toEqual({
+      ok: false,
+      message: 'Apple Health not turned on',
+    })
+    expect(enableOutcome(statusOf(state, [], on))).toEqual({ ok: true, message: 'Apple Health on' })
+    // HealthKit could not be asked: do not claim a denial.
+    expect(enableOutcome(statusOf(state, [], unknown)).ok).toBe(true)
+    for (const access of [
+      { workouts: 'off', bodyMass: 'on' },
+      { workouts: 'on', bodyMass: 'off' },
+    ] as const)
+      expect(enableOutcome(statusOf(state, [], access))).toEqual({
+        ok: false,
+        message: `Apple Health on, but Health access is off. ${HEALTH_ACCESS_HINT}`,
+      })
   })
 })
