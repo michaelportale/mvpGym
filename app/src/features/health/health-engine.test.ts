@@ -1,4 +1,4 @@
-import type { SyncEngine, Unit } from '@gym-next/core'
+import { InvalidMutationError, type SyncEngine, type Unit } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { type BodyMassSample, createFakeHealth, FAKE_BUNDLE } from '../../native/health.ts'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'
@@ -476,6 +476,48 @@ describe('health import', () => {
     expect(store.state().anchor).toBe('anchor-1')
   })
 
+  it('import: a future-dated reading is skipped and the anchor still moves past it', async () => {
+    const { health, port, store, entry } = setup()
+    // A scale with a bad clock: two days ahead of the phone.
+    port.addSample(sample('bad', '2026-12-07T07:00:00+01:00', 79))
+    port.addSample(sample('s1', '2026-12-05T07:00:00+01:00', 80))
+    await health.enable()
+    expect(entry(TODAY)).toMatchObject({ healthSampleId: 's1' })
+    expect(entry('2026-12-07')).toBeUndefined()
+    expect(store.state()).toMatchObject({ anchor: 'anchor-2', lastError: null })
+    expect(store.readings().map((r) => r.sampleId)).toEqual(['s1'])
+    port.addSample(sample('s2', '2026-12-05T08:00:00+01:00', 81))
+    await health.run()
+    expect(entry(TODAY)).toMatchObject({ healthSampleId: 's2' })
+    expect(store.state().anchor).toBe('anchor-3')
+  })
+
+  it('import: a reading the store refuses is skipped, not retried, and the anchor moves', async () => {
+    const { health, port, store, box, entry } = setup()
+    port.addSample(sample('s1', '2026-12-05T07:00:00+01:00', 80))
+    const real = box.engine
+    let attempts = 0
+    box.engine = {
+      ...real,
+      view: () => real.view(),
+      mutate: (name, args) => {
+        if (name === 'setWeighIn') {
+          attempts += 1
+          throw new InvalidMutationError('Day is in the future')
+        }
+        return real.mutate(name, args)
+      },
+    }
+    await health.enable()
+    expect(entry(TODAY)).toBeUndefined()
+    expect(store.state().anchor).toBe('anchor-1')
+    expect(attempts).toBe(1)
+    port.addSample(sample('s2', '2026-12-04T07:00:00+01:00', 79))
+    await health.run()
+    expect(attempts).toBe(1)
+    expect(store.state().anchor).toBe('anchor-2')
+  })
+
   it('import: a malformed anchor is read past once and replaced', async () => {
     const { health, port, store, entry } = setup()
     await health.enable()
@@ -507,7 +549,9 @@ describe('health import', () => {
     port.addSample(sample('s1', '2026-12-05T22:30:00Z', 80))
     await health.enable()
     expect(store.readings()).toMatchObject([{ sampleId: 's1', day: '2026-12-05' }])
+    // Travel east and wait past midnight there: the reading is not ahead of the phone's day.
     clock.offset = 120
+    clock.now = Date.parse('2026-12-05T22:45:00Z')
     port.addSample(sample('s2', '2026-12-05T22:30:00Z', 81))
     await health.run()
     const days = Object.fromEntries(store.readings().map((r) => [r.sampleId, r.day]))

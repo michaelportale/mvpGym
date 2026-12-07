@@ -64,8 +64,14 @@ export function planImport(input: {
   ownBundle: string
   /** The time zone resolved for this pass; a new reading keeps the day it gets here. */
   offsetMinutes: number
+  /** The phone's local day: a reading dated after it (a scale with a bad clock) is skipped. */
+  today: string
 }): ImportPlan {
-  const fresh = input.page.samples.filter((s) => external(s, input.ownBundle))
+  const fresh = input.page.samples.filter(
+    (s) =>
+      external(s, input.ownBundle) &&
+      localDate(s.startedAt as string, input.offsetMinutes) <= input.today,
+  )
   if (input.fullRead && fresh.length === 0 && input.cache.length > 0)
     return { blind: true, put: [], drop: [], actions: [] }
 

@@ -3,9 +3,11 @@
 // pass in flight makes no further Health call after its current one. Local saving never waits on
 // any of this.
 import {
+  InvalidMutationError,
   localDate,
   type RowReader,
   type TrainingMutationName,
+  TrainingStoreError,
   type Unit,
   weighInRow,
 } from '@gym-next/core'
@@ -53,6 +55,11 @@ export interface HealthEngine {
 }
 
 const STOP = Symbol('health-stopped')
+/** The store rejected the mutation itself (validation), as opposed to failing to store it. */
+const refused = (error: unknown) =>
+  error instanceof InvalidMutationError ||
+  error instanceof TrainingStoreError ||
+  (error instanceof Error && error.name === 'ZodError')
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
@@ -158,23 +165,31 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
       unit: deps.unit(),
       ownBundle: port.ownBundle(),
       offsetMinutes: deps.offsetMinutes(),
+      today: today(),
     })
     if (plan.blind) return
     for (const action of plan.actions) {
-      if (action.kind === 'set')
-        deps.sync.mutate('setWeighIn', {
-          id: deps.newId(),
-          day: action.day,
-          load: action.load,
-          measuredAt: action.measuredAt,
-          source: 'health',
-          healthSampleId: action.sampleId,
-        })
-      else
-        deps.sync.mutate('removeWeighIn', {
-          day: action.day,
-          onlyHealthSampleId: action.sampleId,
-        })
+      try {
+        if (action.kind === 'set')
+          deps.sync.mutate('setWeighIn', {
+            id: deps.newId(),
+            day: action.day,
+            load: action.load,
+            measuredAt: action.measuredAt,
+            source: 'health',
+            healthSampleId: action.sampleId,
+          })
+        else
+          deps.sync.mutate('removeWeighIn', {
+            day: action.day,
+            onlyHealthSampleId: action.sampleId,
+          })
+      } catch (error) {
+        // A reading the store refuses is skipped (its cache entry is already marked imported,
+        // so it is not retried) and the anchor still moves; any other failure (storage) stops
+        // the pass so the next one retries from the same anchor.
+        if (!refused(error)) throw error
+      }
     }
     // The anchor moves only once the resulting mutations are queued.
     store.transaction(() => {
