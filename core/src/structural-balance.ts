@@ -15,12 +15,12 @@ export type LiftGroup = 'bench' | 'row' | 'pullup' | 'squat' | 'deadlift' | 'pre
 
 /** The catalogue exercises each side may use, chosen by hand and on purpose kept narrow. */
 export const BALANCE_LIFTS: Readonly<Record<LiftGroup, readonly string[]>> = {
-  bench: ['Barbell_Bench_Press_-_Medium_Grip'],
+  bench: ['Barbell_Bench_Press_-_Medium_Grip', 'Bench_Press_-_Powerlifting'],
   row: ['Bent_Over_Barbell_Row', 'Seated_Cable_Rows'],
   pullup: ['Pullups', 'Weighted_Pull_Ups'],
-  squat: ['Barbell_Squat'],
+  squat: ['Barbell_Squat', 'Barbell_Full_Squat'],
   deadlift: ['Barbell_Deadlift', 'Sumo_Deadlift'],
-  press: ['Standing_Military_Press', 'Barbell_Shoulder_Press'],
+  press: ['Standing_Military_Press', 'Barbell_Shoulder_Press', 'Seated_Barbell_Military_Press'],
 }
 
 const GROUP_WORDS: Readonly<Record<LiftGroup, string>> = {
