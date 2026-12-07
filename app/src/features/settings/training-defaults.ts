@@ -147,6 +147,13 @@ export function parseDefaults(
   }
 }
 
+/** The errors once `field` is edited: its own goes, the rest stay until the next Save. */
+export function clearError(errors: DefaultsErrors, field: DefaultsField): DefaultsErrors {
+  if (errors[field] === undefined) return errors
+  const { [field]: _, ...rest } = errors
+  return rest
+}
+
 export type DefaultsWrite =
   | { status: 'saved' }
   | { status: 'unchanged' }

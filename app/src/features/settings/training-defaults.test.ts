@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { onDb, withSettings } from '../train/train-fixtures.ts'
 import {
+  clearError,
   defaultsDraftOf,
   defaultsPlaceholders,
   parseDefaults,
@@ -85,6 +86,12 @@ describe('training defaults (D4)', () => {
         },
       })
     }
+  })
+
+  it("editing a field clears only that field's error", () => {
+    const errors = { rest: 'bad rest', plates: 'bad plates' }
+    expect(clearError(errors, 'rest')).toEqual({ plates: 'bad plates' })
+    expect(clearError(errors, 'bar')).toBe(errors)
   })
 
   it('saves only the changed fields through updateSettings, and blank resets to the default', () => {

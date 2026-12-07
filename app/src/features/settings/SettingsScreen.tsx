@@ -35,6 +35,7 @@ import {
 } from './account.ts'
 import { changeServer } from './server-change.ts'
 import {
+  clearError,
   type DefaultsDraft,
   type DefaultsErrors,
   defaultsDraftOf,
@@ -259,8 +260,10 @@ function TrainingDefaultsCard({ account }: { account: Account }) {
   // A sync (or a unit change) that brings new defaults replaces the draft.
   useEffect(() => setDraft(JSON.parse(savedKey) as DefaultsDraft), [savedKey, setDraft])
 
-  const field = (key: keyof DefaultsDraft) => (text: string) =>
+  const field = (key: keyof DefaultsDraft) => (text: string) => {
     setDraft((previous) => ({ ...previous, [key]: text }))
+    setErrors((previous) => clearError(previous, key))
+  }
 
   function save() {
     const result = saveTrainingDefaults(host.engine, account.id, latestDraft(), saved, account.unit)
