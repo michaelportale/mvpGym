@@ -94,6 +94,50 @@ describe('session store (device-local, never synced)', () => {
     expect(store.swappedFrom('s1')).toBeNull()
   })
 
+  it('set blocks are kept per session, overwritten per set and dropped with the session', () => {
+    const db = nodeSqlDb(':memory:')
+    const store = createSessionStore(db)
+    store.assignBlocks('w1', [
+      ['s1', 'b1'],
+      ['s2', 'b1'],
+      ['s3', 'b3'],
+    ])
+    store.assignBlocks('w1', [['s2', 'b3']])
+    store.assignBlocks('w2', [['t1', 'c1']])
+    expect(Object.fromEntries(createSessionStore(db).setBlocks('w1'))).toEqual({
+      s1: 'b1',
+      s2: 'b3',
+      s3: 'b3',
+    })
+    store.dropSession('w1')
+    expect(store.setBlocks('w1').size).toBe(0)
+    expect(store.setBlocks('w2').get('t1')).toBe('c1')
+  })
+
+  it('finishing keeps the block records; dropping the session forgets everything else', () => {
+    const store = createSessionStore(nodeSqlDb(':memory:'))
+    store.assignBlocks('w1', [['s1', 'b1']])
+    store.saveDraft(draft('s1'))
+    store.recordSwap('w1', ['s1'], 'A')
+    store.dropSession('w1', { keepBlocks: true })
+    expect(store.setBlocks('w1').get('s1')).toBe('b1')
+    expect(store.draftsFor('w1')).toEqual([])
+    expect(store.swappedFrom('s1')).toBeNull()
+  })
+
+  it('lists a session swap records and every workout it holds anything for', () => {
+    const store = createSessionStore(nodeSqlDb(':memory:'))
+    store.recordSwap('w1', ['s1', 's2'], 'A')
+    store.saveDraft(draft('s9', 'w2'))
+    store.assignBlocks('w3', [['t1', 't1']])
+    store.setLayout('w4', 'focus')
+    expect(store.swapsFor('w1')).toEqual([
+      ['s1', 'A'],
+      ['s2', 'A'],
+    ])
+    expect(store.workoutIds().sort()).toEqual(['w1', 'w2', 'w3', 'w4'])
+  })
+
   it('a v2 store drops its per-exercise swap table on upgrade', () => {
     const db = nodeSqlDb(':memory:')
     db.exec('CREATE TABLE local_store_version (version INTEGER NOT NULL)')

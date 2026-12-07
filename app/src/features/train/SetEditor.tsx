@@ -9,6 +9,7 @@ import { loadText } from './format.ts'
 import { Keypad } from './Keypad.tsx'
 import type { SessionSet, SetEdit } from './session-model.ts'
 import {
+  editorActions,
   editorBlocker,
   editorEntry,
   editorReducer,
@@ -48,6 +49,7 @@ export function SetEditor({
   onSkip,
   large = false,
   message = null,
+  history = false,
 }: {
   set: SessionSet
   /** The routine item's target RIR, shown as a hint only (never as the selected chip). */
@@ -62,8 +64,10 @@ export function SetEditor({
   loadHint?: string | null
   /** Every change, so leaving the app can keep the typed values as a draft (S1). */
   onChange: (entry: EditorEntry) => void
-  onComplete: (entry: EditorEntry) => void
-  onKeepDraft: (entry: EditorEntry) => void
+  /** Log an open set; absent in `history`, which never logs. */
+  onComplete?: (entry: EditorEntry) => void
+  /** Keep typed values as a draft; absent in `history`, which has no session. */
+  onKeepDraft?: (entry: EditorEntry) => void
   onSave: (edit: SetEdit, label: string) => void
   onDelete: () => void
   /** S13 "+ Drop", when this set can take one. */
@@ -76,6 +80,8 @@ export function SetEditor({
   large?: boolean
   /** A refusal or failure from this editor's last action, shown here rather than behind the sheet. */
   message?: string | null
+  /** A set of a finished workout (Progress): Save and Delete only (editorActions). */
+  history?: boolean
 }) {
   const [state, dispatch] = useReducer(editorReducer, set, (s) =>
     initialEditor({ ...s, targetRir }, unit),
@@ -88,6 +94,7 @@ export function SetEditor({
   const typedText = shownLoadText(state)
   const plateLine = set.done ? null : plates(shownLoad)
   const otherSide = set.side === 'left' ? 'right' : 'left'
+  const actions = editorActions(set.done, history ? 'history' : 'session')
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: report the values whenever they change
   useEffect(() => onChange(entry()), [state.load, state.reps, state.rir])
@@ -218,20 +225,21 @@ export function SetEditor({
           )}
         </View>
       )}
-      {set.done ? (
-        <>
-          <Button
-            title="Save"
-            disabled={blocker === 'load' && !set.locked.load}
-            onPress={() => onSave(entry(), 'saved')}
-          />
-          <Button
-            variant="secondary"
-            title="Mark not done"
-            onPress={() => onSave({ ...entry(), done: false }, 'marked not done')}
-          />
-        </>
-      ) : (
+      {actions.includes('save') && (
+        <Button
+          title="Save"
+          disabled={set.done && blocker === 'load' && !set.locked.load}
+          onPress={() => onSave(entry(), 'saved')}
+        />
+      )}
+      {actions.includes('markNotDone') && (
+        <Button
+          variant="secondary"
+          title="Mark not done"
+          onPress={() => onSave({ ...entry(), done: false }, 'marked not done')}
+        />
+      )}
+      {actions.includes('complete') && (
         <>
           <Button
             title={
@@ -243,16 +251,18 @@ export function SetEditor({
             }
             disabled={blocker !== null}
             accessibilityHint={blocker === null ? undefined : 'Logs the set once it is entered'}
-            onPress={() => onComplete(entry())}
+            onPress={() => onComplete?.(entry())}
           />
           {onSkip && <Button variant="secondary" title="Skip" onPress={onSkip} />}
-          <Button
-            variant="secondary"
-            title="Keep as draft"
-            accessibilityHint="Keeps these values on this phone without logging the set"
-            onPress={() => onKeepDraft(entry())}
-          />
         </>
+      )}
+      {actions.includes('keepDraft') && (
+        <Button
+          variant="secondary"
+          title="Keep as draft"
+          accessibilityHint="Keeps these values on this phone without logging the set"
+          onPress={() => onKeepDraft?.(entry())}
+        />
       )}
       {(onAddDrop || onAddBurst) && (
         <View style={styles.chips}>

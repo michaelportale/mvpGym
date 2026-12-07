@@ -192,6 +192,17 @@ describe('item sheet model (P1, P2)', () => {
     expect(d.item.intensifier).toEqual({ kind: 'drop', count: 1, percent: 20 })
     d = reduceItem(d, { type: 'intensifier', kind: 'none' }, ctx())
     expect(d.item.intensifier).toBeNull()
+    // A new rest-pause rests the settings burst rest (D4), else the register's 15 s.
+    d = reduceItem(d, { type: 'intensifier', kind: 'restPause' }, ctx())
+    expect(d.item.intensifier).toMatchObject({ kind: 'restPause', restSeconds: 15 })
+    d = reduceItem(d, { type: 'intensifier', kind: 'none' }, ctx())
+    d = reduceItem(
+      d,
+      { type: 'intensifier', kind: 'restPause' },
+      { ...ctx(), burstRestSeconds: 25 },
+    )
+    expect(d.item.intensifier).toMatchObject({ kind: 'restPause', restSeconds: 25 })
+    d = reduceItem(d, { type: 'intensifier', kind: 'none' }, ctx())
     d = reduceItem(d, { type: 'note', text: '  slow down ' }, ctx())
     expect(d.item.note).toBe('slow down')
     d = reduceItem(d, { type: 'note', text: '   ' }, ctx())

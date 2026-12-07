@@ -160,8 +160,9 @@ loop, overrides, pass), coverage, future adjustments (a dated override queue onl
 explained replacements, custom exercises and a Today summary. Strength balance
 (`structural-balance.ts`) divides best e1RMs on a fixed list of matching lifts over 12 weeks;
 pull-ups add the weigh-in on or before each set's day. Body and nutrition: weigh-in trend,
-measurements, nutrition targets. `core/src/import/` parses workout CSV exports into
-deduplicated mutations for `scripts/import-history.ts`.
+measurements, nutrition targets. `core/src/import/` parses workout CSV exports and markdown
+training notes (`markdown.ts`: frontmatter plus the actual warm-up and working-set tables, and a
+weigh-in table) into deduplicated mutations for `scripts/import-history.ts`.
 
 **Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
 server before restoring a snapshot and start it again after restoration. Each server instance
@@ -267,7 +268,9 @@ else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.r
 and `pruned`. No passwords, login
 names, IPs, user agents or device labels. Retention: 90 days or the newest 10,000 events,
 checked every 256 events; pruning records a `pruned` event and `seq` never reuses a number.
-People read only their own events (`GET /v1/audit`).
+People read only their own events (`GET /v1/audit`). The app's Settings → Security lists them
+newest first, beside each agent token's last use from `GET /v1/tokens` (token use is kept as
+`last_used_at` on the token, not as audit events).
 
 ## Friends
 
@@ -275,6 +278,13 @@ Mutual and opt-in: one person makes a short-lived code, the other accepts, eithe
 After every mutation that touches workouts, the server recomputes that user's `friend_cards`
 row with `core/` (main-lift e1RM, recent PRs, weekly streak, sessions per week). Friends can
 read cards and nothing else; `can()` has no path from a friendship to `workouts` or `sets`.
+
+PR metrics (`core/src/prs.ts`): `e1rm`, `load`, `assistance`, `reps`, `volume`; a card keeps one
+PR per workout and exercise in that order of priority. On an assisted exercise the load is the
+assistance: it never earns a `load` PR, `assistance` is the least assistance (lower is better),
+and a set is a `reps` PR when no earlier set has as many reps on the same or less assistance and
+no other set that session beats it (independent of set order). An assisted set with no
+assistance logged reads as 0 kg, as Your lifts and the exercise history read it.
 
 - Routes (owner sessions only; `friends:manage` is never a token scope): `POST /v1/friends/codes`,
   `POST /v1/friends/accept`, `DELETE /v1/friends/:id`, `GET /v1/friends/cards`. The cards
@@ -337,7 +347,11 @@ workflow will build the iOS app and upload it to TestFlight.
 - In P3, build a new Expo iPhone app named mvpGym in `app/`, a standalone package (not a root
   npm workspace). It takes over the existing mvpGym TestFlight listing and its bundle ID
   `io.github.michaelportale.opengym` (inherited from the retired `openGym` app; only the ID is
-  reused, never its code or data). Its data layer uses `core/`,
+  reused, never its code or data). `app/app.config.ts` extends `app.json`: unless
+  `APP_VARIANT=production` the bundle ID gains `.dev` and the name " Dev" (so `npx expo run:ios`
+  builds "mvpGym Dev" beside the TestFlight app, as `ios/mvpGymDev.xcworkspace`).
+  `scripts/deploy/build-testflight.sh` exports the production variant and checks the archive's
+  bundle ID. Its data layer uses `core/`,
   local `expo-sqlite`, and push/pull sync. Built so far (Expo SDK 58): the scaffold, a SQLite `ReplicaStorage` behind a `SqlDb` port (expo-sqlite
   on the phone, `node:sqlite` in Vitest; nestable savepoint transactions) that passes the core
   conformance suites, and an engine host (login, token in the keychain via expo-secure-store,
