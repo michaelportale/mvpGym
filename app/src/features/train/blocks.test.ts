@@ -117,4 +117,38 @@ describe('exercise blocks', () => {
       [BENCH, 1],
     ])
   })
+
+  it('an unrecorded warm-up before the second block joins that block, not the one before', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [
+      { exerciseId: SQUAT, sets: 2 },
+      { exerciseId: SQUAT, sets: 2 },
+    ])
+    const workoutId = startFromRoutine(s.engine, routineId, {
+      now: () => at('18:30:00'),
+      newId,
+      store: s.store,
+    })
+    const second = view(s.engine, workoutId, s.store).groups[1]?.sets ?? []
+    // As addWarmups writes it (or another device): the later rows move down, then the warm-up.
+    for (const [i, set] of [...second.entries()].reverse())
+      s.engine.mutate('updateSet', { id: set.id, patch: { position: 3 + i } })
+    s.engine.mutate('logSet', {
+      id: newId(),
+      workoutId,
+      position: 2,
+      exerciseId: SQUAT,
+      kind: 'warmup',
+      load: { value: 60, unit: 'kg' },
+      reps: 5,
+      rir: null,
+      completedAt: null,
+    })
+    expect(view(s.engine, workoutId, s.store).groups.map((g) => g.sets.map((x) => x.kind))).toEqual(
+      [
+        ['working', 'working'],
+        ['warmup', 'working', 'working'],
+      ],
+    )
+  })
 })

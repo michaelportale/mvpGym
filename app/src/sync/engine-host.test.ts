@@ -288,6 +288,25 @@ describe('engine host', () => {
     expect(calls).toBe(1)
   })
 
+  it('an inner rollback inside a committed transaction notifies once and syncs the rest', () => {
+    const { host, timers } = setup()
+    let calls = 0
+    host.subscribe(() => calls++)
+    host.engine.transaction(() => {
+      host.engine.mutate('startWorkout', workout(1))
+      expect(() =>
+        host.engine.transaction(() => {
+          host.engine.mutate('startWorkout', workout(2))
+          throw new Error('inner')
+        }),
+      ).toThrow('inner')
+      expect(calls).toBe(0)
+    })
+    expect(calls).toBe(1)
+    expect(host.engine.pending()).toHaveLength(1)
+    expect(timers).toHaveLength(1)
+  })
+
   it('a transaction that writes nothing does not notify', () => {
     const { host } = setup()
     let calls = 0
