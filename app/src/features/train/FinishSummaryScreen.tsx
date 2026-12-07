@@ -2,7 +2,7 @@ import { fromKg, type PrMetric, type RuleId, sessionOffsetMinutes } from '@gym-n
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { durationLabel, loadWords, performanceLabel } from '../../a11y/labels.ts'
-import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
+import { useAnnouncer, useHaptics, useHost, useNow, useView } from '../../app-context.tsx'
 import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
@@ -11,7 +11,7 @@ import { ExportCard } from '../diagnostics/DiagnosticsScreen.tsx'
 import { deviceNow } from './clock.ts'
 import { clockText, displayLoad, loadText, wallTime } from './format.ts'
 import { nextTimeLines, nextTimeReason } from './next-time.ts'
-import { finishSummary, reopenWorkout, type UndoToken } from './session-model.ts'
+import { canReopen, type FinishUndo, finishSummary, reopenWorkout } from './session-model.ts'
 import { newRowId, useSessionStore, useUnit } from './use-train.ts'
 
 const METRIC: Record<PrMetric, string> = {
@@ -25,13 +25,15 @@ const REOPEN_REFUSED = {
   open: 'Another workout is open. Finish or discard it first, then undo.',
   gone: 'This workout is already open again, or it was deleted.',
   failed: 'Not reopened. Your phone could not store that change. Try again.',
+  expired: 'Undo is offered for 10 minutes after a finish. Correct it from Progress instead.',
 } as const
 
 /**
- * After Finish: what the session added up to. `undo` (the finish's token) offers Undo, which
- * reopens the workout and returns to the live session.
+ * After Finish: what the session added up to. `undo` (that finish's Undo, held only by this
+ * screen, so never offered after a relaunch) offers Undo finish for FINISH_UNDO_MS; it reopens
+ * the workout and returns to the live session.
  */
-export function FinishSummaryScreen({ workoutId, undo }: { workoutId: string; undo?: UndoToken }) {
+export function FinishSummaryScreen({ workoutId, undo }: { workoutId: string; undo?: FinishUndo }) {
   const view = useView()
   const host = useHost()
   const nav = useNav()
@@ -42,6 +44,8 @@ export function FinishSummaryScreen({ workoutId, undo }: { workoutId: string; un
   const summary = finishSummary(view, workoutId)
   const [why, setWhy] = useState<RuleId | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const now = useNow(15_000)
+  const offerUndo = undo !== undefined && canReopen(undo, now)
 
   function reopen() {
     if (undo === undefined) return
@@ -117,7 +121,7 @@ export function FinishSummaryScreen({ workoutId, undo }: { workoutId: string; un
         </Text>
       )}
       <Button title="Done" onPress={nav.pop} />
-      {undo !== undefined && summary.endedAt !== null && (
+      {offerUndo && summary.endedAt !== null && (
         <Button
           variant="secondary"
           title="Undo finish"

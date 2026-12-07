@@ -322,26 +322,32 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       return
     }
     const sets = `${decision.undone} ${decision.undone === 1 ? 'set' : 'sets'}`
-    // Always asked, even with every set done: one stray tap never ends the workout.
-    const ok = await confirm(
-      decision.undone > 0
-        ? {
-            title: `${sets} not done`,
-            message: `Finishing deletes the ${sets} not done, so your history holds only the work you did.`,
-            confirmLabel: `Delete ${sets} and finish`,
-            destructive: true,
-          }
-        : {
-            title: 'Finish this workout?',
-            message: 'Every set is done. You can undo this on the next screen.',
-            confirmLabel: 'Finish',
-          },
-    )
+    // Always asked, even with every set done, so one stray tap never ends the workout. Finish
+    // from the overnight sheet was already a deliberate choice there; only deletions still ask.
+    const ok =
+      (end !== undefined && decision.undone === 0) ||
+      (await confirm(
+        decision.undone > 0
+          ? {
+              title: `${sets} not done`,
+              message: `Finishing deletes the ${sets} not done, so your history holds only the work you did. You can undo this for 10 minutes on the next screen.`,
+              confirmLabel: `Delete ${sets} and finish`,
+              destructive: true,
+            }
+          : {
+              title: 'Finish this workout?',
+              message: 'Every set is done. You can undo this for 10 minutes on the next screen.',
+              confirmLabel: 'Finish',
+            },
+      ))
     if (!ok) return
     const result = finishWorkout(engine, workoutId, { ...opts(), ...(end ? { end } : {}) })
     if (result.status === 'failed') fail()
     if (result.status === 'finished') {
       setFrozen(false)
+      // An earlier action's Undo would act on the finished workout; Undo finish replaces it.
+      setLast(null)
+      setPointer(null)
       nav.push(<FinishSummaryScreen workoutId={workoutId} undo={result.undo} />)
     }
   }
@@ -654,6 +660,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
                     { newId: newRowId },
                     { ...opts(), editor: editorValues.current },
                   )
+                  // Gone: the rows it would touch were removed, so it can never apply.
+                  if (result.status === 'gone') setLast(null)
                   if (settle(result, `Undone: ${last.label}`)) {
                     setLast(null)
                     // The marker goes back to the set the undo reopened (or to the cursor rule).

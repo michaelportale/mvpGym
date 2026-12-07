@@ -66,7 +66,7 @@ import {
 } from '@gym-next/core'
 import { loadText } from './format.ts'
 import { newRowId } from './ids.ts'
-import type { Draft, SessionStore } from './session-store.ts'
+import type { Draft, SessionLayout, SessionStore } from './session-store.ts'
 
 /** A set row as stored: a SetLog plus its workout and position. */
 type SetRowData = SetLog & { workoutId: string; position: number }
@@ -106,8 +106,6 @@ export interface UndoToken {
   drafts?: Draft[]
   /** C2: sets whose swap record this action wrote, so Undo can forget it. */
   swapped?: string[]
-  /** A finish: the recorded block of each set, dropped with the session, for its Undo. */
-  blocks?: [string, string][]
 }
 
 export type Saved = { status: 'saved'; undo: UndoToken }
@@ -840,7 +838,17 @@ export function undo(
   token: UndoToken,
   deps: { newId: () => string },
   opts: WriteOpts & { editor?: EditorValues | null },
-): Saved | Refusal {
+): Saved | Refusal | SetGone {
+  // A row the undo would touch is gone (a finish and reopen, a sync, an agent): nothing to undo.
+  const view = engine.view()
+  const missing = token.ops.some((op) =>
+    op.kind === 'update' || op.kind === 'added'
+      ? view.read('sets', op.id) === undefined
+      : op.kind === 'workout' || op.kind === 'started'
+        ? view.read('workouts', op.id) === undefined
+        : op.kind === 'item' && view.read('routine_items', op.id) === undefined,
+  )
+  if (missing) return GONE
   return guarded(engine, token.workoutId, opts, () => {
     const exerciseOf = (setId: string | undefined) =>
       setId === undefined ? undefined : engine.view().read('sets', setId)?.exerciseId
@@ -2043,9 +2051,25 @@ export function primaryAction(
   return { kind: 'none' }
 }
 
+/** How long after a finish its Undo is offered: long enough to catch a stray tap or a quick
+ * second thought, short enough that a summary left open never reopens a stale workout later. */
+export const FINISH_UNDO_MS = 10 * 60_000
+
+/** A finish's Undo: the writes to reverse plus the device-local session state it dropped. */
+export interface FinishUndo {
+  readonly kind: 'finish'
+  token: UndoToken
+  finishedAtMs: number
+  /** C2 swap records as [setId, fromExerciseId]. */
+  swaps: [string, string][]
+  layout: SessionLayout | null
+  /** D2: a Resume from the overnight prompt, so the reopened session is not frozen again. */
+  resumedAtMs: number | null
+}
+
 export type FinishResult =
-  /** `undo` reopens the workout (reopenWorkout). */
-  | { status: 'finished'; deleted: number; endedAt: string; undo: UndoToken }
+  /** `undo` reopens the workout (reopenWorkout) within FINISH_UNDO_MS. */
+  | { status: 'finished'; deleted: number; endedAt: string; undo: FinishUndo }
   | { status: 'gone' }
   | { status: 'failed'; error: unknown }
 
@@ -2073,41 +2097,67 @@ export function finishWorkout(
     w.updateWorkout(workoutId, { endedAt })
   })
   if (result.status === 'failed') return result
-  // The session's local state is dropped; Undo needs the drafts and blocks it held.
-  try {
-    const drafts = opts.store?.draftsFor(workoutId) ?? []
-    if (drafts.length > 0) result.undo.drafts = drafts
-    const blocks = [...(opts.store?.setBlocks(workoutId) ?? [])]
-    if (blocks.length > 0) result.undo.blocks = blocks
-  } catch {
-    // Local and best effort: without them Undo still brings back every set.
+  const undo: FinishUndo = {
+    kind: 'finish',
+    token: result.undo,
+    finishedAtMs: Date.parse(opts.now),
+    swaps: [],
+    layout: null,
+    resumedAtMs: null,
   }
-  dropLocal(opts.store, workoutId)
-  return { status: 'finished', deleted: undone.length, endedAt, undo: result.undo }
+  // The session's local state is dropped (its blocks are kept); Undo puts the rest back.
+  const store = opts.store
+  if (store !== undefined) {
+    try {
+      const drafts = store.draftsFor(workoutId)
+      if (drafts.length > 0) result.undo.drafts = drafts
+      undo.swaps = store.swapsFor(workoutId)
+      undo.layout = store.layout(workoutId)
+      undo.resumedAtMs = store.ui(workoutId).resumedAtMs
+    } catch {
+      // Local and best effort: without them Undo still brings back every set.
+    }
+    try {
+      store.dropSession(workoutId, { keepBlocks: true })
+    } catch {
+      // Leftover local state for a closed session is never read again.
+    }
+  }
+  return { status: 'finished', deleted: undone.length, endedAt, undo }
+}
+
+/** True while a finish's Undo is still offered. */
+export function canReopen(undo: FinishUndo, nowMs: number): boolean {
+  return nowMs - undo.finishedAtMs <= FINISH_UNDO_MS
 }
 
 export type ReopenResult =
   | { status: 'reopened' }
   /** One workout is open at a time: finish or discard that one first. */
   | { status: 'open' }
+  /** More than FINISH_UNDO_MS after the finish: nothing is written. */
+  | { status: 'expired' }
   /** Deleted, or already open again (a double tap). */
   | SetGone
   | { status: 'failed'; error: unknown }
 
 /**
  * Undo a Finish: clears endedAt and puts back the not-done sets the finish deleted (under new
- * ids, in their places), as one engine transaction, then their drafts and blocks. Nothing is
- * written when another workout is open or the write fails.
+ * ids, in their places), as one engine transaction, then their drafts, blocks and swap records,
+ * the session's layout and any Resume. Nothing is written when another workout is open, the
+ * Undo expired or the write fails.
  */
 export function reopenWorkout(
   engine: SyncEngine,
-  token: UndoToken,
+  undo: FinishUndo,
   deps: { newId: () => string },
   opts: WriteOpts,
 ): ReopenResult {
+  const { token } = undo
   const view = engine.view()
   const workout = workoutOf(view, token.workoutId)
   if (workout === null || !isFinished(workout)) return GONE
+  if (!canReopen(undo, Date.parse(opts.now))) return { status: 'expired' }
   if (activeWorkoutId(view) !== null) return { status: 'open' }
   let ids = new Map<string, string>()
   try {
@@ -2119,14 +2169,21 @@ export function reopenWorkout(
   }
   const store = opts.store
   if (store !== undefined) {
-    const blocks = new Map(token.blocks ?? [])
-    try {
-      store.assignBlocks(token.workoutId, [...blocks])
-    } catch {
-      // Without the record, adjacent blocks of one exercise read as one.
-    }
-    settleBlocks(store, token.workoutId, ids, blocks)
+    settleBlocks(store, token.workoutId, ids)
     restoreDrafts(engine.view(), opts, token, ids)
+    try {
+      store.transaction(() => {
+        const byFrom = new Map<string, string[]>()
+        for (const [setId, from] of undo.swaps)
+          byFrom.set(from, [...(byFrom.get(from) ?? []), ids.get(setId) ?? setId])
+        for (const [from, setIds] of byFrom) store.recordSwap(token.workoutId, setIds, from)
+        if (undo.layout !== null) store.setLayout(token.workoutId, undo.layout)
+        if (undo.resumedAtMs !== null)
+          store.setUi({ ...store.ui(token.workoutId), resumedAtMs: undo.resumedAtMs })
+      })
+    } catch {
+      // Device-local and best effort; the reopened sets are written.
+    }
   }
   return { status: 'reopened' }
 }
@@ -2136,6 +2193,22 @@ function dropLocal(store: SessionStore | undefined, workoutId: string): void {
     store?.dropSession(workoutId)
   } catch {
     // Leftover local state for a closed session is never read again.
+  }
+}
+
+/**
+ * Forgets device-local records (drafts, swaps, blocks, layout, ...) of workouts no longer in the
+ * replica: deleted on another device, by an agent, or by a history reset. Best effort.
+ */
+export function forgetGoneWorkouts(view: RowReader, store: SessionStore): void {
+  try {
+    const gone = store.workoutIds().filter((id) => view.read('workouts', id) === undefined)
+    if (gone.length === 0) return
+    store.transaction(() => {
+      for (const id of gone) store.dropSession(id)
+    })
+  } catch {
+    // Stale local rows are never shown; the next sweep tries again.
   }
 }
 

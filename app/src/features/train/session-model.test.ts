@@ -634,7 +634,7 @@ describe('session model: in-session editing (S3)', () => {
       status: 'finished',
       deleted: 5,
       endedAt: at('19:00:00'),
-      undo: expect.objectContaining({ workoutId }),
+      undo: expect.objectContaining({ token: expect.objectContaining({ workoutId }) }),
     })
     expect(activeWorkout(engine.view())).toBeNull()
     const sets = engine
