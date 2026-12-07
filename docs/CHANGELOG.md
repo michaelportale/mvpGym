@@ -4,10 +4,10 @@ Newest first. Facts only; see git history for detail.
 
 ## 2026-12-07 — Session safety and workout correction
 
-- Finish always asks first, even when every set is done. The finish summary offers Undo finish: one `SyncEngine.transaction` clears `endedAt` and puts back the not-done sets the finish deleted (new ids, same places), then their drafts; it returns to the live session. Refused while another workout is open.
-- Progress → workout: each set row opens the set editor (save, mark not done, log again, delete) through the session-model writes; Delete workout asks first and uses `deleteWorkout`.
+- Finish always asks first, even when every set is done (a Finish chosen on the overnight sheet asks only about deleting not-done sets). The finish summary offers Undo finish for 10 minutes: one `SyncEngine.transaction` clears `endedAt` and puts back the not-done sets the finish deleted (new ids, same places), then their drafts, swap records, Focus/List layout and overnight Resume; it returns to the live session. Refused while another workout is open. Finishing clears the session's last-action Undo, and an Undo whose rows are gone reports gone.
+- Progress → workout: each set row opens the set editor with Save and Delete only (no Mark not done, so a correction never re-dates a set) through the session-model writes; Delete workout asks first and uses `deleteWorkout`. A workout reopened by Undo finish shows as in progress with a link to Train.
 - The session exercise menu has How to and history (pushes the exercise detail screen). Focus view has a More button for that menu, plus Add exercise and the session note.
-- Two adjacent blocks of one exercise (two routine items, or an exercise added after itself) stay separate. The device-local session store records each set's block (`local_set_blocks`, no contract change); sets added later join their neighbour. On another device such blocks still read as one.
+- Two adjacent blocks of one exercise (two routine items, or an exercise added after itself) stay separate. The device-local session store records each set's block (`local_set_blocks`, no contract change), kept after a finish; sets added later join their neighbour. On another device such blocks still read as one. Local records of workouts gone from the replica are swept.
 - The engine host announces a `SyncEngine.transaction` once when the outermost level ends (also after a rollback that wrote), instead of once per write.
 
 ## 2026-12-07 — Apple Health
