@@ -58,9 +58,13 @@ jobs:
             package-lock.json
             app/package-lock.json
 
-      # Metro resolves core's dependencies from the root node_modules; the script installs app/.
+      # Both installs run before the key exists and with no secrets in their env, so install
+      # scripts never see it. Metro resolves core's dependencies from the root node_modules.
       - if: steps.secrets.outputs.ready == 'true'
         run: npm ci --no-audit --no-fund
+      - if: steps.secrets.outputs.ready == 'true'
+        run: npm ci --no-audit --no-fund
+        working-directory: app
 
       - name: Write the App Store Connect key
         if: steps.secrets.outputs.ready == 'true'
@@ -79,6 +83,7 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
           SERVER_URL: ${{ secrets.SERVER_URL }}
+          SKIP_NPM_CI: "1"
         run: scripts/deploy/build-testflight.sh
 
       - name: Delete the App Store Connect key

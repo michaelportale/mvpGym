@@ -7,7 +7,8 @@
 #   APPLE_TEAM   the Apple developer team ID used for signing
 # The upload uses the Apple account signed in to Xcode, unless ASC_KEY_PATH, ASC_KEY_ID and
 # ASC_ISSUER_ID name an App Store Connect API key (CI: .github/workflows/release.yml); then
-# both xcodebuild calls authenticate with that key. app/app.json is changed only for the
+# both xcodebuild calls authenticate with that key. SKIP_NPM_CI=1 skips `npm ci` in app/ (CI
+# installs it earlier, before the key exists, so install scripts never run beside it). app/app.json is changed only for the
 # build and always restored, so the server address never reaches git. The build number is the
 # UTC time (YYYYMMDDHHMM), so each upload is higher than the last. APP_VARIANT=production makes
 # app/app.config.ts keep the store bundle ID and name; any other build gets the `.dev` variant.
@@ -52,7 +53,8 @@ node -e '
 
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 # CocoaPods fails without a UTF-8 locale
 export APP_VARIANT=production # the store bundle ID, not the .dev one (app/app.config.ts)
-(cd app && npm ci --silent --no-audit --no-fund && npx expo prebuild --platform ios --clean)
+[[ ${SKIP_NPM_CI:-} == 1 ]] || (cd app && npm ci --silent --no-audit --no-fund)
+(cd app && npx expo prebuild --platform ios --clean)
 
 ARCHIVE="$OUT/mvpGym-$BUILD.xcarchive"
 say "archiving (several minutes; log: $OUT/archive.log)"
