@@ -4,7 +4,8 @@
 #
 # Reads DEPLOY_HOST (ssh target, e.g. user@host) from .deploy.env at the repo root (git-ignored).
 # Host layout (under ~/Library/Application Support/gym-next): node/<version>/, releases/<sha>/,
-# data/app.db, bin/nightly-backup.sh, and the launchd agent dev.gym-next.server, which runs the
+# data/app.db, bin/nightly-backup.sh (installed from this repo's scripts/deploy/nightly-backup.sh
+# on each deploy), and the launchd agent dev.gym-next.server, which runs the
 # release's own scripts/deploy/run-server.sh <release>/server/src/main.ts with Node in
 # GYM_NEXT_NODE. run-server.sh loads secrets.env (WHOOP settings, written on the host by
 # whoop-secrets.sh) when present. Each release carries its wrapper, so a rollback (the previous
@@ -32,7 +33,7 @@ say "deploying $(git log -1 --format='%h %s' "$SHA")"
 STAGE=$(mktemp -d)
 trap 'rm -rf -- "$STAGE"' EXIT
 git archive "$SHA" core server mcp package.json package-lock.json scripts/backup.ts \
-  scripts/restore-check.ts scripts/deploy/run-server.sh | tar -x -C "$STAGE"
+  scripts/restore-check.ts scripts/deploy/run-server.sh scripts/deploy/nightly-backup.sh | tar -x -C "$STAGE"
 (cd "$STAGE" && npm ci --omit=dev --silent --no-audit --no-fund)
 
 # 2. Copy it to the host. A release folder is never changed after it is copied.
@@ -79,6 +80,9 @@ restart() {
 if [[ $OLD == "$NEW" ]]; then
   say "already running $SHA; restarting only"
 fi
+# The nightly job runs this release's backup script from now on (bin/ is outside releases so the
+# launchd job keeps a stable path).
+install -m 700 "$G/releases/$SHA/scripts/deploy/nightly-backup.sh" "$G/bin/nightly-backup.sh"
 out=$(zsh "$G/bin/nightly-backup.sh") || { print -r -- "$out"; say "backup failed: not deploying"; exit 1; }
 say "${out%%$'\n'*}"
 

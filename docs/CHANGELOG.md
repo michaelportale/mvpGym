@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Encrypted iCloud backups
+
+- The nightly backup copied plaintext SQLite snapshots (token hashes, personal workout data) to iCloud Drive. It now copies only `gym-next-<ts>.db.age`, encrypted with age to the host's public recipient; the private key stays off the host. Local snapshots stay plaintext. The script is now in the repo (`scripts/deploy/nightly-backup.sh`) and each deploy installs it. Round trip checked: encrypt, decrypt, `restore-check`.
+
 ## 2026-12-07 — Exercise search ranking
 
 - Short searches ranked obscure entries first ("bench" gave Bench Dips, "squat" Squat Jerk, "deadlift" Car Deadlift). Among name matches an exact name still wins; then exercises you have logged, then a short `STAPLE_LIFTS` list in `core/src/exercise-search.ts`, then prefix and length. "Did you mean" still ranks by edit distance.

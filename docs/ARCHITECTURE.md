@@ -389,9 +389,14 @@ Operator CLI (no admin screen): `DATABASE_PATH=<file> node scripts/gym-admin.ts`
 and prints login names and counts only, never display names, hashes or tokens. Accounts are
 still provisioned with `server/src/provision.ts`.
 
-Backups: a launchd job (03:30, run on wake if missed) takes a `VACUUM INTO` snapshot with
-`scripts/backup.ts`, checks it with `scripts/restore-check.ts`, keeps 30 locally and copies it to
-iCloud Drive (30 kept), and posts a macOS notification on failure. A restore drill (start the
+Backups: a launchd job (03:30, run on wake if missed) runs `scripts/deploy/nightly-backup.sh`
+(installed into the host's `bin/` by each deploy). It takes a `VACUUM INTO` snapshot with
+`scripts/backup.ts`, checks it with `scripts/restore-check.ts` and keeps 30 plaintext snapshots
+locally for fast restores. iCloud Drive gets only an age-encrypted copy,
+`gym-next-<ts>.db.age` (30 kept), encrypted to the host's public age recipient file; the private
+key is kept off the host. It posts a macOS notification on failure. To restore from iCloud:
+`age -d -i key.txt gym-next-<ts>.db.age > app.db`, then
+`node scripts/restore-check.ts app.db` before stopping the server and swapping the file in. A restore drill (start the
 server on a copied snapshot, compare row counts with live) is run when the host changes.
 Litestream is a possible later upgrade.
 
