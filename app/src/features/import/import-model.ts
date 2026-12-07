@@ -110,23 +110,44 @@ export function uniteTargets(draft: ImportDraft, source: string): string[] {
 export type ImportRun =
   | { kind: 'imported'; workouts: number }
   | { kind: 'nothing' }
-  | { kind: 'failed'; written: number; message: string }
+  | { kind: 'failed'; workouts: number; message: string }
 
-/** Writes the planned mutations in order, through the engine (queued, synced later). */
+/**
+ * The planned mutations in write order: the new exercises together, then one batch per workout
+ * (its start and its sets). `workout` marks a workout batch.
+ */
+function importBatches(mutations: readonly ImportMutation[]) {
+  const batches: { workout: boolean; mutations: ImportMutation[] }[] = []
+  for (const m of mutations) {
+    const last = batches[batches.length - 1]
+    const workout = m.name !== 'createExercise'
+    if (last !== undefined && last.workout === workout && m.name !== 'startWorkout')
+      last.mutations.push(m)
+    else batches.push({ workout, mutations: [m] })
+  }
+  return batches
+}
+
+/**
+ * Writes the planned mutations in order, through the engine (queued, synced later). Each workout
+ * is one transaction: a failure leaves nothing of it, so importing the file again finds it new.
+ */
 export function runImport(engine: SyncEngine, draft: ImportDraft): ImportRun {
   if (!draft.canImport) return { kind: 'nothing' }
-  let written = 0
-  try {
-    for (const { name, args } of draft.mutations) {
-      engine.mutate(name, args)
-      written++
+  let workouts = 0
+  for (const batch of importBatches(draft.mutations)) {
+    try {
+      engine.transaction(() => {
+        for (const { name, args } of batch.mutations) engine.mutate(name, args)
+      })
+    } catch {
+      return {
+        kind: 'failed',
+        workouts,
+        message: `Imported ${workouts} of ${draft.preview.new} workouts, then this phone could not store the rest. Nothing half-imported was kept: import the same file again to add the rest.`,
+      }
     }
-  } catch {
-    return {
-      kind: 'failed',
-      written,
-      message: `Stopped after ${written} of ${draft.mutations.length} changes: this phone could not store the rest. Check the history before importing again.`,
-    }
+    if (batch.workout) workouts++
   }
-  return { kind: 'imported', workouts: draft.preview.new }
+  return { kind: 'imported', workouts }
 }
