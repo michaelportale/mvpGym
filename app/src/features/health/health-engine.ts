@@ -52,6 +52,8 @@ export interface HealthEngine {
   /** A pass now, or one follow-up after the pass in flight. */
   run(): Promise<void>
   status(): Promise<HealthStatus>
+  /** Fires when a pass ends (cleanly or not) and when Health is turned on or off. */
+  subscribe(listener: () => void): () => void
 }
 
 const STOP = Symbol('health-stopped')
@@ -67,6 +69,16 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
   let generation = 0
   let running: Promise<void> | null = null
   let again = false
+  const listeners = new Set<() => void>()
+  const notify = () => {
+    for (const listener of [...listeners]) {
+      try {
+        listener()
+      } catch {
+        // A listener's failure never breaks a pass.
+      }
+    }
+  }
   /** Adapter saves still in flight; remove-all waits for them so none lands after it. */
   const saving = new Set<Promise<void>>()
   const tracked = (p: Promise<void>): Promise<void> => {
@@ -227,7 +239,11 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
       try {
         do {
           again = false
-          await pass()
+          try {
+            await pass()
+          } finally {
+            notify()
+          }
         } while (again)
       } finally {
         running = null
@@ -243,6 +259,7 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
         await port.requestAccess()
       } catch (error) {
         if (gen === generation) store.setState({ enabled: false, lastError: message(error) })
+        notify()
         return
       }
       if (gen !== generation) return
@@ -259,6 +276,7 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
     async disable({ remove }) {
       ++generation
       store.setState({ enabled: false })
+      notify()
       if (!remove) return
       try {
         // A save already handed to Health could land after the delete and be left behind.
@@ -276,9 +294,17 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
           store.setState({ removeError: message(error) })
         })
       }
+      notify()
     },
 
     run,
+
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
 
     async status() {
       const state = store.state()

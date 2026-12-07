@@ -23,11 +23,12 @@ export function HealthCard() {
     if (health !== null) setStatus(await health.status())
   }, [health])
 
-  // A pass after a change updates the counts, so re-read on every view change.
+  // A view change can change what waits; a pass ending changes counts and errors.
   // biome-ignore lint/correctness/useExhaustiveDependencies: version is the change signal
   useEffect(() => {
     void refresh()
   }, [refresh, version])
+  useEffect(() => health?.subscribe(() => void refresh()), [health, refresh])
 
   if (health === null)
     return (

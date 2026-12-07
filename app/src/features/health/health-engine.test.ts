@@ -242,6 +242,29 @@ describe('health engine', () => {
     expect((await health.status()).on).toBe(false)
   })
 
+  it('engine: listeners hear each pass end, enable and disable, until they unsubscribe', async () => {
+    const { health, port, workout } = setup()
+    let heard = 0
+    const stop = health.subscribe(() => {
+      heard += 1
+    })
+    await health.enable()
+    const afterEnable = heard
+    expect(afterEnable).toBeGreaterThan(0)
+    // A pass that fails still ends; the card must see its error.
+    port.failing.add('saveWorkout')
+    workout()
+    await health.run()
+    expect(heard).toBe(afterEnable + 1)
+    expect((await health.status()).error).not.toBeNull()
+    await health.disable({ remove: false })
+    expect(heard).toBeGreaterThan(afterEnable + 1)
+    const before = heard
+    stop()
+    await health.run()
+    expect(heard).toBe(before)
+  })
+
   it('engine: the status read never throws; a failing adapter reads as unknown', async () => {
     const { health, port } = setup()
     await health.enable()
