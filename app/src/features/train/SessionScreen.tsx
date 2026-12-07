@@ -27,6 +27,7 @@ import {
   Tap,
   Text,
   TextField,
+  useAfterDismiss,
   useLatest,
 } from '../../ui/index.ts'
 import { ExerciseDetailScreen } from '../exercises/ExerciseDetailScreen.tsx'
@@ -181,6 +182,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const [adding, setAdding] = useState(false)
   const [noteFor, setNoteFor] = useState<ExerciseGroup | null>(null)
   const [menuFor, setMenuFor] = useState<ExerciseGroup | null>(null)
+  const afterMenu = useAfterDismiss()
   const [swapFor, setSwapFor] = useState<ExerciseGroup | null>(null)
   const [stationFor, setStationFor] = useState<ExerciseGroup | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -767,9 +769,10 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           void removeGroup(group)
         }}
         onHowTo={(group) => {
+          afterMenu.later(() => nav.push(<ExerciseDetailScreen exerciseId={group.exerciseId} />))
           setMenuFor(null)
-          nav.push(<ExerciseDetailScreen exerciseId={group.exerciseId} />)
         }}
+        onDismissed={afterMenu.dismissed}
       />
 
       <AddExerciseSheet
@@ -1213,6 +1216,7 @@ function ExerciseMenu({
   onStation,
   onRemove,
   onHowTo,
+  onDismissed,
 }: {
   group: ExerciseGroup | null
   session: SessionView
@@ -1229,6 +1233,8 @@ function ExerciseMenu({
   onRemove: (group: ExerciseGroup) => void
   /** The exercise's steps, media and history (ExerciseDetailScreen). */
   onHowTo: (group: ExerciseGroup) => void
+  /** Once the menu has closed; a screen it opens is pushed then (useAfterDismiss). */
+  onDismissed: () => void
 }) {
   const at = group === null ? -1 : session.groups.findIndex((g) => g.key === group.key)
   const sameGroup = (g: ExerciseGroup | undefined) =>
@@ -1238,7 +1244,12 @@ function ExerciseMenu({
   while (sameGroup(session.groups[end])) end += 1
   const hasNext = at !== -1 && session.groups[end] !== undefined
   return (
-    <Sheet visible={group !== null} title={group?.name ?? 'Exercise'} onClose={onClose}>
+    <Sheet
+      visible={group !== null}
+      title={group?.name ?? 'Exercise'}
+      onClose={onClose}
+      onDismissed={onDismissed}
+    >
       {group !== null && (
         <View style={styles.sheet}>
           <Button

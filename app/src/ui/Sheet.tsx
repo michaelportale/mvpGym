@@ -10,6 +10,8 @@ export interface SheetProps {
   visible: boolean
   title: string
   onClose: () => void
+  /** Called once the sheet has finished closing (iOS); see useAfterDismiss. */
+  onDismissed?: () => void
   children: ReactNode
 }
 
@@ -17,7 +19,7 @@ export interface SheetProps {
  * A bottom sheet over a scrim, on an opaque raised surface so the screen behind never shows
  * through (and Reduce Transparency has nothing to swap). It appears instantly under Reduce Motion.
  */
-export function Sheet({ visible, title, onClose, children }: SheetProps) {
+export function Sheet({ visible, title, onClose, onDismissed, children }: SheetProps) {
   const prefs = usePrefs()
   const insets = useSafeAreaInsets()
   return (
@@ -26,6 +28,7 @@ export function Sheet({ visible, title, onClose, children }: SheetProps) {
       transparent
       animationType={prefs.reduceMotion ? 'none' : 'slide'}
       onRequestClose={onClose}
+      onDismiss={onDismissed}
     >
       <View style={styles.backdrop}>
         <Tap
