@@ -1,8 +1,14 @@
 import { exerciseById, MUSCLES, NO_FILTERS } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { blankForm, ownExercises, saveCustom } from '../plan/custom-exercise-model.ts'
-import { newId, onDb } from '../train/train-fixtures.ts'
-import { chooseChip, exerciseList, PICKER_LIMIT, pickerList } from './exercises-model.ts'
+import { history, newId, onDb } from '../train/train-fixtures.ts'
+import {
+  chooseChip,
+  exerciseList,
+  loggedExerciseIds,
+  PICKER_LIMIT,
+  pickerList,
+} from './exercises-model.ts'
 
 function withCustom(name: string) {
   const { engine } = onDb()
@@ -17,6 +23,18 @@ function withCustom(name: string) {
 }
 
 describe('exercises list model (P5)', () => {
+  it('a short query puts the staple lift first, and an exercise you logged before it', () => {
+    const { engine } = onDb()
+    const bench = (used: ReadonlySet<string>) =>
+      pickerList([], { text: 'bench', filters: NO_FILTERS }, undefined, used).rows[0]?.id
+    expect(loggedExerciseIds(engine.view()).size).toBe(0)
+    expect(bench(new Set())).toBe('Barbell_Bench_Press_-_Medium_Grip')
+    history(engine, null, [{ exerciseId: 'Bench_Dips', kg: 0, reps: 10 }])
+    const used = loggedExerciseIds(engine.view())
+    expect([...used]).toEqual(['Bench_Dips'])
+    expect(bench(used)).toBe('Bench_Dips')
+  })
+
   it('own exercises come first and a row reads primary muscle · equipment with a Yours tag', () => {
     const { own, id } = withCustom('Zz Belt Squat')
     const all = exerciseList(own, { text: '', filters: NO_FILTERS })

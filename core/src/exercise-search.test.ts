@@ -7,11 +7,13 @@ import {
   editDistance,
   NO_FILTERS,
   normalize,
+  STAPLE_LIFTS,
   searchExercises,
 } from './exercise-search.ts'
 
+// Synthetic ids, so no fixture is mistaken for a real staple lift.
 const ex = (name: string, over: Partial<Exercise> = {}): Exercise => ({
-  id: name.replace(/\W+/g, '_'),
+  id: `test_${name.replace(/\W+/g, '_')}`,
   name,
   equipment: 'barbell',
   primary: ['chest'],
@@ -187,6 +189,33 @@ describe('searchExercises', () => {
     expect(hits.length).toBeGreaterThan(0)
     expect(hits.every((e) => e.name.includes('Dumbbell') && e.name.includes('Press'))).toBe(true)
     expect(searchExercises('', []).length).toBe(CATALOGUE.length)
+  })
+})
+
+describe('searchExercises ranking by use and staple lifts', () => {
+  const top = (query: string, used: ReadonlySet<string> = new Set()) =>
+    names(searchExercises(query, [], NO_FILTERS, CATALOGUE, used).slice(0, 2))
+
+  it('puts the staple lift first for a short query', () => {
+    expect(top('bench')[0]).toBe('Barbell Bench Press - Medium Grip')
+    expect(top('squat')[0]).toBe('Barbell Squat')
+    expect(top('deadlift')[0]).toBe('Barbell Deadlift')
+  })
+
+  it('still puts an exact name first', () => {
+    expect(top('bench dips')[0]).toBe('Bench Dips')
+  })
+
+  it('puts exercises you have logged before staple lifts', () => {
+    expect(top('bench', new Set(['Bench_Dips']))).toEqual([
+      'Bench Dips',
+      'Barbell Bench Press - Medium Grip',
+    ])
+  })
+
+  it('names only real catalogue exercises as staples', () => {
+    const ids = new Set(CATALOGUE.map((e) => e.id))
+    expect(STAPLE_LIFTS.filter((id) => !ids.has(id))).toEqual([])
   })
 })
 

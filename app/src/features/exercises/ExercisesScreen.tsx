@@ -9,7 +9,7 @@ import { CustomExercisesScreen } from '../plan/CustomExercisesScreen.tsx'
 import { ownExercises } from '../plan/custom-exercise-model.ts'
 import { ExerciseDetailScreen } from './ExerciseDetailScreen.tsx'
 import { ExerciseChips, ExtraMatches } from './ExerciseSearch.tsx'
-import { type ExerciseListRow, exerciseList } from './exercises-model.ts'
+import { type ExerciseListRow, exerciseList, loggedExerciseIds } from './exercises-model.ts'
 
 /** The Exercises tab: search with chip filters over the catalogue and your own exercises. */
 export function ExercisesScreen() {
@@ -19,8 +19,13 @@ export function ExercisesScreen() {
   const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS)
   const own = ownExercises(view)
   const ownKey = JSON.stringify(own)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: own is keyed by its content
-  const list = useMemo(() => exerciseList(own, { text, filters }), [ownKey, text, filters])
+  const used = loggedExerciseIds(view)
+  const usedKey = [...used].sort().join()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: own and used are keyed by content
+  const list = useMemo(
+    () => exerciseList(own, { text, filters }, undefined, used),
+    [ownKey, usedKey, text, filters],
+  )
   const open = (id: string) => nav.push(<ExerciseDetailScreen exerciseId={id} />)
   const row = (item: ExerciseListRow) => (
     <ListRow

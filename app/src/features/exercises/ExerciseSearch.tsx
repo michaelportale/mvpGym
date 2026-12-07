@@ -11,6 +11,7 @@ import {
   chooseChip,
   type ExerciseList,
   type ExerciseListRow,
+  loggedExerciseIds,
   muscleChipLabel,
   pickerList,
 } from './exercises-model.ts'
@@ -119,7 +120,7 @@ export function ExercisePickerList({
   const view = useView()
   const [text, setText] = useState('')
   const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS)
-  const list = pickerList(ownExercises(view), { text, filters }, excludeId)
+  const list = pickerList(ownExercises(view), { text, filters }, excludeId, loggedExerciseIds(view))
   const blank = text.trim() === '' && filters === NO_FILTERS
   const row = (item: ExerciseListRow) => (
     <ListRow
