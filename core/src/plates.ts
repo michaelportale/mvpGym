@@ -32,8 +32,9 @@ export function platesPerSide(load: Load, bar: number, plates: readonly number[]
   if (!Number.isFinite(load.value)) throw new RangeError(`load must be finite, got ${load.value}`)
   if (!Number.isFinite(bar) || bar < 0) throw new RangeError(`bar must be finite >= 0, got ${bar}`)
   for (const plate of plates) {
-    if (!Number.isFinite(plate) || plate <= 0) {
-      throw new RangeError(`plates must be finite > 0, got ${plate}`)
+    // A plate under one step of the maths would round to 0 and never fill.
+    if (!Number.isFinite(plate) || scaled(plate) < 1) {
+      throw new RangeError(`plates must be finite and at least ${1 / SCALE}, got ${plate}`)
     }
   }
   if (bar > 0 && load.value <= bar) {

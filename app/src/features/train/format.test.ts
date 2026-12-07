@@ -6,6 +6,7 @@ import {
   flagMessage,
   loadText,
   plateText,
+  prSetText,
   rowCues,
   rowTag,
   setName,
@@ -106,5 +107,23 @@ describe('train format', () => {
     expect(rowCues('done', null)).toEqual(['tick'])
     expect(rowCues('active', 'draft')).toEqual(['Draft', 'Next'])
     expect(rowCues('pending', 'not_saved')).toEqual(['Not saved'])
+  })
+})
+
+describe('prSetText', () => {
+  it('says assist on screen and to VoiceOver, and reads no assistance logged as none', () => {
+    const kg = (value: number) => ({ value, unit: 'kg' as const })
+    expect(prSetText({ load: kg(100), reps: 5, assisted: false }, 'kg')).toEqual({
+      text: '100 kg × 5',
+      label: '100 kilograms, 5 reps',
+    })
+    expect(prSetText({ load: kg(20), reps: 8, assisted: true }, 'lb')).toEqual({
+      text: '44.1 lb assist × 8',
+      label: '44.1 pounds of assistance, 8 reps',
+    })
+    expect(prSetText({ load: null, reps: 3, assisted: true }, 'kg')).toEqual({
+      text: 'No assist × 3',
+      label: 'no assistance, 3 reps',
+    })
   })
 })

@@ -212,6 +212,7 @@ export function liftStats(view: RowReader, clock: Clock, exerciseId?: string, we
         name: exercise.name,
         bestE1rm: label(prs.bestE1rm),
         heaviestLoad: label(prs.heaviestLoad),
+        leastAssistance: label(prs.leastAssistance),
         mostReps: label(prs.mostReps),
         bestSetVolume: label(prs.bestSetVolume),
       },
