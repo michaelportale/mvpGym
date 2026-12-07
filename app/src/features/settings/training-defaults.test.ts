@@ -66,6 +66,8 @@ describe('training defaults (D4)', () => {
       ['plates', '101'],
       ['plates', Array.from({ length: 21 }, (_, i) => String(i + 1)).join(',')],
       ['plates', '5, a'],
+      ['plates', '0.2'],
+      ['plates', '20, 0.004'],
     ] as const) {
       const result = parseDefaults({ ...blank, [field]: text }, 'lb')
       expect(result.ok, `${field} ${text}`).toBe(false)

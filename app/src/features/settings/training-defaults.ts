@@ -35,6 +35,8 @@ export interface DefaultsPatch {
 const MAX_REST = 3600
 const MAX_BURST_REST = 600
 const MAX_PLATE = 100
+/** Below the schema's > 0: a smaller "plate" is a typo, and the plate maths can't use it. */
+const MIN_PLATE = 0.25
 const MAX_PLATES = 20
 
 const PLATE_STEP = 0.01
@@ -97,7 +99,7 @@ function parsePlates(text: string): number[] | null | undefined {
   const sizes: number[] = []
   for (const part of parts) {
     const value = parseNumber(part)
-    if (value === null || value <= 0 || value > MAX_PLATE) return undefined
+    if (value === null || value < MIN_PLATE || value > MAX_PLATE) return undefined
     if (!sizes.includes(value)) sizes.push(value)
   }
   return sizes.length <= MAX_PLATES ? sizes.sort((a, b) => b - a) : undefined
@@ -121,7 +123,7 @@ export function parseDefaults(
     errors.bar = `Enter a bar weight in ${unit}, or leave blank for ${placeholder.bar} ${unit}.`
   const sizes = parsePlates(draft.plates)
   if (sizes === undefined)
-    errors.plates = `Enter 1 to ${MAX_PLATES} plate sizes above 0 and up to ${MAX_PLATE}, separated by commas, or leave blank for the full set.`
+    errors.plates = `Enter 1 to ${MAX_PLATES} plate sizes from ${MIN_PLATE} to ${MAX_PLATE}, separated by commas, or leave blank for the full set.`
   if (
     restSeconds === undefined ||
     burstRestSeconds === undefined ||

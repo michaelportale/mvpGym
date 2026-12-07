@@ -499,16 +499,20 @@ export function plateLineFor(
   const exercise = lookupOf(view)(String(set.exerciseId))
   if (exercise === undefined || defaultBar(exercise, load.unit) === null) return null
   const { bar, plates } = trainingSettings(view)
-  return plateLine(exercise, load, {
-    ...(bar === null ? {} : { bar: convert(bar.value, bar.unit, load.unit) }),
-    ...(plates === null
-      ? {}
-      : {
-          plates: plates.sizes.map((size) =>
-            cleanNumber(roundToIncrement(convert(size, plates.unit, load.unit), 0.01)),
-          ),
-        }),
-  })
+  const barOpt = bar === null ? {} : { bar: convert(bar.value, bar.unit, load.unit) }
+  // Sizes that round to nothing in the load's unit are dropped; none left means the default set.
+  const sizes = (plates?.sizes ?? [])
+    .map((size) =>
+      cleanNumber(roundToIncrement(convert(size, plates?.unit ?? load.unit, load.unit), 0.01)),
+    )
+    .filter((size) => size > 0)
+  try {
+    return plateLine(exercise, load, { ...barOpt, ...(sizes.length > 0 ? { plates: sizes } : {}) })
+  } catch (error) {
+    // A setting core refuses (it runs while rendering the set) falls back to the defaults.
+    if (!(error instanceof RangeError)) throw error
+    return plateLine(exercise, load)
+  }
 }
 
 /**
