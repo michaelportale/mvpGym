@@ -8,10 +8,12 @@ import {
   endFriendship,
   type FriendEntry,
   friendActivity,
+  LOCAL_CARD_NOTE,
   listFriends,
   makeCode,
   ownCard,
   shareText,
+  shownOwnCard,
 } from './friends-model.ts'
 
 const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
@@ -125,11 +127,21 @@ describe('friends list', () => {
             friend('f3', 'Dan', { mainLifts: 'x' }),
             { id: 4 },
           ],
+          own: card,
         },
       },
     })
     const listed = await listFriends(api)
     if (listed.kind !== 'ok') throw new Error('not listed')
+    expect(listed.own).toEqual(card)
+    for (const own of [undefined, { mainLifts: 'x' }]) {
+      const older = await listFriends(
+        fakeApi({
+          'GET /v1/friends/cards': { kind: 'ok', status: 200, body: { friends: [], own } },
+        }),
+      )
+      expect(older).toEqual({ kind: 'ok', friends: [], own: null })
+    }
     expect(listed.friends.map((f) => [f.displayName, f.card === null])).toEqual([
       ['Bob', false],
       ['Carol', true],
@@ -223,6 +235,15 @@ describe('cards', () => {
     expect(own.totalWorkouts).toBe(1)
     expect(own.mainLifts).toEqual([expect.objectContaining({ exerciseId: BENCH })])
     expect(own.mainLifts[0]?.e1rmKg).toBeCloseTo(100 * (1 + 5 / 30))
+
+    // The server's card (which leaves out unconfirmed agent sets) wins; offline the phone's own
+    // build stands in, and says it may include them.
+    expect(shownOwnCard(card, view, '2026-12-05T12:00:00.000Z')).toEqual({ card, note: null })
+    expect(shownOwnCard(null, view, '2026-12-05T12:00:00.000Z')).toEqual({
+      card: own,
+      note: LOCAL_CARD_NOTE,
+    })
+    expect(LOCAL_CARD_NOTE).toContain('may include sets an agent logged')
   })
 
   it('the share text carries the card and nothing else', () => {

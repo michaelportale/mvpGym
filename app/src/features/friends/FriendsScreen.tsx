@@ -1,3 +1,4 @@
+import type { FriendCard } from '@gym-next/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ViewInstance } from 'react-native'
 import { friendCodeLabel } from '../../a11y/labels.ts'
@@ -16,13 +17,13 @@ import {
   type FriendEntry,
   listFriends,
   makeCode,
-  ownCard,
+  shownOwnCard,
 } from './friends-model.ts'
 import { ShareCard } from './ShareCard.tsx'
 
 type Load =
   | { kind: 'loading' }
-  | { kind: 'ok'; friends: FriendEntry[] }
+  | { kind: 'ok'; friends: FriendEntry[]; own: FriendCard | null }
   | { kind: 'failed'; message: string }
 
 /**
@@ -48,7 +49,13 @@ export function FriendsScreen() {
   }, [])
   useEffect(refresh, [refresh])
 
-  const mine = ownCard(view, new Date(now).toISOString())
+  // Until the server answers (or when it cannot), the phone's own build stands in, with a note.
+  const shown = shownOwnCard(
+    load.kind === 'ok' ? load.own : null,
+    view,
+    new Date(now).toISOString(),
+  )
+  const mine = shown.card
   const codeLive = code !== null && Date.parse(code.expiresAt) > now
 
   async function make() {
@@ -102,6 +109,11 @@ export function FriendsScreen() {
           Friends see this card and nothing else: no sets, notes or body data.
         </Text>
         <ShareCard ref={cardRef} view={cardView(mine, unit, name, offset)} />
+        {shown.note !== null && load.kind !== 'loading' && (
+          <Text variant="caption" tone="secondary">
+            {shown.note}
+          </Text>
+        )}
         <Button
           variant="secondary"
           title="Share card"
