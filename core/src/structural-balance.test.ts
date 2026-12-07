@@ -97,7 +97,7 @@ describe('structuralBalance', () => {
     expect(ratio?.rule).toBe('balance-bench-row')
     expect(ratio?.title).toBe('Bench press ÷ row')
     expect(ratio?.text).toBe(
-      'Bench press ÷ row: 1. Balanced: inside the studied range of 0.85 to 1.2.',
+      "Bench press ÷ row: 1. Balanced: inside the app's range of 0.85 to 1.2 (drawn from elite athletes).",
     )
     expect(ratio?.text).not.toMatch(/weak|injur/i)
   })
@@ -113,10 +113,10 @@ describe('structuralBalance', () => {
     expect(at(136)?.band).toBe('unusual')
     expect(at(74)?.band).toBe('unusual')
     expect(at(140)?.text).toBe(
-      'Bench press ÷ row: 1.4. Unusual: above the studied range of 0.85 to 1.2.',
+      "Bench press ÷ row: 1.4. Unusual compared with the app's range of 0.85 to 1.2 (above it; drawn from elite athletes).",
     )
     expect(at(80)?.text).toBe(
-      'Bench press ÷ row: 0.8. Borderline: below the studied range of 0.85 to 1.2.',
+      "Bench press ÷ row: 0.8. Borderline compared with the app's range of 0.85 to 1.2 (below it; drawn from elite athletes).",
     )
   })
 

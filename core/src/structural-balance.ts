@@ -46,15 +46,41 @@ interface RatioDef {
   bottom: LiftGroup
   /** The banded rule, or null for a ratio shown without a verdict. */
   rule: RuleId | null
+  /** Who the range is drawn from, in a few words; null without a range. */
+  from: string | null
 }
 
 const RATIOS: readonly RatioDef[] = [
-  { id: 'bench-row', top: 'bench', bottom: 'row', rule: 'balance-bench-row' },
-  { id: 'bench-pullup', top: 'bench', bottom: 'pullup', rule: 'balance-bench-pullup' },
-  { id: 'squat-deadlift', top: 'squat', bottom: 'deadlift', rule: 'balance-squat-deadlift' },
-  { id: 'bench-squat', top: 'bench', bottom: 'squat', rule: 'balance-bench-squat' },
-  { id: 'press-bench', top: 'press', bottom: 'bench', rule: null },
-  { id: 'press-pullup', top: 'press', bottom: 'pullup', rule: null },
+  {
+    id: 'bench-row',
+    top: 'bench',
+    bottom: 'row',
+    rule: 'balance-bench-row',
+    from: 'elite athletes',
+  },
+  {
+    id: 'bench-pullup',
+    top: 'bench',
+    bottom: 'pullup',
+    rule: 'balance-bench-pullup',
+    from: 'rugby players',
+  },
+  {
+    id: 'squat-deadlift',
+    top: 'squat',
+    bottom: 'deadlift',
+    rule: 'balance-squat-deadlift',
+    from: 'powerlifters',
+  },
+  {
+    id: 'bench-squat',
+    top: 'bench',
+    bottom: 'squat',
+    rule: 'balance-bench-squat',
+    from: 'powerlifters',
+  },
+  { id: 'press-bench', top: 'press', bottom: 'bench', rule: null, from: null },
+  { id: 'press-pullup', top: 'press', bottom: 'pullup', rule: null, from: null },
 ]
 
 export type BalanceBand = 'balanced' | 'borderline' | 'unusual'
@@ -147,22 +173,27 @@ function bandOf(value: number, rule: RuleId, register: Register): BalanceBand {
   return 'unusual'
 }
 
+/**
+ * The range is the app's, not a study's: its centre is drawn from a small or elite group and its
+ * edges are our convention, so the sentence says so and names the group in a few words.
+ */
 function textOf(
   title: string,
   value: number,
   band: BalanceBand | null,
-  rule: RuleId | null,
+  def: RatioDef,
   register: Register,
 ): string {
-  if (band === null || rule === null)
+  if (band === null || def.rule === null || def.from === null)
     return `${title}: ${value}. No comparison range: we found no study data for this pair.`
-  const low = ruleValue(rule, 'balancedLow', register)
-  const high = ruleValue(rule, 'balancedHigh', register)
-  const range = `the studied range of ${low} to ${high}`
-  if (band === 'balanced') return `${title}: ${value}. Balanced: inside ${range}.`
+  const low = ruleValue(def.rule, 'balancedLow', register)
+  const high = ruleValue(def.rule, 'balancedHigh', register)
+  const range = `the app's range of ${low} to ${high}`
+  if (band === 'balanced')
+    return `${title}: ${value}. Balanced: inside ${range} (drawn from ${def.from}).`
   const side = value > high ? 'above' : 'below'
   const word = band === 'borderline' ? 'Borderline' : 'Unusual'
-  return `${title}: ${value}. ${word}: ${side} ${range}.`
+  return `${title}: ${value}. ${word} compared with ${range} (${side} it; drawn from ${def.from}).`
 }
 
 /**
@@ -230,7 +261,7 @@ export function structuralBalance(
       value,
       band,
       rule: def.rule ?? 'structural-balance',
-      text: textOf(title, value, band, def.rule, register),
+      text: textOf(title, value, band, def, register),
       top,
       bottom,
     })

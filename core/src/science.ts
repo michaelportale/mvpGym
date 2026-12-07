@@ -231,7 +231,7 @@ export const REGISTER: Register = {
     label: 'Convention',
     strength: 'exploratory',
     inference:
-      'The cut-off of 4 is our convention, not a threshold from research: the effect is a gradual slope. Halperin 2022 found people misjudge reps to failure, more so further from it, so ratings beyond about 3 are rough. The note informs you and never changes the load by itself.',
+      'The cut-off of 4 is our convention, not a threshold from research: the effect is a gradual slope. Halperin 2022 found people misjudge reps to failure, more so further from it; in Zourdos 2021, calls made 3 and 5 reps from failure in long squat sets were off by about 4 and 5 reps. So a logged 4 or 5 is rough. The note informs you and never changes the load by itself.',
     readingDepth: 'abstract',
     population:
       'Healthy adults, trained and untrained, across 26 muscle-growth and 55 strength studies',
@@ -373,14 +373,15 @@ export const REGISTER: Register = {
     claim:
       'Bench press divided by row reads balanced from 0.85 to 1.2, borderline down to 0.75 or up to 1.35, and unusual outside that.',
     reason:
-      'Elite athletes in these studies pressed about as much as they pulled, or a little less.',
+      'Elite athletes in these studies pressed from a little less to a little more than they pulled.',
     source: BARTOLOMEI_2020,
     label: 'Convention',
     strength: 'limited',
     inference:
       'The balanced range spans ratios of 0.82 to 1.22 reported here and in Crisafulli 2025 and Augustsson 2024; the borderline edges are our convention. Those studies used a prone bench pull or supine row, not a bent-over or cable row, which can shift the ratio.',
     readingDepth: 'abstract',
-    population: '28 elite male swimmers and kayakers',
+    population:
+      'Elite male swimmers and kayakers (28); the range also draws on small groups of elite paddlers and throwers',
     values: { balancedLow: 0.85, balancedHigh: 1.2, borderlineLow: 0.75, borderlineHigh: 1.35 },
   },
   'balance-bench-pullup': {
@@ -391,7 +392,7 @@ export const REGISTER: Register = {
     label: 'Convention',
     strength: 'limited',
     inference:
-      'The study found a mean of about 0.98 with individuals up to 15% either side; the borderline edges are our convention. Each pull-up set uses your latest weigh-in on or before that day within the 12 weeks; a set without one is left out.',
+      "The study found a mean of about 0.98 with individuals up to 15% either side; the borderline edges are our convention. Adding body weight is our inference: we assume the study's pull-up figure includes body weight, as its size suggests. Each pull-up set uses your latest weigh-in on or before that day within the 12 weeks; a set without one is left out.",
     readingDepth: 'abstract',
     population: '42 professional and semi-professional rugby league players',
     values: { balancedLow: 0.85, balancedHigh: 1.15, borderlineLow: 0.75, borderlineHigh: 1.3 },

@@ -360,15 +360,19 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
       ['Bench press ÷ squat', '0.71', 'Balanced', 'balance-bench-squat'],
     ])
     expect(before.ratios[0]?.text).toBe(
-      'Bench press ÷ row: 1.43. Unusual: above the studied range of 0.85 to 1.2.',
+      "Bench press ÷ row: 1.43. Unusual compared with the app's range of 0.85 to 1.2 (above it; drawn from elite athletes).",
     )
     expect(before.ratios[0]?.spoken).toBe(
-      'Bench press divided by row: 1.43. Unusual: above the studied range of 0.85 to 1.2.',
+      "Bench press divided by row: 1.43. Unusual compared with the app's range of 0.85 to 1.2 (above it; drawn from elite athletes).",
     )
     expect(before.ratios[0]?.basis).toBe(
       'Barbell Bench Press - Medium Grip: 100 kg; Bent Over Barbell Row: 70 kg',
     )
-    weighIn(engine, '2026-12-03', 90)
+    weighIn(engine, '2026-12-03', 70)
+    expect(model.build(engine.view(), ctx).balance.ratios.map((r) => r.id)).not.toContain(
+      'bench-pullup',
+    )
+    weighIn(engine, '2026-11-30', 90)
     const after = model.build(engine.view(), ctx).balance
     expect(after.ratios.find((r) => r.id === 'bench-pullup')).toMatchObject({
       value: '1',
