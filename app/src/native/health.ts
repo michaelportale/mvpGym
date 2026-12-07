@@ -1,7 +1,7 @@
 // Apple Health behind a port (B2). The sync rules (features/health/) talk only to this interface.
-// No HealthKit bridge is installed yet: the owner adds the capability and the adapter later, so
-// this build has no real adapter and Settings shows Health as unavailable. createFakeHealth is
-// the stand-in the tests drive.
+// The real adapter is expo-health.ts (@kingstinct/react-native-healthkit); where HealthKit is not
+// available it is null and Settings shows Health as unavailable. createFakeHealth is the stand-in
+// the tests drive.
 import type { Load } from '@gym-next/core'
 
 export type HealthWriteAccess = 'on' | 'off' | 'unknown'
