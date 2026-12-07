@@ -25,6 +25,11 @@ export function createApi(deps: {
   /** The token for this exact request address (the session-tokens choke point). */
   token: (url: string) => string | null
   fetch: ApiFetch
+  /**
+   * Opt-in (the WHOOP cards): a 5xx that carries an `error` code is `refused` with that code
+   * instead of `offline`, so the caller can name the failing upstream. Off for everyone else.
+   */
+  serverErrors?: boolean
 }): Api {
   const baseOf = () =>
     (typeof deps.baseUrl === 'string' ? deps.baseUrl : deps.baseUrl()).replace(/\/+$/, '')
@@ -62,6 +67,10 @@ export function createApi(deps: {
     if (res.status >= 400 && res.status < 500) {
       const error = ((await read()) as { error?: unknown } | null)?.error
       return { kind: 'refused', status: res.status, code: typeof error === 'string' ? error : null }
+    }
+    if (deps.serverErrors === true && res.status >= 500) {
+      const error = ((await read()) as { error?: unknown } | null)?.error
+      if (typeof error === 'string') return { kind: 'refused', status: res.status, code: error }
     }
     return { kind: 'offline' }
   }

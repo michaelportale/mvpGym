@@ -14,6 +14,7 @@ import { createPasskeys } from './passkeys.ts'
 import { stillFile } from './stills.ts'
 import { pullChanges, pushMutations } from './sync.ts'
 import { createTokens } from './tokens.ts'
+import { createWhoop, dayRange, type WhoopOptions } from './whoop.ts'
 import {
   acceptFriendBody,
   auditPageLimit,
@@ -24,6 +25,7 @@ import {
   pushBody,
   verifyLoginBody,
   verifyRegistrationBody,
+  whoopCompleteBody,
 } from './wire.ts'
 
 export const DEFAULT_UNIT: Unit = 'kg'
@@ -33,6 +35,8 @@ export interface AppOptions {
   passkeys?: { rpId: string; origin: string }
   /** Where scripts/fetch-stills.ts put the exercise stills; absent means none are served. */
   stillsDir?: string
+  /** WHOOP settings and transport; absent or null config means WHOOP routes answer 503. */
+  whoop?: WhoopOptions
 }
 
 /** The one ID segment of `/v1/<collection>/<id>[/<action>]`, or null when the path differs. */
@@ -73,13 +77,20 @@ async function sendStill(res: http.ServerResponse, file: string | null): Promise
   res.end(body)
 }
 
-export function createApp({ db, version, passkeys: config, stillsDir }: AppOptions): http.Server {
+export function createApp({
+  db,
+  version,
+  passkeys: config,
+  stillsDir,
+  whoop: whoopOptions,
+}: AppOptions): http.Server {
   const historyId = randomUUID()
   const auth = createAuth(db)
   const tokens = createTokens(db)
   const review = createAgentReview(db)
   const friends = createFriends(db)
   const passkeys = config && createPasskeys(db, auth, config)
+  const whoop = createWhoop(db, whoopOptions ?? { config: null })
   const spec = openApi(Boolean(passkeys))
   const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
   function actorFor(req: IncomingMessage, action?: string) {
@@ -200,6 +211,29 @@ export function createApp({ db, version, passkeys: config, stillsDir }: AppOptio
           detail,
         }))
         return sendJson(res, 200, { events })
+      }
+      // WHOOP is the owner's own session only: no agent token scope reaches these routes.
+      case 'GET /v1/whoop/status':
+        return sendJson(res, 200, whoop.status(actorFor(req, 'whoop:manage').userId))
+      case 'POST /v1/whoop/connect':
+        return sendJson(res, 200, whoop.connect(actorFor(req, 'whoop:manage').userId))
+      case 'GET /v1/whoop/callback':
+        return whoop.callback(searchParams, res)
+      case 'POST /v1/whoop/complete': {
+        const actor = actorFor(req, 'whoop:manage')
+        if (!whoop.configured) throw new HttpError(503, 'whoop_not_configured')
+        const { code, state } = whoopCompleteBody.parse(await readJson(req))
+        return sendJson(res, 200, await whoop.complete(actor.userId, code, state))
+      }
+      case 'POST /v1/whoop/disconnect':
+        await whoop.disconnect(actorFor(req, 'whoop:manage').userId)
+        res.writeHead(204).end()
+        return
+      case 'GET /v1/whoop/days': {
+        const actor = actorFor(req, 'whoop:manage')
+        if (!whoop.configured) throw new HttpError(503, 'whoop_not_configured')
+        const { from, to } = dayRange(searchParams)
+        return sendJson(res, 200, { days: await whoop.days(actor.userId, from, to) })
       }
     }
     if (req.method === 'DELETE' && pathname.startsWith('/v1/tokens/')) {

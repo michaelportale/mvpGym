@@ -3,6 +3,7 @@ import { dirname } from 'node:path'
 import { createApp } from './app.ts'
 import { openDatabase } from './db.ts'
 import { stillsDirFrom } from './stills.ts'
+import { takeWhoopConfig } from './whoop.ts'
 
 const port = Number(process.env.PORT ?? 3000)
 const host = process.env.HOST ?? '127.0.0.1'
@@ -18,12 +19,20 @@ const { PASSKEY_RP_ID: rpId, PASSKEY_ORIGIN: origin } = process.env
 if (Boolean(rpId) !== Boolean(origin)) {
   throw new Error('Set PASSKEY_RP_ID and PASSKEY_ORIGIN together')
 }
+// A malformed vault key, redirect URI or login list stops startup; incomplete settings only turn
+// WHOOP off. The secret and vault key leave process.env once read, so child processes never
+// inherit them (`ps eww` still shows the starting environment to the same user).
+const whoop = takeWhoopConfig(process.env)
+if (whoop.config === null && whoop.missing.length < 4) {
+  console.warn(`WHOOP is off: set ${whoop.missing.join(', ')}`)
+}
 const db = openDatabase(databasePath)
 const server = createApp({
   db,
   version,
   passkeys: rpId && origin ? { rpId, origin } : undefined,
   stillsDir: stillsDirFrom(process.env),
+  whoop: { config: whoop.config },
 })
 
 server.listen({ port, host }, () => {

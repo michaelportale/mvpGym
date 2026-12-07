@@ -63,6 +63,29 @@ describe('createApi', () => {
     expect(await api.del('/e')).toEqual({ kind: 'ok', status: 204, body: null })
   })
 
+  it('passes a 5xx error code through only when the caller opts in', async () => {
+    const { fetch } = fake((call) =>
+      call.url.endsWith('/coded')
+        ? { status: 502, body: { error: 'whoop_unavailable' } }
+        : { status: 503 },
+    )
+    const plain = createApi({ baseUrl: 'http://s.test', token: () => 't', fetch })
+    expect(await plain.get('/coded')).toEqual({ kind: 'offline' })
+    const opted = createApi({
+      baseUrl: 'http://s.test',
+      token: () => 't',
+      fetch,
+      serverErrors: true,
+    })
+    expect(await opted.get('/coded')).toEqual({
+      kind: 'refused',
+      status: 502,
+      code: 'whoop_unavailable',
+    })
+    // A 5xx without a code (a proxy, a crash) is still offline.
+    expect(await opted.get('/bare')).toEqual({ kind: 'offline' })
+  })
+
   it('asks for the token for the exact request address, reading the address per call', async () => {
     const asked: string[] = []
     let base = 'https://a.test'

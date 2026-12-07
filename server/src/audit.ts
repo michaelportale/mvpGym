@@ -14,6 +14,10 @@ export type AuditKind =
   | 'account.enabled'
   | 'friend.added'
   | 'friend.removed'
+  | 'whoop.connected'
+  | 'whoop.connect_failed'
+  | 'whoop.disconnected'
+  | 'whoop.refresh_revoked'
   | 'pruned'
 
 export interface AuditEvent {

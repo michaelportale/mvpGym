@@ -15,8 +15,8 @@ friends), with a public API and MCP server that AI agents use the same way the a
 
 Non-goals for v1: web client, horizontal scaling, agent access to WHOOP data, synced
 progress photos. Nutrition logging, body weight and measurements, and Triple, Greyskull and
-pyramid progressions are in v1 (owner decisions D8, D16, 2026-12-05); the WHOOP and Health
-bridges are later waves.
+pyramid progressions are in v1 (owner decisions D8, D16, 2026-12-05). The Health bridge and a
+read-only WHOOP connection (owner session only) have landed; see WHOOP below.
 
 ## System
 
@@ -79,7 +79,7 @@ three friends tables (contract v3 content), and v5 the nullable `mutations.reaso
 | `mutation_effects`           | user_id, mutation_id, ord, table, row_id, before body (NULL = created), before deleted_at                |
 | `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                                 |
 | `audit_events`               | seq (AUTOINCREMENT, never reused), at, user_id, kind, detail JSON                                        |
-| `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at (empty vault; no behaviour yet)          |
+| `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at; AES-256-GCM vault (see WHOOP)           |
 
 ## Mutations and sync
 
@@ -208,8 +208,9 @@ app, the API and the agents cannot drift apart.
 - **`GET /v1/me`** tells any bearer who it is and which scopes it holds (MCP uses it to offer
   only the tools its token may call).
 - **Session-only actions:** `session:manage` (logout, `GET /v1/sessions`,
-  `DELETE /v1/sessions/{id}`), `passkeys:manage`, `tokens:manage`, `agents:review` and
-  `audit:read`. A token can never hold these, whatever its stored scopes say.
+  `DELETE /v1/sessions/{id}`), `passkeys:manage`, `tokens:manage`, `agents:review`,
+  `audit:read` and `whoop:manage` (every WHOOP route). A token can never hold these, whatever its
+  stored scopes say.
 - **One permission check.** Every route and mutation calls `can(actor, action, ownerId)`. The
   actor is a session (every owner action) or a token (only its scopes); neither reaches another
   owner. A refusal is `403 {"error":"forbidden","scope":"<missing>"}`. `can()` has a test table.
@@ -264,8 +265,9 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
 
 `audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
 else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.revoked`,
-`mutation.reverted`, `account.disabled`, `account.enabled`, `friend.added`, `friend.removed`
-and `pruned`. No passwords, login
+`mutation.reverted`, `account.disabled`, `account.enabled`, `friend.added`, `friend.removed`,
+`whoop.connected`, `whoop.connect_failed` (a reason code only), `whoop.disconnected`,
+`whoop.refresh_revoked` and `pruned`. No passwords, login
 names, IPs, user agents or device labels. Retention: 90 days or the newest 10,000 events,
 checked every 256 events; pruning records a `pruned` event and `seq` never reuses a number.
 People read only their own events (`GET /v1/audit`). The app's Settings → Security lists them
@@ -309,6 +311,72 @@ assistance logged reads as 0 kg, as Your lifts and the exercise history read it.
   says it may include unconfirmed agent sets. The share sheet sends the card shown and nothing
   else.
 
+## WHOOP
+
+Read-only recovery, sleep and strain from the WHOOP v2 API (`server/src/whoop.ts`). Every route
+needs the owner's own session (`whoop:manage`); no agent token scope reaches WHOOP data, and
+none ever will without the owner asking.
+
+- **Settings.** `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET`, `WHOOP_REDIRECT_URI`
+  (`$SERVER_URL/v1/whoop/callback`, registered in the WHOOP developer dashboard) and
+  `GYM_NEXT_VAULT_KEY` (32 bytes, base64). Missing any one turns WHOOP off: its routes answer
+  `503 whoop_not_configured` and everything else works. Optional `WHOOP_ALLOWED_LOGINS`
+  (comma-separated logins; unset means every account) limits who may connect: other accounts
+  get `403 whoop_not_allowed` on connect, complete and days. A login taken off the list keeps
+  any stored row, shown as connected with `allowed: false`, and may still disconnect it. A
+  malformed key, redirect URI or
+  login list stops startup. `main.ts` removes the client secret and vault key from
+  `process.env` once read, so child processes never inherit them; the process's starting
+  environment (`ps eww`, same user only) still holds them, as does the mode-600 `secrets.env`.
+  Backups and `restore-check` never need the key.
+- **Connect.** `POST /v1/whoop/connect` returns the authorize URL (scopes `read:sleep
+  read:recovery read:cycles read:workout offline`) with a 256-bit state, bound to the account,
+  one use, 10 minutes, at most five pending per account. The app opens it in the browser (which
+  does not carry the app's session). States live in process memory, kept as SHA-256: one
+  process, and a restart only means tapping Connect again.
+- **Callback, then complete in the app.** `GET /v1/whoop/callback` is public and exchanges
+  nothing: the browser that lands there has no session, so it cannot prove who finished the
+  flow. For a live state and a well-formed code it returns a fixed HTML page (strict CSP,
+  `no-referrer`, `no-store`) that opens `mvpgym://whoop/complete?code=…&state=…` (meta refresh
+  plus a visible link; both values validated and URL-encoded, the link HTML-escaped). A denial
+  consumes the state and audits `denied`. The app (scheme `mvpgym` in `app.json`) posts them to
+  `POST /v1/whoop/complete` with its session. The server consumes the state first, whatever
+  follows, and exchanges the code (`client_secret_post`, WHOOP's documented form) only if the
+  state was issued to that session's account. A mismatch is `400 invalid_state`, audited
+  `state_mismatch`. So a connect link someone else started and forwarded can never put the
+  owner's WHOOP under the other account. Replays and expired states are also `400
+  invalid_state`; a failed exchange is `502 whoop_exchange_failed`. Another app claiming the
+  `mvpgym` scheme could only steal a code it cannot use without the owner's session.
+- **Vault.** `{access, refresh, scope}` is sealed with AES-256-GCM, a fresh 12-byte nonce per
+  write, the user ID as AAD, and `key_id` = the first 8 hex of SHA-256(key). A row under another
+  key, altered, or moved to another user does not open and counts as not connected.
+- **Refresh.** When the access token has under 60 s left, or after a 401 (one refresh, one
+  retry). One refresh in flight per user. The rotated pair is written (compare-and-swap on the
+  nonce, so a refresh never resurrects a disconnected row or overwrites a reconnect) before the
+  new access token is used. A refresh answer must list every requested scope; one that leaves
+  `scope` out keeps the stored scope rather than dropping the rotated pair. Any 400/401 from the refresh grant except `invalid_client`
+  (`invalid_grant`, `token_inactive`, an empty body; for example, a rotation whose answer was
+  lost) deletes the row, audits `whoop.refresh_revoked` and answers `409 whoop_not_connected`.
+  `invalid_client` keeps the tokens and answers `503 whoop_misconfigured`. Network errors,
+  timeouts (10 s on every call), 5xx and other statuses keep the tokens and answer
+  `502 whoop_unavailable`. Bodies are read as a stream and cancelled past 1 MiB. WHOOP's error
+  bodies are never echoed or logged.
+- **Days.** `GET /v1/whoop/days?from&to` (at most 31 days) reads cycles, recoveries and sleeps
+  (following `next_token`) and returns one entry per date: `recoveryScore`, `hrvMs`, `restingHr`,
+  `sleepPerformance`, `sleepHours`, `strain`, null when missing or unscored (never 0 for
+  missing). A cycle joins its recovery by cycle ID and its main sleep by the recovery's sleep ID
+  (else the cycle's first non-nap sleep), and is dated by that sleep's wake time at WHOOP's
+  per-record `timezone_offset`. Users have no stored time zone, so UTC is the fallback.
+- **Disconnect.** `POST /v1/whoop/disconnect` revokes at WHOOP (`DELETE /v2/user/access`, best
+  effort) and always deletes the row. `GET /v1/whoop/status` says `{ connected, configured, allowed }`.
+- **App.** Settings has a WHOOP card (Connect, status re-checked when the app returns to the
+  foreground or a connect completes, Disconnect with confirm whenever tokens are stored). Today shows today's recovery and
+  sleep and yesterday's strain while connected, "—" for missing values, and nothing when WHOOP
+  is off or disconnected. The Today card also hosts the `mvpgym://whoop/complete` handler
+  (Today's root stays mounted); a link whose post failed can be tapped again. Only the WHOOP cards opt in to the server's 5xx codes
+  (`appApi({ serverErrors: true })`), so they say WHOOP is not answering instead of "can't reach
+  the server".
+
 ## Operations
 
 During personal testing, the Node server runs on the owner's MacBook, with the Mac mini as the
@@ -329,7 +397,11 @@ Litestream is a possible later upgrade.
 
 Shipping: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
 locally (production dependencies), copies it to the host, takes a backup, points the launchd
-agent at it, restarts and checks `/openapi.json`; on failure it restores the previous release and
+agent at it, restarts and checks `/openapi.json`. The agent runs the release's own
+`scripts/deploy/run-server.sh` (Node in `GYM_NEXT_NODE`), which sources `secrets.env` (WHOOP
+settings and vault key, mode 600, written on the host by `scripts/deploy/whoop-secrets.sh`;
+deploys never touch it) when present and execs Node. On failure it restores the previous plist
+(the previous release and its wrapper) and
 says to restore the backup if a migration ran. It keeps three releases.
 `scripts/deploy/build-testflight.sh [--no-upload]` archives the app with the server address and a
 UTC-time build number written into `app/app.json` for the build only, checks both in the archive,

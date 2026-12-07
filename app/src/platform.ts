@@ -131,10 +131,18 @@ export function checkAppServer(): Promise<ServerCheck> {
   return checkServer({ baseUrl: appServerUrl(), fetch: fetchLike, now: () => Date.now() })
 }
 
-/** Owner-only HTTP calls (tokens, agent review, sessions) with the signed-in session's token. */
-export function appApi(): Api {
+/**
+ * Owner-only HTTP calls (tokens, agent review, sessions) with the signed-in session's token.
+ * `serverErrors`: see `createApi` (only the WHOOP cards opt in).
+ */
+export function appApi(options: { serverErrors?: boolean } = {}): Api {
   const tokenStore = appTokenStore()
-  return createApi({ baseUrl: appServerUrl, token: tokenStore.tokenFor, fetch: apiFetch })
+  return createApi({
+    baseUrl: appServerUrl,
+    token: tokenStore.tokenFor,
+    fetch: apiFetch,
+    serverErrors: options.serverErrors,
+  })
 }
 
 /** Train's device-local drafts and session UI state (never synced). */
