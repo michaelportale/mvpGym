@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Release automation
+
+- `.github/workflows/release.yml` builds the app and uploads it to TestFlight on a `macos-26` runner for pushes to `main` touching `app/` or `core/`, and on dispatch; one run at a time, never cancelled mid-upload, actions pinned to commit SHAs. Without the five secrets (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM`, `SERVER_URL`) it ends early with a notice.
+- `scripts/deploy/build-testflight.sh` reads `SERVER_URL` and `APPLE_TEAM` from the environment when `.deploy.env` is absent, and passes `-authenticationKeyPath/-authenticationKeyID/-authenticationKeyIssuerID` to both `xcodebuild` calls when `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` are set (all three or none). The local path is unchanged.
+- `.github/workflows/testflight-expiry.yml` checks weekly for a release run whose upload step succeeded in the last 75 days and otherwise opens one "TestFlight build expires soon" issue.
+
 ## 2026-12-07 — Training defaults, assisted PRs, dev build
 
 - Settings → Training defaults edits rest, burst rest, bar weight and plate sizes through `updateSettings`, validated like the settings schema with inline errors (plates at least 0.25; a comma between digits is refused as ambiguous); blank uses the default. The session plate line uses the saved plate sizes (converted into the load's unit; sizes that round to nothing are dropped, and the defaults are used when none remain or core refuses them), and a new rest-pause item starts from the saved burst rest. Core `platesPerSide` refuses plates below 0.001 instead of looping.

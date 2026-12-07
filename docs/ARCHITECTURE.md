@@ -331,8 +331,27 @@ says to restore the backup if a migration ran. It keeps three releases.
 `scripts/deploy/build-testflight.sh [--no-upload]` archives the app with the server address and a
 UTC-time build number written into `app/app.json` for the build only, checks both in the archive,
 and uploads with the Xcode account. Both read host, address and team from the git-ignored
-`.deploy.env`. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
-workflow will build the iOS app and upload it to TestFlight.
+`.deploy.env`; `build-testflight.sh` falls back to the environment when the file is absent and,
+when `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` are set, signs and uploads with that App
+Store Connect API key instead of the Xcode account. There is no public deployment. GitHub
+Actions runs typecheck, lint and tests on PRs.
+
+Release automation: `.github/workflows/release.yml` runs `build-testflight.sh` on a `macos-26`
+runner for every push to `main` that touches `app/` or `core/`, and on manual dispatch; one
+release runs at a time and none is cancelled mid-upload. The key is written to a 0600 temp file
+and deleted when the job ends. Until all five secrets exist the job ends early with a notice and
+uploads nothing. macOS minutes count 10x against a private repository's Actions quota, so each
+release costs roughly ten times its wall-clock minutes. `.github/workflows/testflight-expiry.yml`
+runs weekly: if no release run uploaded a build in the last 75 days (TestFlight builds expire
+after 90), it opens one "TestFlight build expires soon" issue. Local uploads are not seen by it.
+Owner setup, once:
+
+1. App Store Connect → Users and Access → Integrations → Team Keys: generate a key with the App
+   Manager role; download the `.p8` (only once) and note its key ID and the issuer ID.
+2. Add the secrets: `gh secret set ASC_KEY_ID`, `gh secret set ASC_ISSUER_ID`,
+   `gh secret set ASC_KEY_P8 < AuthKey_<id>.p8`, `gh secret set APPLE_TEAM` and
+   `gh secret set SERVER_URL`. Without `--body`, `gh secret set` prompts for the value, which
+   keeps it out of shell history. Then delete the local `.p8` or keep it in a password manager.
 
 ## Independent app and data import
 
