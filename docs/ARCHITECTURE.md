@@ -294,8 +294,11 @@ Operator CLI (no admin screen): `DATABASE_PATH=<file> node scripts/gym-admin.ts`
 and prints login names and counts only, never display names, hashes or tokens. Accounts are
 still provisioned with `server/src/provision.ts`.
 
-Backups: a nightly `VACUUM INTO` snapshot is copied to iCloud Drive and checked by a restore
-test; Litestream is a possible later upgrade. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
+Backups: a launchd job (03:30, run on wake if missed) takes a `VACUUM INTO` snapshot with
+`scripts/backup.ts`, checks it with `scripts/restore-check.ts`, keeps 30 locally and copies it to
+iCloud Drive (30 kept), and posts a macOS notification on failure. A restore drill (start the
+server on a copied snapshot, compare row counts with live) is run when the host changes.
+Litestream is a possible later upgrade. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
 workflow will build the iOS app and upload it to TestFlight.
 
 ## Independent app and data import
