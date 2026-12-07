@@ -310,7 +310,8 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
     },
 
     /**
-     * Your own card as a friend would see it, built now. Only the server knows which sets an
+     * Your own card, built now by the rules of the card friends see; it can be newer than the
+     * stored card they read. Only the server knows which sets an
      * agent wrote and you have not confirmed, so the app shows this one rather than its own
      * build. It is built even without a friend (and then not stored).
      */

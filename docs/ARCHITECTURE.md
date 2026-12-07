@@ -276,7 +276,7 @@ read cards and nothing else; `can()` has no path from a friendship to `workouts`
 - Routes (owner sessions only; `friends:manage` is never a token scope): `POST /v1/friends/codes`,
   `POST /v1/friends/accept`, `DELETE /v1/friends/:id`, `GET /v1/friends/cards`. The cards
   response also carries `own`: your card built now by the same rules (even with no friend, and
-  then not stored), so the app shows what friends see.
+  then not stored). It can be newer than the stored card friends read.
 - Codes: 10 Crockford base32 symbols (50 random bits, shown `XXXXX-XXXXX`), valid 15 minutes,
   single use, one live code per person, stored only as a SHA-256. Unknown, expired and used codes
   all answer `invalid_code`; five wrong codes lock that account out of accepting for 15 minutes.

@@ -581,14 +581,16 @@ export function openApi(passkeysEnabled: boolean) {
     get: operation(
       'listFriendCards',
       response(
-        'Your friends with their precomputed cards, and your own card as they see it',
+        'Your friends with their precomputed cards, and your own card built now by the same rules',
         object({
           friends: { type: 'array', items: ref('Friend') },
           own: {
             ...ref('FriendCard'),
             description:
-              'Your own card built now by the same rules, so it leaves out sets an agent wrote ' +
-              'that you have not confirmed',
+              'Your own card, built at request time by the rules that build the card friends ' +
+              'see, so it leaves out sets an agent wrote that you have not confirmed. It can be ' +
+              'newer than the stored card your friends read, which is rebuilt after writes and ' +
+              'when an hour old',
           },
         }),
       ),

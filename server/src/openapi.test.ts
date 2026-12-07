@@ -448,7 +448,12 @@ describe('OpenAPI', () => {
       [json]: {
         schema: {
           required: ['friends', 'own'],
-          properties: { own: { $ref: '#/components/schemas/FriendCard' } },
+          properties: {
+            own: {
+              $ref: '#/components/schemas/FriendCard',
+              description: expect.stringMatching(/request time.*newer than the stored card/s),
+            },
+          },
         },
       },
     })
