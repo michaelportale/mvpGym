@@ -23,6 +23,7 @@ import { FriendsScreen } from '../friends/FriendsScreen.tsx'
 import { HealthCard } from '../health/HealthCard.tsx'
 import { ImportScreen } from '../import/ImportScreen.tsx'
 import { RemindersCard } from '../reminders/RemindersCard.tsx'
+import { SecurityScreen } from '../sessions/SecurityScreen.tsx'
 import { SessionsScreen } from '../sessions/SessionsScreen.tsx'
 import { TrainPrefsCard } from '../train/TrainPrefsCard.tsx'
 import {
@@ -105,6 +106,11 @@ export function SettingsScreen() {
         title="Sessions and devices"
         detail="Where you are signed in"
         onPress={() => nav.push(<SessionsScreen />)}
+      />
+      <ListRow
+        title="Security"
+        detail="Your sign-ins, failed sign-ins and agent tokens"
+        onPress={() => nav.push(<SecurityScreen />)}
       />
       <Button
         variant="destructive"
