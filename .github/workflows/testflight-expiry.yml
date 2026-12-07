@@ -1,0 +1,57 @@
+name: testflight-expiry
+
+# TestFlight builds expire 90 days after upload. Weekly, look for a release run that actually
+# uploaded (its upload step succeeded) in the last 75 days; if none, open one reminder issue.
+# Only uploads from .github/workflows/release.yml count, not local ones.
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check the newest TestFlight upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_CONFIGURED: ${{ secrets.ASC_KEY_ID != '' }}
+          TITLE: TestFlight build expires soon
+          STEP: Build and upload to TestFlight
+        run: |
+          set -euo pipefail
+          if [[ $RELEASE_CONFIGURED != true ]]; then
+            echo "::notice::ASC_KEY_ID is not set, so CI does not upload builds; nothing to check"
+            exit 0
+          fi
+          cutoff=$(date -u -d '75 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          newest=
+          # Assigned first so a failed API call fails the job instead of opening a false issue.
+          ids=$(gh run list --workflow release.yml --status success --created ">=$cutoff" \
+            --limit 100 --json databaseId --jq '.[].databaseId')
+          for id in $ids; do
+            done_step=$(gh run view "$id" --json jobs \
+              --jq "[.jobs[].steps[] | select(.name == env.STEP and .conclusion == \"success\")] | length")
+            if (( done_step > 0 )); then
+              newest=$id
+              break
+            fi
+          done
+          if [[ -n $newest ]]; then
+            echo "newest upload: run $newest (since $cutoff); nothing to do"
+            exit 0
+          fi
+          open=$(gh issue list --state open --limit 200 --json title \
+            --jq "[.[] | select(.title == env.TITLE)] | length")
+          if (( open > 0 )); then
+            echo "no upload since $cutoff; an open \"$TITLE\" issue already exists"
+            exit 0
+          fi
+          gh issue create --title "$TITLE" --body "No release workflow run has uploaded a TestFlight build since $cutoff (75 days). TestFlight builds expire 90 days after upload. Run the release workflow (Actions → release → Run workflow) or \`scripts/deploy/build-testflight.sh\` locally, then close this issue."
+          echo "opened \"$TITLE\""

@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Release automation
+
+- `.github/workflows/release.yml` builds the app and uploads it to TestFlight on a `macos-26` runner for pushes to `main` touching `app/` or `core/`, and on dispatch; one run at a time, never cancelled mid-upload, actions pinned to commit SHAs. Without the five secrets (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM`, `SERVER_URL`) it ends early with a notice.
+- `scripts/deploy/build-testflight.sh` reads `SERVER_URL` and `APPLE_TEAM` from the environment when `.deploy.env` is absent, and passes `-authenticationKeyPath/-authenticationKeyID/-authenticationKeyIssuerID` to both `xcodebuild` calls when `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` are set (all three or none). The local path is unchanged.
+- The release job installs root and `app/` dependencies before the key file exists and with no secrets in their environment; `build-testflight.sh` skips its own `npm ci` when `SKIP_NPM_CI=1`. The owner creates the key with the App Manager role and recreates it as Admin only if the first manual dispatch fails at export signing (cloud-managed distribution signing); one manual dispatch proves the setup before pushes are relied on.
+- Review fixes: the secrets check runs in a small `ubuntu-latest` gate job, so no macOS runner starts until all five secrets exist, and its notice names the missing ones; releases run only from `main` (dispatch included); Xcode is pinned to 26.6 with `DEVELOPER_DIR`; the lockfiles and `build-testflight.sh` also trigger a release; a failed `gh run list` fails the expiry job instead of opening a false issue.
+- `.github/workflows/testflight-expiry.yml` checks weekly for a release run whose upload step succeeded in the last 75 days and otherwise opens one "TestFlight build expires soon" issue.
+
 ## 2026-12-07 — WHOOP connection
 
 - Server (`server/src/whoop.ts`): `POST /v1/whoop/connect`, `GET /v1/whoop/callback`, `POST /v1/whoop/disconnect`, `GET /v1/whoop/days` (up to 31 days of recovery, HRV, resting HR, sleep performance, hours asleep and strain per local wake day; null when missing) and `GET /v1/whoop/status`. Every route but the public callback needs the owner's session (`whoop:manage`); no agent token scope reaches WHOOP. No migration: pending states are in memory (one process; a restart means tapping Connect again).
