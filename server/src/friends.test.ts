@@ -140,6 +140,11 @@ async function cardsOf(token: string) {
   }[]
 }
 
+const bodyOfSet = (id: string) => {
+  const row = db.prepare('SELECT body, deleted_at FROM sets WHERE id = ?').get(id)
+  return row && { ...JSON.parse(String(row.body)), deletedAt: row.deleted_at }
+}
+
 const benchOf = (card: { mainLifts: { exerciseId: string; e1rmKg: number }[] } | null) =>
   card?.mainLifts.find((lift) => lift.exerciseId === BENCH)?.e1rmKg ?? null
 
@@ -360,6 +365,63 @@ describe('F13 friends', () => {
     const undo = await call('POST', `/v1/agent-mutations/${String(logged?.id)}/revert`, alice)
     expect(undo.status).toBe(200)
     expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(100 * (1 + 5 / 30))
+  })
+
+  it('undoing an agent edit keeps the restored set attributed to the agent', async () => {
+    await befriend(alice, bob)
+    for (const days of [9, 8, 7]) await workout(alice, [{ load: 100 }], Date.now() - days * DAY)
+    const agent = await mintToken(alice, ['training:read', 'workouts:write'])
+    const { setIds } = await workout(agent, [{ load: 1000 }], Date.now() - 6 * DAY)
+    const setId = String(setIds[0])
+    const baseline = 100 * (1 + 5 / 30)
+    expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(baseline)
+    expect((await mutate(agent, 'updateSet', { id: setId, patch: { reps: 6 } })).status).toBe(200)
+    const edit = db
+      .prepare("SELECT id FROM mutations WHERE user_id = ? AND name = 'updateSet' AND args LIKE ?")
+      .get(aliceId, `%${setId}%`)
+    const undo = await call('POST', `/v1/agent-mutations/${String(edit?.id)}/revert`, alice)
+    expect(undo.status).toBe(200)
+    // The restored row is the agent's own logSet again: still unconfirmed, still off the card.
+    expect(bodyOfSet(setId)).toMatchObject({ reps: 5, deletedAt: null })
+    expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(baseline)
+    // Only Alice's own edit confirms it.
+    expect((await mutate(alice, 'updateSet', { id: setId, patch: { reps: 5 } })).status).toBe(200)
+    expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(1000 * (1 + 5 / 30))
+  })
+
+  it('undoing an owner-confirmed set edited by an agent restores the owner attribution', async () => {
+    await befriend(alice, bob)
+    for (const days of [9, 8, 7]) await workout(alice, [{ load: 100 }], Date.now() - days * DAY)
+    const { setIds } = await workout(alice, [{ load: 1000 }], Date.now() - 6 * DAY)
+    const setId = String(setIds[0])
+    const confirmed = 1000 * (1 + 5 / 30)
+    expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(confirmed)
+    const agent = await mintToken(alice, ['training:read', 'workouts:write'])
+    expect((await mutate(agent, 'updateSet', { id: setId, patch: { reps: 6 } })).status).toBe(200)
+    // The agent's edit is unconfirmed (and implausible), so the card falls back.
+    expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(100 * (1 + 5 / 30))
+    const edit = db
+      .prepare("SELECT id FROM mutations WHERE user_id = ? AND name = 'updateSet' AND args LIKE ?")
+      .get(aliceId, `%${setId}%`)
+    expect(
+      (await call('POST', `/v1/agent-mutations/${String(edit?.id)}/revert`, alice)).status,
+    ).toBe(200)
+    expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeCloseTo(confirmed)
+  })
+
+  it('undoing an agent create still archives the set', async () => {
+    await befriend(alice, bob)
+    const agent = await mintToken(alice, ['training:read', 'workouts:write'])
+    const { setIds } = await workout(agent, [{ load: 100 }], Date.now() - 2 * DAY)
+    const setId = String(setIds[0])
+    const created = db
+      .prepare("SELECT id FROM mutations WHERE user_id = ? AND name = 'logSet' AND args LIKE ?")
+      .get(aliceId, `%${setId}%`)
+    expect(
+      (await call('POST', `/v1/agent-mutations/${String(created?.id)}/revert`, alice)).status,
+    ).toBe(200)
+    expect(bodyOfSet(setId)?.deletedAt).not.toBeNull()
+    expect(benchOf((await cardsOf(bob))[0]?.card ?? null)).toBeNull()
   })
 
   it('a rebuild failure that rolls back the transaction fails the undo and records no audit', async () => {

@@ -40,20 +40,74 @@ function normalizeCode(raw: string): string | null {
   return code.length === CODE_LENGTH && [...code].every((c) => ALPHABET.includes(c)) ? code : null
 }
 
-/** Set rows whose latest write came from an agent token not since undone: nobody confirmed them. */
+/**
+ * Set rows whose current version an agent token wrote: nobody confirmed them. An owner's undo of
+ * an agent mutation restores the version before it, so it also restores that version's writer:
+ * undoing an agent's edit of an agent's set leaves it unconfirmed. Only the owner's own write
+ * confirms a set.
+ *
+ * No column records who wrote a change, so it is derived per row from the change feed and the
+ * token mutations that touched the row (no write touches a set twice in one mutation):
+ * - a token mutation's write is the row's last change at or before its `applied_seq`;
+ * - an undo's write is the row's first change after the undone mutation's `applied_seq` (an
+ *   undo is refused once anything else changed the row since);
+ * - any other change is the owner's.
+ */
 function agentWrittenSets(db: DatabaseSync, userId: string): Set<string> {
-  const rows = db
+  const touched = db
     .prepare(`
-      SELECT DISTINCT e.row_id FROM mutation_effects e
+      SELECT e.row_id, m.applied_seq, m.reverted_at FROM mutation_effects e
       JOIN mutations m ON m.user_id = e.user_id AND m.id = e.mutation_id
-      WHERE e.user_id = ? AND e.table_name = 'sets' AND m.reverted_at IS NULL
-        AND m.applied_seq >= (
-          SELECT MAX(c.seq) FROM changes c
-          WHERE c.user_id = e.user_id AND c.table_name = 'sets' AND c.row_id = e.row_id
-        )
+      WHERE e.user_id = ? AND e.table_name = 'sets' AND m.actor_kind = 'token'
     `)
     .all(userId)
-  return new Set(rows.map((row) => String(row.row_id)))
+  const agentWrites = new Map<string, { seq: number; reverted: boolean }[]>()
+  for (const row of touched) {
+    const id = String(row.row_id)
+    const writes = agentWrites.get(id) ?? []
+    writes.push({ seq: Number(row.applied_seq), reverted: row.reverted_at !== null })
+    agentWrites.set(id, writes)
+  }
+  const changes = new Map<string, number[]>()
+  const changed = db
+    .prepare(`
+      SELECT row_id, seq FROM changes WHERE user_id = ? AND table_name = 'sets' AND row_id IN (
+        SELECT e.row_id FROM mutation_effects e
+        JOIN mutations m ON m.user_id = e.user_id AND m.id = e.mutation_id
+        WHERE e.user_id = ? AND e.table_name = 'sets' AND m.actor_kind = 'token'
+      ) ORDER BY row_id, seq
+    `)
+    .all(userId, userId)
+  for (const change of changed) {
+    const id = String(change.row_id)
+    const seqs = changes.get(id) ?? []
+    seqs.push(Number(change.seq))
+    changes.set(id, seqs)
+  }
+  const unconfirmed = new Set<string>()
+  for (const [id, writes] of agentWrites) {
+    const seqs = changes.get(id) ?? []
+    // The change each token mutation made, and the change each undo made, keyed by seq.
+    const writer = new Map<number, number>()
+    const undoOf = new Map<number, number>()
+    writes.forEach(({ seq, reverted }, mutation) => {
+      const made = seqs.findLast((change) => change <= seq)
+      if (made !== undefined) writer.set(made, mutation)
+      const undo = reverted ? seqs.find((change) => change > seq) : undefined
+      if (undo !== undefined) undoOf.set(undo, mutation)
+    })
+    // Who wrote each version still in force, oldest first; an undo drops the version it undid.
+    const versions: (number | 'owner')[] = []
+    for (const seq of seqs) {
+      const undone = undoOf.get(seq)
+      if (undone !== undefined) {
+        if (versions.at(-1) === undone) versions.pop()
+      } else versions.push(writer.get(seq) ?? 'owner')
+    }
+    const current = versions.at(-1)
+    if (current !== undefined && current !== 'owner') unconfirmed.add(id)
+  }
+  return unconfirmed
 }
 
 function hasFriends(db: DatabaseSync, userId: string): boolean {
