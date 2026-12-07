@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
+  fieldScopes,
   type TrainingRow,
   type TrainingTable,
   type TrainingTx,
@@ -510,5 +511,26 @@ describe('training mutations', () => {
     const before = JSON.stringify([...tx.rows])
     expect(() => run(tx, name, input)).toThrow(z.ZodError)
     expect(JSON.stringify([...tx.rows])).toBe(before)
+  })
+})
+
+describe('fieldScopes', () => {
+  it('names the extra scope each owned settings field needs, once each', () => {
+    const patch = (fields: object) => ({ id: 'u', patch: fields })
+    expect(fieldScopes('updateSettings', patch({ unit: 'lb' }))).toEqual([])
+    expect(fieldScopes('updateSettings', patch({ goalWeight: null }))).toEqual(['body:write'])
+    expect(fieldScopes('updateSettings', patch({ nutritionTargets: {} }))).toEqual([
+      'nutrition:write',
+    ])
+    expect(
+      fieldScopes('updateSettings', patch({ nutritionTargets: {}, unit: 'kg', goalWeight: null })),
+    ).toEqual(['nutrition:write', 'body:write'])
+  })
+
+  it('needs nothing extra for other mutations or args without a patch object', () => {
+    expect(fieldScopes('updateSet', { id: 's', patch: { goalWeight: null } })).toEqual([])
+    expect(fieldScopes('updateSettings', { id: 'u' })).toEqual([])
+    expect(fieldScopes('updateSettings', null)).toEqual([])
+    expect(fieldScopes('updateSettings', { id: 'u', patch: 'goalWeight' })).toEqual([])
   })
 })

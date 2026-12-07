@@ -440,4 +440,16 @@ describe('OpenAPI', () => {
     expect(Object.keys(friend.properties).sort()).toEqual(['card', 'displayName', 'id', 'since'])
     expect(JSON.stringify(doc.components.schemas.FriendCard)).not.toMatch(/workoutId|"sets"/)
   })
+
+  it('documents the scopes each mutation needs, including owned settings fields', () => {
+    const doc = openApi(false)
+    const about = (name: string) =>
+      (doc.paths[`/v1/mutations/${name}`] as { post: { description: string } }).post.description
+    expect(about('logSet')).toBe('Agent tokens need `workouts:write`.')
+    expect(about('deleteSet')).toBe('Agent tokens need `workouts:write` and `workouts:delete`.')
+    expect(about('updateSettings')).toBe(
+      'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
+        '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`.',
+    )
+  })
 })

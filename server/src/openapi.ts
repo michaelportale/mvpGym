@@ -1,6 +1,12 @@
-import { ARCHIVE_TABLES, SYNCED_TABLES, TABLE_ROWS, trainingMutations } from '@gym-next/core'
+import {
+  ARCHIVE_TABLES,
+  FIELD_SCOPES,
+  SYNCED_TABLES,
+  TABLE_ROWS,
+  trainingMutations,
+} from '@gym-next/core'
 import { z } from 'zod'
-import { TOKEN_SCOPES } from './auth.ts'
+import { mutationActions, TOKEN_SCOPES } from './auth.ts'
 import {
   acceptFriendBody,
   auditPageLimit,
@@ -24,6 +30,7 @@ type Response = {
 }
 type Operation = {
   operationId: string
+  description?: string
   security: { bearerAuth: string[] }[]
   responses: Record<number, Response>
   requestBody?: { required: true; content: ReturnType<typeof json> }
@@ -109,6 +116,14 @@ function operation(
     responses,
     ...(opts.request && { requestBody: { required: true, content: json(opts.request) } }),
   }
+}
+
+/** The scopes an agent token needs for a mutation; an owner session holds them all. */
+function mutationDescription(name: string, scope: string): string {
+  const fields = Object.entries(FIELD_SCOPES[name] ?? {}).map(
+    ([field, fieldScope]) => ` A patch that changes \`${field}\` also needs \`${fieldScope}\`.`,
+  )
+  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}`
 }
 
 function stringLiteral(name: string): Schema {
@@ -562,15 +577,18 @@ export function openApi(passkeysEnabled: boolean) {
     ),
   }
 
-  for (const { name } of trainingMutations) {
+  for (const { name, scope } of trainingMutations) {
     paths[`/v1/mutations/${name}`] = {
-      post: operation(name, response('Applied mutation receipt', ref('MutationReceipt')), {
-        request: {
-          ...directBody,
-          properties: { ...directBody.properties, args: ref(`${name}Args`) },
-        },
-        errors: writeErrors,
-      }),
+      post: {
+        ...operation(name, response('Applied mutation receipt', ref('MutationReceipt')), {
+          request: {
+            ...directBody,
+            properties: { ...directBody.properties, args: ref(`${name}Args`) },
+          },
+          errors: writeErrors,
+        }),
+        description: mutationDescription(name, scope),
+      },
     }
   }
 

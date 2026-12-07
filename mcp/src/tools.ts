@@ -8,6 +8,7 @@ import {
   createSyncEngine,
   daySchema,
   type FetchLike,
+  FIELD_SCOPES,
   type RowReader,
   trainingMutations,
   uuidv7,
@@ -182,10 +183,19 @@ function readTools(): ReadTool[] {
 
 const newIdsInput = z.strictObject({ count: z.int().min(1).max(50).default(1) })
 
+/** "Changing goalWeight also needs body:write; ..." for patch fields another area owns. */
+function fieldScopeNote(name: string): string {
+  const fields = Object.entries(FIELD_SCOPES[name] ?? {})
+  return fields.length === 0
+    ? ''
+    : `${fields.map(([field, scope]) => `Changing ${field} also needs ${scope}`).join('; ')}. `
+}
+
 function describeMutation(mutation: Mutation): string {
   const scopes = requiredScopes(mutation).join(' + ')
   return (
     `The ${mutation.name} mutation (scope ${scopes}): the same validated write the app makes. ` +
+    fieldScopeNote(mutation.name) +
     'It applies at once, attributed to this agent; the owner can review and revert it. ' +
     'Row ids are client-chosen UUIDv7s (get them from new_ids). Set _meta.mutationId to a ' +
     'UUIDv7 to make a retry idempotent; the result echoes the mutationId used.'
