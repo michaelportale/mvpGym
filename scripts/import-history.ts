@@ -5,11 +5,15 @@
 //     node scripts/import-history.ts <baseUrl> <login> <app> <file.csv> [--unit kg|lb] [--write]
 //   Markdown training notes (a folder, read recursively); a dry run by default needs no server:
 //     node scripts/import-history.ts --markdown <dir> [--map <file.json>]
-//         [--apply --server <baseUrl> --login <name>]
+//         [--apply --server <baseUrl> --login <name> [--allow-same-day]]
 //
-// The password is read from stdin, never from argv. CSV times are read in this machine's time zone
-// (TZ); markdown notes use the zone in their frontmatter or row, else TZ. Re-running an import is a
-// no-op: workout ids derive from each session's source key and a day with a weigh-in is left alone.
+// The password is never taken from argv: it is prompted for without echo on a terminal, or read
+// from piped stdin. CSV times are read in this machine's time zone (TZ); markdown notes use the zone
+// in their frontmatter or row, else TZ. Re-running an import is a no-op: workout ids derive from
+// each session's source key and a day with a weigh-in is left alone. A markdown session whose
+// local date already has another workout on the account is skipped unless --allow-same-day.
+// Each workout goes to the server in its own push, which the server applies in one transaction,
+// so a failure part way leaves whole workouts only and a rerun adds the rest.
 // The --map file is JSON: { "source name": "exercise-id" | { "exerciseId": id } | { "sameAs": name } }.
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -23,8 +27,13 @@ import {
   createMemoryReplicaStorage,
   createSyncEngine,
   type ExerciseMapping,
+  type ImportMutation,
+  importWorkoutId,
+  LoginError,
   login,
+  MAX_PUSH_BATCH,
   type MarkdownImport,
+  normalize,
   parseMarkdownNotes,
   parseWorkoutCsv,
   planImport,
@@ -36,8 +45,48 @@ import {
 
 const MAX_PASSWORD_BYTES = 1024
 
+/** Prompts on stderr and reads one line from the terminal without echoing it. */
+function promptHidden(prompt: string): Promise<string> {
+  const stdin = process.stdin
+  process.stderr.write(prompt)
+  stdin.setRawMode(true)
+  stdin.setEncoding('utf8')
+  stdin.resume()
+  return new Promise((resolve, reject) => {
+    let value = ''
+    const finish = () => {
+      stdin.off('data', onData)
+      stdin.setRawMode(false)
+      stdin.pause()
+      process.stderr.write('\n')
+    }
+    const onData = (chunk: string) => {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n' || char === '\u0004') {
+          finish()
+          resolve(value)
+          return
+        }
+        if (char === '\u0003') {
+          finish()
+          reject(new Error('cancelled'))
+          return
+        }
+        if (char === '\u007f' || char === '\b') value = value.slice(0, -1)
+        else value += char
+        if (Buffer.byteLength(value) > MAX_PASSWORD_BYTES) {
+          finish()
+          reject(new Error('invalid_input'))
+          return
+        }
+      }
+    }
+    stdin.on('data', onData)
+  })
+}
+
 async function readPassword(): Promise<string> {
-  if (process.stdin.isTTY) throw new Error('password_pipe_required')
+  if (process.stdin.isTTY) return promptHidden('Password: ')
   const chunks: Buffer[] = []
   let bytes = 0
   for await (const chunk of process.stdin) {
@@ -53,29 +102,47 @@ async function readPassword(): Promise<string> {
 
 class StepError extends Error {}
 
-/** This machine's UTC offset at local noon on `date`, so DST changes are honoured. */
-const offsetOn = (date: string) => -new Date(`${date}T12:00:00`).getTimezoneOffset()
+/** This machine's UTC offset at a local wall time (noon by default), so DST is honoured. */
+const offsetOn = (date: string, time = '12:00') =>
+  -new Date(`${date}T${time}:00`).getTimezoneOffset()
 
-/** The UTC offset of `zone` around midday on `date`. */
-function zoneOffsetOn(zone: string, date: string): number {
+/** The UTC offset of `zone` at the instant `ms`, in minutes. */
+function zoneOffsetAt(zone: string, ms: number): number {
   const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
-    .formatToParts(new Date(`${date}T12:00:00Z`))
+    .formatToParts(new Date(ms))
     .find((part) => part.type === 'timeZoneName')?.value
   const match = /^GMT(?:([+-])(\d{2}):(\d{2}))?$/.exec(name ?? '')
-  if (!match) return offsetOn(date)
-  if (match[1] === undefined) return 0
+  if (!match || match[1] === undefined) return 0
   return (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3]))
 }
 
-/** Signs in with the password from stdin and pulls the account's rows. */
+/** The UTC offset of `zone` at the local wall time `date` `time` (DST-aware). */
+function zoneOffsetOn(zone: string, date: string, time: string): number {
+  const wall = Date.parse(`${date}T${time}:00Z`)
+  const first = zoneOffsetAt(zone, wall)
+  return zoneOffsetAt(zone, wall - first * 60_000)
+}
+
+/** Why sign-in failed, in words safe to print (never the password). */
+function loginFailure(error: unknown): string {
+  if (error instanceof LoginError) {
+    if (error.status === 401) return 'login: wrong login or password'
+    if (error.status === 429) return 'login: too many attempts, try again later'
+    return `login: the server refused (${error.status} ${error.code})`
+  }
+  if (error instanceof TypeError) return 'login: could not reach the server'
+  return 'login'
+}
+
+/** Signs in with the password from the terminal or stdin and pulls the account's rows. */
 async function connect(baseUrl: string, user: string): Promise<SyncEngine> {
-  const session = await login({
-    baseUrl,
-    fetch,
-    login: user,
-    password: await readPassword(),
-    device: 'gym-import',
-  })
+  const password = await readPassword()
+  let session: Awaited<ReturnType<typeof login>>
+  try {
+    session = await login({ baseUrl, fetch, login: user, password, device: 'gym-import' })
+  } catch (error) {
+    throw new StepError(loginFailure(error))
+  }
   const engine = createSyncEngine({
     storage: createMemoryReplicaStorage(),
     transport: createHttpTransport({ baseUrl, token: () => session.token, fetch }),
@@ -87,15 +154,45 @@ async function connect(baseUrl: string, user: string): Promise<SyncEngine> {
   return engine
 }
 
-/** Sends planned mutations and fails unless every one was accepted. */
-async function push(
-  engine: SyncEngine,
-  mutations: readonly { name: TrainingMutationName; args: unknown }[],
-) {
-  for (const { name, args } of mutations) engine.mutate(name, args)
-  const report = await engine.sync()
-  if (report.outcome !== 'synced' || report.quarantined.length > 0 || engine.pending().length > 0) {
-    throw new StepError('sync')
+type Planned = { name: TrainingMutationName; args: unknown }
+
+/**
+ * Groups planned mutations so each workout (its startWorkout and logSets) travels alone. Exercises
+ * come first; everything else (weigh-ins) last.
+ */
+function pushGroups(mutations: readonly (ImportMutation | Planned)[]): Planned[][] {
+  const exercises: Planned[] = []
+  const workouts = new Map<string, Planned[]>()
+  const rest: Planned[] = []
+  for (const m of mutations) {
+    const args = m.args as { id: string; workoutId?: string }
+    const workoutId =
+      m.name === 'startWorkout' ? args.id : m.name === 'logSet' ? args.workoutId : null
+    if (m.name === 'createExercise') exercises.push(m)
+    else if (workoutId) workouts.set(workoutId, [...(workouts.get(workoutId) ?? []), m])
+    else rest.push(m)
+  }
+  return [exercises, ...workouts.values(), rest].filter((group) => group.length > 0)
+}
+
+/**
+ * Sends planned mutations one group per sync and fails unless every one was accepted. A group of
+ * at most MAX_PUSH_BATCH mutations is one push request, which the server applies in a single
+ * transaction: a workout is written whole or not at all.
+ */
+async function push(engine: SyncEngine, mutations: readonly (ImportMutation | Planned)[]) {
+  for (const group of pushGroups(mutations)) {
+    if (group.length > MAX_PUSH_BATCH)
+      console.log(`warning: a group of ${group.length} mutations is sent in parts`)
+    for (const { name, args } of group) engine.mutate(name, args)
+    const report = await engine.sync()
+    if (
+      report.outcome !== 'synced' ||
+      report.quarantined.length > 0 ||
+      engine.pending().length > 0
+    ) {
+      throw new StepError('sync')
+    }
   }
 }
 
@@ -190,7 +287,7 @@ const where = (skip: { file: string; line?: number }) =>
 async function importMarkdown(opts: {
   dir: string
   map: string | null
-  apply: { baseUrl: string; user: string } | null
+  apply: { baseUrl: string; user: string; allowSameDay: boolean } | null
 }): Promise<void> {
   let step = 'read'
   try {
@@ -221,17 +318,30 @@ async function importMarkdown(opts: {
     const unknownIds = Object.entries(mapping).filter(
       ([, rule]) => 'exerciseId' in rule && !known.has(rule.exerciseId),
     )
-    // Each session's zone gives its offset; a date seen in no note uses this machine's zone.
-    const zones = new Map<string, string>()
-    for (const item of [...parsed.sessions, ...parsed.weighIns]) {
-      const date = 'date' in item ? item.date : item.day
-      if (item.timezone !== null && !zones.has(date)) zones.set(date, item.timezone)
+    // Each item's own zone at its own wall time; an item without a zone uses this machine's.
+    const offsetMinutes = (date: string, time: string, item?: object) => {
+      const zone = item && 'timezone' in item ? (item.timezone as string | null) : null
+      return zone === null ? offsetOn(date, time) : zoneOffsetOn(zone, date, time)
     }
-    const offsetMinutes = (date: string) => {
-      const zone = zones.get(date)
-      return zone === undefined ? offsetOn(date) : zoneOffsetOn(zone, date)
+
+    // A session on a local date that already holds another workout may be the same training
+    // logged in the app or by another import; it is skipped unless the owner allows it.
+    const byDate = new Map<string, string[]>()
+    for (const workout of existing) {
+      const date = workout.startedAt.slice(0, 10)
+      byDate.set(date, [...(byDate.get(date) ?? []), workout.id])
     }
-    const { preview, mutations } = planImport(parsed.sessions, {
+    const existingIds = new Set(existing.map((w) => w.id))
+    const sameDay: { file: string; date: string; ids: string[] }[] = []
+    const sessions = parsed.sessions.filter((session) => {
+      const wallMs = Date.parse(`${session.date}T${session.startTime ?? '12:00'}:00Z`)
+      const id = importWorkoutId(session.sourceKey, wallMs, sha256)
+      const others = (byDate.get(session.date) ?? []).filter((other) => other !== id)
+      if (existingIds.has(id) || others.length === 0) return true
+      sameDay.push({ file: session.file, date: session.date, ids: others })
+      return opts.apply?.allowSameDay === true
+    })
+    const { preview, mutations } = planImport(sessions, {
       exercises: [...CATALOGUE, ...own],
       existing,
       mapping,
@@ -259,6 +369,12 @@ async function importMarkdown(opts: {
       )
     }
     for (const key of preview.conflicts) console.log(`conflict: ${key}`)
+    for (const clash of sameDay) {
+      const what = opts.apply?.allowSameDay ? 'imported anyway (--allow-same-day)' : 'skipped'
+      console.log(
+        `same-day: ${clash.file} ${clash.date} ${what}: the account already has workout ${clash.ids.join(', ')} that day`,
+      )
+    }
     for (const [name, rule] of unknownIds) {
       console.log(
         `map: unknown exercise id for ${name}: ${'exerciseId' in rule ? rule.exerciseId : ''}`,
@@ -266,9 +382,10 @@ async function importMarkdown(opts: {
     }
 
     // What each source name says its load means, to flag a mapping that would read it wrongly.
+    const nameKey = (name: string) => normalize(name).join(' ')
     const means = new Map<string, Set<string>>()
     for (const set of sets) {
-      const key = set.exercise.trim().toLowerCase()
+      const key = nameKey(set.exercise)
       const seen = means.get(key) ?? new Set<string>()
       seen.add(set.loadMeans ?? 'unknown')
       means.set(key, seen)
@@ -279,7 +396,7 @@ async function importMarkdown(opts: {
       } else if (exercise.exerciseId !== null) {
         const target = known.get(exercise.exerciseId)
         console.log(`mapped: ${exercise.source} -> ${exercise.exerciseId}`)
-        const said = means.get(exercise.source.toLowerCase()) ?? new Set()
+        const said = means.get(nameKey(exercise.source)) ?? new Set()
         const records = target?.loadMeans ?? 'total'
         const differs = [...said].filter((m) => m !== 'unknown' && m !== records)
         if (differs.length > 0) {
@@ -298,6 +415,9 @@ async function importMarkdown(opts: {
       console.log(
         'dry run; nothing was written. Add --apply --server <url> --login <name> to import',
       )
+      console.log(
+        'the dry run cannot see the account: duplicates, same-day workouts and existing weigh-ins are checked only with --apply',
+      )
       return
     }
     if (unknownIds.length > 0) throw new StepError('map')
@@ -315,7 +435,7 @@ async function importMarkdown(opts: {
 }
 
 const MARKDOWN_USAGE =
-  'Usage: node scripts/import-history.ts --markdown <dir> [--map <file.json>] [--apply --server <url> --login <name>] (password on stdin)'
+  'Usage: node scripts/import-history.ts --markdown <dir> [--map <file.json>] [--apply --server <url> --login <name> [--allow-same-day]] (password prompted, or piped on stdin)'
 const CSV_USAGE =
   'Usage: node scripts/import-history.ts <baseUrl> <login> <app> <file.csv> [--unit kg|lb] [--write] (password on stdin)'
 
@@ -344,7 +464,11 @@ function readOptions(
 
 async function main(args: readonly string[]): Promise<number> {
   if (args.includes('--markdown')) {
-    const options = readOptions(args, ['--markdown', '--map', '--server', '--login'], ['--apply'])
+    const options = readOptions(
+      args,
+      ['--markdown', '--map', '--server', '--login'],
+      ['--apply', '--allow-same-day'],
+    )
     const dir = options?.values.get('--markdown')
     const server = options?.values.get('--server')
     const user = options?.values.get('--login')
@@ -354,14 +478,15 @@ async function main(args: readonly string[]): Promise<number> {
       console.error(MARKDOWN_USAGE)
       return 1
     }
-    if (apply && (!server || !user)) {
+    const allowSameDay = options.flags.has('--allow-same-day')
+    if ((apply && (!server || !user)) || (allowSameDay && !apply)) {
       console.error(MARKDOWN_USAGE)
       return 1
     }
     await importMarkdown({
       dir,
       map: options.values.get('--map') ?? null,
-      apply: apply ? { baseUrl: server as string, user: user as string } : null,
+      apply: apply ? { baseUrl: server as string, user: user as string, allowSameDay } : null,
     })
     return 0
   }
