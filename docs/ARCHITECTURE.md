@@ -158,8 +158,9 @@ gate on linear and double), pyramids, supersets, drop-sets and rest-pause (`inte
 per-side pairs, warm-ups, rest timer, plates and steppers. Planning: schedule (week or rotation
 loop, overrides, pass), coverage, future adjustments (a dated override queue only), roles,
 explained replacements, custom exercises and a Today summary. Strength balance
-(`structural-balance.ts`) divides best e1RMs on a fixed list of matching lifts over 12 weeks. Body and nutrition: weigh-in
-trend, measurements, nutrition targets. `core/src/import/` parses workout CSV exports into
+(`structural-balance.ts`) divides best e1RMs on a fixed list of matching lifts over 12 weeks;
+pull-ups add the weigh-in on or before each set's day. Body and nutrition: weigh-in trend,
+measurements, nutrition targets. `core/src/import/` parses workout CSV exports into
 deduplicated mutations for `scripts/import-history.ts`.
 
 **Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the

@@ -6,8 +6,9 @@ Newest first. Facts only; see git history for detail.
 
 - The register cites sources for the first time: Ribeiro 2020 (warm-up loads, full text read), Enes 2026 (warm-up volume) and Robinson 2024 (effort proximity), plus Bartolomei 2020, Baker and Newton 2004 and van den Hoek 2024 for strength ratios. Every entry now carries a plain label; on a cited entry it says how the app sets its exact numbers, and the Why sheet shows it.
 - The 4 reps-in-reserve note is described as a convention, not a research threshold, and reworded as information. It already never fired on warm-ups; behaviour is unchanged.
-- Core: `structuralBalance` gives bench ÷ row, bench ÷ pull-up (needs a weigh-in), squat ÷ deadlift, bench ÷ squat (one band joining the men's and women's ranges, since sex is not known) and overhead press ratios (number only), each with a balanced, borderline or unusual band and its register entry.
-- Progress shows Strength balance with a Why link per ratio when any ratio can be computed, and the share-of-sets view otherwise.
+- Core: `structuralBalance` gives bench ÷ row (barbell row preferred over seated cable row), bench ÷ pull-up (body weight from the weigh-in on or before each set's day), squat ÷ deadlift, bench ÷ squat (one band joining the men's and women's ranges, since sex is not known) and overhead press ratios (number only), each with a balanced, borderline or unusual band against "the app's range" and its register entry.
+- Squat ÷ deadlift and bench ÷ squat rest on van den Hoek 2024's 50th-percentile tables (full text read): bench ÷ squat is balanced from 0.46 to 0.78; squat ÷ deadlift keeps 0.8 to 0.95.
+- Progress leads with Strength balance, with a Why link per ratio, when a ratio has a range; otherwise it keeps the share-of-sets view and lists any overhead press ratios after it.
 
 ## 2026-12-07 — Apple Health
 
