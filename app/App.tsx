@@ -41,7 +41,8 @@ export default function App() {
     triggers?.foreground()
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return
-      // Health first, so a weigh-in it imports goes out with this sync (B2).
+      // Order does not matter: the Health pass runs on its own, and a weigh-in it imports
+      // requests its own sync through the engine's mutate (B2).
       triggers?.foreground()
       host.foreground()
     })
