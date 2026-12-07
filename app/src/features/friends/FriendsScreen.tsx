@@ -54,6 +54,7 @@ export function FriendsScreen() {
     load.kind === 'ok' ? load.own : null,
     view,
     new Date(now).toISOString(),
+    load.kind === 'loading',
   )
   const mine = shown.card
   const codeLive = code !== null && Date.parse(code.expiresAt) > now

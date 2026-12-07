@@ -8,6 +8,7 @@ import {
   endFriendship,
   type FriendEntry,
   friendActivity,
+  LOADING_CARD_NOTE,
   LOCAL_CARD_NOTE,
   listFriends,
   makeCode,
@@ -244,6 +245,12 @@ describe('cards', () => {
       note: LOCAL_CARD_NOTE,
     })
     expect(LOCAL_CARD_NOTE).toContain('may include sets an agent logged')
+    // While the server is still being asked, the note must not claim it failed.
+    const loading = shownOwnCard(null, view, '2026-12-05T12:00:00.000Z', true)
+    expect(loading).toEqual({ card: own, note: LOADING_CARD_NOTE })
+    expect(LOADING_CARD_NOTE).toMatch(/^Checking with the server/)
+    expect(LOADING_CARD_NOTE).not.toContain('did not send')
+    expect(shownOwnCard(card, view, '2026-12-05T12:00:00.000Z', true)).toEqual({ card, note: null })
   })
 
   it('the share text carries the card and nothing else', () => {

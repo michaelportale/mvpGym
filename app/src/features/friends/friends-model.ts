@@ -181,15 +181,21 @@ export const LOCAL_CARD_NOTE =
   'Built on this phone because the server did not send your card. It may include sets an agent ' +
   'logged that you have not confirmed; friends do not see those.'
 
-/** The card to show as yours: the server's when it sent one, else this phone's with a note. */
+export const LOADING_CARD_NOTE =
+  'Checking with the server; this may include sets an agent logged that you have not confirmed.'
+
+/**
+ * The card to show as yours: the server's when it sent one, else this phone's with a note that
+ * says whether the server is still being asked or did not send it.
+ */
 export function shownOwnCard(
   fromServer: FriendCard | null,
   view: RowReader,
   nowIso: string,
+  loading = false,
 ): { card: FriendCard; note: string | null } {
-  return fromServer !== null
-    ? { card: fromServer, note: null }
-    : { card: ownCard(view, nowIso), note: LOCAL_CARD_NOTE }
+  if (fromServer !== null) return { card: fromServer, note: null }
+  return { card: ownCard(view, nowIso), note: loading ? LOADING_CARD_NOTE : LOCAL_CARD_NOTE }
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
