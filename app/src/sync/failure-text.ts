@@ -20,6 +20,7 @@ const REASONS: Readonly<Record<string, string>> = {
   id_taken: 'the server already has that item',
   in_use: 'the server refused it (it is still in use elsewhere)',
   duplicate_name: 'that name is already on your list',
+  invalid_parent: 'the set it follows is missing or was deleted',
   payload_too_large: 'the server refused it (it was too large)',
   replay_error: 'it could not be applied on this phone',
 }

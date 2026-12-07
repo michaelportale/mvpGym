@@ -534,3 +534,18 @@ describe('fieldScopes', () => {
     expect(fieldScopes('updateSettings', { id: 'u', patch: 'goalWeight' })).toEqual([])
   })
 })
+
+describe('set inputs', () => {
+  it('tell agents that a drop or burst set needs parentId', () => {
+    for (const name of ['logSet', 'updateSet']) {
+      const schema = trainingMutations.find((m) => m.name === name)?.inputSchema() as {
+        properties: Record<string, { description?: string; properties?: object }>
+      }
+      const fields = (
+        name === 'logSet' ? schema.properties : schema.properties.patch?.properties
+      ) as Record<string, { description?: string }> | undefined
+      expect(fields?.parentId?.description, name).toMatch(/drop or burst.*invalid_parent/s)
+      expect(fields?.kind?.description, name).toContain('parentId')
+    }
+  })
+})

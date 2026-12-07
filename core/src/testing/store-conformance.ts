@@ -404,25 +404,28 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(codeOf('addRoutineItem', { ...item(7, 2), stationId: id(99) })).toBe('row_not_found')
     })
 
-    it('hangs drops, bursts and right sides off a set of the same workout and exercise', () => {
+    it('hangs drops, bursts and right sides off a set of the same workout and exercise, or refuses with invalid_parent', () => {
       const { run, codeOf } = setup()
       run('startWorkout', workout(1))
       run('startWorkout', workout(2))
       run('logSet', setLog(3, 1))
-      expect(codeOf('logSet', { ...setLog(4, 1), kind: 'drop' })).toBe('row_not_found')
+      expect(codeOf('logSet', { ...setLog(4, 1), kind: 'drop' })).toBe('invalid_parent')
       expect(codeOf('logSet', { ...setLog(4, 1), kind: 'drop', parentId: id(3) })).toBe('ok')
       expect(codeOf('logSet', { ...setLog(5, 1), kind: 'burst', parentId: id(3) })).toBe('ok')
       expect(codeOf('logSet', { ...setLog(6, 2), kind: 'drop', parentId: id(3) })).toBe(
-        'row_not_found',
+        'invalid_parent',
       )
       expect(
         codeOf('logSet', { ...setLog(7, 1, 'Barbell_Squat'), kind: 'drop', parentId: id(3) }),
-      ).toBe('row_not_found')
-      expect(codeOf('logSet', { ...setLog(8, 1), parentId: id(8) })).toBe('row_not_found')
+      ).toBe('invalid_parent')
+      expect(codeOf('logSet', { ...setLog(8, 1), parentId: id(8) })).toBe('invalid_parent')
+      expect(codeOf('logSet', { ...setLog(8, 1), kind: 'drop', parentId: id(99) })).toBe(
+        'invalid_parent',
+      )
       run('logSet', { ...setLog(9, 1), side: 'left' })
       expect(codeOf('logSet', { ...setLog(10, 1), side: 'right', parentId: id(9) })).toBe('ok')
       expect(codeOf('updateSet', { id: id(4), patch: { reps: 3 } })).toBe('ok')
-      expect(codeOf('updateSet', { id: id(4), patch: { parentId: null } })).toBe('row_not_found')
+      expect(codeOf('updateSet', { id: id(4), patch: { parentId: null } })).toBe('invalid_parent')
     })
 
     it('keeps one weigh-in per day and lets a manual entry win over Health', () => {

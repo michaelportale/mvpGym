@@ -51,8 +51,9 @@ const errorDescriptions = {
 type ErrorStatus = keyof typeof errorDescriptions
 
 const ERROR_CODES =
-  'A stable code. A mutation can be refused with 400 invalid_input, invalid_json or ' +
-  'unknown_mutation; 404 row_not_found; 409 id_taken, in_use, mutation_conflict or ' +
+  'A stable code. A mutation can be refused with 400 invalid_input, invalid_json, ' +
+  'unknown_mutation or invalid_parent (a drop or burst set without a live parent set of the ' +
+  'same workout and exercise); 404 row_not_found; 409 id_taken, in_use, mutation_conflict or ' +
   'duplicate_name (a live supplement already has that name, ignoring case and surrounding ' +
   'spaces); or 413 payload_too_large'
 const jsonErrors = [400, 413, 415] as const

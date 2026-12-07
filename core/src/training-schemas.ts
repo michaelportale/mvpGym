@@ -234,12 +234,21 @@ export const setRow = z.strictObject({
   workoutId: rowId,
   position: nonnegativeInteger,
   exerciseId,
-  kind: z.enum(['warmup', 'working', 'drop', 'burst']),
+  kind: z
+    .enum(['warmup', 'working', 'drop', 'burst'])
+    .describe('A drop or burst set needs parentId'),
   load: loadSchema.nullable(),
   reps: nonnegativeInteger.nullable(),
   rir: nonnegativeInteger.nullable(),
   completedAt: timestamp.nullable(),
-  parentId: rowId.nullable().default(null),
+  parentId: rowId
+    .nullable()
+    .describe(
+      'Required for a drop or burst set: the live set of the same workout and exercise it ' +
+        'follows (the right row of a per-side pair names its left row). Refused with ' +
+        'invalid_parent when missing or not such a set.',
+    )
+    .default(null),
   side: z.enum(['left', 'right']).nullable().default(null),
   group,
   stationId,
