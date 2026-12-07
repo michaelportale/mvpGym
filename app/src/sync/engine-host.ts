@@ -205,6 +205,13 @@ export function createEngineHost(deps: {
       requestSync()
       return result
     },
+    transaction(fn) {
+      try {
+        return inner.transaction(fn)
+      } finally {
+        notify() // a rollback takes back what its mutates already announced
+      }
+    },
     discard(mutationId) {
       inner.discard(mutationId)
       notify()

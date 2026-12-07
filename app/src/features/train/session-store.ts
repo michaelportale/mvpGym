@@ -57,9 +57,15 @@ export interface SessionStore {
   /** Device-local training settings. */
   prefs(): TrainPrefs
   setPrefs(patch: Partial<TrainPrefs>): void
-  /** S20: the exercise a swap replaced, for the empty-load hint; null when not swapped. */
-  swapSource(workoutId: string, exerciseId: string): string | null
-  setSwapSource(workoutId: string, exerciseId: string, fromExerciseId: string): void
+  /**
+   * C2, S20: the exercise a this-workout swap replaced on this set (the first swap's, if swapped
+   * again); null when the set was never swapped.
+   */
+  swappedFrom(setId: string): string | null
+  /** Records `fromExerciseId` on sets with no record yet; returns the set ids it recorded. */
+  recordSwap(workoutId: string, setIds: readonly string[], fromExerciseId: string): string[]
+  /** Forgets the swap record of these sets (an undone swap). */
+  clearSwaps(setIds: readonly string[]): void
   /** Today: the newest agent change (applied seq) the owner has seen; 0 when none. */
   agentSeenSeq(): number
   setAgentSeenSeq(seq: number): void
@@ -110,9 +116,10 @@ const fromRecord = (r: DraftRecord): Draft => ({
 
 /**
  * The store's own schema version, kept in its own table (the replica owns PRAGMA user_version).
- * 1: drafts, UI state, rest, flags. 2: drafts gain `rir`.
+ * 1: drafts, UI state, rest, flags. 2: drafts gain `rir`. 3: swap records per set
+ * (`local_set_swaps`) replace the per-exercise `local_session_swaps`.
  */
-const STORE_VERSION = 2
+const STORE_VERSION = 3
 
 function migrate(db: SqlDb): void {
   db.exec('CREATE TABLE IF NOT EXISTS local_store_version (version INTEGER NOT NULL)')
@@ -132,6 +139,8 @@ function migrate(db: SqlDb): void {
     const columns = db.all<{ name: string }>('PRAGMA table_info(local_drafts)')
     if (!columns.some((c) => c.name === 'rir'))
       db.exec('ALTER TABLE local_drafts ADD COLUMN rir INTEGER')
+    // Per-exercise records cannot tell which rows were swapped; an open session loses its hint.
+    db.exec('DROP TABLE IF EXISTS local_session_swaps')
     db.exec('DELETE FROM local_store_version')
     db.run('INSERT INTO local_store_version (version) VALUES (?)', STORE_VERSION)
   })
@@ -161,11 +170,10 @@ export function createSessionStore(db: SqlDb): SessionStore {
     layout TEXT NOT NULL
   )`)
   db.exec('CREATE TABLE IF NOT EXISTS local_prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-  db.exec(`CREATE TABLE IF NOT EXISTS local_session_swaps (
+  db.exec(`CREATE TABLE IF NOT EXISTS local_set_swaps (
+    set_id TEXT PRIMARY KEY,
     workout_id TEXT NOT NULL,
-    exercise_id TEXT NOT NULL,
-    from_exercise_id TEXT NOT NULL,
-    PRIMARY KEY (workout_id, exercise_id)
+    from_exercise_id TEXT NOT NULL
   )`)
   const pref = (key: string) =>
     db.get<{ value: string }>('SELECT value FROM local_prefs WHERE key = ?', key)?.value
@@ -302,23 +310,33 @@ export function createSessionStore(db: SqlDb): SessionStore {
           )
       })
     },
-    swapSource(workoutId, exerciseId) {
+    swappedFrom(setId) {
       return (
         db.get<{ from_exercise_id: string }>(
-          'SELECT from_exercise_id FROM local_session_swaps WHERE workout_id = ? AND exercise_id = ?',
-          workoutId,
-          exerciseId,
+          'SELECT from_exercise_id FROM local_set_swaps WHERE set_id = ?',
+          setId,
         )?.from_exercise_id ?? null
       )
     },
-    setSwapSource(workoutId, exerciseId, fromExerciseId) {
-      db.run(
-        `INSERT INTO local_session_swaps (workout_id, exercise_id, from_exercise_id) VALUES (?, ?, ?)
-         ON CONFLICT(workout_id, exercise_id) DO UPDATE SET from_exercise_id = excluded.from_exercise_id`,
-        workoutId,
-        exerciseId,
-        fromExerciseId,
+    recordSwap(workoutId, setIds, fromExerciseId) {
+      return db.transaction(() =>
+        setIds.filter((setId) => {
+          const known = db.get('SELECT 1 AS x FROM local_set_swaps WHERE set_id = ?', setId)
+          if (known !== undefined) return false
+          db.run(
+            'INSERT INTO local_set_swaps (set_id, workout_id, from_exercise_id) VALUES (?, ?, ?)',
+            setId,
+            workoutId,
+            fromExerciseId,
+          )
+          return true
+        }),
       )
+    },
+    clearSwaps(setIds) {
+      db.transaction(() => {
+        for (const setId of setIds) db.run('DELETE FROM local_set_swaps WHERE set_id = ?', setId)
+      })
     },
     agentSeenSeq() {
       const seq = Number(pref('agentSeenSeq') ?? 0)
@@ -333,7 +351,7 @@ export function createSessionStore(db: SqlDb): SessionStore {
     },
     dropSession(workoutId) {
       db.transaction(() => {
-        db.run('DELETE FROM local_session_swaps WHERE workout_id = ?', workoutId)
+        db.run('DELETE FROM local_set_swaps WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_layout WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_drafts WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_ui WHERE workout_id = ?', workoutId)

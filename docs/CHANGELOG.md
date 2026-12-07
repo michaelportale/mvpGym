@@ -10,6 +10,13 @@ Newest first. Facts only; see git history for detail.
 - Review fixes: a missing row removes its Health copy only once the replica is complete (a history reset no longer deletes everything mvpGym wrote); a future-dated or refused body-mass reading is skipped so the import anchor always moves; an unsaved HealthKit write is a failure; Settings shows save access per type and says when it was denied; the card refreshes when a pass ends; the remove-everything prompt says it reaches every device on the Apple Account.
 - Forms read the latest typed text on save (`ui/latest-value.ts`), so fast typing then Save no longer stores a truncated value.
 
+## 2026-12-07 — App gaps
+
+- A this-workout swap keeps the routine item's rest, note, target RIR, planned drop percent, progression step and warm-up step for the rest of the session. The mapping uses the device-local swap record; another device falls back to no item. "Also update plan" is unchanged.
+- Undo keeps typed values. The open editor's typed values stay as a draft, and drafts that the undone log, delete or swap cleared come back on sets that are open after the undo (re-created sets included). A set the undo removes keeps no draft.
+- CSV import writes each workout in one local transaction. A storage failure leaves nothing of that workout, so re-import finds it new instead of a conflict. The failure message says how many workouts were imported.
+- Core: `SyncEngine.transaction(fn)` runs its mutates in one storage transaction. A throw rolls back the queue and the cached view.
+
 ## 2026-12-07 — Agent reasons
 
 - Migration v5: nullable `mutations.reason` (1 to 280 characters), no backfill.

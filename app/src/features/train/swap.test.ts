@@ -2,22 +2,29 @@ import { describe, expect, it } from 'vitest'
 import {
   acceptPlanSwap,
   addDrop,
+  addExercise,
   completeSet,
   editSet,
   loadHint,
+  missingItems,
   previewPlanSwap,
+  removeExercise,
   setStation,
   swapInWorkout,
   undo,
+  warmupPrompt,
 } from './session-model.ts'
 import {
   BENCH,
+  CURL,
   history,
   newId,
   onDb,
   perSideExercise,
   relaunch,
   routine,
+  type Session,
+  SQUAT,
   start,
   view,
 } from './train-fixtures.ts'
@@ -275,5 +282,222 @@ describe('stations in a workout (§7)', () => {
     // A load edit never moves the station either; changing it needs a swap.
     editSet(s.engine, first.id, { reps: 4 }, { now })
     expect(rows(s)[0]?.stationId).toBe(stationId)
+  })
+})
+
+describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
+  function prescribed() {
+    const s = onDb()
+    const { routineId, itemIds } = routine(
+      s.engine,
+      [{ exerciseId: BENCH, sets: 3, restSeconds: 150, targetRir: 2, note: 'Pause on chest' }],
+      'Push',
+    )
+    const workoutId = start(s.engine, routineId)
+    return { ...s, routineId, itemIds, workoutId }
+  }
+
+  it('the swapped block keeps the item note and target RIR, logged part or not', () => {
+    const s = prescribed()
+    const first = view(s.engine, s.workoutId).groups[0]?.sets[0]?.id ?? ''
+    s.engine.mutate('updateSet', { id: first, patch: { load: { value: 80, unit: 'kg' } } })
+    expect(completeSet(s.engine, first, 'as_prescribed', { now, confirmed: true }).status).toBe(
+      'logged',
+    )
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const groups = view(s.engine, s.workoutId, s.store).groups
+    expect(groups.map((g) => g.exerciseId)).toEqual([BENCH, DB_BENCH])
+    expect(groups.map((g) => g.item?.id)).toEqual([s.itemIds[0], s.itemIds[0]])
+    expect(groups[1]?.item).toMatchObject({ note: 'Pause on chest', targetRir: 2 })
+    // The item is in use, so it is not offered back as missing.
+    expect(missingItems(s.engine.view(), s.workoutId, s.store)).toEqual([])
+  })
+
+  it('logging a swapped set starts the item rest', () => {
+    const s = prescribed()
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const swapped = view(s.engine, s.workoutId, s.store).groups[0]
+    expect(swapped?.item?.id).toBe(s.itemIds[0])
+    const id = swapped?.sets[0]?.id ?? ''
+    s.engine.mutate('updateSet', { id, patch: { load: { value: 30, unit: 'kg' } } })
+    const result = completeSet(s.engine, id, 'as_prescribed', {
+      now,
+      store: s.store,
+      confirmed: true,
+    })
+    expect(result).toMatchObject({
+      status: 'logged',
+      rest: { deadlineMs: Date.parse(now) + 150_000 },
+    })
+  })
+
+  it('accepting "Also update plan" still maps the block to the updated item', () => {
+    const s = prescribed()
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const preview = previewPlanSwap(s.engine.view(), s.itemIds[0] ?? '', DB_BENCH, null)
+    if (preview === null) throw new Error('no preview')
+    expect(acceptPlanSwap(s.engine, preview).status).toBe('saved')
+    const [group] = view(s.engine, s.workoutId, s.store).groups
+    expect(group?.item).toMatchObject({
+      id: s.itemIds[0],
+      exerciseId: DB_BENCH,
+      restSeconds: 150,
+      targetRir: 2,
+      note: 'Pause on chest',
+    })
+  })
+
+  it('without the swap record (another device) the block has no item, as before', () => {
+    const s = prescribed()
+    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    expect(view(s.engine, s.workoutId).groups[0]?.item).toBeNull()
+  })
+
+  const planned = {
+    sets: 2,
+    intensifier: { kind: 'drop' as const, count: 1, percent: 50 },
+    progression: {
+      kind: 'linear' as const,
+      step: { value: 7, unit: 'kg' as const },
+      deload: null,
+    },
+  }
+  const kg = (value: number) => ({ value, unit: 'kg' as const })
+
+  /** A session on one item of `exerciseId`; with `swapTo`, swapped this workout only. */
+  function plannedSession(exerciseId: string, swapTo?: string) {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId, ...planned }])
+    const workoutId = start(s.engine, routineId)
+    if (swapTo !== undefined)
+      expect(
+        swapInWorkout(s.engine, workoutId, exerciseId, swapTo, { now, store: s.store }),
+      ).toEqual(expect.objectContaining({ status: 'saved' }))
+    const first = view(s.engine, workoutId, s.store).groups[0]
+    const edited = editSet(
+      s.engine,
+      first?.sets[0]?.id ?? '',
+      { load: kg(100) },
+      {
+        now,
+        store: s.store,
+      },
+    )
+    expect(edited.status).toBe('saved')
+    return { ...s, workoutId, key: first?.key ?? '', setId: first?.sets[0]?.id ?? '' }
+  }
+
+  it('a drop under a swapped set uses the item percent and progression step', () => {
+    const swapped = plannedSession(BENCH, DB_BENCH)
+    const direct = plannedSession(DB_BENCH)
+    const dropLoads = (s: ReturnType<typeof plannedSession>) => {
+      // The planned drop follows the main set's new load; "+ Drop" plans one more below it.
+      expect(addDrop(s.engine, s.setId, { newId }, { now, store: s.store }).status).toBe('saved')
+      return view(s.engine, s.workoutId, s.store)
+        .groups[0]?.sets.filter((x) => x.kind === 'drop' && x.parentId === s.setId)
+        .map((x) => x.load)
+    }
+    // 100 kg less 50 %, floored to the item's 7 kg step: 49, then 21.
+    expect(dropLoads(direct)).toEqual([kg(49), kg(21)])
+    expect(dropLoads(swapped)).toEqual([kg(49), kg(21)])
+  })
+
+  it('a swapped block offers warm-ups on the item progression step', () => {
+    const swapped = plannedSession(BENCH, SQUAT)
+    const direct = plannedSession(SQUAT)
+    const ramp = warmupPrompt(direct.engine.view(), direct.workoutId, direct.key, [])
+    expect(ramp).not.toBeNull()
+    expect(
+      warmupPrompt(swapped.engine.view(), swapped.workoutId, swapped.key, [], swapped.store),
+    ).toEqual(ramp)
+    // Without the swap record the register step is used, so the ramp differs.
+    expect(warmupPrompt(swapped.engine.view(), swapped.workoutId, swapped.key, [])).not.toEqual(
+      ramp,
+    )
+  })
+})
+
+describe('the swap record follows the swapped rows (PR #16 review)', () => {
+  const items = (s: { engine: Session['engine']; store: Session['store'] }, workoutId: string) =>
+    view(s.engine, workoutId, s.store).groups.map((g) => [g.exerciseId, g.item?.exerciseId ?? null])
+
+  it('a block that was never swapped keeps its own item', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [
+      { exerciseId: BENCH },
+      { exerciseId: CURL },
+      { exerciseId: DB_BENCH },
+    ])
+    const workoutId = start(s.engine, routineId)
+    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    expect(items(s, workoutId)).toEqual([
+      [DB_BENCH, BENCH],
+      [CURL, CURL],
+      [DB_BENCH, DB_BENCH],
+    ])
+    expect(missingItems(s.engine.view(), workoutId, s.store)).toEqual([])
+  })
+
+  it('undoing a swap forgets it, so the exercise added later has no item', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH }])
+    const workoutId = start(s.engine, routineId)
+    const ids = view(s.engine, workoutId).groups[0]?.sets.map((set) => set.id) ?? []
+    const swapped = swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    if (swapped.status !== 'saved') throw new Error(swapped.status)
+    expect(undo(s.engine, swapped.undo, { newId }, { now, store: s.store }).status).toBe('saved')
+    expect(ids.map((id) => s.store.swappedFrom(id))).toEqual(ids.map(() => null))
+    expect(
+      addExercise(s.engine, workoutId, DB_BENCH, { newId }, { now, store: s.store }).status,
+    ).toBe('saved')
+    expect(items(s, workoutId)).toEqual([
+      [BENCH, BENCH],
+      [DB_BENCH, null],
+    ])
+  })
+
+  it('undoing a delete of swapped sets keeps them swapped', () => {
+    const s = onDb()
+    const { routineId, itemIds } = routine(s.engine, [{ exerciseId: BENCH }, { exerciseId: SQUAT }])
+    const workoutId = start(s.engine, routineId)
+    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const first = view(s.engine, workoutId, s.store).groups[0]?.sets[0]?.id ?? ''
+    const removed = removeExercise(s.engine, workoutId, first, { now, store: s.store })
+    if (removed.status !== 'saved') throw new Error(removed.status)
+    expect(undo(s.engine, removed.undo, { newId }, { now, store: s.store }).status).toBe('saved')
+    const [group] = view(s.engine, workoutId, s.store).groups
+    expect(group?.sets[0]?.id).not.toBe(first)
+    expect(group?.item?.id).toBe(itemIds[0])
+  })
+
+  it('a second swap into the same exercise keeps both sources', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [
+      { exerciseId: BENCH },
+      { exerciseId: SQUAT },
+      { exerciseId: CURL },
+    ])
+    const workoutId = start(s.engine, routineId)
+    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, workoutId, CURL, DB_BENCH, { now, store: s.store })
+    expect(items(s, workoutId)).toEqual([
+      [DB_BENCH, BENCH],
+      [SQUAT, SQUAT],
+      [DB_BENCH, CURL],
+    ])
+  })
+
+  it('undoing a swap does not move typed values onto the old exercise', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH }])
+    const workoutId = start(s.engine, routineId)
+    const swapped = swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    if (swapped.status !== 'saved') throw new Error(swapped.status)
+    const setId = view(s.engine, workoutId, s.store).groups[0]?.sets[0]?.id ?? ''
+    const editor = { setId, load: { value: 30, unit: 'kg' as const }, reps: 10 }
+    expect(undo(s.engine, swapped.undo, { newId }, { now, store: s.store, editor }).status).toBe(
+      'saved',
+    )
+    expect(s.store.draft(setId)).toBeNull()
   })
 })

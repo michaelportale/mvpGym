@@ -145,7 +145,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const drafts = store.draftsFor(workoutId)
   // S19: the List marker the user set ("Set current"), advanced after each log; not persisted.
   const [pointer, setPointer] = useState<string | null>(null)
-  const session = sessionView(view, workoutId, drafts, pointer)
+  const session = sessionView(view, workoutId, drafts, pointer, store)
   const layout = readLayout(store, workoutId)
   const prefs = readPrefs(store)
   const rest = readRest(store, workoutId)
@@ -565,7 +565,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
                   group={group}
                   partners={partnersOf(session, group)}
                   unit={unit}
-                  warmup={warmupPrompt(view, workoutId, group.key, drafts)}
+                  warmup={warmupPrompt(view, workoutId, group.key, drafts, store)}
                   onAddWarmups={() => {
                     const result = addWarmups(
                       engine,
@@ -622,7 +622,13 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
                 title="Undo"
                 accessibilityHint={`Undoes: ${last.label}`}
                 onPress={() => {
-                  const result = undo(engine, last.token, { newId: newRowId }, opts())
+                  // S1: values typed in the open editor (Focus) are kept as its draft.
+                  const result = undo(
+                    engine,
+                    last.token,
+                    { newId: newRowId },
+                    { ...opts(), editor: editorValues.current },
+                  )
                   if (settle(result, `Undone: ${last.label}`)) {
                     setLast(null)
                     // The marker goes back to the set the undo reopened (or to the cursor rule).
