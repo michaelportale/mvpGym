@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { recordAudit } from './audit.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
+import { WHOOP_CODE, WHOOP_STATE } from './wire.ts'
 
 // WHOOP connection (owner session only; no agent token scope reaches it). Tokens live encrypted
 // in `whoop_tokens`; the server never logs or returns them, and never echoes WHOOP error bodies.
@@ -37,6 +38,9 @@ const PAGE_SIZE = 25
 export const MAX_DAYS = 31
 const DAY_MS = 24 * 60 * 60 * 1000
 
+/** The app's URL scheme: the callback page hands the code and state back to the app here. */
+export const APP_COMPLETE_URL = 'mvpgym://whoop/complete'
+
 /** A `fetch`-shaped transport, injected so tests talk to a fake WHOOP. */
 export type WhoopTransport = (url: string, init: RequestInit) => Promise<Response>
 
@@ -45,6 +49,8 @@ export interface WhoopConfig {
   clientSecret: string
   redirectUri: string
   vaultKey: Buffer
+  /** Lower-case logins that may connect WHOOP (`WHOOP_ALLOWED_LOGINS`); null means every account. */
+  allowedLogins?: ReadonlySet<string> | null
 }
 
 export interface WhoopOptions {
@@ -71,9 +77,23 @@ export function vaultKeyId(key: Buffer): string {
   return createHash('sha256').update(key).digest('hex').slice(0, 8)
 }
 
+/** `WHOOP_ALLOWED_LOGINS`: comma-separated logins; unset or empty means every account. */
+export function parseAllowedLogins(value: string | undefined): ReadonlySet<string> | null {
+  const logins = (value ?? '')
+    .split(',')
+    .map((login) => login.trim().toLowerCase())
+    .filter((login) => login !== '')
+  if (logins.length === 0) return null
+  for (const login of logins)
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(login))
+      throw new RangeError('WHOOP_ALLOWED_LOGINS must be comma-separated logins')
+  return new Set(logins)
+}
+
 /**
  * WHOOP settings from the environment. Incomplete settings give null (WHOOP off) and name the
- * missing variables; complete settings with a malformed key or redirect URI throw at startup.
+ * missing variables; complete settings with a malformed key, redirect URI or login list throw at
+ * startup.
  */
 export function whoopConfigFrom(env: Record<string, string | undefined>): {
   config: WhoopConfig | null
@@ -105,6 +125,7 @@ export function whoopConfigFrom(env: Record<string, string | undefined>): {
       clientSecret: String(env.WHOOP_CLIENT_SECRET),
       redirectUri,
       vaultKey: parseVaultKey(String(env.GYM_NEXT_VAULT_KEY)),
+      allowedLogins: parseAllowedLogins(env.WHOOP_ALLOWED_LOGINS),
     },
     missing: [],
   }
@@ -287,28 +308,42 @@ const PAGE_HEADERS = {
   'cache-control': 'no-store',
 }
 
-/** A fixed page: no tokens, codes, ids or WHOOP text ever reach it. */
-export function sendPage(res: ServerResponse, status: number, message: string): void {
+const escapeHtml = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/**
+ * A fixed page. `link` (the app hand-off) is the only variable part; it is built from validated,
+ * URL-encoded values and HTML-escaped. No tokens, IDs or WHOOP text ever reach it.
+ */
+export function sendPage(
+  res: ServerResponse,
+  status: number,
+  message: string,
+  link?: string,
+): void {
   if (res.destroyed) return
-  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>mvpGym</title></head><body><p>${message}</p></body></html>`
+  const href = link === undefined ? '' : escapeHtml(link)
+  const head = link === undefined ? '' : `<meta http-equiv="refresh" content="0;url=${href}">`
+  const action = link === undefined ? '' : `<p><a href="${href}">Open mvpGym to finish</a></p>`
+  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>mvpGym</title>${head}</head><body><p>${message}</p>${action}</body></html>`
   res.writeHead(status, { ...PAGE_HEADERS, 'content-length': Buffer.byteLength(body) })
   res.end(body)
 }
 
 const PAGES = {
-  connected: 'WHOOP connected — return to mvpGym.',
+  handoff: 'Finishing in mvpGym. If it does not open, tap the link below.',
   denied: 'WHOOP was not connected — return to mvpGym to try again.',
   invalid: 'This WHOOP link has expired or was already used — return to mvpGym to try again.',
-  failed: 'WHOOP could not be connected right now — return to mvpGym to try again.',
   unconfigured: 'WHOOP is not set up on this server.',
 } as const
 
 // ---- Service ---------------------------------------------------------------------------------
 
-type CallbackReason =
+type ConnectFailure =
   | 'denied'
   | 'authorize_error'
-  | 'invalid_request'
+  | 'invalid_state'
+  | 'state_mismatch'
   | 'expired_state'
   | 'exchange_failed'
   | 'missing_scope'
@@ -321,6 +356,8 @@ interface PendingState {
 const notConfigured = () => new HttpError(503, 'whoop_not_configured')
 const unavailable = () => new HttpError(502, 'whoop_unavailable')
 const notConnected = () => new HttpError(409, 'whoop_not_connected')
+const invalidState = () => new HttpError(400, 'invalid_state')
+const exchangeFailed = () => new HttpError(502, 'whoop_exchange_failed')
 
 export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
   const { config } = options
@@ -347,6 +384,7 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
   `)
   const deleteRow = db.prepare('DELETE FROM whoop_tokens WHERE user_id = ?')
   const deleteRowIf = db.prepare('DELETE FROM whoop_tokens WHERE user_id = ? AND nonce = ?')
+  const findLogin = db.prepare('SELECT login FROM users WHERE id = ?')
 
   /** Pending authorize states, keyed by SHA-256 of the state so lookups reveal nothing. */
   const states = new Map<string, PendingState>()
@@ -361,6 +399,29 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
   function requireConfig(): WhoopConfig {
     if (config === null) throw notConfigured()
     return config
+  }
+
+  /** Whether this account may use WHOOP under `WHOOP_ALLOWED_LOGINS`. */
+  function allowed(userId: string): boolean {
+    const logins = config?.allowedLogins
+    if (logins === null || logins === undefined) return true
+    const login = findLogin.get(userId)?.login
+    return typeof login === 'string' && logins.has(login.toLowerCase())
+  }
+
+  function requireAllowed(userId: string): WhoopConfig {
+    const cfg = requireConfig()
+    if (!allowed(userId)) throw new HttpError(403, 'whoop_not_allowed')
+    return cfg
+  }
+
+  /** Audits a failed connect; never lets the audit itself fail the response. */
+  function connectFailed(userId: string, reason: ConnectFailure): void {
+    try {
+      recordAudit(db, iso(now()), userId, 'whoop.connect_failed', { reason })
+    } catch {
+      // The account was deleted meanwhile (foreign key), or the disk failed.
+    }
   }
 
   function load(userId: string): Stored | null {
@@ -563,12 +624,13 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
     configured: config !== null,
 
     status(userId: string): { connected: boolean; configured: boolean } {
-      return { connected: load(userId) !== null, configured: config !== null }
+      const configured = config !== null && allowed(userId)
+      return { connected: configured && load(userId) !== null, configured }
     },
 
     /** The authorize URL with a fresh one-use state bound to `userId` for 10 minutes. */
     connect(userId: string): { url: string } {
-      const cfg = requireConfig()
+      const cfg = requireAllowed(userId)
       pruneStates()
       const mine = [...states].filter(([, s]) => s.userId === userId)
       // Keep the newest few per account; the oldest pending link stops working.
@@ -588,60 +650,81 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
       return { url: url.href }
     },
 
-    /** The browser lands here from WHOOP. The state is the binding; it is consumed first. */
-    async callback(params: URLSearchParams, res: ServerResponse): Promise<void> {
-      if (config === null) return sendPage(res, 503, PAGES.unconfigured)
+    /**
+     * The browser lands here from WHOOP, without the app's session, so nothing is exchanged here:
+     * the page hands the code and state back to the app, which finishes with `complete`. A denial
+     * consumes its state.
+     */
+    callback(params: URLSearchParams, res: ServerResponse): void {
       const single = (name: string) => {
         const values = params.getAll(name)
         return values.length === 1 ? (values[0] ?? null) : values.length === 0 ? undefined : null
       }
-      const state = single('state')
-      if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(state))
-        return sendPage(res, 400, PAGES.invalid)
-      // Consumed synchronously (one event-loop turn), so a replay can never find it again.
+      const page = (): [number, string, string?] => {
+        if (config === null) return [503, PAGES.unconfigured]
+        const state = single('state')
+        if (typeof state !== 'string' || !WHOOP_STATE.test(state)) return [400, PAGES.invalid]
+        const key = stateKey(state)
+        const pending = states.get(key)
+        if (pending === undefined || pending.expiresAt <= now()) return [400, PAGES.invalid]
+        const error = single('error')
+        if (error !== undefined) {
+          states.delete(key)
+          connectFailed(pending.userId, error === 'access_denied' ? 'denied' : 'authorize_error')
+          return [400, PAGES.denied]
+        }
+        const code = single('code')
+        if (typeof code !== 'string' || !WHOOP_CODE.test(code)) return [400, PAGES.invalid]
+        const query = `code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`
+        return [200, PAGES.handoff, `${APP_COMPLETE_URL}?${query}`]
+      }
+      sendPage(res, ...page())
+    },
+
+    /**
+     * Finishes a connect inside the app's session. The state is consumed first, whatever happens
+     * next, and must belong to this session's account: a connect link someone else started and
+     * forwarded can never link the signed-in owner's WHOOP to that other account.
+     */
+    async complete(userId: string, code: string, state: string): Promise<{ connected: true }> {
+      const cfg = requireAllowed(userId)
       const key = stateKey(state)
       const pending = states.get(key)
       states.delete(key)
-      if (pending === undefined) return sendPage(res, 400, PAGES.invalid)
-      const { userId } = pending
-      const fail = (status: number, page: string, reason: CallbackReason) => {
-        recordAudit(db, iso(now()), userId, 'whoop.connect_failed', { reason })
-        sendPage(res, status, page)
+      if (pending === undefined) {
+        connectFailed(userId, 'invalid_state')
+        throw invalidState()
       }
-      if (pending.expiresAt <= now()) return fail(400, PAGES.invalid, 'expired_state')
-      const error = single('error')
-      if (error !== undefined)
-        return fail(400, PAGES.denied, error === 'access_denied' ? 'denied' : 'authorize_error')
-      const code = single('code')
-      if (typeof code !== 'string' || !/^[\x21-\x7e]{1,2048}$/.test(code))
-        return fail(400, PAGES.failed, 'invalid_request')
+      if (pending.userId !== userId) {
+        connectFailed(userId, 'state_mismatch')
+        throw invalidState()
+      }
+      if (pending.expiresAt <= now()) {
+        connectFailed(userId, 'expired_state')
+        throw invalidState()
+      }
       let result: { status: number; body: unknown }
       try {
-        result = await tokenRequest(config, {
+        result = await tokenRequest(cfg, {
           grant_type: 'authorization_code',
           code,
-          redirect_uri: config.redirectUri,
+          redirect_uri: cfg.redirectUri,
         })
       } catch {
-        return fail(502, PAGES.failed, 'exchange_failed')
+        connectFailed(userId, 'exchange_failed')
+        throw exchangeFailed()
       }
-      if (result.status !== 200) return fail(502, PAGES.failed, 'exchange_failed')
-      const tokens = tokenSet(result.body)
+      const tokens = result.status === 200 ? tokenSet(result.body) : null
       if (tokens === null) {
-        const t = obj(result.body)
-        const reason = typeof t?.access_token === 'string' ? 'missing_scope' : 'exchange_failed'
-        return fail(502, PAGES.failed, reason)
+        const granted = result.status === 200 && typeof obj(result.body)?.access_token === 'string'
+        connectFailed(userId, granted ? 'missing_scope' : 'exchange_failed')
+        throw exchangeFailed()
       }
-      try {
-        transaction(db, () => {
-          upsertRow.run(userId, ...sealed(config, userId, tokens.secret, tokens.expiresAt))
-          recordAudit(db, iso(now()), userId, 'whoop.connected')
-        })
-      } catch {
-        // The account was deleted meanwhile (foreign key), or the disk failed.
-        return sendPage(res, 500, PAGES.failed)
-      }
-      sendPage(res, 200, PAGES.connected)
+      transaction(db, () => {
+        upsertRow.run(userId, ...sealed(cfg, userId, tokens.secret, tokens.expiresAt))
+        recordAudit(db, iso(now()), userId, 'whoop.connected')
+      })
+      return { connected: true }
     },
 
     /** Best-effort upstream revoke, then always forget the tokens here. */
@@ -670,7 +753,7 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
 
     /** Recovery, sleep and strain per local wake day in [from, to]. */
     async days(userId: string, from: string, to: string): Promise<WhoopDay[]> {
-      requireConfig()
+      requireAllowed(userId)
       if (load(userId) === null) throw notConnected()
       // Wake days are local: widen the window by two days each side, then label by offset.
       const start = iso(Date.parse(`${from}T00:00:00Z`) - 2 * DAY_MS)

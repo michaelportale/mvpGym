@@ -22,6 +22,7 @@ import {
   pushBody,
   verifyLoginBody,
   verifyRegistrationBody,
+  whoopCompleteBody,
 } from './wire.ts'
 
 type Schema = z.core.JSONSchema.JSONSchema
@@ -625,6 +626,7 @@ export function openApi(passkeysEnabled: boolean) {
           'The WHOOP authorize URL to open in a browser; its one-use state lasts 10 minutes',
           object({ url: { ...string, format: 'uri' } }),
         ),
+        // 403 whoop_not_allowed: the login is not in WHOOP_ALLOWED_LOGINS.
         { errors: [...whoopErrors, 429] },
       ),
       description: whoopOnly,
@@ -640,8 +642,9 @@ export function openApi(passkeysEnabled: boolean) {
     get: {
       operationId: 'whoopCallback',
       description:
-        'WHOOP redirects the browser here. The one-use state binds the result to the account ' +
-        'that asked; the page never shows tokens, codes or IDs.',
+        'WHOOP redirects the browser here. The browser has no session, so nothing is exchanged: ' +
+        'for a live state the page opens `mvpgym://whoop/complete?code=…&state=…` (with a link ' +
+        'as fallback) and the app finishes with completeWhoop. A denial consumes its state.',
       security: [],
       parameters: [
         { name: 'state', in: 'query', required: true, schema: string },
@@ -649,12 +652,29 @@ export function openApi(passkeysEnabled: boolean) {
         { name: 'error', in: 'query', schema: string },
       ],
       responses: {
-        200: page('WHOOP connected'),
-        400: page('Denied, or an unknown, used or expired state'),
+        200: page('Hands the code and state back to the app'),
+        400: page('Denied, a malformed code, or an unknown, used or expired state'),
         500: page('Internal error'),
-        502: page('The code exchange with WHOOP failed'),
         503: page('WHOOP is not set up on this server'),
       },
+    },
+  }
+  paths['/v1/whoop/complete'] = {
+    post: {
+      ...operation(
+        'completeWhoop',
+        response(
+          'WHOOP connected to your account',
+          object({ connected: { type: 'boolean', const: true } }),
+        ),
+        {
+          request: inputSchema(whoopCompleteBody),
+          // 400 invalid_state: unknown, used, expired, or started by another account (it is
+          // consumed either way); 403 whoop_not_allowed; 502 whoop_exchange_failed.
+          errors: [...jsonErrors, ...whoopErrors, 502],
+        },
+      ),
+      description: `${whoopOnly} Finishes a connect with the code and state the callback page handed back; the state must have been issued to this session's account.`,
     },
   }
   paths['/v1/whoop/disconnect'] = {

@@ -36,3 +36,11 @@ export const createTokenBody = z.strictObject({
 })
 export const auditPageLimit = 200
 export const acceptFriendBody = z.strictObject({ code: z.string().min(1).max(32) })
+/** An OAuth authorization code: URL-safe characters only, so the callback page can reflect it. */
+export const WHOOP_CODE = /^[A-Za-z0-9._~-]{1,2048}$/
+/** A connect state as `POST /v1/whoop/connect` issues it (32 random bytes, base64url). */
+export const WHOOP_STATE = /^[A-Za-z0-9_-]{43}$/
+export const whoopCompleteBody = z.strictObject({
+  code: z.string().regex(WHOOP_CODE),
+  state: z.string().regex(WHOOP_STATE),
+})

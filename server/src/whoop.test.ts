@@ -187,10 +187,16 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-async function call(method: string, path: string, token?: string | null) {
+async function call(method: string, path: string, token?: string | null, body?: unknown) {
   const headers: Record<string, string> = {}
   if (token) headers.authorization = `Bearer ${token}`
-  const res = await fetch(`${base}${path}`, { method, headers, redirect: 'manual' })
+  if (body !== undefined) headers['content-type'] = 'application/json'
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers,
+    redirect: 'manual',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
   const text = await res.text()
   const type = res.headers.get('content-type') ?? ''
   return {
@@ -213,10 +219,18 @@ async function land(state: string | null, extra: Record<string, string> = { code
   return call('GET', `/v1/whoop/callback?${query}`)
 }
 
+const complete = (token: string, state: string, code = 'good-code') =>
+  call('POST', '/v1/whoop/complete', token, { code, state })
+
 async function connect(token = alice) {
-  const url = await connectUrl(token)
-  const res = await land(url.searchParams.get('state'))
-  expect(res.status).toBe(200)
+  const state = (await connectUrl(token)).searchParams.get('state') ?? ''
+  expect((await land(state)).status).toBe(200)
+  expect((await complete(token, state)).status).toBe(200)
+}
+
+async function restart(config: WhoopConfig | null) {
+  await new Promise((resolve) => server.close(resolve))
+  await start(config)
 }
 
 function storedSecret(userId = aliceId) {
@@ -328,43 +342,53 @@ describe('configuration', () => {
         .config,
     ).not.toBeNull()
   })
+
+  it('reads WHOOP_ALLOWED_LOGINS as a lower-case set; unset or empty allows everyone', () => {
+    expect(whoopConfigFrom(env).config?.allowedLogins).toBeNull()
+    expect(whoopConfigFrom({ ...env, WHOOP_ALLOWED_LOGINS: ' ' }).config?.allowedLogins).toBeNull()
+    expect(
+      whoopConfigFrom({ ...env, WHOOP_ALLOWED_LOGINS: ' Alice, bob ,' }).config?.allowedLogins,
+    ).toEqual(new Set(['alice', 'bob']))
+    expect(() => whoopConfigFrom({ ...env, WHOOP_ALLOWED_LOGINS: 'alice;bob' })).toThrow(RangeError)
+  })
 })
 
 // ---- Routes -----------------------------------------------------------------------------------
 
 describe('WHOOP routes', () => {
   it('rejects an agent token on every WHOOP route, whatever scopes it holds', async () => {
-    for (const [method, path] of [
-      ['GET', '/v1/whoop/status'],
-      ['POST', '/v1/whoop/connect'],
-      ['POST', '/v1/whoop/disconnect'],
-      ['GET', DAYS],
+    const state = (await connectUrl()).searchParams.get('state') ?? ''
+    for (const [method, path, body] of [
+      ['GET', '/v1/whoop/status', undefined],
+      ['POST', '/v1/whoop/connect', undefined],
+      ['POST', '/v1/whoop/complete', { code: 'good-code', state }],
+      ['POST', '/v1/whoop/disconnect', undefined],
+      ['GET', DAYS, undefined],
     ] as const) {
-      const res = await call(method, path, agent)
+      const res = await call(method, path, agent, body)
       expect(res.status, path).toBe(403)
       expect(res.body).toEqual({ error: 'forbidden', scope: 'whoop:manage' })
-      expect((await call(method, path)).status, path).toBe(401)
+      expect((await call(method, path, null, body)).status, path).toBe(401)
     }
     expect(TOKEN_SCOPES.some((scope) => scope.includes('whoop'))).toBe(false)
-    // The agent's token must not stand in for the owner's session at the callback either.
-    const res = await land('x'.repeat(43))
-    expect(res.status).toBe(400)
+    // The refused agent did not burn the owner's state, and WHOOP was never called.
     expect(whoop.state.calls).toEqual([])
+    expect((await complete(alice, state)).status).toBe(200)
   })
 
   it('answers 503 whoop_not_configured when settings are incomplete, and everything else works', async () => {
-    await new Promise((resolve) => server.close(resolve))
-    await start(null)
+    await restart(null)
     expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
       connected: false,
       configured: false,
     })
-    for (const [method, path] of [
-      ['POST', '/v1/whoop/connect'],
-      ['POST', '/v1/whoop/disconnect'],
-      ['GET', DAYS],
+    for (const [method, path, body] of [
+      ['POST', '/v1/whoop/connect', undefined],
+      ['POST', '/v1/whoop/complete', { code: 'good-code', state: 'x'.repeat(43) }],
+      ['POST', '/v1/whoop/disconnect', undefined],
+      ['GET', DAYS, undefined],
     ] as const) {
-      const res = await call(method, path, alice)
+      const res = await call(method, path, alice, body)
       expect(res.status, path).toBe(503)
       expect(res.body).toEqual({ error: 'whoop_not_configured' })
     }
@@ -393,16 +417,51 @@ describe('WHOOP routes', () => {
     })
   })
 
-  it('connects: exchanges the code, stores encrypted tokens, audits, shows a fixed page', async () => {
-    const url = await connectUrl()
-    const res = await land(url.searchParams.get('state'))
+  it('the callback hands code and state back to the app without exchanging or consuming', async () => {
+    const state = (await connectUrl()).searchParams.get('state') ?? ''
+    const res = await land(state, { code: 'ory_ac_good.code-1~' })
     expect(res.status).toBe(200)
-    expect(res.text).toContain('WHOOP connected')
+    const link = `mvpgym://whoop/complete?code=ory_ac_good.code-1~&amp;state=${state}`
+    expect(res.text).toContain(`<meta http-equiv="refresh" content="0;url=${link}">`)
+    expect(res.text).toContain(`<a href="${link}">`)
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(res.headers.get('content-security-policy')).toContain("default-src 'none'")
     expect(res.headers.get('referrer-policy')).toBe('no-referrer')
-    for (const secret of ['access-1', 'refresh-1', 'good-code', aliceId, CONFIG.clientSecret])
+    expect(tokenCalls()).toHaveLength(0)
+    expect(storedSecret()).toBeNull()
+    // Opening the page again (a reload) still works: only /complete consumes the state.
+    expect((await land(state, { code: 'ory_ac_good.code-1~' })).status).toBe(200)
+  })
+
+  it('the callback refuses unknown, expired, malformed or duplicated input without reflecting it', async () => {
+    const state = (await connectUrl()).searchParams.get('state') ?? ''
+    for (const query of [
+      '',
+      '?code=good-code',
+      '?state=short&code=good-code',
+      `?state=${'A'.repeat(43)}&code=good-code`,
+      `?state=${state}&state=${state}&code=good-code`,
+      `?state=${state}`,
+      `?state=${state}&code=${encodeURIComponent('"><script>x</script>')}`,
+      `?state=${state}&code=a&code=b`,
+      `?state=${state}&code=${'a'.repeat(2049)}`,
+    ]) {
+      const res = await call('GET', `/v1/whoop/callback${query}`)
+      expect(res.status, query).toBe(400)
+      expect(res.text).not.toContain('mvpgym://')
+      expect(res.text).not.toContain('script>')
+    }
+    clock += 10 * 60 * 1000
+    expect((await land(state)).status).toBe(400)
+    expect(tokenCalls()).toHaveLength(0)
+  })
+
+  it('completes in the app session: exchanges the code, stores encrypted tokens and audits', async () => {
+    const state = (await connectUrl()).searchParams.get('state') ?? ''
+    const res = await complete(alice, state)
+    expect(res).toMatchObject({ status: 200, body: { connected: true } })
+    for (const secret of ['access-1', 'refresh-1', CONFIG.clientSecret])
       expect(res.text).not.toContain(secret)
     const [exchange] = tokenCalls()
     expect(Object.fromEntries(exchange?.form ?? [])).toEqual({
@@ -426,71 +485,88 @@ describe('WHOOP routes', () => {
   })
 
   it('refuses a replayed state', async () => {
-    const state = (await connectUrl()).searchParams.get('state')
-    expect((await land(state)).status).toBe(200)
-    const replay = await land(state)
-    expect(replay.status).toBe(400)
-    expect(replay.text).toContain('expired or was already used')
+    const state = (await connectUrl()).searchParams.get('state') ?? ''
+    expect((await complete(alice, state)).status).toBe(200)
+    const replay = await complete(alice, state)
+    expect(replay).toMatchObject({ status: 400, body: { error: 'invalid_state' } })
     expect(tokenCalls()).toHaveLength(1)
+    expect((await land(state)).status).toBe(400)
   })
 
   it('refuses an expired state, auditing only a reason code', async () => {
-    const state = (await connectUrl()).searchParams.get('state')
+    const state = (await connectUrl()).searchParams.get('state') ?? ''
     clock += 10 * 60 * 1000
-    const res = await land(state)
-    expect(res.status).toBe(400)
+    expect(await complete(alice, state)).toMatchObject({
+      status: 400,
+      body: { error: 'invalid_state' },
+    })
     expect(tokenCalls()).toHaveLength(0)
     expect(kinds()).toEqual([['whoop.connect_failed', { reason: 'expired_state' }]])
     expect(storedSecret()).toBeNull()
   })
 
-  it('binds a state to the account that asked for it', async () => {
-    const aliceState = (await connectUrl(alice)).searchParams.get('state')
-    const bobState = (await connectUrl(bob)).searchParams.get('state')
-    expect((await land(aliceState)).status).toBe(200)
-    expect(storedSecret(aliceId)).not.toBeNull()
-    expect(storedSecret(bobId)).toBeNull()
-    expect((await call('GET', '/v1/whoop/status', bob)).body.connected).toBe(false)
-    // Bob's own state still works, and stores Bob's tokens under Bob only.
+  it('rejects a forwarded connect link: a state bob asked for cannot be completed by alice', async () => {
+    // Bob starts a connect and sends Alice the authorize link; she approves it in WHOOP and her
+    // browser lands on the callback, which opens her app with Bob's state and her WHOOP code.
+    const bobState = (await connectUrl(bob)).searchParams.get('state') ?? ''
     expect((await land(bobState)).status).toBe(200)
-    expect(storedSecret(bobId)?.access).toBe('access-2')
+    const res = await complete(alice, bobState)
+    expect(res).toMatchObject({ status: 400, body: { error: 'invalid_state' } })
+    expect(tokenCalls()).toHaveLength(0)
+    expect(storedSecret(aliceId)).toBeNull()
+    expect(storedSecret(bobId)).toBeNull()
+    expect(kinds(aliceId)).toEqual([['whoop.connect_failed', { reason: 'state_mismatch' }]])
+    // The state is burned: Bob cannot complete it with the code he saw either.
+    expect((await complete(bob, bobState)).status).toBe(400)
+    expect((await call('GET', DAYS, bob)).body).toEqual({ error: 'whoop_not_connected' })
+    // Alice's own flow still works.
+    const aliceState = (await connectUrl(alice)).searchParams.get('state') ?? ''
+    expect((await complete(alice, aliceState)).status).toBe(200)
     expect(storedSecret(aliceId)?.access).toBe('access-1')
-    expect(kinds(bobId)).toEqual([['whoop.connected', {}]])
+    expect(storedSecret(bobId)).toBeNull()
   })
 
-  it('refuses unknown, malformed or duplicated states without calling WHOOP', async () => {
+  it('validates the complete body', async () => {
     const state = (await connectUrl()).searchParams.get('state') ?? ''
-    for (const query of [
-      '',
-      '?code=good-code',
-      '?state=short&code=good-code',
-      `?state=${'A'.repeat(43)}&code=good-code`,
-      `?state=${state}&state=${state}&code=good-code`,
+    for (const body of [
+      {},
+      { code: 'good-code' },
+      { state },
+      { code: '', state },
+      { code: 'a b', state },
+      { code: 'good-code', state: 'short' },
+      { code: 'good-code', state, extra: 1 },
     ])
-      expect((await call('GET', `/v1/whoop/callback${query}`)).status, query).toBe(400)
+      expect((await call('POST', '/v1/whoop/complete', alice, body)).status).toBe(400)
     expect(tokenCalls()).toHaveLength(0)
+    expect((await complete(alice, state)).status).toBe(200)
   })
 
   it('reports a denied authorization and a failed code exchange without storing anything', async () => {
-    const denied = await land((await connectUrl()).searchParams.get('state'), {
+    const deniedState = (await connectUrl()).searchParams.get('state') ?? ''
+    const denied = await land(deniedState, {
       error: 'access_denied',
       error_description: '<script>alert(1)</script>',
     })
     expect(denied.status).toBe(400)
     expect(denied.text).not.toContain('script')
-    const bad = await land((await connectUrl()).searchParams.get('state'), { code: 'bad-code' })
-    expect(bad.status).toBe(502)
+    expect(denied.text).not.toContain('mvpgym://')
+    expect((await complete(alice, deniedState)).status).toBe(400)
+    const fresh = async () => (await connectUrl()).searchParams.get('state') ?? ''
+    const bad = await complete(alice, await fresh(), 'bad-code')
+    expect(bad).toMatchObject({ status: 502, body: { error: 'whoop_exchange_failed' } })
     whoop.state.onToken = () => json(500, { error: 'server_error', detail: 'upstream-secret-text' })
-    const down = await land((await connectUrl()).searchParams.get('state'))
+    const down = await complete(alice, await fresh())
     expect(down.status).toBe(502)
     expect(down.text).not.toContain('upstream-secret-text')
     whoop.state.onToken = () => Promise.reject(new TypeError('network down'))
-    expect((await land((await connectUrl()).searchParams.get('state'))).status).toBe(502)
+    expect((await complete(alice, await fresh())).status).toBe(502)
     whoop.state.onToken = () => json(200, whoop.issue('read:sleep offline'))
-    expect((await land((await connectUrl()).searchParams.get('state'))).status).toBe(502)
+    expect((await complete(alice, await fresh())).status).toBe(502)
     expect(storedSecret()).toBeNull()
     expect(kinds()).toEqual([
       ['whoop.connect_failed', { reason: 'denied' }],
+      ['whoop.connect_failed', { reason: 'invalid_state' }],
       ['whoop.connect_failed', { reason: 'exchange_failed' }],
       ['whoop.connect_failed', { reason: 'exchange_failed' }],
       ['whoop.connect_failed', { reason: 'exchange_failed' }],
@@ -498,11 +574,40 @@ describe('WHOOP routes', () => {
     ])
   })
 
+  it('still answers with the HTML page when the denied account was deleted meanwhile', async () => {
+    const state = (await connectUrl(bob)).searchParams.get('state') ?? ''
+    db.exec('PRAGMA foreign_keys = OFF')
+    db.prepare('DELETE FROM users WHERE id = ?').run(bobId)
+    db.exec('PRAGMA foreign_keys = ON')
+    const res = await land(state, { error: 'access_denied' })
+    expect(res.status).toBe(400)
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
+  })
+
   it('keeps at most five pending states per account', async () => {
     const states = []
-    for (let i = 0; i < 6; i++) states.push((await connectUrl()).searchParams.get('state'))
-    expect((await land(states[0] ?? null)).status).toBe(400)
-    expect((await land(states[5] ?? null)).status).toBe(200)
+    for (let i = 0; i < 6; i++) states.push((await connectUrl()).searchParams.get('state') ?? '')
+    expect((await complete(alice, states[0] ?? '')).status).toBe(400)
+    expect((await complete(alice, states[5] ?? '')).status).toBe(200)
+  })
+
+  it('limits WHOOP to the logins in WHOOP_ALLOWED_LOGINS', async () => {
+    await restart({ ...CONFIG, allowedLogins: new Set(['alice']) })
+    const bobConnect = await call('POST', '/v1/whoop/connect', bob)
+    expect(bobConnect).toMatchObject({ status: 403, body: { error: 'whoop_not_allowed' } })
+    expect((await call('GET', '/v1/whoop/status', bob)).body).toEqual({
+      connected: false,
+      configured: false,
+    })
+    expect((await call('GET', DAYS, bob)).status).toBe(403)
+    const aliceState = (await connectUrl(alice)).searchParams.get('state') ?? ''
+    expect((await complete(bob, aliceState)).status).toBe(403)
+    // Bob's refused attempt does not burn Alice's state.
+    expect((await complete(alice, aliceState)).status).toBe(200)
+    expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
+      connected: true,
+      configured: true,
+    })
   })
 
   it('disconnects: revokes upstream, deletes the row and audits; always deletes locally', async () => {

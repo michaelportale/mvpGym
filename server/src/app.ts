@@ -25,6 +25,7 @@ import {
   pushBody,
   verifyLoginBody,
   verifyRegistrationBody,
+  whoopCompleteBody,
 } from './wire.ts'
 
 export const DEFAULT_UNIT: Unit = 'kg'
@@ -218,6 +219,12 @@ export function createApp({
         return sendJson(res, 200, whoop.connect(actorFor(req, 'whoop:manage').userId))
       case 'GET /v1/whoop/callback':
         return whoop.callback(searchParams, res)
+      case 'POST /v1/whoop/complete': {
+        const actor = actorFor(req, 'whoop:manage')
+        if (!whoop.configured) throw new HttpError(503, 'whoop_not_configured')
+        const { code, state } = whoopCompleteBody.parse(await readJson(req))
+        return sendJson(res, 200, await whoop.complete(actor.userId, code, state))
+      }
       case 'POST /v1/whoop/disconnect':
         await whoop.disconnect(actorFor(req, 'whoop:manage').userId)
         res.writeHead(204).end()
