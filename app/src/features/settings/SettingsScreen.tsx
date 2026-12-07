@@ -25,6 +25,7 @@ import { ImportScreen } from '../import/ImportScreen.tsx'
 import { RemindersCard } from '../reminders/RemindersCard.tsx'
 import { SessionsScreen } from '../sessions/SessionsScreen.tsx'
 import { TrainPrefsCard } from '../train/TrainPrefsCard.tsx'
+import { WhoopCard } from '../whoop/WhoopCard.tsx'
 import {
   type Account,
   accountFrom,
@@ -92,6 +93,7 @@ export function SettingsScreen() {
         />
       </Card>
       <HealthCard />
+      <WhoopCard />
       <ServerCard />
       <ListRow
         title="Sessions and devices"
