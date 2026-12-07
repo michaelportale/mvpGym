@@ -1,6 +1,7 @@
 import {
   ARCHIVE_TABLES,
   FIELD_SCOPES,
+  MAX_REASON_LENGTH,
   SYNCED_TABLES,
   TABLE_ROWS,
   trainingMutations,
@@ -210,6 +211,10 @@ export function openApi(passkeysEnabled: boolean) {
     appliedAt: nullable(dateTime),
     appliedSeq: cursor,
     revertedAt: nullable(dateTime),
+    reason: {
+      ...nullable({ ...string, minLength: 1, maxLength: MAX_REASON_LENGTH }),
+      description: 'Why the agent made the change, as it said; null when it gave none',
+    },
     rows: {
       type: 'array',
       items: object({ table: { type: 'string', enum: [...SYNCED_TABLES] }, id: string }),
@@ -576,8 +581,18 @@ export function openApi(passkeysEnabled: boolean) {
     get: operation(
       'listFriendCards',
       response(
-        'Your friends with their precomputed cards',
-        object({ friends: { type: 'array', items: ref('Friend') } }),
+        'Your friends with their precomputed cards, and your own card built now by the same rules',
+        object({
+          friends: { type: 'array', items: ref('Friend') },
+          own: {
+            ...ref('FriendCard'),
+            description:
+              'Your own card, built at request time by the rules that build the card friends ' +
+              'see, so it leaves out sets an agent wrote that you have not confirmed. It can be ' +
+              'newer than the stored card your friends read, which is rebuilt after writes and ' +
+              'when an hour old',
+          },
+        }),
       ),
       { errors: ownerOnly },
     ),

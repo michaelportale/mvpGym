@@ -297,7 +297,7 @@ it('migration v3 to v4 keeps every existing row and adds the friends tables', ()
 
   const db = openDatabase(file)
   try {
-    expect(schemaVersion(db)).toBe(4)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(db.prepare('SELECT count(*) AS n FROM sets WHERE owner_id=?').get(uid(1))?.n).toBe(1)
     expect(db.prepare('SELECT name FROM api_tokens').get()).toEqual({ name: 'coach' })
@@ -316,6 +316,60 @@ it('migration v3 to v4 keeps every existing row and adds the friends tables', ()
         .prepare('INSERT INTO friend_cards(user_id,card,computed_at) VALUES(?,?,?)')
         .run(uid(1), 'x', T),
     ).toThrow(/CHECK/)
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v4 to v5 keeps every mutation and adds a nullable reason', () => {
+  const file = path()
+  seedV1(file)
+  const v4 = new DatabaseSync(file)
+  v4.exec('PRAGMA foreign_keys = ON')
+  transaction(v4, () => migrate(v4, 4))
+  v4.prepare(
+    'INSERT INTO api_tokens(id,token_hash,user_id,name,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?)',
+  ).run(uid(50), 'h'.repeat(64), uid(1), 'coach', '["training:write"]', T, '2027-01-01T00:00:00Z')
+  v4.prepare(`
+    INSERT INTO mutations(user_id,id,name,args,applied_seq,result,actor_kind,token_id,applied_at)
+    VALUES(?,?,?,?,?,?,?,?,?)
+  `).run(uid(1), uid(40), 'updateRoutine', '{"id":"x"}', 1, '{"id":null}', 'token', uid(50), T)
+  v4.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(5)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(db.prepare('SELECT count(*) AS n FROM sets WHERE owner_id=?').get(uid(1))?.n).toBe(1)
+    expect(
+      db.prepare('SELECT name, args, actor_kind, token_id, reason FROM mutations').get(),
+    ).toEqual({
+      name: 'updateRoutine',
+      args: '{"id":"x"}',
+      actor_kind: 'token',
+      token_id: uid(50),
+      reason: null,
+    })
+    const setReason = db.prepare('UPDATE mutations SET reason=? WHERE id=?')
+    setReason.run('Deload week', uid(40))
+    expect(() => setReason.run('', uid(40))).toThrow(/CHECK/)
+    expect(() => setReason.run('x'.repeat(281), uid(40))).toThrow(/CHECK/)
+    setReason.run('x'.repeat(280), uid(40))
+  } finally {
+    db.close()
+  }
+})
+
+it('a fresh database lands on v5 with the reason column', () => {
+  const db = openDatabase(path())
+  try {
+    expect(SCHEMA_VERSION).toBe(5)
+    expect(schemaVersion(db)).toBe(5)
+    const columns = db
+      .prepare('PRAGMA table_info(mutations)')
+      .all()
+      .map((c) => ({ name: c.name, notnull: c.notnull }))
+    expect(columns).toContainEqual({ name: 'reason', notnull: 0 })
   } finally {
     db.close()
   }

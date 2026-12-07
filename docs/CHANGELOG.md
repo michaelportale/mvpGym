@@ -9,6 +9,16 @@ Newest first. Facts only; see git history for detail.
 - CSV import writes each workout in one local transaction. A storage failure leaves nothing of that workout, so re-import finds it new instead of a conflict. The failure message says how many workouts were imported.
 - Core: `SyncEngine.transaction(fn)` runs its mutates in one storage transaction. A throw rolls back the queue and the cached view.
 
+## 2026-12-07 — Agent reasons
+
+- Migration v5: nullable `mutations.reason` (1 to 280 characters), no backfill.
+- Mutations take an optional `reason` beside `args` (direct, sync push and MCP write tools): trimmed, 1 to 280 characters. A retry with the same id keeps the first reason and is not a conflict. Agent review (`GET /v1/agent-mutations`) returns it; OpenAPI and the MCP tool schemas describe it.
+- Your own friend card: `GET /v1/friends/cards` also returns `own`, built by the server's rules, so it leaves out unconfirmed agent sets. The app shows it, and falls back to its local build with a note that it may include those sets when the server does not send it.
+
+## 2026-12-07 — Deploy and TestFlight scripts
+
+- `scripts/deploy/deploy-server.sh`: backup, switch, health check, automatic rollback (rehearsed). `scripts/deploy/build-testflight.sh`: server address and build number only for the build, verified in the archive, uploaded with the Xcode account (rehearsed with `--no-upload`).
+
 ## 2026-12-07 — Server moved to the Mac mini
 
 - The private server and its nightly backup job moved to an always-on Mac mini (loopback listener behind Tailscale Serve on 443). Cut-over: MacBook server stopped, snapshot restored on the mini, integrity and row counts matched. The MacBook services are retired, with their data kept for rollback.

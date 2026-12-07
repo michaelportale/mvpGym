@@ -51,35 +51,35 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v4)
+## Data model (schema v5)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
-agent, audit and vault tables below to the v2 training, body and nutrition tables, and v4 the
-three friends tables (contract v3 content).
+agent, audit and vault tables below to the v2 training, body and nutrition tables, v4 the
+three friends tables (contract v3 content), and v5 the nullable `mutations.reason`.
 
-| Table                        | Key columns                                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------------- |
-| `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3)  |
-| `settings` / `plan` (views)  | per-account synced rows over `users` (settings: week start, rest, bar, plates, nutrition targets) |
-| `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                     |
-| `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                   |
-| `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at                |
-| `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                       |
-| `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                          |
-| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.)   |
-| `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2)                                 |
-| `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)            |
-| `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                     |
-| `supplements`                | owned supplement names (v2)                                                                       |
-| `friendships`                | id, user_a < user_b (one row per pair), status (`accepted`; `pending` reserved), created_at (v4)  |
-| `friend_cards`               | user_id, card JSON, computed_at; only for people with a friend (v4)                               |
-| `friend_codes`               | code hash (SHA-256), user_id, created/expires/used_at (v4)                                        |
-| `mutations`                  | id, user_id, name, args, applied_seq, result; actor_kind, token_id, applied_at, reverted_at       |
-| `mutation_effects`           | user_id, mutation_id, ord, table, row_id, before body (NULL = created), before deleted_at         |
-| `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                          |
-| `audit_events`               | seq (AUTOINCREMENT, never reused), at, user_id, kind, detail JSON                                 |
-| `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at (empty vault; no behaviour yet)   |
+| Table                        | Key columns                                                                                              |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3)         |
+| `settings` / `plan` (views)  | per-account synced rows over `users` (settings: week start, rest, bar, plates, nutrition targets)        |
+| `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                            |
+| `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                          |
+| `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at                       |
+| `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                              |
+| `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                                 |
+| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.)          |
+| `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2)                                        |
+| `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)                   |
+| `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                            |
+| `supplements`                | owned supplement names (v2)                                                                              |
+| `friendships`                | id, user_a < user_b (one row per pair), status (`accepted`; `pending` reserved), created_at (v4)         |
+| `friend_cards`               | user_id, card JSON, computed_at; only for people with a friend (v4)                                      |
+| `friend_codes`               | code hash (SHA-256), user_id, created/expires/used_at (v4)                                               |
+| `mutations`                  | id, user_id, name, args, applied_seq, result; actor_kind, token_id, applied_at, reverted_at; reason (v5) |
+| `mutation_effects`           | user_id, mutation_id, ord, table, row_id, before body (NULL = created), before deleted_at                |
+| `changes`                    | seq (server-wide, monotonic), user_id, table, row_id, op                                                 |
+| `audit_events`               | seq (AUTOINCREMENT, never reused), at, user_id, kind, detail JSON                                        |
+| `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at (empty vault; no behaviour yet)          |
 
 ## Mutations and sync
 
@@ -102,6 +102,13 @@ defineMutation({
 queues it), then posts the queue. The server re-runs every mutation inside a transaction with
 full validation and authorization, records it in `mutations` (idempotent by id), and appends
 each touched row to `changes`.
+
+**Request shape.** A mutation is `{ id, args, reason? }` on `POST /v1/mutations/:name`, and
+`{ id, name, args, reason? }` in a `POST /v1/sync/push` batch. `reason` (trimmed, 1 to 280
+characters, `mutationReason` in `core/src/mutation.ts`) says why the caller made the change and is
+shown in agent review; any caller may send it, the app does not. It sits beside `args`, never
+inside: `args` is strictly parsed and compared on an idempotent retry, so a reason there would be
+refused and a reworded retry would become a conflict. A retry keeps the first reason.
 
 **Pull.** The phone asks for changes since its cursor (`seq`). The server returns current rows
 for everything touched since then, plus the new cursor. The phone writes them, then replays its
@@ -209,8 +216,8 @@ app, the API and the agents cannot drift apart.
 
 Agent writes apply directly and are attributed: each `mutations` row records `actor_kind` and
 `token_id`. For token mutations the server also stores, per touched row, its state before the
-mutation's first write (`mutation_effects`). The owner lists them (`GET /v1/agent-mutations`)
-and reverts one (`POST /v1/agent-mutations/{id}/revert`): updated or archived rows get their
+mutation's first write (`mutation_effects`). The owner lists them (`GET /v1/agent-mutations`,
+each with its validated `args` and the agent's `reason` or null) and reverts one (`POST /v1/agent-mutations/{id}/revert`): updated or archived rows get their
 before-values back, created rows are archived through the store rules, and every restored row is
 appended to `changes`, so clients pull the revert like any other write. A revert is refused with
 `409 revert_conflict` (naming `table` and `rowId`) if a later change touched one of those rows or
@@ -244,7 +251,8 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
   verbatim, and a generated description. A tool is offered iff the token holds every scope the
   server checks (`mutationActions`). Each call posts `POST /v1/mutations/:name` with a mutation
   id from `_meta.mutationId` or a fresh UUIDv7; the result echoes it, and a retry with the same
-  id returns the stored receipt. After a write the replica pulls so the next read sees it.
+  id returns the stored receipt. Each write tool's schema adds an optional top-level `reason`,
+  which the tool sends beside `args`. After a write the replica pulls so the next read sees it.
 - Failures (401, 403, validation, unreachable server) come back as tool errors with a JSON
   `error` code; a revoked token fails every call without stopping the server.
 
@@ -266,7 +274,9 @@ row with `core/` (main-lift e1RM, recent PRs, weekly streak, sessions per week).
 read cards and nothing else; `can()` has no path from a friendship to `workouts` or `sets`.
 
 - Routes (owner sessions only; `friends:manage` is never a token scope): `POST /v1/friends/codes`,
-  `POST /v1/friends/accept`, `DELETE /v1/friends/:id`, `GET /v1/friends/cards`.
+  `POST /v1/friends/accept`, `DELETE /v1/friends/:id`, `GET /v1/friends/cards`. The cards
+  response also carries `own`: your card built now by the same rules (even with no friend, and
+  then not stored). It can be newer than the stored card friends read.
 - Codes: 10 Crockford base32 symbols (50 random bits, shown `XXXXX-XXXXX`), valid 15 minutes,
   single use, one live code per person, stored only as a SHA-256. Unknown, expired and used codes
   all answer `invalid_code`; five wrong codes lock that account out of accepting for 15 minutes.
@@ -280,7 +290,11 @@ read cards and nothing else; `can()` has no path from a friendship to `workouts`
   rebuilds the card.
 - A card older than an hour is rebuilt when read, so the weekly streak never goes stale. The
   server has no time zone, so weeks are UTC weeks.
-- The share card is drawn on the phone from its own replica and never touches the server.
+- Your own card in the app is the server's `own` card, because only the server knows which sets
+  an agent wrote and you have not confirmed (the replica carries no writer). When the server does
+  not send it, the phone builds the card from its replica, counting every set as confirmed, and
+  says it may include unconfirmed agent sets. The share sheet sends the card shown and nothing
+  else.
 
 ## Operations
 
@@ -298,7 +312,16 @@ Backups: a launchd job (03:30, run on wake if missed) takes a `VACUUM INTO` snap
 `scripts/backup.ts`, checks it with `scripts/restore-check.ts`, keeps 30 locally and copies it to
 iCloud Drive (30 kept), and posts a macOS notification on failure. A restore drill (start the
 server on a copied snapshot, compare row counts with live) is run when the host changes.
-Litestream is a possible later upgrade. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
+Litestream is a possible later upgrade.
+
+Shipping: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
+locally (production dependencies), copies it to the host, takes a backup, points the launchd
+agent at it, restarts and checks `/openapi.json`; on failure it restores the previous release and
+says to restore the backup if a migration ran. It keeps three releases.
+`scripts/deploy/build-testflight.sh [--no-upload]` archives the app with the server address and a
+UTC-time build number written into `app/app.json` for the build only, checks both in the archive,
+and uploads with the Xcode account. Both read host, address and team from the git-ignored
+`.deploy.env`. There is no public deployment. GitHub Actions runs typecheck, lint and tests on PRs. A future release
 workflow will build the iOS app and upload it to TestFlight.
 
 ## Independent app and data import

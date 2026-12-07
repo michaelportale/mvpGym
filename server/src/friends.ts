@@ -5,6 +5,7 @@ import {
   buildFriendCard,
   exerciseLookup,
   FRIEND_CARD_MAIN_LIFTS,
+  type FriendCard,
   friendCardWorkouts,
   uuidv7,
 } from '@gym-next/core'
@@ -116,26 +117,31 @@ function hasFriends(db: DatabaseSync, userId: string): boolean {
     .get(userId, userId)
 }
 
-/**
- * Rebuild the one card a friend can read, from the owner's live rows with core's rules. Only
- * people with a friend keep a card; without one the stored card is removed.
- */
-export function refreshFriendCard(db: DatabaseSync, userId: string, nowMs: number): void {
-  if (!hasFriends(db, userId)) {
-    db.prepare('DELETE FROM friend_cards WHERE user_id = ?').run(userId)
-    return
-  }
+/** The owner's card as of `nowMs`, from live rows with core's rules, without unconfirmed agent sets. */
+function buildCard(db: DatabaseSync, userId: string, nowMs: number): FriendCard {
   const backend = sqliteBackend(db, userId)
   const unconfirmed = agentWrittenSets(db, userId)
   const workouts = friendCardWorkouts(
     assembleWorkouts(backend.list('workouts'), backend.list('sets')),
     (setId) => unconfirmed.has(setId),
   )
-  const at = iso(nowMs)
-  const card = buildFriendCard(workouts, exerciseLookup(backend.list('exercises')), {
-    now: at,
+  return buildFriendCard(workouts, exerciseLookup(backend.list('exercises')), {
+    now: iso(nowMs),
     mainLiftIds: FRIEND_CARD_MAIN_LIFTS,
   })
+}
+
+/**
+ * Rebuild the one card a friend can read. Only people with a friend keep a card; without one
+ * the stored card is removed.
+ */
+export function refreshFriendCard(db: DatabaseSync, userId: string, nowMs: number): void {
+  if (!hasFriends(db, userId)) {
+    db.prepare('DELETE FROM friend_cards WHERE user_id = ?').run(userId)
+    return
+  }
+  const at = iso(nowMs)
+  const card = buildCard(db, userId, nowMs)
   db.prepare(`
     INSERT INTO friend_cards (user_id, card, computed_at) VALUES (?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET card = excluded.card, computed_at = excluded.computed_at
@@ -301,6 +307,17 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
           if (!hasFriends(db, userId))
             db.prepare('DELETE FROM friend_cards WHERE user_id = ?').run(userId)
       })
+    },
+
+    /**
+     * Your own card, built now by the rules of the card friends see; it can be newer than the
+     * stored card they read. Only the server knows which sets an
+     * agent wrote and you have not confirmed, so the app shows this one rather than its own
+     * build. It is built even without a friend (and then not stored).
+     */
+    ownCard(actor: Actor): FriendCard {
+      requireAction(actor, 'friends:manage')
+      return transaction(db, () => buildCard(db, actor.userId, now()), 'read')
     },
 
     /** Your friends, each with their precomputed card (rebuilt here when older than an hour). */

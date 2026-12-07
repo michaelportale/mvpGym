@@ -13,13 +13,12 @@ const ROW = {
   appliedAt: '2026-12-04T09:00:00.000Z',
   appliedSeq: 12,
   revertedAt: null,
+  reason: 'More volume for the bench block',
   rows: [{ table: 'routine_items', id: 'ri1' }],
 }
 
 describe('agent review', () => {
-  // F10's "agent-attributed mutations list in app with reason" is NOT met: the server's agent
-  // mutation list has no reason field (contract Q4). Open owner item; no reason is shown or faked.
-  it('agent-attributed mutations list in app with the token name and what changed', async () => {
+  it('agent-attributed mutations list in app with the token name, what changed and the reason', async () => {
     const api = fakeApi({
       'GET /v1/agent-mutations?limit=50': {
         kind: 'ok',
@@ -35,7 +34,11 @@ describe('agent review', () => {
               tokenName: null,
               revertedAt: '2026-12-04T10:00:00.000Z',
               appliedSeq: 11,
+              reason: null,
             },
+            { ...ROW, id: 'm-old', reason: undefined },
+            { ...ROW, id: 'm-odd', reason: 42 },
+            { ...ROW, id: 'm-blank', reason: '  ' },
             { broken: true },
           ],
         },
@@ -43,7 +46,14 @@ describe('agent review', () => {
     })
     const listed = await listAgentMutations(api)
     if (listed.kind !== 'ok') throw new Error('not listed')
-    const rows = agentChangeRows(listed.mutations, view)
+    expect(listed.mutations.map((m) => [m.id, m.reason])).toEqual([
+      ['m1', 'More volume for the bench block'],
+      ['m0', null],
+      ['m-old', null],
+      ['m-odd', null],
+      ['m-blank', null],
+    ])
+    const rows = agentChangeRows(listed.mutations.slice(0, 2), view)
     expect(rows).toEqual([
       {
         id: 'm1',
@@ -52,6 +62,7 @@ describe('agent review', () => {
         when: '2026-12-04T09:00:00.000Z',
         reverted: false,
         canRevert: true,
+        reason: 'More volume for the bench block',
       },
       {
         id: 'm0',
@@ -60,6 +71,7 @@ describe('agent review', () => {
         when: '2026-12-04T09:00:00.000Z',
         reverted: true,
         canRevert: false,
+        reason: null,
       },
     ])
   })

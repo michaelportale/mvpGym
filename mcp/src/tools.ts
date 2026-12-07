@@ -9,6 +9,7 @@ import {
   daySchema,
   type FetchLike,
   FIELD_SCOPES,
+  mutationReason,
   type RowReader,
   trainingMutations,
   uuidv7,
@@ -197,12 +198,28 @@ function describeMutation(mutation: Mutation): string {
     `The ${mutation.name} mutation (scope ${scopes}): the same validated write the app makes. ` +
     fieldScopeNote(mutation.name) +
     'It applies at once, attributed to this agent; the owner can review and revert it. ' +
+    'Say why in reason; the owner sees it beside the change. ' +
     'Row ids are client-chosen UUIDv7s (get them from new_ids). Set _meta.mutationId to a ' +
     'UUIDv7 to make a retry idempotent; the result echoes the mutationId used.'
   )
 }
 
 const DESTRUCTIVE = /^(delete|remove|clear)/
+
+const { $schema: _dialect, ...REASON_SCHEMA } = z.toJSONSchema(mutationReason, { io: 'input' })
+
+/**
+ * The mutation's own input schema plus the optional `reason`. The tool takes the reason as a
+ * top-level argument for discoverability, but it is sent beside `args`, never inside them, so the
+ * mutation's strict parse and its idempotent-retry comparison are unchanged.
+ */
+export function writeToolSchema(mutation: Pick<Mutation, 'inputSchema'>): Tool['inputSchema'] {
+  const schema = mutation.inputSchema()
+  return {
+    ...schema,
+    properties: { ...schema.properties, reason: REASON_SCHEMA },
+  } as Tool['inputSchema']
+}
 
 export interface GymMcpOptions {
   baseUrl: string
@@ -312,7 +329,7 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
       (mutation): Tool => ({
         name: mutation.name,
         description: describeMutation(mutation),
-        inputSchema: mutation.inputSchema() as Tool['inputSchema'],
+        inputSchema: writeToolSchema(mutation),
         annotations: {
           readOnlyHint: false,
           destructiveHint: DESTRUCTIVE.test(mutation.name),
@@ -350,12 +367,20 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
     if (!parsedId.success)
       return failure({ error: 'invalid_mutation_id', message: '_meta.mutationId must be a UUIDv7' })
     const mutationId = parsedId.data
+    const { reason: rawReason, ...mutationArgs } = (args ?? {}) as Record<string, unknown>
+    const reason = rawReason === undefined ? undefined : mutationReason.safeParse(rawReason)
+    if (reason && !reason.success)
+      return failure({
+        error: 'invalid_input',
+        issues: `reason: ${z.prettifyError(reason.error)}`,
+        mutationId,
+      })
     let res: Response
     try {
       res = await rawFetch(`${base}/v1/mutations/${mutation.name}`, {
         method: 'POST',
         headers: { ...auth, 'content-type': 'application/json' },
-        body: JSON.stringify({ id: mutationId, args: args ?? {} }),
+        body: JSON.stringify({ id: mutationId, args: mutationArgs, reason: reason?.data }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
     } catch {
@@ -368,7 +393,7 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
       const error = typeof body?.error === 'string' ? body.error : `http_${res.status}`
       const detail: Record<string, unknown> = { ...body, error, status: res.status, mutationId }
       if (error === 'invalid_input' || error === 'invalid_json') {
-        const local = mutation.args.safeParse(args ?? {})
+        const local = mutation.args.safeParse(mutationArgs)
         if (!local.success) detail.issues = z.prettifyError(local.error)
       }
       return failure(detail)

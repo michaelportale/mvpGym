@@ -1,4 +1,4 @@
-import { MAX_PULL_PAGE, MAX_PUSH_BATCH, uuidv7Schema } from '@gym-next/core'
+import { MAX_PULL_PAGE, MAX_PUSH_BATCH, mutationReason, uuidv7Schema } from '@gym-next/core'
 import { z } from 'zod'
 import { TOKEN_SCOPES } from './auth.ts'
 
@@ -9,6 +9,8 @@ export const maxPage = MAX_PULL_PAGE
 export const mutationBody = z.strictObject({
   id: mutationId,
   args: z.record(z.string(), z.unknown()),
+  // A sibling of args, not inside it: see mutationReason in core/src/mutation.ts.
+  reason: mutationReason.optional(),
 })
 export const mutationEnvelope = mutationBody.extend({ name: z.string().min(1).max(80) })
 export const pushBody = z.strictObject({

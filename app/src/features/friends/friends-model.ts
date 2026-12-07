@@ -1,6 +1,7 @@
 // Settings > Friends and Today's friend activity (F13). Owner session calls over the HTTP API
-// (the token goes through the session-tokens choke point inside `Api`), plus the phone's own
-// card, built from the local replica with core's rules and never sent anywhere but the share sheet.
+// (the token goes through the session-tokens choke point inside `Api`). Your own card comes from
+// the server, which alone knows which sets an agent wrote and you have not confirmed; offline the
+// phone builds it from the local replica with core's rules and says it may include those sets.
 import {
   buildFriendCard,
   cleanNumber,
@@ -134,13 +135,14 @@ function parseCard(value: unknown): FriendCard | null {
   return value as FriendCard
 }
 
-/** Your friends and their cards, by name. */
+/** Your friends and their cards, by name, and your own card as they see it (null if unreadable). */
 export async function listFriends(
   api: Api,
-): Promise<{ kind: 'ok'; friends: FriendEntry[] } | Failed> {
+): Promise<{ kind: 'ok'; friends: FriendEntry[]; own: FriendCard | null } | Failed> {
   const result = await api.get('/v1/friends/cards')
   if (result.kind !== 'ok') return { kind: 'failed', message: refusedWords(result) }
-  const list = (result.body as { friends?: unknown } | null)?.friends
+  const body = result.body as { friends?: unknown; own?: unknown } | null
+  const list = body?.friends
   const friends = (Array.isArray(list) ? list : []).flatMap((value): FriendEntry[] => {
     const f = value as Record<string, unknown>
     if (
@@ -151,7 +153,7 @@ export async function listFriends(
       return []
     return [{ id: f.id, displayName: f.displayName, since: f.since, card: parseCard(f.card) }]
   })
-  return { kind: 'ok', friends }
+  return { kind: 'ok', friends, own: parseCard(body?.own) }
 }
 
 /** End a friendship: from now on neither of you sees the other's card. */
@@ -163,13 +165,37 @@ export async function endFriendship(api: Api, friend: FriendEntry): Promise<Outc
   return { kind: 'done' }
 }
 
-/** Your own card from this phone's history, by the same rules the server uses for friends. */
+/**
+ * Your own card from this phone's history, by the same rules the server uses for friends, except
+ * one: the replica does not record who wrote a set, so every set counts as confirmed.
+ */
 export function ownCard(view: RowReader, nowIso: string): FriendCard {
   return buildFriendCard(
     friendCardWorkouts(workoutsOf(view), () => false),
     exerciseLookup(view.list('exercises')),
     { now: nowIso, mainLiftIds: FRIEND_CARD_MAIN_LIFTS },
   )
+}
+
+export const LOCAL_CARD_NOTE =
+  'Built on this phone because the server did not send your card. It may include sets an agent ' +
+  'logged that you have not confirmed; friends do not see those.'
+
+export const LOADING_CARD_NOTE =
+  'Checking with the server; this may include sets an agent logged that you have not confirmed.'
+
+/**
+ * The card to show as yours: the server's when it sent one, else this phone's with a note that
+ * says whether the server is still being asked or did not send it.
+ */
+export function shownOwnCard(
+  fromServer: FriendCard | null,
+  view: RowReader,
+  nowIso: string,
+  loading = false,
+): { card: FriendCard; note: string | null } {
+  if (fromServer !== null) return { card: fromServer, note: null }
+  return { card: ownCard(view, nowIso), note: loading ? LOADING_CARD_NOTE : LOCAL_CARD_NOTE }
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
