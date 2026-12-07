@@ -121,8 +121,13 @@ export function parseDefaults(
   const barValue = draft.bar.trim() === '' ? null : parseNumber(draft.bar)
   if (draft.bar.trim() !== '' && barValue === null)
     errors.bar = `Enter a bar weight in ${unit}, or leave blank for ${placeholder.bar} ${unit}.`
-  const sizes = parsePlates(draft.plates)
-  if (sizes === undefined)
+  // "2,5" could be 2.5 or the plates 2 and 5: refused rather than guessed.
+  const ambiguous = /\d,\d/.test(draft.plates)
+  const sizes = ambiguous ? undefined : parsePlates(draft.plates)
+  if (ambiguous)
+    errors.plates =
+      'Separate plates with a comma and a space (20, 10) and use a dot for decimals (2.5).'
+  else if (sizes === undefined)
     errors.plates = `Enter 1 to ${MAX_PLATES} plate sizes from ${MIN_PLATE} to ${MAX_PLATE}, separated by commas, or leave blank for the full set.`
   if (
     restSeconds === undefined ||

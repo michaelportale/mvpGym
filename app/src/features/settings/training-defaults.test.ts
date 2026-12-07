@@ -43,7 +43,7 @@ describe('training defaults (D4)', () => {
 
   it('parses like the settings schema and names each bad field', () => {
     expect(
-      parseDefaults({ rest: ' 120 ', burstRest: '', bar: '15', plates: '10, 20 ,2.5,20' }, 'kg'),
+      parseDefaults({ rest: ' 120 ', burstRest: '', bar: '15', plates: '10, 20 , 2.5  20' }, 'kg'),
     ).toEqual({
       ok: true,
       patch: {
@@ -71,6 +71,19 @@ describe('training defaults (D4)', () => {
     ] as const) {
       const result = parseDefaults({ ...blank, [field]: text }, 'lb')
       expect(result.ok, `${field} ${text}`).toBe(false)
+    }
+  })
+
+  it('a comma between digits is ambiguous (2,5 or 2 and 5), so it is refused with a hint', () => {
+    for (const plates of ['2,5', '20, 2,5', '20,10']) {
+      const result = parseDefaults({ ...blank, plates }, 'kg')
+      expect(result, plates).toEqual({
+        ok: false,
+        errors: {
+          plates:
+            'Separate plates with a comma and a space (20, 10) and use a dot for decimals (2.5).',
+        },
+      })
     }
   })
 
