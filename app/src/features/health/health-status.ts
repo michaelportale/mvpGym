@@ -48,6 +48,5 @@ export function statusLines(status: HealthStatus): string[] {
   return lines
 }
 
-/** This build has no HealthKit bridge: the owner adds the capability later. */
-export const HEALTH_UNAVAILABLE =
-  'Not available on this build. Apple Health needs a build with the Health capability.'
+/** HealthKit is not available on this device (for example an iPad without the Health app). */
+export const HEALTH_UNAVAILABLE = 'Apple Health is not available on this device.'

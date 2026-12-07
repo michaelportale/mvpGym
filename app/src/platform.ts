@@ -1,5 +1,5 @@
 // Native wiring only: nothing here runs under Vitest.
-import type { FetchLike, ReplicaStorage } from '@gym-next/core'
+import { type FetchLike, type ReplicaStorage, uuidv7 } from '@gym-next/core'
 import Constants from 'expo-constants'
 import { deleteItemAsync, getItem, setItemAsync } from 'expo-secure-store'
 import { type Api, type ApiFetch, createApi } from './api/api-client.ts'
@@ -9,9 +9,13 @@ import { createPhotoStore, type PhotoStore } from './features/body/photo-store.t
 import { checkServer, type ServerCheck } from './features/diagnostics/diagnostics-model.ts'
 import { type StorageCheck, storageCheck } from './features/diagnostics/storage-check.ts'
 import { createStills, type Stills } from './features/exercises/stills-model.ts'
+import { createHealthEngine, type HealthEngine } from './features/health/health-engine.ts'
+import { createHealthStore } from './features/health/health-store.ts'
 import { createReminderStore, type ReminderStore } from './features/reminders/reminders-model.ts'
+import { accountFrom } from './features/settings/account.ts'
 import { type AgentChange, fetchAgentChanges } from './features/today/agent-model.ts'
 import { createSessionStore, type SessionStore } from './features/train/session-store.ts'
+import { createExpoHealth } from './native/expo-health.ts'
 import { createExpoNotifications } from './native/expo-notifications.ts'
 import { createExpoPhotoFiles } from './native/expo-photos.ts'
 import { createExpoStillFiles } from './native/expo-stills.ts'
@@ -192,4 +196,31 @@ let notifications: NotificationsPort | null = null
 export function appNotifications(): NotificationsPort {
   notifications ??= createExpoNotifications()
   return notifications
+}
+
+let health: { engine: HealthEngine | null } | null = null
+
+/**
+ * Apple Health (B2) over the host's engine, or null where HealthKit is not available, so Settings
+ * shows it as unavailable. One engine for the app's life.
+ */
+export function appHealth(host: EngineHost): HealthEngine | null {
+  if (health === null) {
+    const port = createExpoHealth()
+    health = {
+      engine:
+        port === null
+          ? null
+          : createHealthEngine({
+              port,
+              store: createHealthStore(appSqlDb()),
+              sync: host.engine,
+              nowMs: () => Date.now(),
+              offsetMinutes: () => -new Date().getTimezoneOffset(),
+              unit: () => accountFrom(host.engine.view().list('settings'))?.unit ?? 'kg',
+              newId: () => uuidv7(Date.now(), randomBytes(10)),
+            }),
+    }
+  }
+  return health.engine
 }

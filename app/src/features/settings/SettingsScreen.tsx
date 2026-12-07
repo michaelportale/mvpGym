@@ -10,7 +10,7 @@ import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
 import { DiagnosticsScreen } from '../diagnostics/DiagnosticsScreen.tsx'
 import { checkServer } from '../diagnostics/diagnostics-model.ts'
 import { FriendsScreen } from '../friends/FriendsScreen.tsx'
-import { HEALTH_UNAVAILABLE } from '../health/health-status.ts'
+import { HealthCard } from '../health/HealthCard.tsx'
 import { ImportScreen } from '../import/ImportScreen.tsx'
 import { RemindersCard } from '../reminders/RemindersCard.tsx'
 import { SessionsScreen } from '../sessions/SessionsScreen.tsx'
@@ -81,13 +81,7 @@ export function SettingsScreen() {
           onPress={() => nav.push(<DiagnosticsScreen />)}
         />
       </Card>
-      <Card>
-        <Text variant="headline" accessibilityRole="header">
-          Apple Health
-        </Text>
-        <ListRow title="Apple Health" value="Unavailable" />
-        <Text tone="secondary">{HEALTH_UNAVAILABLE}</Text>
-      </Card>
+      <HealthCard />
       <ServerCard />
       <ListRow
         title="Sessions and devices"

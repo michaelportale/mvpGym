@@ -3,10 +3,11 @@ import { useEffect, useState } from 'react'
 import { AppState, StyleSheet, View } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { AppProvider } from './src/app-context.tsx'
+import { startHealthTriggers } from './src/features/health/health-triggers.ts'
 import { holdExpoSplash } from './src/native/expo-splash.ts'
 import { bootBehindSplash } from './src/native/splash.ts'
 import { Navigator } from './src/nav/Navigator.tsx'
-import { createAppHost } from './src/platform.ts'
+import { appHealth, createAppHost } from './src/platform.ts'
 import { LoginScreen } from './src/screens/LoginScreen.tsx'
 import { useSyncStatus } from './src/sync/use-sync-status.ts'
 import { colors } from './src/theme/tokens.ts'
@@ -26,10 +27,28 @@ export default function App() {
 
   useEffect(() => {
     host.requestSync()
+    const health = appHealth(host)
+    const triggers =
+      health === null
+        ? null
+        : startHealthTriggers({
+            run: health.run,
+            subscribe: host.subscribe,
+            setTimer: (fn, ms) => setTimeout(fn, ms),
+            clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+            now: () => Date.now(),
+          })
+    triggers?.foreground()
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') host.foreground()
+      if (state !== 'active') return
+      // Health first, so a weigh-in it imports goes out with this sync (B2).
+      triggers?.foreground()
+      host.foreground()
     })
-    return () => sub.remove()
+    return () => {
+      sub.remove()
+      triggers?.stop()
+    }
   }, [host])
 
   return (
