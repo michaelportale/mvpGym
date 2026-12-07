@@ -13,7 +13,7 @@ Newest first. Facts only; see git history for detail.
   - `WHOOP_ALLOWED_LOGINS` optionally limits which accounts may connect.
   - Any 400/401 from the refresh grant except `invalid_client` now forgets the tokens. `invalid_client` answers 503 `whoop_misconfigured`.
   - Upstream bodies are cancelled past 1 MiB.
-  - The client secret and vault key are removed from `process.env` after startup.
+  - The client secret and vault key are removed from `process.env` after startup, so child processes never inherit them (the process's starting environment still shows them to the same user).
   - The WHOOP cards say when WHOOP itself is failing.
 
 ## 2026-12-07 — Apple Health

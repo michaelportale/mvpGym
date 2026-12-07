@@ -20,7 +20,8 @@ if (Boolean(rpId) !== Boolean(origin)) {
   throw new Error('Set PASSKEY_RP_ID and PASSKEY_ORIGIN together')
 }
 // A malformed vault key, redirect URI or login list stops startup; incomplete settings only turn
-// WHOOP off. The secret and vault key leave process.env once read.
+// WHOOP off. The secret and vault key leave process.env once read, so child processes never
+// inherit them (`ps eww` still shows the starting environment to the same user).
 const whoop = takeWhoopConfig(process.env)
 if (whoop.config === null && whoop.missing.length < 4) {
   console.warn(`WHOOP is off: set ${whoop.missing.join(', ')}`)

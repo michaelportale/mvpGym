@@ -311,7 +311,9 @@ none ever will without the owner asking.
   (comma-separated logins; unset means every account) limits who may connect: other accounts
   get `403 whoop_not_allowed` and see WHOOP as not set up. A malformed key, redirect URI or
   login list stops startup. `main.ts` removes the client secret and vault key from
-  `process.env` once read. Backups and `restore-check` never need the key.
+  `process.env` once read, so child processes never inherit them; the process's starting
+  environment (`ps eww`, same user only) still holds them, as does the mode-600 `secrets.env`.
+  Backups and `restore-check` never need the key.
 - **Connect.** `POST /v1/whoop/connect` returns the authorize URL (scopes `read:sleep
   read:recovery read:cycles read:workout offline`) with a 256-bit state, bound to the account,
   one use, 10 minutes, at most five pending per account. The app opens it in the browser (which

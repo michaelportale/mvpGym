@@ -133,7 +133,8 @@ export function whoopConfigFrom(env: Record<string, string | undefined>): {
 
 /**
  * `whoopConfigFrom`, then removes the client secret and vault key from `env` (the live
- * `process.env` in main), so child processes and `ps eww` never see them.
+ * `process.env` in main), so child processes never inherit them. It does not hide them from
+ * `ps eww` or `/proc/<pid>/environ`: those show the environment the process started with.
  */
 export function takeWhoopConfig(env: Record<string, string | undefined>) {
   try {
