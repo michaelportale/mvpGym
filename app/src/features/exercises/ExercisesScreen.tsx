@@ -1,7 +1,7 @@
 import { NO_FILTERS, type SearchFilters } from '@gym-next/core'
 import { useMemo, useState } from 'react'
 import { FlatList, StyleSheet, View } from 'react-native'
-import { useView } from '../../app-context.tsx'
+import { useView, useViewVersion } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
@@ -9,7 +9,7 @@ import { CustomExercisesScreen } from '../plan/CustomExercisesScreen.tsx'
 import { ownExercises } from '../plan/custom-exercise-model.ts'
 import { ExerciseDetailScreen } from './ExerciseDetailScreen.tsx'
 import { ExerciseChips, ExtraMatches } from './ExerciseSearch.tsx'
-import { type ExerciseListRow, exerciseList } from './exercises-model.ts'
+import { type ExerciseListRow, exerciseList, loggedExerciseIds } from './exercises-model.ts'
 
 /** The Exercises tab: search with chip filters over the catalogue and your own exercises. */
 export function ExercisesScreen() {
@@ -19,8 +19,14 @@ export function ExercisesScreen() {
   const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS)
   const own = ownExercises(view)
   const ownKey = JSON.stringify(own)
+  const version = useViewVersion()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view changes in place; version marks it
+  const used = useMemo(() => loggedExerciseIds(view), [view, version])
   // biome-ignore lint/correctness/useExhaustiveDependencies: own is keyed by its content
-  const list = useMemo(() => exerciseList(own, { text, filters }), [ownKey, text, filters])
+  const list = useMemo(
+    () => exerciseList(own, { text, filters }, undefined, used),
+    [ownKey, used, text, filters],
+  )
   const open = (id: string) => nav.push(<ExerciseDetailScreen exerciseId={id} />)
   const row = (item: ExerciseListRow) => (
     <ListRow

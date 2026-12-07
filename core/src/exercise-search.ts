@@ -39,6 +39,26 @@ export const SHORTHAND: Readonly<Record<string, readonly (readonly string[])[]>>
   sldl: [['stiff', 'deadlift']],
 }
 
+/**
+ * Catalogue ids of the standard lifts. Among name matches they rank just below what you have
+ * logged, so "bench" finds the barbell bench press before Bench Dips.
+ */
+export const STAPLE_LIFTS: readonly string[] = [
+  'Barbell_Bench_Press_-_Medium_Grip',
+  'Dumbbell_Bench_Press',
+  'Incline_Dumbbell_Press',
+  'Barbell_Squat',
+  'Leg_Press',
+  'Barbell_Deadlift',
+  'Romanian_Deadlift',
+  'Barbell_Hip_Thrust',
+  'Standing_Military_Press',
+  'Bent_Over_Barbell_Row',
+  'Pullups',
+  'Chin-Up',
+  'Wide-Grip_Lat_Pulldown',
+]
+
 const MECHANICS: readonly Mechanic[] = ['compound', 'isolation']
 
 /** Lowercase, accent-free words. */
@@ -138,19 +158,37 @@ interface Candidate {
   own: boolean
   key: string
   cost: number
+  /** Lower ranks first: 0 logged by you, then staple lifts in list order, then the rest. */
+  favour: number
 }
 
-function candidates(own: readonly Exercise[], catalogue: readonly Exercise[]): Candidate[] {
+function candidates(
+  own: readonly Exercise[],
+  catalogue: readonly Exercise[],
+  favour: (id: string) => number = () => 0,
+): Candidate[] {
   return [
     ...own.map((exercise) => ({ exercise, own: true })),
     ...catalogue.map((exercise) => ({ exercise, own: false })),
-  ].map((c) => ({ ...c, key: normalize(c.exercise.name).join(' '), cost: 0 }))
+  ].map((c) => ({
+    ...c,
+    key: normalize(c.exercise.name).join(' '),
+    cost: 0,
+    favour: favour(c.exercise.id),
+  }))
 }
 
 function rank(list: Candidate[], query: string): Exercise[] {
   const tier = (c: Candidate) => (c.key === query ? 0 : c.key.startsWith(query) ? 1 : 2)
+  const exact = (c: Candidate) => Number(c.key !== query)
+  // An exact name wins, then what you have logged, then staple lifts, then prefix and length.
   const byText = (a: Candidate, b: Candidate) =>
-    query === '' ? 0 : tier(a) - tier(b) || a.key.length - b.key.length
+    query === ''
+      ? 0
+      : exact(a) - exact(b) ||
+        a.favour - b.favour ||
+        tier(a) - tier(b) ||
+        a.key.length - b.key.length
   return list
     .sort(
       (a, b) =>
@@ -180,16 +218,23 @@ function scored(pool: Candidate[], queryWords: string[], widen: number): Candida
 
 /**
  * Own exercises first, then the catalogue. Literal hits (including shorthand and plurals) win; typo
- * hits show only when there is no literal hit. Ranked by exact name, name prefix, length, then name.
+ * hits show only when there is no literal hit. Ranked by exact name, then exercises in `used` (ones
+ * you have logged), then staple lifts, then name prefix, length and name.
  */
 export function searchExercises(
   query: string,
   own: readonly Exercise[],
   filters: SearchFilters = NO_FILTERS,
   catalogue: readonly Exercise[] = CATALOGUE,
+  used: ReadonlySet<string> = new Set(),
 ): Exercise[] {
   const allowed = new Set(applyFilters([...own, ...catalogue], filters))
-  const pool = candidates(own, catalogue).filter((c) => allowed.has(c.exercise))
+  const favour = (id: string) => {
+    if (used.has(id)) return 0
+    const staple = STAPLE_LIFTS.indexOf(id)
+    return staple === -1 ? STAPLE_LIFTS.length + 1 : staple + 1
+  }
+  const pool = candidates(own, catalogue, favour).filter((c) => allowed.has(c.exercise))
   const queryWords = normalize(query)
   if (queryWords.length === 0) return rank(pool, '')
   const hits = scored(pool, queryWords, 0)

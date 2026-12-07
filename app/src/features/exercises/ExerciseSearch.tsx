@@ -1,9 +1,9 @@
 // The Exercises search pieces shared by the tab and picker mode (§5.1): the chip rows, and a
 // picker list whose rows hand back the tapped exercise id.
 import { NO_FILTERS, type SearchFilters } from '@gym-next/core'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
-import { useView } from '../../app-context.tsx'
+import { useView, useViewVersion } from '../../app-context.tsx'
 import { spacing } from '../../theme/tokens.ts'
 import { Chip, ListRow, Text, TextField } from '../../ui/index.ts'
 import { ownExercises } from '../plan/custom-exercise-model.ts'
@@ -11,6 +11,7 @@ import {
   chooseChip,
   type ExerciseList,
   type ExerciseListRow,
+  loggedExerciseIds,
   muscleChipLabel,
   pickerList,
 } from './exercises-model.ts'
@@ -119,7 +120,10 @@ export function ExercisePickerList({
   const view = useView()
   const [text, setText] = useState('')
   const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS)
-  const list = pickerList(ownExercises(view), { text, filters }, excludeId)
+  const version = useViewVersion()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view changes in place; version marks it
+  const used = useMemo(() => loggedExerciseIds(view), [view, version])
+  const list = pickerList(ownExercises(view), { text, filters }, excludeId, used)
   const blank = text.trim() === '' && filters === NO_FILTERS
   const row = (item: ExerciseListRow) => (
     <ListRow

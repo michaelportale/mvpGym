@@ -10,6 +10,7 @@ import {
   MUSCLES,
   type Muscle,
   normalize,
+  type RowReader,
   type SearchFilters,
   searchExercises,
 } from '@gym-next/core'
@@ -68,15 +69,26 @@ export function rowOf(exercise: Exercise): ExerciseListRow {
   }
 }
 
+/** Ids of exercises with at least one completed set; search ranks them first. */
+export function loggedExerciseIds(view: RowReader): Set<string> {
+  const ids = new Set<string>()
+  for (const row of view.list('sets')) {
+    if (typeof row.exerciseId === 'string' && row.completedAt != null) ids.add(row.exerciseId)
+  }
+  return ids
+}
+
 export function exerciseList(
   own: readonly Exercise[],
   query: ListQuery,
   /** An exercise never offered, own or catalogue (the one a swap replaces). */
   excludeId?: string,
+  /** Exercises you have logged, ranked first among name matches. */
+  used: ReadonlySet<string> = new Set(),
 ): ExerciseList {
   const { text, filters } = query
   const offered = (exercise: Exercise) => exercise.id !== excludeId
-  const results = searchExercises(text, own, filters).filter(offered)
+  const results = searchExercises(text, own, filters, CATALOGUE, used).filter(offered)
   const options = chipOptions(searchExercises(text, own).filter(offered), filters)
   const searching = normalize(text).length > 0
   const all = [...own, ...CATALOGUE].filter(offered)
@@ -117,8 +129,9 @@ export function pickerList(
   query: ListQuery,
   /** An exercise never offered (the one a swap replaces). */
   excludeId?: string,
+  used: ReadonlySet<string> = new Set(),
 ): ExerciseList & { hidden: number } {
-  const list = exerciseList(own, query, excludeId)
+  const list = exerciseList(own, query, excludeId, used)
   return {
     ...list,
     rows: list.rows.slice(0, PICKER_LIMIT),
