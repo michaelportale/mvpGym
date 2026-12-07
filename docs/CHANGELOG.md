@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — WHOOP connection
+
+- Server (`server/src/whoop.ts`): `POST /v1/whoop/connect`, `GET /v1/whoop/callback`, `POST /v1/whoop/disconnect`, `GET /v1/whoop/days` (up to 31 days of recovery, HRV, resting HR, sleep performance, hours asleep and strain per local wake day; null when missing) and `GET /v1/whoop/status`. Every route but the public callback needs the owner's session (`whoop:manage`); no agent token scope reaches WHOOP. No migration: pending states are in memory (one process; a restart means tapping Connect again).
+- Tokens are sealed in `whoop_tokens` with AES-256-GCM (user ID as AAD, key from `GYM_NEXT_VAULT_KEY`). Refresh is single-flight per user and persists the rotated pair before use; `invalid_grant` forgets the tokens (`whoop.refresh_revoked`), other failures keep them and answer 502. Without all four WHOOP settings the routes answer 503 and everything else works.
+- App: a WHOOP card in Settings (connect in the browser, status re-checked on foreground, disconnect with confirm) and on Today (recovery, sleep, yesterday's strain) while connected.
+- Ops: `scripts/deploy/whoop-secrets.sh` writes `secrets.env` (mode 600) on the host; the launchd agent now starts through `bin/run-server.sh`, which loads it. Redirect URI: `$SERVER_URL/v1/whoop/callback`.
+
 ## 2026-12-07 — Apple Health
 
 - The app adds the HealthKit bridge `@kingstinct/react-native-healthkit` 16.2.0 with its peer `react-native-nitro-modules` 0.37.2 (owner-approved, exact pins). Its config plugin adds the `com.apple.developer.healthkit` entitlement (no background delivery) and the two Health usage strings.
