@@ -2,16 +2,17 @@ import { fromKg, type PrMetric, type RuleId, sessionOffsetMinutes } from '@gym-n
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { durationLabel, loadWords, performanceLabel } from '../../a11y/labels.ts'
-import { useView } from '../../app-context.tsx'
+import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
 import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Empty, ListRow, Screen, Text } from '../../ui/index.ts'
 import { ExportCard } from '../diagnostics/DiagnosticsScreen.tsx'
+import { deviceNow } from './clock.ts'
 import { clockText, displayLoad, loadText, wallTime } from './format.ts'
 import { nextTimeLines, nextTimeReason } from './next-time.ts'
-import { finishSummary } from './session-model.ts'
-import { useUnit } from './use-train.ts'
+import { finishSummary, reopenWorkout, type UndoToken } from './session-model.ts'
+import { newRowId, useSessionStore, useUnit } from './use-train.ts'
 
 const METRIC: Record<PrMetric, string> = {
   e1rm: 'Best estimated max',
@@ -20,13 +21,47 @@ const METRIC: Record<PrMetric, string> = {
   volume: 'Best set volume',
 }
 
-/** After Finish: what the session added up to. */
-export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
+const REOPEN_REFUSED = {
+  open: 'Another workout is open. Finish or discard it first, then undo.',
+  gone: 'This workout is already open again, or it was deleted.',
+  failed: 'Not reopened. Your phone could not store that change. Try again.',
+} as const
+
+/**
+ * After Finish: what the session added up to. `undo` (the finish's token) offers Undo, which
+ * reopens the workout and returns to the live session.
+ */
+export function FinishSummaryScreen({ workoutId, undo }: { workoutId: string; undo?: UndoToken }) {
   const view = useView()
+  const host = useHost()
   const nav = useNav()
   const unit = useUnit()
+  const store = useSessionStore()
+  const announcer = useAnnouncer()
+  const haptics = useHaptics()
   const summary = finishSummary(view, workoutId)
   const [why, setWhy] = useState<RuleId | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  function reopen() {
+    if (undo === undefined) return
+    const result = reopenWorkout(
+      host.engine,
+      undo,
+      { newId: newRowId },
+      { now: deviceNow(), store },
+    )
+    if (result.status === 'reopened') {
+      announcer.success('Workout reopened')
+      nav.pop()
+      return
+    }
+    if (result.status === 'failed') haptics.play('write-failed')
+    const message = REOPEN_REFUSED[result.status]
+    announcer.failure(message)
+    setError(message)
+  }
+
   if (summary === null) {
     return (
       <Screen title="Workout">
@@ -76,7 +111,20 @@ export function FinishSummaryScreen({ workoutId }: { workoutId: string }) {
       )}
       <NextTime workoutId={workoutId} unit={unit} onWhy={setWhy} />
       <ExportCard />
+      {error !== null && (
+        <Text tone="danger" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
       <Button title="Done" onPress={nav.pop} />
+      {undo !== undefined && summary.endedAt !== null && (
+        <Button
+          variant="secondary"
+          title="Undo finish"
+          accessibilityLabel="Undo finish and reopen this workout"
+          onPress={reopen}
+        />
+      )}
       <WhyThisSheet id={why} onClose={() => setWhy(null)} />
     </Screen>
   )

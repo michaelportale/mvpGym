@@ -106,6 +106,8 @@ export interface UndoToken {
   drafts?: Draft[]
   /** C2: sets whose swap record this action wrote, so Undo can forget it. */
   swapped?: string[]
+  /** A finish: the recorded block of each set, dropped with the session, for its Undo. */
+  blocks?: [string, string][]
 }
 
 export type Saved = { status: 'saved'; undo: UndoToken }
@@ -1980,9 +1982,11 @@ export type FinishDecision =
   | { kind: 'frozen' }
   /** Nothing done: offer Discard rather than saving an empty workout. */
   | { kind: 'discard' }
-  /** D7: confirm deleting this many undone sets first. */
+  /**
+   * Always confirm first, so one stray tap never ends the workout. D7: when `undone` > 0 the
+   * confirm says those sets are deleted.
+   */
   | { kind: 'confirm'; undone: number }
-  | { kind: 'finish' }
   /** Already finished or gone (a double tap). */
   | { kind: 'gone' }
 
@@ -2001,7 +2005,7 @@ export function finishDecision(
     return { kind: 'frozen' }
   const undone = undoneSets(workout.sets).length
   if (undone === workout.sets.length) return { kind: 'discard' }
-  return undone > 0 ? { kind: 'confirm', undone } : { kind: 'finish' }
+  return { kind: 'confirm', undone }
 }
 
 export type PrimaryAction =
@@ -2040,7 +2044,8 @@ export function primaryAction(
 }
 
 export type FinishResult =
-  | { status: 'finished'; deleted: number; endedAt: string }
+  /** `undo` reopens the workout (reopenWorkout). */
+  | { status: 'finished'; deleted: number; endedAt: string; undo: UndoToken }
   | { status: 'gone' }
   | { status: 'failed'; error: unknown }
 
@@ -2068,8 +2073,62 @@ export function finishWorkout(
     w.updateWorkout(workoutId, { endedAt })
   })
   if (result.status === 'failed') return result
+  // The session's local state is dropped; Undo needs the drafts and blocks it held.
+  try {
+    const drafts = opts.store?.draftsFor(workoutId) ?? []
+    if (drafts.length > 0) result.undo.drafts = drafts
+    const blocks = [...(opts.store?.setBlocks(workoutId) ?? [])]
+    if (blocks.length > 0) result.undo.blocks = blocks
+  } catch {
+    // Local and best effort: without them Undo still brings back every set.
+  }
   dropLocal(opts.store, workoutId)
-  return { status: 'finished', deleted: undone.length, endedAt }
+  return { status: 'finished', deleted: undone.length, endedAt, undo: result.undo }
+}
+
+export type ReopenResult =
+  | { status: 'reopened' }
+  /** One workout is open at a time: finish or discard that one first. */
+  | { status: 'open' }
+  /** Deleted, or already open again (a double tap). */
+  | SetGone
+  | { status: 'failed'; error: unknown }
+
+/**
+ * Undo a Finish: clears endedAt and puts back the not-done sets the finish deleted (under new
+ * ids, in their places), as one engine transaction, then their drafts and blocks. Nothing is
+ * written when another workout is open or the write fails.
+ */
+export function reopenWorkout(
+  engine: SyncEngine,
+  token: UndoToken,
+  deps: { newId: () => string },
+  opts: WriteOpts,
+): ReopenResult {
+  const view = engine.view()
+  const workout = workoutOf(view, token.workoutId)
+  if (workout === null || !isFinished(workout)) return GONE
+  if (activeWorkoutId(view) !== null) return { status: 'open' }
+  let ids = new Map<string, string>()
+  try {
+    engine.transaction(() => {
+      ids = reverse(rawWriter(engine), token, deps.newId)
+    })
+  } catch (error) {
+    return { status: 'failed', error }
+  }
+  const store = opts.store
+  if (store !== undefined) {
+    const blocks = new Map(token.blocks ?? [])
+    try {
+      store.assignBlocks(token.workoutId, [...blocks])
+    } catch {
+      // Without the record, adjacent blocks of one exercise read as one.
+    }
+    settleBlocks(store, token.workoutId, ids, blocks)
+    restoreDrafts(engine.view(), opts, token, ids)
+  }
+  return { status: 'reopened' }
 }
 
 function dropLocal(store: SessionStore | undefined, workoutId: string): void {
