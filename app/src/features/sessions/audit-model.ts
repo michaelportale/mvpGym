@@ -1,7 +1,9 @@
-// Settings > Security (F12): the owner's own security events from GET /v1/audit. The server
-// scopes the list to the signed-in account and never puts secrets, IPs or user agents in it.
+// Settings > Security (F12): the owner's own security events from GET /v1/audit, plus each agent
+// token's last use from GET /v1/tokens (the server keeps last use per token, not as audit events).
+// The server scopes both to the signed-in account; neither holds secrets, IPs or user agents.
 import type { Api } from '../../api/api-client.ts'
 import { failureWords } from '../../api/api-words.ts'
+import type { TokenSummary } from '../agents/tokens-model.ts'
 
 export interface SecurityEvent {
   seq: number
@@ -80,4 +82,32 @@ export async function listSecurityEvents(
   const events = (Array.isArray(list) ? list : []).flatMap(eventFrom)
   events.sort((a, b) => b.seq - a.seq)
   return { kind: 'ok', events }
+}
+
+export interface TokenUse {
+  id: string
+  name: string
+  /** null: never used. */
+  lastUsedAt: string | null
+  revoked: boolean
+}
+
+/** Every agent token with its last use, most recently used first, never-used last. */
+export function tokenUses(tokens: readonly TokenSummary[]): TokenUse[] {
+  return tokens
+    .map((t) => ({
+      id: t.id,
+      name: t.name,
+      lastUsedAt: t.lastUsedAt,
+      revoked: t.revokedAt !== null,
+    }))
+    .sort((a, b) =>
+      a.lastUsedAt === b.lastUsedAt
+        ? 0
+        : a.lastUsedAt === null
+          ? 1
+          : b.lastUsedAt === null
+            ? -1
+            : Date.parse(b.lastUsedAt) - Date.parse(a.lastUsedAt),
+    )
 }

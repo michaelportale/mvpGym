@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fakeApi } from '../../test-support/fake-api.ts'
-import { listSecurityEvents } from './audit-model.ts'
+import { listSecurityEvents, tokenUses } from './audit-model.ts'
 
 const event = (seq: number, kind: string, detail: Record<string, unknown> = {}) => ({
   seq,
@@ -54,5 +54,28 @@ describe('security events (F12)', () => {
       fakeApi({ 'GET /v1/audit?limit=50': { kind: 'ok', status: 200, body: {} } }),
     )
     expect(empty).toEqual({ kind: 'ok', events: [] })
+  })
+
+  it('token use: each agent token with its last use, most recent first', () => {
+    const token = (id: string, lastUsedAt: string | null, revokedAt: string | null = null) => ({
+      id,
+      name: `Coach ${id}`,
+      scopes: ['training:read'],
+      createdAt: '2026-11-01T10:00:00.000Z',
+      expiresAt: '2027-01-01T10:00:00.000Z',
+      lastUsedAt,
+      revokedAt,
+    })
+    expect(
+      tokenUses([
+        token('a', null),
+        token('b', '2026-12-01T10:00:00.000Z', '2026-12-02T10:00:00.000Z'),
+        token('c', '2026-12-05T10:00:00.000Z'),
+      ]),
+    ).toEqual([
+      { id: 'c', name: 'Coach c', lastUsedAt: '2026-12-05T10:00:00.000Z', revoked: false },
+      { id: 'b', name: 'Coach b', lastUsedAt: '2026-12-01T10:00:00.000Z', revoked: true },
+      { id: 'a', name: 'Coach a', lastUsedAt: null, revoked: false },
+    ])
   })
 })

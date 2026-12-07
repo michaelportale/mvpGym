@@ -109,7 +109,7 @@ export function SettingsScreen() {
       />
       <ListRow
         title="Security"
-        detail="Your sign-ins, failed sign-ins and agent tokens"
+        detail="Your sign-ins, failed sign-ins and agent token use"
         onPress={() => nav.push(<SecurityScreen />)}
       />
       <Button
