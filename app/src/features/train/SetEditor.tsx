@@ -93,6 +93,8 @@ export function SetEditor({
   const shownLoad = state.load === null ? null : { value: state.load, unit }
   const typedText = shownLoadText(state)
   const plateLine = set.done ? null : plates(shownLoad)
+  // Whether any load gets a plate line (a barbell in an open workout), probed with a sample load.
+  const takesPlates = !set.done && plates({ value: 100, unit }) !== null
   const otherSide = set.side === 'left' ? 'right' : 'left'
   const actions = editorActions(set.done, history ? 'history' : 'session')
 
@@ -140,10 +142,20 @@ export function SetEditor({
           valueHint="Double tap to type the weight"
         />
       )}
-      {plateLine !== null && (
+      {plateLine !== null ? (
         <Text variant="secondary" accessibilityLiveRegion="polite">
           {plateLine}
         </Text>
+      ) : (
+        // Hold the line's room while typing a weight, so the keypad does not move under the
+        // finger when the first digit brings the plate line in. The load hint below holds it instead.
+        state.keypad?.field === 'load' &&
+        takesPlates &&
+        loadHint === null && (
+          <Text variant="secondary" accessibilityElementsHidden importantForAccessibility="no">
+            {' '}
+          </Text>
+        )
       )}
       {loadHint !== null && shownLoad === null && (
         <Text variant="secondary" tone="secondary">

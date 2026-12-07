@@ -15,6 +15,7 @@ import {
   Sheet,
   Text,
   TextField,
+  useAfterDismiss,
   useLatest,
 } from '../../ui/index.ts'
 import { lookupOf } from '../train/session-model.ts'
@@ -39,6 +40,7 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
   const host = useHost()
   const view = useView()
   const nav = useNav()
+  const afterPicker = useAfterDismiss()
   const unit = useUnit()
   const announcer = useAnnouncer()
   const start = useStartSession()
@@ -172,10 +174,13 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
         visible={picking}
         title="Add exercise"
         onClose={() => setPicking(false)}
+        onDismissed={afterPicker.dismissed}
         onPick={add}
         onNew={() => {
+          afterPicker.later(() =>
+            nav.push(<CustomExerciseScreen exerciseId={null} onCreated={add} />),
+          )
           setPicking(false)
-          nav.push(<CustomExerciseScreen exerciseId={null} onCreated={add} />)
         }}
       />
       <Sheet visible={renaming !== null} title="Rename routine" onClose={() => setRenaming(null)}>

@@ -2,6 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Sheet push freeze and keypad shift
+
+- Pushing a screen from inside a sheet (the session's "How to and history", a routine's "New custom exercise") froze the stack: the screen was pushed while the sheet's Modal was still closing, and the stack then took no touches (the tab bar still did). The push now waits for the sheet's iOS `onDismiss` (`app/src/ui/after-dismiss.ts`, `Sheet` `onDismissed`). Found in the simulator walkthrough.
+- While the weight keypad is open, the set editor keeps a blank line where the plate line appears, so the first digit no longer moves the keys under the finger.
+
 ## 2026-12-07 — Nutrition on Today
 
 - Today shows one nutrition row under the weigh-in: "Not logged today", or calories then protein against today's targets (`todaySummary` in `app/src/features/body/nutrition-model.ts`). Tapping it opens Nutrition. This restores the Home nutrition line that §6.1 had dropped while nutrition was a non-goal (parity row A11).

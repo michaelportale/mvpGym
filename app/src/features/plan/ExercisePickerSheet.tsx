@@ -6,18 +6,21 @@ export function ExercisePickerSheet({
   visible,
   title,
   onClose,
+  onDismissed,
   onPick,
   onNew,
 }: {
   visible: boolean
   title: string
   onClose: () => void
+  /** Once the sheet has closed; see useAfterDismiss. */
+  onDismissed?: () => void
   onPick: (exerciseId: string) => void
   /** "New exercise": the caller opens the custom exercise form. */
   onNew?: () => void
 }) {
   return (
-    <Sheet visible={visible} title={title} onClose={onClose}>
+    <Sheet visible={visible} title={title} onClose={onClose} onDismissed={onDismissed}>
       {visible && (
         <ExercisePickerList
           onPick={onPick}
