@@ -94,6 +94,26 @@ describe('session store (device-local, never synced)', () => {
     expect(store.swappedFrom('s1')).toBeNull()
   })
 
+  it('set blocks are kept per session, overwritten per set and dropped with the session', () => {
+    const db = nodeSqlDb(':memory:')
+    const store = createSessionStore(db)
+    store.assignBlocks('w1', [
+      ['s1', 'b1'],
+      ['s2', 'b1'],
+      ['s3', 'b3'],
+    ])
+    store.assignBlocks('w1', [['s2', 'b3']])
+    store.assignBlocks('w2', [['t1', 'c1']])
+    expect(Object.fromEntries(createSessionStore(db).setBlocks('w1'))).toEqual({
+      s1: 'b1',
+      s2: 'b3',
+      s3: 'b3',
+    })
+    store.dropSession('w1')
+    expect(store.setBlocks('w1').size).toBe(0)
+    expect(store.setBlocks('w2').get('t1')).toBe('c1')
+  })
+
   it('a v2 store drops its per-exercise swap table on upgrade', () => {
     const db = nodeSqlDb(':memory:')
     db.exec('CREATE TABLE local_store_version (version INTEGER NOT NULL)')
