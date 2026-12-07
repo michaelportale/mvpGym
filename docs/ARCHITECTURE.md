@@ -152,14 +152,17 @@ conformance suite, a fake server and a seeded simulator.
 
 **Rule modules (`core/`).** Pure and clock-free (callers pass `now`/`today`). Training numbers
 come from one register (`science.ts`, each value labelled Convention, Definition, Our inference
-or Evidence gap). Session rules: progression (linear, double, Triple, Greyskull, with an RIR
+or Evidence gap; an entry may also cite one source from its approved list, checked against
+PubMed). Session rules: progression (linear, double, Triple, Greyskull, with an RIR
 gate on linear and double), pyramids, supersets, drop-sets and rest-pause (`intensifiers.ts`),
 per-side pairs, warm-ups, rest timer, plates and steppers. Planning: schedule (week or rotation
 loop, overrides, pass), coverage, future adjustments (a dated override queue only), roles,
-explained replacements, custom exercises and a Today summary. Body and nutrition: weigh-in
-trend, measurements, nutrition targets. `core/src/import/` parses workout CSV exports and
-markdown training notes (`markdown.ts`: frontmatter plus the actual warm-up and working-set
-tables, and a weigh-in table) into deduplicated mutations for `scripts/import-history.ts`.
+explained replacements, custom exercises and a Today summary. Strength balance
+(`structural-balance.ts`) divides best e1RMs on a fixed list of matching lifts over 12 weeks;
+pull-ups add the weigh-in on or before each set's day. Body and nutrition: weigh-in trend,
+measurements, nutrition targets. `core/src/import/` parses workout CSV exports and markdown
+training notes (`markdown.ts`: frontmatter plus the actual warm-up and working-set tables, and a
+weigh-in table) into deduplicated mutations for `scripts/import-history.ts`.
 
 **Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
 server before restoring a snapshot and start it again after restoration. Each server instance

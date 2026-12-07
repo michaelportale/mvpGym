@@ -48,7 +48,7 @@ export interface EditorState {
   rirShown: boolean
   /** The routine's target RIR, for the "target 2" hint; null when none. */
   rirTarget: number | null
-  /** S9 effort note: "This looks far from failure". */
+  /** S9 effort note: an informational "far from failure" line (never on warm-ups). */
   farFromFailure: boolean
   /** The register entry whose Why? is open over the editor, or null. */
   why: RuleId | null

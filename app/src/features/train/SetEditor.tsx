@@ -213,7 +213,10 @@ export function SetEditor({
           />
           {state.farFromFailure && (
             <View style={styles.note} accessibilityLiveRegion="polite">
-              <Text variant="secondary">This looks far from failure.</Text>
+              <Text variant="secondary">
+                Far from failure: this set may build a little less muscle, and guesses this far out
+                are rough. Just for information.
+              </Text>
               <WhyLink
                 title="What this means"
                 onPress={() => dispatch({ type: 'why', id: 'effort-proximity' })}

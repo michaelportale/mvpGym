@@ -1,11 +1,12 @@
 // The Progress tab (body-health-progress A8): body weight with its 7-day line, strength trend,
 // your lifts, history, weekly volume against the plan, and muscle balance. Every number is
 // core's (bodyweightView, strengthTrend, yourLifts, listWorkoutSummaries, weeklyMuscleSets,
-// plannedCoverage, muscleBalance); this model only formats and memoises.
+// plannedCoverage, muscleBalance, structuralBalance); this model only formats and memoises.
 //
 // Memoised per input: each section is rebuilt only when the rows it reads change (the engine's
-// cached view keeps unchanged rows as the same objects), so a weigh-in alone never recomputes
-// the training sections and a range change never recomputes anything but the body chart.
+// cached view keeps unchanged rows as the same objects), so a weigh-in alone recomputes only the
+// body chart and the balance section (pull-up ratios add body weight), and a range change
+// recomputes nothing but the body chart.
 import {
   addDays,
   bodyweightView,
@@ -23,11 +24,13 @@ import {
   type PrMetric,
   plannedCoverage,
   type RowReader,
+  type RuleId,
   roundToIncrement,
   type SetLog,
   STRENGTH_TREND_WEEKS,
   settingsRow,
   strengthTrend,
+  structuralBalance,
   type Unit,
   type WeekStart,
   type Workout,
@@ -162,7 +165,34 @@ export interface BalanceLine {
   fill: number
 }
 
+export interface RatioLine {
+  id: string
+  /** "Bench press ÷ row". */
+  title: string
+  /** "1.08". */
+  value: string
+  /** "Balanced", "Borderline", "Unusual", or "No range" for overhead press ratios. */
+  band: string
+  /** False for the range-less overhead press ratios. */
+  banded: boolean
+  /** Core's sentence: the value, the band in words and the range compared with. */
+  text: string
+  /** The sentence for VoiceOver, with "divided by" for the sign. */
+  spoken: string
+  /** "Bench Press: 100 kg; Bent Over Barbell Row: 92.5 kg" (best estimated 1-rep maxes). */
+  basis: string
+  rule: RuleId
+}
+
 export interface BalanceSection {
+  /** Strength ratios between matching lifts; empty when none can be computed. */
+  ratios: RatioLine[]
+  /**
+   * 'ratios' when at least one ratio has a range: the card leads with strength balance. 'sets'
+   * otherwise: the share-of-sets view, with any range-less (overhead press) ratios after it.
+   */
+  lead: 'ratios' | 'sets'
+  /** Share of sets per muscle, shown when there are no ratios. */
   rows: BalanceLine[]
   empty: string | null
 }
@@ -432,9 +462,40 @@ function volumeSection(
   }
 }
 
-function balanceSection(
+const BAND_WORDS = { balanced: 'Balanced', borderline: 'Borderline', unusual: 'Unusual' } as const
+
+function ratioLines(
+  view: RowReader,
   workouts: readonly Workout[],
   lookup: ExerciseLookup,
+  unit: Unit,
+  nowIso: string,
+): RatioLine[] {
+  const weighIns = view.list('weigh_ins').map((row) => weighInRow.parse(row))
+  const ratios = structuralBalance(workouts, lookup, weighIns, {
+    now: Date.parse(nowIso),
+    timeZoneOffset: offsetMinutesOf(nowIso) ?? 0,
+  })
+  const side = (s: { name: string; e1rmKg: number }) =>
+    `${s.name}: ${valueText(convert(s.e1rmKg, 'kg', unit), unit)}`
+  return ratios.map((ratio) => ({
+    id: ratio.id,
+    title: ratio.title,
+    value: String(ratio.value),
+    band: ratio.band === null ? 'No range' : BAND_WORDS[ratio.band],
+    banded: ratio.band !== null,
+    text: ratio.text,
+    spoken: ratio.text.replaceAll('÷', 'divided by'),
+    basis: `${side(ratio.top)}; ${side(ratio.bottom)}`,
+    rule: ratio.rule,
+  }))
+}
+
+function balanceSection(
+  view: RowReader,
+  workouts: readonly Workout[],
+  lookup: ExerciseLookup,
+  unit: Unit,
   nowIso: string,
 ): BalanceSection {
   const balance = muscleBalance(workouts, lookup, { nowIso, days: BALANCE_DAYS })
@@ -446,7 +507,10 @@ function balanceSection(
     sets: setsText(row.weighted),
     fill: most > 0 ? row.weighted / most : 0,
   }))
+  const ratios = ratioLines(view, workouts, lookup, unit, nowIso)
   return {
+    ratios,
+    lead: ratios.some((ratio) => ratio.banded) ? 'ratios' : 'sets',
     rows,
     empty: rows.length > 0 ? null : 'No working sets in the last 4 weeks.',
   }
@@ -505,8 +569,8 @@ export function createProgressModel(): ProgressModel {
         volume: volume([base, ...planRows, weekStart, ctx.today, ctx.weeksBack], () =>
           volumeSection(view, base.workouts, base.lookup, weekStart, ctx),
         ),
-        balance: balance([base, ctx.today], () =>
-          balanceSection(base.workouts, base.lookup, ctx.nowIso),
+        balance: balance([base, view.list('weigh_ins'), unit, ctx.today], () =>
+          balanceSection(view, base.workouts, base.lookup, unit, ctx.nowIso),
         ),
       }
     },

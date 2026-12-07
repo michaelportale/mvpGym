@@ -54,7 +54,7 @@ export function ProgressScreen() {
         onWeek={setWeeksBack}
         onWhy={() => setWhy('coverage-counting')}
       />
-      <BalanceCard balance={progress.balance} onWhy={() => setWhy('coverage-counting')} />
+      <BalanceCard balance={progress.balance} onWhy={setWhy} />
       <WhyThisSheet id={why} onClose={() => setWhy(null)} />
     </Screen>
   )
@@ -305,7 +305,71 @@ function VolumeCard({
   )
 }
 
-function BalanceCard({ balance, onWhy }: { balance: ProgressView['balance']; onWhy: () => void }) {
+function RatioList({
+  ratios,
+  onWhy,
+}: {
+  ratios: ProgressView['balance']['ratios']
+  onWhy: (id: RuleId) => void
+}) {
+  return (
+    <>
+      {ratios.map((ratio) => (
+        <View key={ratio.id} style={styles.statRow}>
+          <View
+            accessible
+            accessibilityLabel={`${ratio.spoken} Based on ${ratio.basis}.`}
+            style={styles.ratioText}
+          >
+            <View style={styles.statLine}>
+              <Text style={styles.statLabel}>{ratio.title}</Text>
+              <Text variant="number">
+                {ratio.value} · {ratio.band}
+              </Text>
+            </View>
+            <Text variant="secondary" tone="secondary">
+              {ratio.text}
+            </Text>
+            <Text variant="caption" tone="secondary">
+              {ratio.basis}
+            </Text>
+          </View>
+          <WhyLink
+            title={ratio.banded ? 'Why this range?' : 'Why no range?'}
+            accessibilityLabel={`Why? ${ratio.spoken}`}
+            onPress={() => onWhy(ratio.rule)}
+          />
+        </View>
+      ))}
+      <WhyLink title="How lifts are matched" onPress={() => onWhy('structural-balance')} />
+    </>
+  )
+}
+
+const RATIOS_SUBTITLE = 'Best estimated 1-rep maxes on matching lifts, last 12 weeks'
+
+/**
+ * Strength balance leads when a ratio has a range; otherwise the share-of-sets view leads and any
+ * range-less (overhead press) ratios follow it.
+ */
+function BalanceCard({
+  balance,
+  onWhy,
+}: {
+  balance: ProgressView['balance']
+  onWhy: (id: RuleId) => void
+}) {
+  if (balance.lead === 'ratios') {
+    return (
+      <Card>
+        <Header title="Strength balance" />
+        <Text variant="secondary" tone="secondary">
+          {RATIOS_SUBTITLE}
+        </Text>
+        <RatioList ratios={balance.ratios} onWhy={onWhy} />
+      </Card>
+    )
+  }
   return (
     <Card>
       <Header title="Muscle balance" />
@@ -329,7 +393,18 @@ function BalanceCard({ balance, onWhy }: { balance: ProgressView['balance']; onW
           <Bar fill={row.fill} />
         </View>
       ))}
-      {balance.rows.length > 0 && <WhyLink title="How sets are counted" onPress={onWhy} />}
+      {balance.rows.length > 0 && (
+        <WhyLink title="How sets are counted" onPress={() => onWhy('coverage-counting')} />
+      )}
+      {balance.ratios.length > 0 && (
+        <>
+          <Header title="Strength ratios" />
+          <Text variant="secondary" tone="secondary">
+            {RATIOS_SUBTITLE}
+          </Text>
+          <RatioList ratios={balance.ratios} onWhy={onWhy} />
+        </>
+      )}
     </Card>
   )
 }
@@ -339,6 +414,7 @@ const styles = StyleSheet.create({
   statRow: { gap: spacing.xs, paddingVertical: spacing.xs },
   statLine: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
   statLabel: { flex: 1 },
+  ratioText: { gap: spacing.xs },
   track: {
     height: sizes.bar,
     borderRadius: radii.pill,

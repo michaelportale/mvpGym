@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Cited Why sheets and strength balance
+
+- The register cites sources for the first time: Ribeiro 2020 (warm-up loads, full text read), Enes 2026 (warm-up volume) and Robinson 2024 (effort proximity), plus Bartolomei 2020, Baker and Newton 2004 and van den Hoek 2024 for strength ratios. Every entry now carries a plain label; on a cited entry it says how the app sets its exact numbers, and the Why sheet shows it.
+- The 4 reps-in-reserve note is described as a convention, not a research threshold, and reworded as information. It already never fired on warm-ups; behaviour is unchanged.
+- Core: `structuralBalance` gives bench ÷ row (barbell row preferred over seated cable row), bench ÷ pull-up (body weight from the weigh-in on or before each set's day), squat ÷ deadlift, bench ÷ squat (one band joining the men's and women's ranges, since sex is not known) and overhead press ratios (number only), each with a balanced, borderline or unusual band against "the app's range" and its register entry.
+- Squat ÷ deadlift and bench ÷ squat rest on van den Hoek 2024's 50th-percentile tables (full text read): bench ÷ squat is balanced from 0.46 to 0.78; squat ÷ deadlift keeps 0.8 to 0.95.
+- Progress leads with Strength balance, with a Why link per ratio, when a ratio has a range; otherwise it keeps the share-of-sets view and lists any overhead press ratios after it.
+
 ## 2026-12-07 — Session safety and workout correction
 
 - Finish always asks first, even when every set is done (a Finish chosen on the overnight sheet asks only about deleting not-done sets). The finish summary offers Undo finish for 10 minutes: one `SyncEngine.transaction` clears `endedAt` and puts back the not-done sets the finish deleted (new ids, same places), then their drafts, swap records, Focus/List layout and overnight Resume; it returns to the live session. Refused while another workout is open. Finishing clears the session's last-action Undo, and an Undo whose rows are gone reports gone.
