@@ -8,6 +8,7 @@ import {
   onWhoopChange,
   startWhoopConnect,
   type WhoopStatus,
+  whoopCardView,
   whoopStatus,
 } from './whoop-model.ts'
 
@@ -67,36 +68,19 @@ export function WhoopCard() {
     }
   }
 
-  const value =
-    status === null
-      ? 'Checking…'
-      : status.kind === 'failed'
-        ? 'Unknown'
-        : !status.configured
-          ? 'Not set up'
-          : status.connected
-            ? 'Connected'
-            : 'Not connected'
+  const view = whoopCardView(status)
 
   return (
     <Card>
       <Text variant="headline" accessibilityRole="header">
         WHOOP
       </Text>
-      <ListRow title="WHOOP" value={value} />
-      {status?.kind === 'failed' && <Text tone="secondary">{status.message}</Text>}
-      {status?.kind === 'ok' && !status.configured && (
-        <Text tone="secondary">WHOOP is not set up on your server.</Text>
+      <ListRow title="WHOOP" value={view.value} />
+      {view.note !== null && <Text tone="secondary">{view.note}</Text>}
+      {view.action === 'connect' && (
+        <Button title="Connect WHOOP" disabled={busy} onPress={() => void connect()} />
       )}
-      {status?.kind === 'ok' && status.configured && !status.connected && (
-        <>
-          <Text tone="secondary">
-            Shows recovery, sleep and strain on Today. Agents never see WHOOP data.
-          </Text>
-          <Button title="Connect WHOOP" disabled={busy} onPress={() => void connect()} />
-        </>
-      )}
-      {status?.kind === 'ok' && status.connected && (
+      {view.action === 'disconnect' && (
         <Button
           variant="destructive"
           title="Disconnect WHOOP"

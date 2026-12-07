@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { ApiResult } from '../../api/api-client.ts'
 import { fakeApi } from '../../test-support/fake-api.ts'
 import {
   completeWhoopLink,
@@ -10,6 +11,7 @@ import {
   parseCompleteLink,
   startWhoopConnect,
   type WhoopDay,
+  whoopCardView,
   whoopFailure,
   whoopStatus,
   whoopTodayLines,
@@ -17,10 +19,10 @@ import {
 
 const AUTHORIZE =
   'https://api.prod.whoop.com/oauth/oauth2/auth?client_id=abc&redirect_uri=https%3A%2F%2Fgym.example.test%2Fv1%2Fwhoop%2Fcallback&response_type=code&scope=read%3Asleep+offline&state=Ab_-9'
-const status = (connected: boolean, configured = true) => ({
+const status = (connected: boolean, configured = true, allowed = configured) => ({
   kind: 'ok' as const,
   status: 200,
-  body: { connected, configured },
+  body: { connected, configured, allowed },
 })
 const day = (date: string, values: Partial<WhoopDay> = {}): WhoopDay => ({
   date,
@@ -39,17 +41,49 @@ describe('WHOOP connection', () => {
       kind: 'ok',
       connected: true,
       configured: true,
+      allowed: true,
     })
+    expect(
+      await whoopStatus(fakeApi({ 'GET /v1/whoop/status': status(true, true, false) })),
+    ).toEqual({ kind: 'ok', connected: true, configured: true, allowed: false })
     expect(
       await whoopStatus(
         fakeApi({
           'GET /v1/whoop/status': { kind: 'ok', status: 200, body: { connected: 'yes' } },
         }),
       ),
-    ).toEqual({ kind: 'ok', connected: false, configured: false })
+    ).toEqual({ kind: 'ok', connected: false, configured: false, allowed: false })
     expect(
       await whoopStatus(fakeApi({ 'GET /v1/whoop/status': { kind: 'offline' } })),
     ).toMatchObject({ kind: 'failed' })
+  })
+
+  it('offers Disconnect whenever tokens are stored, even for a login no longer allowed', () => {
+    const ok = (connected: boolean, configured: boolean, allowed: boolean) =>
+      whoopCardView({ kind: 'ok', connected, configured, allowed })
+    expect(whoopCardView(null)).toEqual({ value: 'Checking…', note: null, action: null })
+    expect(whoopCardView({ kind: 'failed', message: 'Nope.' })).toEqual({
+      value: 'Unknown',
+      note: 'Nope.',
+      action: null,
+    })
+    expect(ok(false, false, false)).toEqual({
+      value: 'Not set up',
+      note: 'WHOOP is not set up on your server.',
+      action: null,
+    })
+    expect(ok(false, true, false)).toEqual({
+      value: 'Not available',
+      note: 'WHOOP is not turned on for this account on your server.',
+      action: null,
+    })
+    expect(ok(false, true, true)).toMatchObject({ value: 'Not connected', action: 'connect' })
+    expect(ok(true, true, true)).toEqual({ value: 'Connected', note: null, action: 'disconnect' })
+    expect(ok(true, true, false)).toEqual({
+      value: 'Connected',
+      note: 'WHOOP is no longer turned on for this account. Disconnect to remove its access.',
+      action: 'disconnect',
+    })
   })
 
   it('opens only WHOOP’s own authorize page', async () => {
@@ -129,7 +163,12 @@ describe('WHOOP on Today', () => {
 
   it('is hidden unless WHOOP is set up and connected', async () => {
     const dates = { today: '2026-12-07', yesterday: '2026-12-06' }
-    for (const answer of [status(false), status(true, false), { kind: 'offline' as const }]) {
+    for (const answer of [
+      status(false),
+      status(true, false),
+      status(true, true, false),
+      { kind: 'offline' as const },
+    ]) {
       const api = fakeApi({ 'GET /v1/whoop/status': answer })
       expect(await loadWhoopToday(api, dates)).toEqual({ kind: 'hidden' })
       expect(api.calls).toHaveLength(1)
@@ -220,6 +259,37 @@ describe('WHOOP completion link', () => {
     expect(await completeWhoopLink(api, 'mvpgym://elsewhere', handled)).toBeNull()
     off()
     expect(api.calls).toHaveLength(1)
+  })
+
+  it('lets the same link be tried again after a failed post, but never posts it twice at once', async () => {
+    const handled = new Set<string>()
+    const offline = fakeApi({ 'POST /v1/whoop/complete': { kind: 'offline' } })
+    expect(await completeWhoopLink(offline, LINK, handled)).toMatchObject({ kind: 'failed' })
+    const refused = fakeApi({
+      'POST /v1/whoop/complete': { kind: 'refused', status: 401, code: 'unauthorized' },
+    })
+    expect(await completeWhoopLink(refused, LINK, handled)).toMatchObject({ kind: 'failed' })
+
+    let release: (value: ApiResult) => void = () => {}
+    const slow = fakeApi({
+      'POST /v1/whoop/complete': () => ({ kind: 'ok', status: 200, body: { connected: true } }),
+    })
+    const gate = new Promise<ApiResult>((resolve) => {
+      release = resolve
+    })
+    const gated = {
+      ...slow,
+      post: (path: string, body?: unknown) => slow.post(path, body).then(() => gate),
+    }
+    const first = completeWhoopLink(gated, LINK, handled)
+    // The launch URL and the url event can report the same link together: one post only.
+    expect(await completeWhoopLink(gated, LINK, handled)).toBeNull()
+    release({ kind: 'ok', status: 200, body: { connected: true } })
+    expect(await first).toEqual({ kind: 'done' })
+    expect(slow.calls).toHaveLength(1)
+    // Once it succeeded, the link is done.
+    expect(await completeWhoopLink(slow, LINK, handled)).toBeNull()
+    expect(slow.calls).toHaveLength(1)
   })
 
   it('explains a refused completion in WHOOP words', async () => {

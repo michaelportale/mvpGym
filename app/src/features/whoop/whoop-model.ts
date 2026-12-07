@@ -39,14 +39,60 @@ function whoopChanged(): void {
 }
 
 export type WhoopStatus =
-  | { kind: 'ok'; connected: boolean; configured: boolean }
+  /** `connected`: tokens are stored. `allowed`: this login may connect and read WHOOP. */
+  | { kind: 'ok'; connected: boolean; configured: boolean; allowed: boolean }
   | { kind: 'failed'; message: string }
 
 export async function whoopStatus(api: Api): Promise<WhoopStatus> {
   const result = await api.get('/v1/whoop/status')
   if (result.kind !== 'ok') return { kind: 'failed', message: whoopFailure(result) }
-  const body = result.body as { connected?: unknown; configured?: unknown } | null
-  return { kind: 'ok', connected: body?.connected === true, configured: body?.configured === true }
+  const body = result.body as {
+    connected?: unknown
+    configured?: unknown
+    allowed?: unknown
+  } | null
+  return {
+    kind: 'ok',
+    connected: body?.connected === true,
+    configured: body?.configured === true,
+    allowed: body?.allowed === true,
+  }
+}
+
+export interface WhoopCardView {
+  value: string
+  note: string | null
+  action: 'connect' | 'disconnect' | null
+}
+
+/**
+ * What Settings shows. Disconnect is offered whenever tokens are stored, even for a login taken
+ * out of WHOOP_ALLOWED_LOGINS, so the owner can still revoke and delete them.
+ */
+export function whoopCardView(status: WhoopStatus | null): WhoopCardView {
+  if (status === null) return { value: 'Checking…', note: null, action: null }
+  if (status.kind === 'failed') return { value: 'Unknown', note: status.message, action: null }
+  if (!status.configured)
+    return { value: 'Not set up', note: 'WHOOP is not set up on your server.', action: null }
+  if (status.connected)
+    return {
+      value: 'Connected',
+      note: status.allowed
+        ? null
+        : 'WHOOP is no longer turned on for this account. Disconnect to remove its access.',
+      action: 'disconnect',
+    }
+  if (!status.allowed)
+    return {
+      value: 'Not available',
+      note: 'WHOOP is not turned on for this account on your server.',
+      action: null,
+    }
+  return {
+    value: 'Not connected',
+    note: 'Shows recovery, sleep and strain on Today. Agents never see WHOOP data.',
+    action: 'connect',
+  }
 }
 
 /**
@@ -123,9 +169,14 @@ export async function completeWhoopLink(
 ): Promise<Outcome | null> {
   const link = parseCompleteLink(url)
   if (link === null || handled.has(link.state)) return null
+  // Held while in flight (the launch URL and the url event can report it together) and kept once
+  // it succeeds; any failure releases it, so tapping the page's link again retries.
   handled.add(link.state)
   const result = await api.post('/v1/whoop/complete', link)
-  if (result.kind !== 'ok') return { kind: 'failed', message: whoopFailure(result) }
+  if (result.kind !== 'ok') {
+    handled.delete(link.state)
+    return { kind: 'failed', message: whoopFailure(result) }
+  }
   whoopChanged()
   return { kind: 'done' }
 }
@@ -212,7 +263,8 @@ export async function loadWhoopToday(
   days: { today: string; yesterday: string },
 ): Promise<WhoopToday> {
   const status = await whoopStatus(api)
-  if (status.kind !== 'ok' || !status.configured || !status.connected) return { kind: 'hidden' }
+  if (status.kind !== 'ok' || !status.configured || !status.allowed || !status.connected)
+    return { kind: 'hidden' }
   const result = await api.get(`/v1/whoop/days?from=${days.yesterday}&to=${days.today}`)
   if (result.kind === 'refused' && result.code === 'whoop_not_connected') return { kind: 'hidden' }
   if (result.kind !== 'ok')

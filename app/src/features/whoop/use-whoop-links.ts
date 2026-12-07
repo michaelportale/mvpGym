@@ -4,7 +4,7 @@ import { useAnnouncer } from '../../app-context.tsx'
 import { appApi } from '../../platform.ts'
 import { completeWhoopLink } from './whoop-model.ts'
 
-/** States already sent to the server in this process (the launch URL is reported repeatedly). */
+/** States in flight or completed in this process (the launch URL is reported repeatedly). */
 const handled = new Set<string>()
 
 /**
