@@ -1,10 +1,18 @@
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import {
+  createHttpTransport,
+  createMemoryReplicaStorage,
+  createSyncEngine,
+  login,
+  uuidv7,
+} from '../core/src/index.ts'
 import { createApp } from '../server/src/app.ts'
 import { createAuth } from '../server/src/auth.ts'
 import { openDatabase } from '../server/src/db.ts'
@@ -86,7 +94,7 @@ beforeAll(async () => {
   await createAuth(db).provision({ login: 'alice', displayName: 'Alice', password: PASSWORD })
   await createAuth(db).provision({ login: 'bob', displayName: 'Bob', password: PASSWORD })
   // One account per scenario: sign-in allows 5 attempts per login per minute.
-  for (const login of ['carol', 'dave', 'erin']) {
+  for (const login of ['carol', 'dave', 'erin', 'frank', 'gina']) {
     await createAuth(db).provision({ login, displayName: login, password: PASSWORD })
   }
   server = createApp({ db, version: 'test' })
@@ -354,13 +362,13 @@ it('markdown: a map with sameAs works and an unknown id is refused under --apply
   expect(count('workouts')).toBe(before)
 })
 
-it('markdown: each workout is written whole; a failed push leaves no half workout', async () => {
-  // A proxy in front of the server that fails the second push request.
+/** A proxy in front of the server that answers 503 to the `failAt`-th push request. */
+async function failingProxy(failAt: number): Promise<{ url: string; close: () => Promise<void> }> {
   let pushes = 0
   const proxy = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
-    if (req.url?.startsWith('/v1/sync/push') && ++pushes === 2) {
+    if (req.url?.startsWith('/v1/sync/push') && ++pushes === failAt) {
       res.writeHead(503).end()
       return
     }
@@ -380,7 +388,15 @@ it('markdown: each workout is written whole; a failed push leaves no half workou
     res.end(body)
   })
   await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok))
-  const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+  return {
+    url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`,
+    close: () => new Promise<void>((ok) => proxy.close(() => ok())),
+  }
+}
+
+it('markdown: each workout is written whole; a failed push leaves no half workout', async () => {
+  const proxy = await failingProxy(2)
+  const proxyUrl = proxy.url
   const partial = notesDir('partial', {
     '1.md': sessionNote({
       date: '2026-01-05',
@@ -401,7 +417,7 @@ it('markdown: each workout is written whole; a failed push leaves no half workou
     )
     expect(failed).toMatchObject({ code: 1, err: 'import failed: sync\n' })
   } finally {
-    await new Promise<void>((ok) => proxy.close(() => ok()))
+    await proxy.close()
   }
   expect(count('workouts') - before.workouts).toBe(1)
   expect(count('sets') - before.sets).toBe(2)
@@ -426,4 +442,81 @@ it('login failures say why: an unreachable server', async () => {
     code: 1,
     err: 'import failed: login: could not reach the server\n',
   })
+})
+
+it('markdown: same-day uses the local day of a Z-stamped workout', async () => {
+  // An evening workout in New York, stored with a Z stamp that falls on the next UTC day.
+  const session = await login({
+    baseUrl: url,
+    fetch,
+    login: 'frank',
+    password: PASSWORD,
+    device: 'test',
+  })
+  const engine = createSyncEngine({
+    storage: createMemoryReplicaStorage(),
+    transport: createHttpTransport({ baseUrl: url, token: () => session.token, fetch }),
+    now: () => Date.now(),
+    random: () => randomBytes(10),
+  })
+  engine.bindUser(session.userId)
+  engine.mutate('startWorkout', {
+    id: uuidv7(Date.parse('2026-04-07T01:00:00Z'), randomBytes(10)),
+    routineId: null,
+    startedAt: '2026-04-07T01:00:00Z',
+    endedAt: '2026-04-07T02:00:00Z',
+    name: null,
+    note: null,
+  })
+  expect((await engine.sync()).outcome).toBe('synced')
+
+  const evening = notesDir('z-evening', {
+    'Apr6.md': sessionNote({
+      date: '2026-04-06',
+      key: 'k-apr6',
+      rows: ['| Face Pull | 1 | 20 | lb | 12 |'],
+    }),
+    'Apr7.md': sessionNote({
+      date: '2026-04-07',
+      key: 'k-apr7',
+      rows: ['| Face Pull | 1 | 20 | lb | 12 |'],
+    }),
+  })
+  const result = await applyAs('frank', evening)
+  expect(result).toMatchObject({ code: 0, err: '' })
+  expect(result.out).toMatch(/same-day: Apr6\.md 2026-04-06 skipped/)
+  expect(result.out).not.toMatch(/same-day: Apr7\.md/)
+  expect(result.out).toContain('imported 1 workouts')
+})
+
+it('markdown: a rerun after a partial failure completes a same-date pair from this import', async () => {
+  const pair = notesDir('am-pm', {
+    'AM.md': sessionNote({
+      date: '2026-01-12',
+      key: 'k-am',
+      rows: ['| Face Pull | 1 | 20 | lb | 12 |'],
+    }),
+    'PM.md': sessionNote({
+      date: '2026-01-12',
+      key: 'k-pm',
+      rows: ['| Face Pull | 1 | 25 | lb | 10 |'],
+    }),
+  })
+  const before = count('workouts')
+  const proxy = await failingProxy(2)
+  try {
+    const failed = await run(
+      ['--markdown', pair, '--apply', '--server', proxy.url, '--login', 'gina'],
+      `${PASSWORD}\n`,
+    )
+    expect(failed).toMatchObject({ code: 1, err: 'import failed: sync\n' })
+  } finally {
+    await proxy.close()
+  }
+  expect(count('workouts') - before).toBe(1)
+  const rerun = await applyAs('gina', pair)
+  expect(rerun).toMatchObject({ code: 0, err: '' })
+  expect(rerun.out).not.toContain('same-day:')
+  expect(rerun.out).toContain('sessions: new 1, duplicate 1, conflict 0')
+  expect(count('workouts') - before).toBe(2)
 })

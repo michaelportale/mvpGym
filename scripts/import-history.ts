@@ -30,6 +30,7 @@ import {
   type ImportMutation,
   importWorkoutId,
   LoginError,
+  localDayOf,
   login,
   MAX_PUSH_BATCH,
   type MarkdownImport,
@@ -325,20 +326,28 @@ async function importMarkdown(opts: {
     }
 
     // A session on a local date that already holds another workout may be the same training
-    // logged in the app or by another import; it is skipped unless the owner allows it.
-    const byDate = new Map<string, string[]>()
-    for (const workout of existing) {
-      const date = workout.startedAt.slice(0, 10)
-      byDate.set(date, [...(byDate.get(date) ?? []), workout.id])
-    }
-    const existingIds = new Set(existing.map((w) => w.id))
+    // logged in the app or by another import; it is skipped unless the owner allows it. Days are
+    // read in the session's own zone, and workouts this import derives (an earlier, partly
+    // failed run of the same notes) never count as another workout.
+    const idOf = (session: (typeof parsed.sessions)[number]) =>
+      importWorkoutId(
+        session.sourceKey,
+        Date.parse(`${session.date}T${session.startTime ?? '12:00'}:00Z`),
+        sha256,
+      )
+    const derived = new Set(parsed.sessions.map(idOf))
+    const others = existing.filter((workout) => !derived.has(workout.id))
     const sameDay: { file: string; date: string; ids: string[] }[] = []
+    const stored = new Set(existing.map((workout) => workout.id))
     const sessions = parsed.sessions.filter((session) => {
-      const wallMs = Date.parse(`${session.date}T${session.startTime ?? '12:00'}:00Z`)
-      const id = importWorkoutId(session.sourceKey, wallMs, sha256)
-      const others = (byDate.get(session.date) ?? []).filter((other) => other !== id)
-      if (existingIds.has(id) || others.length === 0) return true
-      sameDay.push({ file: session.file, date: session.date, ids: others })
+      // Already imported: the planner counts it as a duplicate (or a conflict).
+      if (stored.has(idOf(session))) return true
+      const offset = offsetMinutes(session.date, session.startTime ?? '12:00', session)
+      const clash = others
+        .filter((workout) => localDayOf(workout.startedAt, offset) === session.date)
+        .map((workout) => workout.id)
+      if (clash.length === 0) return true
+      sameDay.push({ file: session.file, date: session.date, ids: clash })
       return opts.apply?.allowSameDay === true
     })
     const { preview, mutations } = planImport(sessions, {
