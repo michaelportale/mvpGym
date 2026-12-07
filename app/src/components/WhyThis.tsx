@@ -1,6 +1,7 @@
 // The Why? sheet (session spec S11): the register entry's claim, reason, source or plain label,
-// for a cited entry how the app sets its exact numbers, strength and (when known) population, always closing with the not-medical-advice line. The
-// text comes from core's whyThis, so every number shown has a register entry.
+// for a cited entry how the app sets its exact numbers, strength and (when known) population,
+// always closing with the not-medical-advice line. The text comes from core's whyThis, so every
+// number shown has a register entry.
 import { type RuleId, whyThis } from '@gym-next/core'
 import { StyleSheet, View } from 'react-native'
 import { spacing } from '../theme/tokens.ts'

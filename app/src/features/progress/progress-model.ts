@@ -4,8 +4,9 @@
 // plannedCoverage, muscleBalance, structuralBalance); this model only formats and memoises.
 //
 // Memoised per input: each section is rebuilt only when the rows it reads change (the engine's
-// cached view keeps unchanged rows as the same objects), so a weigh-in alone never recomputes
-// the training sections and a range change never recomputes anything but the body chart.
+// cached view keeps unchanged rows as the same objects), so a weigh-in alone recomputes only the
+// body chart and the balance section (pull-up ratios add body weight), and a range change
+// recomputes nothing but the body chart.
 import {
   addDays,
   bodyweightView,
@@ -172,6 +173,8 @@ export interface RatioLine {
   value: string
   /** "Balanced", "Borderline", "Unusual", or "No range" for overhead press ratios. */
   band: string
+  /** False for the range-less overhead press ratios. */
+  banded: boolean
   /** Core's sentence: the value, the band in words and the range compared with. */
   text: string
   /** The sentence for VoiceOver, with "divided by" for the sign. */
@@ -184,6 +187,11 @@ export interface RatioLine {
 export interface BalanceSection {
   /** Strength ratios between matching lifts; empty when none can be computed. */
   ratios: RatioLine[]
+  /**
+   * 'ratios' when at least one ratio has a range: the card leads with strength balance. 'sets'
+   * otherwise: the share-of-sets view, with any range-less (overhead press) ratios after it.
+   */
+  lead: 'ratios' | 'sets'
   /** Share of sets per muscle, shown when there are no ratios. */
   rows: BalanceLine[]
   empty: string | null
@@ -475,6 +483,7 @@ function ratioLines(
     title: ratio.title,
     value: String(ratio.value),
     band: ratio.band === null ? 'No range' : BAND_WORDS[ratio.band],
+    banded: ratio.band !== null,
     text: ratio.text,
     spoken: ratio.text.replaceAll('÷', 'divided by'),
     basis: `${side(ratio.top)}; ${side(ratio.bottom)}`,
@@ -498,8 +507,10 @@ function balanceSection(
     sets: setsText(row.weighted),
     fill: most > 0 ? row.weighted / most : 0,
   }))
+  const ratios = ratioLines(view, workouts, lookup, unit, nowIso)
   return {
-    ratios: ratioLines(view, workouts, lookup, unit, nowIso),
+    ratios,
+    lead: ratios.some((ratio) => ratio.banded) ? 'ratios' : 'sets',
     rows,
     empty: rows.length > 0 ? null : 'No working sets in the last 4 weeks.',
   }
