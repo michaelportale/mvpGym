@@ -775,6 +775,9 @@ export function undo(
   opts: WriteOpts & { editor?: EditorValues | null },
 ): Saved | Refusal {
   return guarded(engine, token.workoutId, opts, () => {
+    const exerciseOf = (setId: string | undefined) =>
+      setId === undefined ? undefined : engine.view().read('sets', setId)?.exerciseId
+    const editorExercise = exerciseOf(opts.editor?.setId)
     let ids = new Map<string, string>()
     const result = transact(engine, token.workoutId, (w) => {
       ids = reverse(w, token, deps.newId)
@@ -782,7 +785,9 @@ export function undo(
     if (result.status === 'saved') {
       settleRest(engine.view(), opts.store, token.workoutId)
       settleSwaps(opts.store, token, ids)
-      restoreDrafts(engine.view(), opts, token, ids)
+      // Values typed for one exercise never land on another (an undone swap).
+      const editor = exerciseOf(opts.editor?.setId) === editorExercise ? opts.editor : null
+      restoreDrafts(engine.view(), { ...opts, editor }, token, ids)
     }
     return result
   })

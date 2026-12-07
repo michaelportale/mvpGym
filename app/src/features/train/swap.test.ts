@@ -486,4 +486,18 @@ describe('the swap record follows the swapped rows (PR #16 review)', () => {
       [DB_BENCH, CURL],
     ])
   })
+
+  it('undoing a swap does not move typed values onto the old exercise', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH }])
+    const workoutId = start(s.engine, routineId)
+    const swapped = swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    if (swapped.status !== 'saved') throw new Error(swapped.status)
+    const setId = view(s.engine, workoutId, s.store).groups[0]?.sets[0]?.id ?? ''
+    const editor = { setId, load: { value: 30, unit: 'kg' as const }, reps: 10 }
+    expect(undo(s.engine, swapped.undo, { newId }, { now, store: s.store, editor }).status).toBe(
+      'saved',
+    )
+    expect(s.store.draft(setId)).toBeNull()
+  })
 })
