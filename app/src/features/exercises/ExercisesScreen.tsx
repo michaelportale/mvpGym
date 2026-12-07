@@ -1,7 +1,7 @@
 import { NO_FILTERS, type SearchFilters } from '@gym-next/core'
 import { useMemo, useState } from 'react'
 import { FlatList, StyleSheet, View } from 'react-native'
-import { useView } from '../../app-context.tsx'
+import { useView, useViewVersion } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, ListRow, Screen, Text, TextField } from '../../ui/index.ts'
@@ -19,12 +19,13 @@ export function ExercisesScreen() {
   const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS)
   const own = ownExercises(view)
   const ownKey = JSON.stringify(own)
-  const used = loggedExerciseIds(view)
-  const usedKey = [...used].sort().join()
-  // biome-ignore lint/correctness/useExhaustiveDependencies: own and used are keyed by content
+  const version = useViewVersion()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view changes in place; version marks it
+  const used = useMemo(() => loggedExerciseIds(view), [view, version])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: own is keyed by its content
   const list = useMemo(
     () => exerciseList(own, { text, filters }, undefined, used),
-    [ownKey, usedKey, text, filters],
+    [ownKey, used, text, filters],
   )
   const open = (id: string) => nav.push(<ExerciseDetailScreen exerciseId={id} />)
   const row = (item: ExerciseListRow) => (

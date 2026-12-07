@@ -213,6 +213,21 @@ describe('searchExercises ranking by use and staple lifts', () => {
     ])
   })
 
+  it('ranks typo-only hits by use and staples too', () => {
+    expect(top('bnech')[0]).toBe('Barbell Bench Press - Medium Grip')
+  })
+
+  it('leaves the blank list in name order', () => {
+    const blank = (used: ReadonlySet<string>) =>
+      names(searchExercises('', [], NO_FILTERS, CATALOGUE, used).slice(0, 5))
+    expect(blank(new Set(['Bench_Dips']))).toEqual(blank(new Set()))
+  })
+
+  it('keeps did-you-mean in edit-distance order, ignoring staples', () => {
+    const near = names(closeMatches('squatt', CATALOGUE, 3))
+    expect(near).not.toContain('Barbell Squat')
+  })
+
   it('names only real catalogue exercises as staples', () => {
     const ids = new Set(CATALOGUE.map((e) => e.id))
     expect(STAPLE_LIFTS.filter((id) => !ids.has(id))).toEqual([])

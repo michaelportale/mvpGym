@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — Exercise search ranking
+
+- Short searches ranked obscure entries first ("bench" gave Bench Dips, "squat" Squat Jerk, "deadlift" Car Deadlift). Among name matches an exact name still wins; then exercises you have logged, then a short `STAPLE_LIFTS` list in `core/src/exercise-search.ts`, then prefix and length. "Did you mean" still ranks by edit distance.
+
 ## 2026-12-07 — Sheet push freeze and keypad shift
 
 - Pushing a screen from inside a sheet (the session's "How to and history", a routine's "New custom exercise") froze the stack: the screen was pushed while the sheet's Modal was still closing, and the stack then took no touches (the tab bar still did). The push now waits for the sheet's iOS `onDismiss` (`app/src/ui/after-dismiss.ts`, `Sheet` `onDismissed`). Found in the simulator walkthrough.
