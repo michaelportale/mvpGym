@@ -8,8 +8,8 @@
 # The upload uses the Apple account signed in to Xcode, unless ASC_KEY_PATH, ASC_KEY_ID and
 # ASC_ISSUER_ID name an App Store Connect API key (CI: .github/workflows/release.yml); then
 # both xcodebuild calls authenticate with that key. SKIP_NPM_CI=1 skips `npm ci` in app/ (CI
-# installs it earlier, before the key exists, so install scripts never run beside it). app/app.json is changed only for the
-# build and always restored, so the server address never reaches git. The build number is the
+# installs it earlier, before the key exists, so install scripts never run beside it).
+# app/app.json is changed only for the build and always restored, so the server address never reaches git. The build number is the
 # UTC time (YYYYMMDDHHMM), so each upload is higher than the last. APP_VARIANT=production makes
 # app/app.config.ts keep the store bundle ID and name; any other build gets the `.dev` variant.
 set -eu
@@ -26,7 +26,8 @@ if [[ -n ${ASC_KEY_PATH:-}${ASC_KEY_ID:-}${ASC_ISSUER_ID:-} ]]; then
   : "${ASC_KEY_PATH:?set ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID together}"
   : "${ASC_KEY_ID:?set ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID together}"
   : "${ASC_ISSUER_ID:?set ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID together}"
-  [[ -r $ASC_KEY_PATH ]] || { print -r -- "testflight: ASC_KEY_PATH is not a readable file"; exit 1; }
+  [[ -r $ASC_KEY_PATH ]] ||
+    { print -r -- "testflight: ASC_KEY_PATH is not a readable file"; exit 1; }
   AUTH=(-authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID"
     -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 fi

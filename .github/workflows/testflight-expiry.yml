@@ -27,13 +27,15 @@ jobs:
         run: |
           set -euo pipefail
           if [[ $RELEASE_CONFIGURED != true ]]; then
-            echo "::notice::release secrets are not set; CI does not upload builds, nothing to check"
+            echo "::notice::ASC_KEY_ID is not set, so CI does not upload builds; nothing to check"
             exit 0
           fi
           cutoff=$(date -u -d '75 days ago' +%Y-%m-%dT%H:%M:%SZ)
           newest=
-          for id in $(gh run list --workflow release.yml --status success --created ">=$cutoff" \
-              --limit 100 --json databaseId --jq '.[].databaseId'); do
+          # Assigned first so a failed API call fails the job instead of opening a false issue.
+          ids=$(gh run list --workflow release.yml --status success --created ">=$cutoff" \
+            --limit 100 --json databaseId --jq '.[].databaseId')
+          for id in $ids; do
             done_step=$(gh run view "$id" --json jobs \
               --jq "[.jobs[].steps[] | select(.name == env.STEP and .conclusion == \"success\")] | length")
             if (( done_step > 0 )); then
