@@ -309,7 +309,9 @@ none ever will without the owner asking.
   `GYM_NEXT_VAULT_KEY` (32 bytes, base64). Missing any one turns WHOOP off: its routes answer
   `503 whoop_not_configured` and everything else works. Optional `WHOOP_ALLOWED_LOGINS`
   (comma-separated logins; unset means every account) limits who may connect: other accounts
-  get `403 whoop_not_allowed` and see WHOOP as not set up. A malformed key, redirect URI or
+  get `403 whoop_not_allowed` on connect, complete and days. A login taken off the list keeps
+  any stored row, shown as connected with `allowed: false`, and may still disconnect it. A
+  malformed key, redirect URI or
   login list stops startup. `main.ts` removes the client secret and vault key from
   `process.env` once read, so child processes never inherit them; the process's starting
   environment (`ps eww`, same user only) still holds them, as does the mode-600 `secrets.env`.
@@ -338,7 +340,8 @@ none ever will without the owner asking.
 - **Refresh.** When the access token has under 60 s left, or after a 401 (one refresh, one
   retry). One refresh in flight per user. The rotated pair is written (compare-and-swap on the
   nonce, so a refresh never resurrects a disconnected row or overwrites a reconnect) before the
-  new access token is used. Any 400/401 from the refresh grant except `invalid_client`
+  new access token is used. A refresh answer must list every requested scope; one that leaves
+  `scope` out keeps the stored scope rather than dropping the rotated pair. Any 400/401 from the refresh grant except `invalid_client`
   (`invalid_grant`, `token_inactive`, an empty body; for example, a rotation whose answer was
   lost) deletes the row, audits `whoop.refresh_revoked` and answers `409 whoop_not_connected`.
   `invalid_client` keeps the tokens and answers `503 whoop_misconfigured`. Network errors,
@@ -352,12 +355,12 @@ none ever will without the owner asking.
   (else the cycle's first non-nap sleep), and is dated by that sleep's wake time at WHOOP's
   per-record `timezone_offset`. Users have no stored time zone, so UTC is the fallback.
 - **Disconnect.** `POST /v1/whoop/disconnect` revokes at WHOOP (`DELETE /v2/user/access`, best
-  effort) and always deletes the row. `GET /v1/whoop/status` says `{ connected, configured }`.
+  effort) and always deletes the row. `GET /v1/whoop/status` says `{ connected, configured, allowed }`.
 - **App.** Settings has a WHOOP card (Connect, status re-checked when the app returns to the
-  foreground or a connect completes, Disconnect with confirm). Today shows today's recovery and
+  foreground or a connect completes, Disconnect with confirm whenever tokens are stored). Today shows today's recovery and
   sleep and yesterday's strain while connected, "—" for missing values, and nothing when WHOOP
   is off or disconnected. The Today card also hosts the `mvpgym://whoop/complete` handler
-  (Today's root stays mounted). Only the WHOOP cards opt in to the server's 5xx codes
+  (Today's root stays mounted); a link whose post failed can be tapped again. Only the WHOOP cards opt in to the server's 5xx codes
   (`appApi({ serverErrors: true })`), so they say WHOOP is not answering instead of "can't reach
   the server".
 

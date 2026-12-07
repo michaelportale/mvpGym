@@ -15,6 +15,10 @@ Newest first. Facts only; see git history for detail.
   - Upstream bodies are cancelled past 1 MiB.
   - The client secret and vault key are removed from `process.env` after startup, so child processes never inherit them (the process's starting environment still shows them to the same user).
   - The WHOOP cards say when WHOOP itself is failing.
+- Re-review fixes:
+  - A refresh answer without `scope` keeps the stored scope instead of dropping the rotated pair.
+  - `GET /v1/whoop/status` adds `allowed`; a login taken off `WHOOP_ALLOWED_LOGINS` still sees its stored tokens as connected and can disconnect them.
+  - A completion link whose post failed can be retried.
 
 ## 2026-12-07 — Apple Health
 
