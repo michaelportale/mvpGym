@@ -6,6 +6,7 @@ Newest first. Facts only; see git history for detail.
 
 - `.github/workflows/release.yml` builds the app and uploads it to TestFlight on a `macos-26` runner for pushes to `main` touching `app/` or `core/`, and on dispatch; one run at a time, never cancelled mid-upload, actions pinned to commit SHAs. Without the five secrets (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM`, `SERVER_URL`) it ends early with a notice.
 - `scripts/deploy/build-testflight.sh` reads `SERVER_URL` and `APPLE_TEAM` from the environment when `.deploy.env` is absent, and passes `-authenticationKeyPath/-authenticationKeyID/-authenticationKeyIssuerID` to both `xcodebuild` calls when `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` are set (all three or none). The local path is unchanged.
+- The release job installs root and `app/` dependencies before the key file exists and with no secrets in their environment; `build-testflight.sh` skips its own `npm ci` when `SKIP_NPM_CI=1`. The owner creates the key with the Admin role (cloud-managed distribution signing) and proves the setup with one manual dispatch.
 - `.github/workflows/testflight-expiry.yml` checks weekly for a release run whose upload step succeeded in the last 75 days and otherwise opens one "TestFlight build expires soon" issue.
 
 ## 2026-12-07 — Training defaults, assisted PRs, dev build
