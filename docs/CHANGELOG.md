@@ -2,6 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-07 — TestFlight takeover
+
+- The app takes over the mvpGym TestFlight listing: bundle ID `io.github.michaelportale.opengym` (from the retired `openGym` app), build 2, `usesNonExemptEncryption: false`. `openGym` is retired; none of its code or data is used.
+- The private server moved from the P2 release to `main` (schema v1 to v4) after a `VACUUM INTO` backup.
+
 ## 2026-12-06 — Owner decisions
 
 - Scopes: an `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES`); OpenAPI and MCP tool descriptions say so.
