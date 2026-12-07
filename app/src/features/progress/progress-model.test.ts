@@ -340,7 +340,7 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
   })
 })
 
-describe('workout detail (read-only)', () => {
+describe('workout detail', () => {
   it('lists each exercise with its sets as load × reps and the PRs', () => {
     const { engine } = onDb()
     history(engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-20')
@@ -362,22 +362,37 @@ describe('workout detail (read-only)', () => {
       spokenDetail: '1 hour, 2 working sets, 1190 kilograms',
       note: null,
     })
+    const ids = engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === id)
+      .map((row) => row.id)
     expect(detail.exercises).toEqual([
       {
         exerciseId: SQUAT,
         name: 'Barbell Full Squat',
         sets: ['110 kg × 5'],
         spokenSets: ['110 kilograms, 5 reps'],
+        setIds: [ids[0]],
       },
       {
         exerciseId: BENCH,
         name: 'Barbell Bench Press - Medium Grip',
         sets: ['80 kg × 8'],
         spokenSets: ['80 kilograms, 8 reps'],
+        setIds: [ids[1]],
       },
     ])
     expect(detail.prList).toContain('Barbell Full Squat: heaviest load')
     expect(workoutDetail(engine.view(), newId(), 'kg')).toBeNull()
+    expect(detail.inProgress).toBe(false)
+  })
+
+  it('a workout that is open again (Undo finish) shows as in progress, not for correction', () => {
+    const { engine } = onDb()
+    const id = history(engine, null, [{ exerciseId: SQUAT, kg: 110, reps: 5 }], '2026-12-01')
+    engine.mutate('updateWorkout', { id, patch: { endedAt: null } })
+    expect(workoutDetail(engine.view(), id, 'kg')?.inProgress).toBe(true)
   })
 })
 

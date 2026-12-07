@@ -526,10 +526,19 @@ const PR_WORDS: Readonly<Record<PrMetric, string>> = {
 
 export interface WorkoutDetail extends WorkoutLine {
   note: string | null
+  /** Open (never finished, or reopened by Undo finish): it is continued in Train, not corrected here. */
+  inProgress: boolean
   /** "Barbell Full Squat: heaviest load". */
   prList: string[]
   /** `spokenSets` holds each set line in words for VoiceOver, in the same order. */
-  exercises: { exerciseId: string; name: string; sets: string[]; spokenSets: string[] }[]
+  exercises: {
+    exerciseId: string
+    name: string
+    sets: string[]
+    spokenSets: string[]
+    /** Each set's id, so a row opens its editor (a finished workout can still be corrected). */
+    setIds: string[]
+  }[]
 }
 
 function setLine(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
@@ -566,7 +575,7 @@ function setSpoken(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
   return parts.join(', ')
 }
 
-/** One finished or open workout, read-only. Null when it is gone. */
+/** One finished or open workout, as shown; its sets are corrected through the Train model. */
 export function workoutDetail(
   view: RowReader,
   workoutId: string,
@@ -588,7 +597,9 @@ export function workoutDetail(
       name: lookup(set.exerciseId)?.name ?? 'A deleted exercise',
       sets: [],
       spokenSets: [],
+      setIds: [],
     }
+    entry.setIds.push(set.id)
     entry.sets.push(setLine(set, lookup, unit))
     entry.spokenSets.push(setSpoken(set, lookup, unit))
     exercises.set(set.exerciseId, entry)
@@ -603,6 +614,7 @@ export function workoutDetail(
   return {
     ...workoutLine(view, summary, unit),
     note: workout.note,
+    inProgress: workout.endedAt === null,
     prList,
     exercises: [...exercises.values()],
   }

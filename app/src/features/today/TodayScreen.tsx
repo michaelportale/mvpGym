@@ -28,6 +28,7 @@ export function TodayScreen() {
   const view = useView()
   const nav = useNav()
   const start = useStartSession()
+  const sessionStore = useSessionStore()
   const ctx = useHomeCtx()
   const home = homeView(view, ctx)
   const [error, setError] = useState<string | null>(null)
@@ -101,6 +102,7 @@ export function TodayScreen() {
                           tapChip(host.engine, home, chip.routineId, {
                             now: deviceNow,
                             newId: newRowId,
+                            store: sessionStore,
                           }).status === 'started',
                       ),
                     )

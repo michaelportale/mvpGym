@@ -169,3 +169,15 @@ export function editorEntry(
   const entry = { load: editedLoad(start.load, state.load, unit), reps: state.reps }
   return state.rirTouched ? { ...entry, rir: state.rir } : entry
 }
+
+export type EditorButton = 'save' | 'markNotDone' | 'complete' | 'keepDraft'
+
+/**
+ * The editor's main buttons (Delete set is always there). `history`: a set of a finished workout
+ * (Progress) is only corrected or deleted. Mark not done then Done would date it today, and a
+ * draft has no session to live in.
+ */
+export function editorActions(done: boolean, mode: 'session' | 'history'): EditorButton[] {
+  if (mode === 'history') return ['save']
+  return done ? ['save', 'markNotDone'] : ['complete', 'keepDraft']
+}
