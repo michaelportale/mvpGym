@@ -101,11 +101,10 @@ export function createExpoHealth(): HealthPort | null {
     },
 
     async deleteAllOwn() {
-      const filter = own({
-        withMetadataKey: SYNC_ID,
-        operatorType: ComparisonPredicateOperator.beginsWith,
-        value: SYNC_ID_PREFIX,
-      })
+      // Every object this app writes has an mvpgym- sync id, so "own source with a sync id" is
+      // the same set. Not BEGINSWITH: HealthKit raises on it in a delete predicate and the app
+      // terminates (seen on the iOS 26.5 simulator).
+      const filter = own({ withMetadataKey: SYNC_ID })
       await HealthKit.deleteObjects(WORKOUT, filter)
       await HealthKit.deleteObjects(BODY_MASS, filter)
     },
