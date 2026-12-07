@@ -2197,11 +2197,21 @@ function dropLocal(store: SessionStore | undefined, workoutId: string): void {
 }
 
 /**
+ * True when an editor is open on a set that no longer exists. A `gone` result closes the editor
+ * only then: an undo that is gone for other rows leaves an editor on another set open.
+ */
+export function editorSetGone(view: RowReader, editingSetId: string | null): boolean {
+  return editingSetId !== null && view.read('sets', editingSetId) === undefined
+}
+
+/**
  * Forgets device-local records (drafts, swaps, blocks, layout, ...) of workouts no longer in the
  * replica: deleted on another device, by an agent, or by a history reset. Best effort.
  */
-export function forgetGoneWorkouts(view: RowReader, store: SessionStore): void {
+export function forgetGoneWorkouts(engine: Pick<SyncEngine, 'view'>, store: SessionStore): void {
   try {
+    // The engine's view now, never a render's: a workout started since then is not gone.
+    const view = engine.view()
     const gone = store.workoutIds().filter((id) => view.read('workouts', id) === undefined)
     if (gone.length === 0) return
     store.transaction(() => {

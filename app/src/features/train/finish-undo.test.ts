@@ -5,6 +5,7 @@ import {
   completeSet,
   deleteSet,
   discardWorkout,
+  editorSetGone,
   editSet,
   FINISH_UNDO_MS,
   finishWorkout,
@@ -283,12 +284,40 @@ describe('local session records after a finish', () => {
       notSaved: false,
       updatedAtMs: 1,
     })
-    forgetGoneWorkouts(s.engine.view(), s.store)
+    forgetGoneWorkouts(s.engine, s.store)
     expect(s.store.workoutIds().sort()).toEqual([s.workoutId, other].sort())
     // Deleted by a sync or an agent: its blocks and drafts go.
     s.engine.mutate('deleteWorkout', { id: s.workoutId })
-    forgetGoneWorkouts(s.engine.view(), s.store)
+    forgetGoneWorkouts(s.engine, s.store)
     expect(s.store.workoutIds()).toEqual([other])
     expect(s.store.setBlocks(s.workoutId).size).toBe(0)
+  })
+})
+
+describe('local records and the current view', () => {
+  it('the sweep reads the engine now, so a workout started after a view was taken is kept', () => {
+    const s = onDb()
+    // What a held-still render saw (useView pauses off screen): no workouts at all.
+    const stale = { view: () => ({ read: () => undefined, list: () => [] }) }
+    const { routineId } = routine(s.engine, [{ exerciseId: SQUAT, sets: 2 }])
+    const workoutId = startFromRoutine(s.engine, routineId, {
+      now: () => at('18:30:00'),
+      newId,
+      store: s.store,
+    })
+    forgetGoneWorkouts(s.engine, s.store)
+    expect(s.store.setBlocks(workoutId).size).toBe(2)
+    // The same sweep against the stale view would forget it: the reason it reads the engine.
+    forgetGoneWorkouts(stale as never, s.store)
+    expect(s.store.setBlocks(workoutId).size).toBe(0)
+  })
+
+  it('a gone undo closes the editor only when the editor set itself is gone', () => {
+    const s = session()
+    const [a, b] = s.ids as [string, string]
+    expect(editorSetGone(s.engine.view(), null)).toBe(false)
+    expect(editorSetGone(s.engine.view(), a)).toBe(false)
+    expect(deleteSet(s.engine, b, opts(s)).status).toBe('saved')
+    expect(editorSetGone(s.engine.view(), b)).toBe(true)
   })
 })
