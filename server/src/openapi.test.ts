@@ -340,8 +340,39 @@ describe('OpenAPI', () => {
         '/v1/friends/accept',
         '/v1/friends/{id}',
         '/v1/friends/cards',
+        '/v1/whoop/status',
+        '/v1/whoop/connect',
+        '/v1/whoop/callback',
+        '/v1/whoop/disconnect',
+        '/v1/whoop/days',
       ].sort(),
     )
+  })
+
+  it('documents the WHOOP routes as session-only, with a public HTML callback', () => {
+    const paths = openApi(false).paths as Record<
+      string,
+      Record<
+        string,
+        { security: unknown; responses: Record<number, unknown>; description?: string }
+      >
+    >
+    for (const [path, method] of [
+      ['/v1/whoop/status', 'get'],
+      ['/v1/whoop/connect', 'post'],
+      ['/v1/whoop/disconnect', 'post'],
+      ['/v1/whoop/days', 'get'],
+    ] as const) {
+      const op = paths[path]?.[method]
+      expect(op?.security, path).toEqual(secure)
+      expect(op?.responses[403], path).toBeDefined()
+      expect(op?.description, path).toMatch(/no agent token scope reaches WHOOP/)
+    }
+    const callback = paths['/v1/whoop/callback']?.get
+    expect(callback?.security).toEqual([])
+    expect(callback?.responses[200]).toMatchObject({ content: { 'text/html': expect.anything() } })
+    expect(paths['/v1/whoop/days']?.get?.responses[502]).toBeDefined()
+    expect(paths['/v1/whoop/connect']?.post?.responses[503]).toBeDefined()
   })
 
   it('documents the exercise stills route as a protected JPEG download', () => {

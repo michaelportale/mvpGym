@@ -52,6 +52,7 @@ export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
   'audit:read',
   'friends:manage',
   'friend_card:read',
+  'whoop:manage',
 ])
 
 /** Deleting workouts or sets also needs `workouts:delete`, which a token holds only if granted. */

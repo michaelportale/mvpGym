@@ -1,0 +1,797 @@
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createApp } from './app.ts'
+import { listAudit } from './audit.ts'
+import { createAuth, TOKEN_SCOPES } from './auth.ts'
+import { openDatabase } from './db.ts'
+import { createTokens } from './tokens.ts'
+import {
+  joinDays,
+  localDate,
+  openSecret,
+  parseVaultKey,
+  sealSecret,
+  vaultKeyId,
+  WHOOP_API,
+  WHOOP_SCOPES,
+  WHOOP_TOKEN_URL,
+  type WhoopConfig,
+  type WhoopTransport,
+  whoopConfigFrom,
+} from './whoop.ts'
+
+const KEY_B64 = randomBytes(32).toString('base64')
+const KEY = parseVaultKey(KEY_B64)
+const CONFIG: WhoopConfig = {
+  clientId: 'test-client',
+  clientSecret: 'test-client-secret',
+  redirectUri: 'https://gym.example.test/v1/whoop/callback',
+  vaultKey: KEY,
+}
+const START = Date.parse('2026-12-07T12:00:00.000Z')
+const ALL_SCOPES = WHOOP_SCOPES.join(' ')
+
+// ---- Fake WHOOP -------------------------------------------------------------------------------
+
+interface Call {
+  url: string
+  method: string
+  form: URLSearchParams | null
+  bearer: string | null
+}
+
+type Handler = (call: Call) => Response | Promise<Response>
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+/** A WHOOP that issues numbered tokens, rotates refresh tokens and accepts only the live access. */
+function fakeWhoop() {
+  let n = 0
+  const state = {
+    live: new Set<string>(),
+    refreshable: new Set<string>(),
+    calls: [] as Call[],
+    records: {
+      cycle: [] as unknown[],
+      recovery: [] as unknown[],
+      'activity/sleep': [] as unknown[],
+    },
+    /** Overrides for the token endpoint and data endpoints; null uses the default. */
+    onToken: null as Handler | null,
+    onData: null as Handler | null,
+    pageSize: 25,
+  }
+  const issue = (scope = ALL_SCOPES) => {
+    n += 1
+    const access = `access-${n}`
+    const refresh = `refresh-${n}`
+    state.live.add(access)
+    state.refreshable.add(refresh)
+    return {
+      access_token: access,
+      refresh_token: refresh,
+      expires_in: 3600,
+      scope,
+      token_type: 'bearer',
+    }
+  }
+  const defaultToken: Handler = (call) => {
+    const grant = call.form?.get('grant_type')
+    if (call.form?.get('client_id') !== CONFIG.clientId)
+      return json(401, { error: 'invalid_client' })
+    if (call.form?.get('client_secret') !== CONFIG.clientSecret)
+      return json(401, { error: 'invalid_client' })
+    if (grant === 'authorization_code') {
+      if (call.form?.get('code') !== 'good-code') return json(400, { error: 'invalid_grant' })
+      if (call.form?.get('redirect_uri') !== CONFIG.redirectUri)
+        return json(400, { error: 'invalid_grant' })
+      return json(200, issue())
+    }
+    if (grant === 'refresh_token') {
+      const old = call.form?.get('refresh_token') ?? ''
+      if (!state.refreshable.delete(old)) return json(400, { error: 'invalid_grant' })
+      if (call.form?.get('scope') !== 'offline') return json(400, { error: 'invalid_scope' })
+      return json(200, issue())
+    }
+    return json(400, { error: 'unsupported_grant_type' })
+  }
+  const defaultData: Handler = (call) => {
+    if (call.bearer === null || !state.live.has(call.bearer)) return json(401, {})
+    const url = new URL(call.url)
+    const path = url.pathname.slice(new URL(WHOOP_API).pathname.length)
+    if (call.method === 'DELETE' && path === 'user/access')
+      return new Response(null, { status: 204 })
+    const all = state.records[path as keyof typeof state.records]
+    if (!all) return json(404, {})
+    const offset = Number(url.searchParams.get('nextToken') ?? 0)
+    const page = all.slice(offset, offset + state.pageSize)
+    const next = offset + state.pageSize < all.length ? String(offset + state.pageSize) : undefined
+    return json(200, { records: page, ...(next && { next_token: next }) })
+  }
+  const transport: WhoopTransport = async (url, init) => {
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+    expect(init.redirect).toBe('error')
+    const headers = new Headers(init.headers)
+    const bearer = /^Bearer (.+)$/.exec(headers.get('authorization') ?? '')?.[1] ?? null
+    const call: Call = {
+      url,
+      method: String(init.method),
+      form: typeof init.body === 'string' ? new URLSearchParams(init.body) : null,
+      bearer,
+    }
+    state.calls.push(call)
+    if (url === WHOOP_TOKEN_URL) return (state.onToken ?? defaultToken)(call)
+    if (url.startsWith(WHOOP_API)) return (state.onData ?? defaultData)(call)
+    throw new Error(`unexpected URL ${url}`)
+  }
+  return { state, transport, issue, defaultToken, defaultData }
+}
+
+// ---- Harness ----------------------------------------------------------------------------------
+
+let dir: string
+let db: DatabaseSync
+let server: Server
+let base: string
+let clock: number
+let whoop: ReturnType<typeof fakeWhoop>
+let alice: string
+let bob: string
+let agent: string
+let aliceId: string
+let bobId: string
+
+async function start(config: WhoopConfig | null = CONFIG) {
+  server = createApp({
+    db,
+    version: 'test',
+    whoop: { config, transport: whoop.transport, now: () => clock },
+  })
+  await new Promise<void>((resolve) => server.listen(0, resolve))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'gym-whoop-'))
+  db = openDatabase(join(dir, 'app.db'))
+  clock = START
+  whoop = fakeWhoop()
+  const insert = db.prepare(
+    "INSERT INTO users (id, login, display_name, unit, created_at) VALUES (?, ?, ?, 'kg', ?)",
+  )
+  aliceId = '019adc00-0000-7000-8000-000000000001'
+  bobId = '019adc00-0000-7000-8000-000000000002'
+  insert.run(aliceId, 'alice', 'Alice', new Date(START).toISOString())
+  insert.run(bobId, 'bob', 'Bob', new Date(START).toISOString())
+  const auth = createAuth(db)
+  alice = auth.issueSession(aliceId, 'Phone').token
+  bob = auth.issueSession(bobId, 'Phone').token
+  const session = auth.authenticate(alice)
+  agent = createTokens(db).create(session, {
+    name: 'coach',
+    scopes: [...TOKEN_SCOPES],
+    expiresInDays: 30,
+  }).token
+  await start()
+})
+
+afterEach(async () => {
+  await new Promise((resolve) => server.close(resolve))
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+async function call(method: string, path: string, token?: string | null) {
+  const headers: Record<string, string> = {}
+  if (token) headers.authorization = `Bearer ${token}`
+  const res = await fetch(`${base}${path}`, { method, headers, redirect: 'manual' })
+  const text = await res.text()
+  const type = res.headers.get('content-type') ?? ''
+  return {
+    status: res.status,
+    headers: res.headers,
+    text,
+    body: type.startsWith('application/json') && text ? JSON.parse(text) : null,
+  }
+}
+
+async function connectUrl(token = alice): Promise<URL> {
+  const res = await call('POST', '/v1/whoop/connect', token)
+  expect(res.status).toBe(200)
+  return new URL(res.body.url)
+}
+
+async function land(state: string | null, extra: Record<string, string> = { code: 'good-code' }) {
+  const query = new URLSearchParams(extra)
+  if (state !== null) query.set('state', state)
+  return call('GET', `/v1/whoop/callback?${query}`)
+}
+
+async function connect(token = alice) {
+  const url = await connectUrl(token)
+  const res = await land(url.searchParams.get('state'))
+  expect(res.status).toBe(200)
+}
+
+function storedSecret(userId = aliceId) {
+  const row = db.prepare('SELECT * FROM whoop_tokens WHERE user_id = ?').get(userId)
+  if (!row) return null
+  return openSecret(KEY, userId, {
+    nonce: row.nonce as Uint8Array,
+    ciphertext: row.ciphertext as Uint8Array,
+    tag: row.tag as Uint8Array,
+    keyId: String(row.key_id),
+  })
+}
+
+const kinds = (userId = aliceId) =>
+  listAudit(db, userId, 50)
+    .filter((e) => e.kind.startsWith('whoop.'))
+    .map((e) => [e.kind, e.detail])
+    .reverse()
+
+const tokenCalls = () => whoop.state.calls.filter((c) => c.url === WHOOP_TOKEN_URL)
+const DAYS = '/v1/whoop/days?from=2026-12-06&to=2026-12-07'
+
+// ---- Vault ------------------------------------------------------------------------------------
+
+describe('token vault', () => {
+  const secret = { access: 'a', refresh: 'r', scope: ALL_SCOPES }
+
+  it('round-trips with a fresh nonce each time and names the key by its hash prefix', () => {
+    const one = sealSecret(KEY, aliceId, secret)
+    const two = sealSecret(KEY, aliceId, secret)
+    expect(one.nonce).toHaveLength(12)
+    expect(one.tag).toHaveLength(16)
+    expect(Buffer.from(one.nonce).equals(Buffer.from(two.nonce))).toBe(false)
+    expect(one.keyId).toMatch(/^[0-9a-f]{8}$/)
+    expect(one.keyId).toBe(vaultKeyId(KEY))
+    expect(openSecret(KEY, aliceId, one)).toEqual(secret)
+    expect(Buffer.from(one.ciphertext).toString('utf8')).not.toContain('refresh')
+  })
+
+  it('detects tampering with the ciphertext, tag or nonce, and a row moved to another user', () => {
+    const sealed = sealSecret(KEY, aliceId, secret)
+    const flip = (bytes: Uint8Array) => {
+      const copy = Buffer.from(bytes)
+      copy[0] = (copy[0] ?? 0) ^ 1
+      return copy
+    }
+    expect(openSecret(KEY, aliceId, { ...sealed, ciphertext: flip(sealed.ciphertext) })).toBeNull()
+    expect(openSecret(KEY, aliceId, { ...sealed, tag: flip(sealed.tag) })).toBeNull()
+    expect(openSecret(KEY, aliceId, { ...sealed, nonce: flip(sealed.nonce) })).toBeNull()
+    expect(openSecret(KEY, aliceId, { ...sealed, tag: sealed.tag.subarray(0, 4) })).toBeNull()
+    expect(openSecret(KEY, bobId, sealed)).toBeNull()
+  })
+
+  it('refuses a different key, even one given the same key id', () => {
+    const sealed = sealSecret(KEY, aliceId, secret)
+    const other = randomBytes(32)
+    expect(openSecret(other, aliceId, sealed)).toBeNull()
+    expect(openSecret(other, aliceId, { ...sealed, keyId: vaultKeyId(other) })).toBeNull()
+  })
+
+  it('accepts only 32 bytes of standard base64', () => {
+    expect(parseVaultKey(KEY_B64)).toHaveLength(32)
+    for (const bad of [
+      '',
+      randomBytes(16).toString('base64'),
+      randomBytes(33).toString('base64'),
+      randomBytes(32).toString('base64url'),
+      `${KEY_B64.slice(0, -1)}`,
+    ])
+      expect(() => parseVaultKey(bad)).toThrow(RangeError)
+  })
+})
+
+describe('configuration', () => {
+  const env = {
+    WHOOP_CLIENT_ID: 'id',
+    WHOOP_CLIENT_SECRET: 'secret',
+    WHOOP_REDIRECT_URI: 'https://gym.example.test/v1/whoop/callback',
+    GYM_NEXT_VAULT_KEY: KEY_B64,
+  }
+
+  it('is off with the missing names when incomplete, and validated when complete', () => {
+    expect(whoopConfigFrom({})).toEqual({
+      config: null,
+      missing: [
+        'WHOOP_CLIENT_ID',
+        'WHOOP_CLIENT_SECRET',
+        'WHOOP_REDIRECT_URI',
+        'GYM_NEXT_VAULT_KEY',
+      ],
+    })
+    expect(whoopConfigFrom({ ...env, GYM_NEXT_VAULT_KEY: undefined }).missing).toEqual([
+      'GYM_NEXT_VAULT_KEY',
+    ])
+    expect(whoopConfigFrom(env).config).toMatchObject({
+      clientId: 'id',
+      redirectUri: env.WHOOP_REDIRECT_URI,
+    })
+    expect(() => whoopConfigFrom({ ...env, GYM_NEXT_VAULT_KEY: 'short' })).toThrow(RangeError)
+    for (const uri of [
+      'http://gym.example.test/v1/whoop/callback',
+      'https://gym.example.test/elsewhere',
+      'https://gym.example.test/v1/whoop/callback?x=1',
+      'not a url',
+    ])
+      expect(() => whoopConfigFrom({ ...env, WHOOP_REDIRECT_URI: uri })).toThrow(RangeError)
+    expect(
+      whoopConfigFrom({ ...env, WHOOP_REDIRECT_URI: 'http://localhost:3000/v1/whoop/callback' })
+        .config,
+    ).not.toBeNull()
+  })
+})
+
+// ---- Routes -----------------------------------------------------------------------------------
+
+describe('WHOOP routes', () => {
+  it('rejects an agent token on every WHOOP route, whatever scopes it holds', async () => {
+    for (const [method, path] of [
+      ['GET', '/v1/whoop/status'],
+      ['POST', '/v1/whoop/connect'],
+      ['POST', '/v1/whoop/disconnect'],
+      ['GET', DAYS],
+    ] as const) {
+      const res = await call(method, path, agent)
+      expect(res.status, path).toBe(403)
+      expect(res.body).toEqual({ error: 'forbidden', scope: 'whoop:manage' })
+      expect((await call(method, path)).status, path).toBe(401)
+    }
+    expect(TOKEN_SCOPES.some((scope) => scope.includes('whoop'))).toBe(false)
+    // The agent's token must not stand in for the owner's session at the callback either.
+    const res = await land('x'.repeat(43))
+    expect(res.status).toBe(400)
+    expect(whoop.state.calls).toEqual([])
+  })
+
+  it('answers 503 whoop_not_configured when settings are incomplete, and everything else works', async () => {
+    await new Promise((resolve) => server.close(resolve))
+    await start(null)
+    expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
+      connected: false,
+      configured: false,
+    })
+    for (const [method, path] of [
+      ['POST', '/v1/whoop/connect'],
+      ['POST', '/v1/whoop/disconnect'],
+      ['GET', DAYS],
+    ] as const) {
+      const res = await call(method, path, alice)
+      expect(res.status, path).toBe(503)
+      expect(res.body).toEqual({ error: 'whoop_not_configured' })
+    }
+    const page = await land('x'.repeat(43))
+    expect(page.status).toBe(503)
+    expect(page.headers.get('content-type')).toMatch(/^text\/html/)
+    expect((await call('GET', '/v1/catalogue', alice)).status).toBe(200)
+    expect((await call('GET', '/health')).status).toBe(200)
+    expect(whoop.state.calls).toEqual([])
+  })
+
+  it('builds the authorize URL with the scopes and a fresh 256-bit state', async () => {
+    const url = await connectUrl()
+    expect(url.origin + url.pathname).toBe('https://api.prod.whoop.com/oauth/oauth2/auth')
+    expect(url.searchParams.get('response_type')).toBe('code')
+    expect(url.searchParams.get('client_id')).toBe(CONFIG.clientId)
+    expect(url.searchParams.get('redirect_uri')).toBe(CONFIG.redirectUri)
+    expect(url.searchParams.get('scope')).toBe(
+      'read:sleep read:recovery read:cycles read:workout offline',
+    )
+    expect(url.searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(url.href).not.toContain(CONFIG.clientSecret)
+    expect((await connectUrl()).searchParams.get('state')).not.toBe(url.searchParams.get('state'))
+    expect(await call('GET', '/v1/whoop/status', alice)).toMatchObject({
+      body: { connected: false, configured: true },
+    })
+  })
+
+  it('connects: exchanges the code, stores encrypted tokens, audits, shows a fixed page', async () => {
+    const url = await connectUrl()
+    const res = await land(url.searchParams.get('state'))
+    expect(res.status).toBe(200)
+    expect(res.text).toContain('WHOOP connected')
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'none'")
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+    for (const secret of ['access-1', 'refresh-1', 'good-code', aliceId, CONFIG.clientSecret])
+      expect(res.text).not.toContain(secret)
+    const [exchange] = tokenCalls()
+    expect(Object.fromEntries(exchange?.form ?? [])).toEqual({
+      grant_type: 'authorization_code',
+      code: 'good-code',
+      redirect_uri: CONFIG.redirectUri,
+      client_id: CONFIG.clientId,
+      client_secret: CONFIG.clientSecret,
+    })
+    expect(storedSecret()).toEqual({ access: 'access-1', refresh: 'refresh-1', scope: ALL_SCOPES })
+    const raw = db.prepare('SELECT * FROM whoop_tokens').get() as Record<string, unknown>
+    expect(Buffer.from(raw.ciphertext as Uint8Array).toString('latin1')).not.toContain('access-1')
+    expect(raw.key_id).toBe(vaultKeyId(KEY))
+    expect(raw.expires_at).toBe(new Date(START + 3600_000).toISOString())
+    expect(kinds()).toEqual([['whoop.connected', {}]])
+    expect((await call('GET', '/v1/whoop/status', alice)).body).toEqual({
+      connected: true,
+      configured: true,
+    })
+    expect((await call('GET', '/v1/whoop/status', bob)).body.connected).toBe(false)
+  })
+
+  it('refuses a replayed state', async () => {
+    const state = (await connectUrl()).searchParams.get('state')
+    expect((await land(state)).status).toBe(200)
+    const replay = await land(state)
+    expect(replay.status).toBe(400)
+    expect(replay.text).toContain('expired or was already used')
+    expect(tokenCalls()).toHaveLength(1)
+  })
+
+  it('refuses an expired state, auditing only a reason code', async () => {
+    const state = (await connectUrl()).searchParams.get('state')
+    clock += 10 * 60 * 1000
+    const res = await land(state)
+    expect(res.status).toBe(400)
+    expect(tokenCalls()).toHaveLength(0)
+    expect(kinds()).toEqual([['whoop.connect_failed', { reason: 'expired_state' }]])
+    expect(storedSecret()).toBeNull()
+  })
+
+  it('binds a state to the account that asked for it', async () => {
+    const aliceState = (await connectUrl(alice)).searchParams.get('state')
+    const bobState = (await connectUrl(bob)).searchParams.get('state')
+    expect((await land(aliceState)).status).toBe(200)
+    expect(storedSecret(aliceId)).not.toBeNull()
+    expect(storedSecret(bobId)).toBeNull()
+    expect((await call('GET', '/v1/whoop/status', bob)).body.connected).toBe(false)
+    // Bob's own state still works, and stores Bob's tokens under Bob only.
+    expect((await land(bobState)).status).toBe(200)
+    expect(storedSecret(bobId)?.access).toBe('access-2')
+    expect(storedSecret(aliceId)?.access).toBe('access-1')
+    expect(kinds(bobId)).toEqual([['whoop.connected', {}]])
+  })
+
+  it('refuses unknown, malformed or duplicated states without calling WHOOP', async () => {
+    const state = (await connectUrl()).searchParams.get('state') ?? ''
+    for (const query of [
+      '',
+      '?code=good-code',
+      '?state=short&code=good-code',
+      `?state=${'A'.repeat(43)}&code=good-code`,
+      `?state=${state}&state=${state}&code=good-code`,
+    ])
+      expect((await call('GET', `/v1/whoop/callback${query}`)).status, query).toBe(400)
+    expect(tokenCalls()).toHaveLength(0)
+  })
+
+  it('reports a denied authorization and a failed code exchange without storing anything', async () => {
+    const denied = await land((await connectUrl()).searchParams.get('state'), {
+      error: 'access_denied',
+      error_description: '<script>alert(1)</script>',
+    })
+    expect(denied.status).toBe(400)
+    expect(denied.text).not.toContain('script')
+    const bad = await land((await connectUrl()).searchParams.get('state'), { code: 'bad-code' })
+    expect(bad.status).toBe(502)
+    whoop.state.onToken = () => json(500, { error: 'server_error', detail: 'upstream-secret-text' })
+    const down = await land((await connectUrl()).searchParams.get('state'))
+    expect(down.status).toBe(502)
+    expect(down.text).not.toContain('upstream-secret-text')
+    whoop.state.onToken = () => Promise.reject(new TypeError('network down'))
+    expect((await land((await connectUrl()).searchParams.get('state'))).status).toBe(502)
+    whoop.state.onToken = () => json(200, whoop.issue('read:sleep offline'))
+    expect((await land((await connectUrl()).searchParams.get('state'))).status).toBe(502)
+    expect(storedSecret()).toBeNull()
+    expect(kinds()).toEqual([
+      ['whoop.connect_failed', { reason: 'denied' }],
+      ['whoop.connect_failed', { reason: 'exchange_failed' }],
+      ['whoop.connect_failed', { reason: 'exchange_failed' }],
+      ['whoop.connect_failed', { reason: 'exchange_failed' }],
+      ['whoop.connect_failed', { reason: 'missing_scope' }],
+    ])
+  })
+
+  it('keeps at most five pending states per account', async () => {
+    const states = []
+    for (let i = 0; i < 6; i++) states.push((await connectUrl()).searchParams.get('state'))
+    expect((await land(states[0] ?? null)).status).toBe(400)
+    expect((await land(states[5] ?? null)).status).toBe(200)
+  })
+
+  it('disconnects: revokes upstream, deletes the row and audits; always deletes locally', async () => {
+    await connect()
+    const res = await call('POST', '/v1/whoop/disconnect', alice)
+    expect(res.status).toBe(204)
+    const revoke = whoop.state.calls.at(-1)
+    expect(revoke).toMatchObject({
+      url: `${WHOOP_API}user/access`,
+      method: 'DELETE',
+      bearer: 'access-1',
+    })
+    expect(storedSecret()).toBeNull()
+    expect(kinds().at(-1)).toEqual(['whoop.disconnected', {}])
+
+    await connect()
+    whoop.state.onData = () => Promise.reject(new TypeError('network down'))
+    expect((await call('POST', '/v1/whoop/disconnect', alice)).status).toBe(204)
+    expect(db.prepare('SELECT count(*) AS n FROM whoop_tokens').get()?.n).toBe(0)
+    expect((await call('GET', '/v1/whoop/status', alice)).body.connected).toBe(false)
+  })
+})
+
+// ---- Refresh and data -------------------------------------------------------------------------
+
+describe('WHOOP refresh and days', () => {
+  it('refreshes an expiring token and persists the rotated pair before using it', async () => {
+    await connect()
+    clock += 3600_000 - 30_000 // within a minute of expiry
+    let storedWhenUsed: unknown = 'not called'
+    whoop.state.onData = (c) => {
+      if (c.bearer === 'access-2') storedWhenUsed = storedSecret()
+      return whoop.defaultData(c)
+    }
+    const res = await call('GET', DAYS, alice)
+    expect(res.status).toBe(200)
+    expect(storedWhenUsed).toEqual({ access: 'access-2', refresh: 'refresh-2', scope: ALL_SCOPES })
+    const refresh = tokenCalls()[1]
+    expect(Object.fromEntries(refresh?.form ?? [])).toMatchObject({
+      grant_type: 'refresh_token',
+      refresh_token: 'refresh-1',
+      scope: 'offline',
+    })
+    expect(db.prepare('SELECT expires_at FROM whoop_tokens').get()?.expires_at).toBe(
+      new Date(clock + 3600_000).toISOString(),
+    )
+  })
+
+  it('runs one refresh for concurrent requests', async () => {
+    await connect()
+    clock += 2 * 3600_000
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    whoop.state.onToken = async (c) => {
+      await gate
+      return whoop.defaultToken(c)
+    }
+    const pending = Promise.all([1, 2, 3, 4].map(() => call('GET', DAYS, alice)))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    const results = await pending
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200])
+    expect(tokenCalls().filter((c) => c.form?.get('grant_type') === 'refresh_token')).toHaveLength(
+      1,
+    )
+    expect(storedSecret()?.refresh).toBe('refresh-2')
+  })
+
+  it('on a 401 refreshes once and retries once', async () => {
+    await connect()
+    whoop.state.live.delete('access-1') // WHOOP revoked the access token early
+    const res = await call('GET', DAYS, alice)
+    expect(res.status).toBe(200)
+    const bearers = whoop.state.calls
+      .filter((c) => c.url.startsWith(WHOOP_API))
+      .map((c) => c.bearer)
+    expect(bearers[0]).toBe('access-1')
+    expect(bearers.slice(1).every((b) => b === 'access-2')).toBe(true)
+    expect(tokenCalls()).toHaveLength(2)
+
+    // A second 401 after the retry is unavailable, not an endless loop.
+    whoop.state.onData = () => json(401, {})
+    const again = await call('GET', DAYS, alice)
+    expect(again.status).toBe(502)
+    expect(again.body).toEqual({ error: 'whoop_unavailable' })
+    expect(tokenCalls()).toHaveLength(3)
+    expect(whoop.state.calls.filter((c) => c.url.startsWith(WHOOP_API)).length).toBe(
+      bearers.length + 2,
+    )
+  })
+
+  it('invalid_grant deletes the tokens, audits and reports disconnected', async () => {
+    await connect()
+    whoop.state.refreshable.clear()
+    clock += 2 * 3600_000
+    const res = await call('GET', DAYS, alice)
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual({ error: 'whoop_not_connected' })
+    expect(storedSecret()).toBeNull()
+    expect(kinds().at(-1)).toEqual(['whoop.refresh_revoked', {}])
+    expect((await call('GET', '/v1/whoop/status', alice)).body.connected).toBe(false)
+  })
+
+  it('keeps the tokens on a 5xx or network failure and answers 502', async () => {
+    await connect()
+    clock += 2 * 3600_000
+    whoop.state.onToken = () => json(503, { error: 'temporarily_unavailable' })
+    expect(await call('GET', DAYS, alice)).toMatchObject({
+      status: 502,
+      body: { error: 'whoop_unavailable' },
+    })
+    whoop.state.onToken = () => Promise.reject(new TypeError('timeout'))
+    expect((await call('GET', DAYS, alice)).status).toBe(502)
+    // A non-invalid_grant 4xx (a client misconfiguration) keeps them too.
+    whoop.state.onToken = () => json(401, { error: 'invalid_client' })
+    expect((await call('GET', DAYS, alice)).status).toBe(502)
+    expect(storedSecret()?.refresh).toBe('refresh-1')
+    whoop.state.onToken = null
+    clock = START
+    whoop.state.onData = () => json(500, { leaked: 'upstream-secret-text' })
+    const data = await call('GET', DAYS, alice)
+    expect(data.status).toBe(502)
+    expect(data.text).not.toContain('upstream-secret-text')
+    expect(storedSecret()?.refresh).toBe('refresh-1')
+  })
+
+  it('answers 409 when not connected and 400 for a bad range', async () => {
+    expect((await call('GET', DAYS, alice)).body).toEqual({ error: 'whoop_not_connected' })
+    await connect()
+    for (const query of [
+      '',
+      '?from=2026-12-01',
+      '?from=2026-12-07&to=2026-12-01',
+      '?from=2026-11-01&to=2026-12-02',
+      '?from=2026-02-30&to=2026-03-01',
+      '?from=2026-12-01&to=2026-12-02&x=1',
+      '?from=2026-12-01&from=2026-12-01&to=2026-12-02',
+    ])
+      expect((await call('GET', `/v1/whoop/days${query}`, alice)).status, query).toBe(400)
+    expect((await call('GET', '/v1/whoop/days?from=2026-11-01&to=2026-12-01', alice)).status).toBe(
+      200,
+    )
+  })
+
+  it('joins cycles, recoveries and sleeps across pages, with nulls for missing values', async () => {
+    await connect()
+    whoop.state.pageSize = 1
+    const hour = 3_600_000
+    whoop.state.records.cycle = [
+      {
+        id: 2,
+        start: '2026-12-07T04:00:00.000Z',
+        end: null,
+        timezone_offset: '-05:00',
+        score_state: 'SCORED',
+        score: { strain: 4.2 },
+      },
+      {
+        id: 1,
+        start: '2026-12-06T04:30:00.000Z',
+        end: '2026-12-07T04:00:00.000Z',
+        timezone_offset: '-05:00',
+        score_state: 'SCORED',
+        score: { strain: 13.6 },
+      },
+    ]
+    whoop.state.records.recovery = [
+      {
+        cycle_id: 2,
+        sleep_id: 'sleep-2',
+        score_state: 'SCORED',
+        score: { recovery_score: 0, hrv_rmssd_milli: 41.5, resting_heart_rate: 52 },
+      },
+      { cycle_id: 1, sleep_id: 'sleep-1', score_state: 'PENDING_SCORE' },
+    ]
+    whoop.state.records['activity/sleep'] = [
+      {
+        id: 'sleep-2',
+        cycle_id: 2,
+        nap: false,
+        start: '2026-12-07T04:00:00.000Z',
+        end: '2026-12-07T12:00:00.000Z',
+        timezone_offset: '-05:00',
+        score_state: 'SCORED',
+        score: {
+          sleep_performance_percentage: 88,
+          stage_summary: {
+            total_light_sleep_time_milli: 4 * hour,
+            total_slow_wave_sleep_time_milli: 1.5 * hour,
+            total_rem_sleep_time_milli: 1.5 * hour,
+          },
+        },
+      },
+      {
+        id: 'sleep-1',
+        cycle_id: 1,
+        nap: false,
+        start: '2026-12-06T04:30:00.000Z',
+        end: '2026-12-06T11:00:00.000Z',
+        timezone_offset: '-05:00',
+        score_state: 'SCORED',
+        score: { sleep_performance_percentage: 70, stage_summary: {} },
+      },
+    ]
+    const res = await call('GET', '/v1/whoop/days?from=2026-12-05&to=2026-12-07', alice)
+    expect(res.status).toBe(200)
+    expect(res.body.days).toEqual([
+      {
+        date: '2026-12-05',
+        recoveryScore: null,
+        hrvMs: null,
+        restingHr: null,
+        sleepPerformance: null,
+        sleepHours: null,
+        strain: null,
+      },
+      {
+        date: '2026-12-06',
+        recoveryScore: null,
+        hrvMs: null,
+        restingHr: null,
+        sleepPerformance: 70,
+        sleepHours: null,
+        strain: 13.6,
+      },
+      {
+        date: '2026-12-07',
+        recoveryScore: 0,
+        hrvMs: 41.5,
+        restingHr: 52,
+        sleepPerformance: 88,
+        sleepHours: 7,
+        strain: 4.2,
+      },
+    ])
+    const recoveryPages = whoop.state.calls.filter((c) => c.url.includes('/recovery?'))
+    expect(recoveryPages).toHaveLength(2)
+    const first = new URL(recoveryPages[0]?.url ?? '').searchParams
+    expect(first.get('start')).toBe('2026-12-03T00:00:00.000Z')
+    expect(first.get('end')).toBe('2026-12-09T00:00:00.000Z')
+    expect(new URL(recoveryPages[1]?.url ?? '').searchParams.get('nextToken')).toBe('1')
+  })
+
+  it('gives up on a pagination loop instead of spinning', async () => {
+    await connect()
+    whoop.state.onData = () => json(200, { records: [], next_token: 'same' })
+    expect((await call('GET', DAYS, alice)).status).toBe(502)
+  })
+})
+
+describe('day join', () => {
+  it('dates a cycle by the local wake day and ignores naps', () => {
+    expect(localDate('2026-12-07T03:00:00.000Z', '-05:00')).toBe('2026-12-06')
+    expect(localDate('2026-12-07T03:00:00.000Z', 'Z')).toBe('2026-12-07')
+    expect(localDate('2026-12-07T03:00:00.000Z', 'bogus')).toBeNull()
+    const days = joinDays(
+      {
+        cycles: [{ id: 1, start: '2026-12-06T22:00:00.000Z', score_state: 'SCORED', score: {} }],
+        recoveries: [],
+        sleeps: [
+          {
+            id: 'nap',
+            cycle_id: 1,
+            nap: true,
+            start: '2026-12-06T22:00:00.000Z',
+            end: '2026-12-06T22:30:00.000Z',
+            score_state: 'SCORED',
+            score: { sleep_performance_percentage: 99 },
+          },
+          {
+            id: 'main',
+            cycle_id: 1,
+            nap: false,
+            start: '2026-12-06T23:00:00.000Z',
+            end: '2026-12-07T07:00:00.000Z',
+            timezone_offset: '+01:00',
+            score_state: 'SCORED',
+            score: { sleep_performance_percentage: 80 },
+          },
+        ],
+      },
+      '2026-12-06',
+      '2026-12-07',
+    )
+    expect(days.map((d) => [d.date, d.sleepPerformance, d.strain])).toEqual([
+      ['2026-12-06', null, null],
+      ['2026-12-07', 80, null],
+    ])
+  })
+})
