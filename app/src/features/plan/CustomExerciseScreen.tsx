@@ -181,7 +181,7 @@ export function CustomExerciseScreen({
           onPress={() => set({ perSide: !form.perSide })}
         />
         <ListRow
-          title="Weight is per hand"
+          title="Weight is per hand or side"
           value={form.loadMeans === 'each' ? 'On' : 'Off'}
           selected={form.loadMeans === 'each'}
           onPress={() => set({ loadMeans: form.loadMeans === 'each' ? 'total' : 'each' })}

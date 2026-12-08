@@ -36,8 +36,20 @@ describe('catalogue', () => {
     expect(means('Barbell_Bench_Press_-_Medium_Grip')).toBe('total')
     for (const e of CATALOGUE) {
       expect(['total', 'each']).toContain(e.loadMeans)
-      if (e.loadMeans === 'each') expect(['dumbbell', 'kettlebell']).toContain(e.equipment)
+      if (e.loadMeans === 'each')
+        expect(['dumbbell', 'kettlebell', 'machine']).toContain(e.equipment)
     }
+  })
+
+  it('plate-loaded lever machines record the load on each side, other machines the total', () => {
+    const levers = CATALOGUE.filter((e) => e.id.startsWith('Leverage_'))
+    expect(levers.map((e) => e.id)).toContain('Leverage_High_Row')
+    for (const e of levers) expect([e.id, e.loadMeans]).toEqual([e.id, 'each'])
+    const machinesEach = CATALOGUE.filter(
+      (e) => e.equipment === 'machine' && e.loadMeans === 'each',
+    )
+    expect(machinesEach.map((e) => e.id).sort()).toEqual(levers.map((e) => e.id).sort())
+    expect(exerciseById('Machine_Shoulder_Military_Press')?.loadMeans).toBe('total')
   })
 
   it('catalogue: dumbbell bilateral lifts default to each and the override list wins', () => {

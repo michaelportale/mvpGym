@@ -66,11 +66,13 @@ const SINGLE_DUMBBELL = new Set([
   'Straight-Arm_Dumbbell_Pullover',
 ])
 
-/** Whether the entered load is one implement of a pair (`each`) or the whole load. */
+/** Whether the entered load is one implement of a pair or one side of a lever (`each`) or the whole load. */
 function loadMeansFor(id: string, name: string, equipment: Equipment): LoadMeans {
   if (equipment === 'dumbbell')
     return /One[- ]Arm|Single/i.test(name) || SINGLE_DUMBBELL.has(id) ? 'total' : 'each'
   if (equipment === 'kettlebell') return /Double|Two Kettlebells/i.test(name) ? 'each' : 'total'
+  // Plate-loaded lever machines are loaded and talked about per side ("70 a side").
+  if (equipment === 'machine' && id.startsWith('Leverage_')) return 'each'
   return 'total'
 }
 

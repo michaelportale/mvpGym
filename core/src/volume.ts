@@ -16,7 +16,7 @@ export interface VolumeSet {
 export interface VolumeExercise {
   loadKind: LoadKind
   perSide: boolean
-  /** `each` means the load is per hand (two implements); absent means `total`. */
+  /** `each` means the load is per hand or per side (two implements or two sides); absent means `total`. */
   loadMeans?: 'total' | 'each'
 }
 
