@@ -2,6 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-08 — Lever machines record weight per side
+
+- The eight plate-loaded `Leverage_*` catalogue machines (high row, iso row, chest, incline, decline and shoulder press, shrug, deadlift) now record `loadMeans: each`, so a high row logged as 70 lb reads "70 lb each" and counts 140 lb toward volume, matching how they are loaded. Dumbbell pairs already worked this way; other machines still record the stack total.
+- The custom-exercise toggle reads "Weight is per hand or side".
+
 ## 2026-12-07 — Encrypted iCloud backups
 
 - The nightly backup copied plaintext SQLite snapshots (token hashes, personal workout data) to iCloud Drive. It now copies only `gym-next-<ts>.db.age`, encrypted with age to the host's public recipient; the private key stays off the host. Local snapshots stay plaintext. The script is now in the repo (`scripts/deploy/nightly-backup.sh`) and each deploy installs it. Round trip checked: encrypt, decrypt, `restore-check`.
