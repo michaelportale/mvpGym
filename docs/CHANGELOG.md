@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Step 3 run in the simulator
+
+Steps 3a to 3e were driven on an iPhone 17 Pro simulator against a local server and a test account: two gyms, a station from the machine catalogue, a routine at that station, a convention edited mid-workout, a second gym with its own station, the history filter and Progress.
+
+- Found and fixed: the strength trend compared e1RM across machines and load meanings (a move from 90 kg total on one machine to 45 kg per side on another showed "−57 kg in 8 weeks"). It now reads one machine under one meaning, from where the lift was trained last.
+- Seen and left: a set logged per side reads "each" once its station's convention is changed, because the set keeps only total or each; a routine item holds one station, so a routine used at two gyms is at its station in one of them and plans from the other gym's numbers in the rest.
+
 ## 2026-12-09 — Review fixes for step 3
 
 An independent review of steps 3a to 3e found four paths that could plan a load under one meaning and log it under another (a per-side number as a total, or the reverse). All four are fixed, each with a test that failed first.
