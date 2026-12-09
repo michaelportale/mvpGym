@@ -318,6 +318,13 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - `growthFlag` compares a week with the higher of the two before it (20% allowed) and with two
   weeks back (warn above 30%). `missedTraining` offers skip, rebuild, extend or restart after
   more than 3 missed runs or an empty week in the last two finished plan weeks.
+- `week-schedule.ts` places a week's runs and gym cardio around the owner's lifting days, which
+  are input and come back untouched. It works on whole days. Hard rule, also exported as
+  `checkWeek`: no heavy lower-body lifting on the day of, or the day before, a long or quality
+  run. Where a rule is in hours the placement carries a note instead: lift first on a shared
+  day (and leave 6 hours), leave 8 hours before tomorrow's leg session, heavy legs two days
+  before a key run. All runs are tried on all open days and the cheapest week wins; the costs
+  below the hard rule only order choices the evidence leaves open.
 
 ## Mutations and sync
 

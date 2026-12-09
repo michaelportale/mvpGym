@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Weekly scheduler in core (step 7b)
+
+`week-schedule.ts` places runs and gym cardio around fixed lifting days: no heavy legs on the day of or before a long or quality run, lift first on a shared day, and notes where a rule is in hours. Lifting days are never moved or removed.
+
 ## 2026-12-09 — Run planner in core (step 7a)
 
 `run-plan.ts`: the no-event base plan and the backward event planner, with the 110% long-run rule as an invariant, lead time (16 km to 32 km is 13 weeks), options instead of compression when a race is too close, a growth check and a missed-training check. Triathlon and ultra are not planned.
