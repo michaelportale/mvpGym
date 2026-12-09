@@ -359,6 +359,20 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   missed. A base ceiling lowered under the plan also plans again. Nothing here writes to
   routines or the lifting plan.
 
+### Coach (step 8)
+
+- `coach.ts` is a deterministic, read-only rules pass: `coach(state)` returns suggestions, each
+  with the numbers that fired it and citations carrying the plan's evidence tag. It writes
+  nothing and learns nothing. Triggers: a readiness swap (7-day HRV outside the owner's band
+  with a quality run today: run easy, do not skip; a night of 6 hours or less: keep the
+  session, no max attempts), a load spike (a week over 30% above two weeks earlier; a logged
+  run over 110% of the longest of the prior 30 days), missed sessions (the running plan's
+  missed-training offer; a planned lifting week with no session), a goal conflict (a deficit
+  with rising mileage, and lifting named as the third goal no trial has combined), and a
+  stalled lift (the register's `deload-after-misses` convention, with no number suggested).
+- Lifting is never gated on HRV. There is no acute-to-chronic ratio. "Rising mileage" (a build
+  phase, or two weeks 10% over the two before) is our own heuristic.
+
 ## Mutations and sync
 
 Every write is a named mutation defined once in `core/`. In P2, its argument schema is a

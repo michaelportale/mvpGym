@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Coach rules in core (step 8a)
+
+`coach.ts`: a deterministic, read-only rules pass that turns state into suggestions with a reason and tagged citations. Five triggers: readiness swap, load spike, missed session, goal conflict, stalled lift. Tested on synthetic histories.
+
 ## 2026-12-09 — Step 7 review fixes
 
 From my own pass and one outside review. Planner: a rounding path could put a run 0.1 km over the cap and a one-run week could shrink to nothing (both now covered by a sweep over 1,890 plans); taper weeks follow the day the race falls on; an injury or restart now slows event plans too (5% long-run steps); races over two years away are not planned; starts under 1 km are refused. Scheduler: one session a day, with what does not fit returned as unplaced; an `until` day; 48 hours clear of heavy legs outranks keeping key runs apart. App: shown runs are held to 110% of the 30 days before the run's own day; a typed start ages out after 30 days; no run on race day; the week a plan was made in is not counted as missed; finish-only wording no longer promises a finish.
