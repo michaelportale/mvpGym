@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — FIT summary parser (step 10a)
+
+`core/src/fit.ts`: an own, small decoder of FIT activity files, summary only: the session (sport, start, distance, moving and elapsed time, heart rate, ascent) and its laps, with `lapSplits` for pace per lap. It checks the file's CRC and refuses a truncated or malformed file rather than guessing. No parser library was added. Nothing calls it yet: it is tested against synthetic files built in the tests, never a real watch file.
+
 ## 2026-12-09 — Step 9 review fixes (speech port)
 
 The listening flow moved from the native adapter into the tested port (`createSpeech`): it never starts where on-device recognition is unavailable, lets go of its listeners when a start throws, and tells a quiet microphone from a recogniser that failed. A recogniser failure is shown as such and no longer counted against voice in the kill criterion. Verified: a simulator build of the dev variant compiles with both native modules and the widget extension target.

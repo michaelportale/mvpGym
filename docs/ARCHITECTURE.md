@@ -454,6 +454,18 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - `app.json`: the image picker plugin deletes the microphone usage text when its own option is
   `false`, so it carries the same text as the speech plugin (a test guards this).
 
+### FIT summaries (step 10a, not wired)
+
+`core/src/fit.ts` decodes a FIT activity file to a summary: `parseFit(bytes)` gives the first
+session (sport, start time, distance, timer and elapsed time, average and maximum heart rate,
+ascent), its laps and the session count; `lapSplits` turns the laps into pace per lap. It reads the
+file header, verifies the CRC, follows definition and data records (both byte orders, compressed
+timestamp headers, developer fields stepped over) and reads only the `session` and `lap` messages.
+A file that is not FIT, is cut short, fails its CRC or has no session is refused with a reason.
+
+No coaching rule uses pace or splits (Part A 6, [F 09#5]); this exists for the Garmin path below
+and has no caller in the app or the server routes. It has only been run on synthetic files.
+
 ## Mutations and sync
 
 Every write is a named mutation defined once in `core/`. In P2, its argument schema is a
