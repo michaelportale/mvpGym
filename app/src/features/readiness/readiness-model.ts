@@ -32,7 +32,7 @@ export function readinessView(days: readonly WhoopDay[], today: string): Readine
     headline = 'HRV range is not ready yet'
     lines.push(
       band.reason === 'history'
-        ? 'It needs 28 days of nights from WHOOP.'
+        ? 'It needs WHOOP nights going back 28 days.'
         : band.reason === 'recent'
           ? `It needs 3 nights with a reading in the last 7. ${count(band.recentNights)}`
           : `It needs 14 nights with a reading in the last 28. ${count(band.baselineNights)}`,
@@ -51,7 +51,7 @@ export function readinessView(days: readonly WhoopDay[], today: string): Readine
   const hours = days.find(({ date }) => date === today)?.sleepHours ?? null
   if (hours !== null && shortNight(hours))
     lines.push(
-      `Short night (${hours.toFixed(1)} h): keep the session and your reps-in-reserve targets, skip max attempts, and move a key run a day if you can.`,
+      `Short night (${hours.toFixed(1)} h asleep): keep the session and your reps-in-reserve targets, skip max attempts, and move a key run a day if you can.`,
     )
   return {
     headline,

@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Step 6 review fixes
+
+Readiness wording: the missing-history line says what is needed (nights going back 28 days), and a short night is stated as hours asleep, which is what WHOOP reports.
+
 ## 2026-12-09 — Effort prompt, Training load and Readiness on the phone (step 6c)
 
 One-tap effort rating on the finish summary and on Today for any unrated session of the last two days. Progress gains Training load (weekly sessions, minutes, load, zone minutes). Today shows readiness for a hard run from 31 days of WHOOP nights read on demand and not stored. The Health import counts zones against a session's highest recorded heart rate when it is above the age estimate.

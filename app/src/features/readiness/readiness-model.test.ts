@@ -58,7 +58,7 @@ describe('readiness card (step 6c)', () => {
   it('says what is missing instead of guessing', () => {
     expect(readinessView(month(steady).slice(1), TODAY)).toEqual({
       headline: 'HRV range is not ready yet',
-      lines: ['It needs 28 days of nights from WHOOP.', LIFTING],
+      lines: ['It needs WHOOP nights going back 28 days.', LIFTING],
       caption: CAPTION,
     })
     expect(
@@ -79,7 +79,7 @@ describe('readiness card (step 6c)', () => {
   it('after a short night: keep the session, skip max attempts', () => {
     const view = readinessView(month(steady, 5.6), TODAY)
     expect(view.lines).toContain(
-      'Short night (5.6 h): keep the session and your reps-in-reserve targets, skip max attempts, and move a key run a day if you can.',
+      'Short night (5.6 h asleep): keep the session and your reps-in-reserve targets, skip max attempts, and move a key run a day if you can.',
     )
     expect(readinessView(month(steady, null), TODAY).lines.join(' ')).not.toMatch(/Short night/)
     expect(readinessView(month(steady, 6.4), TODAY).lines.join(' ')).not.toMatch(/Short night/)
