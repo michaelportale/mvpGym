@@ -128,3 +128,20 @@ describe('set editor actions', () => {
     expect(editorActions(false, 'history')).toEqual(['save'])
   })
 })
+
+describe('voice fill (step 9)', () => {
+  it('sets the weight and reps, closes the keypad and leaves RIR alone unless it was said', () => {
+    let state = editorReducer(initialEditor(set, 'kg'), { type: 'openKeypad', field: 'load' })
+    state = editorReducer(state, { type: 'fill', load: 82.5, reps: 6 })
+    expect(state).toMatchObject({ load: 82.5, reps: 6, keypad: null, rirTouched: false })
+    expect('rir' in editorEntry(state, set, 'kg')).toBe(false)
+    state = editorReducer(state, { type: 'fill', load: 82.5, reps: 6, rir: 2 })
+    expect(editorEntry(state, set, 'kg')).toMatchObject({ reps: 6, rir: 2 })
+  })
+
+  it('never writes RIR on a set that records none', () => {
+    const warmup = initialEditor({ ...set, kind: 'warmup' }, 'kg')
+    const state = editorReducer(warmup, { type: 'fill', load: 40, reps: 5, rir: 2 })
+    expect(state).toMatchObject({ load: 40, reps: 5, rirTouched: false })
+  })
+})

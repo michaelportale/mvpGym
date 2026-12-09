@@ -12,6 +12,7 @@
     "check": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
+    "@expo/ui": "58.0.30",
     "@gym-next/core": "file:../core",
     "@kingstinct/react-native-healthkit": "16.2.0",
     "expo": "58.1.0",
@@ -23,9 +24,11 @@
     "expo-keep-awake": "58.0.4",
     "expo-notifications": "58.1.10",
     "expo-secure-store": "58.0.3",
+    "expo-speech-recognition": "58.1.0",
     "expo-splash-screen": "58.0.15",
     "expo-sqlite": "58.0.18",
     "expo-status-bar": "58.0.5",
+    "expo-widgets": "58.0.30",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-nitro-modules": "0.37.2",

@@ -33,9 +33,15 @@ export type SessionLayout = 'list' | 'focus'
 export interface TrainPrefs {
   showSteppers: boolean
   sessionView: SessionLayout
+  /** Step 9: the microphone in the set editor. Off until the owner turns the field test on. */
+  voice: boolean
 }
 
-const DEFAULT_PREFS: TrainPrefs = { showSteppers: true, sessionView: 'list' }
+const DEFAULT_PREFS: TrainPrefs = { showSteppers: true, sessionView: 'list', voice: false }
+
+/** How one spoken set ended (core `VoiceOutcome`). Only these counts are kept, never the words. */
+export type VoiceCounts = Record<'exact' | 'one-fix' | 'many-fixes' | 'rejected', number>
+const VOICE_OUTCOMES = ['exact', 'one-fix', 'many-fixes', 'rejected'] as const
 
 export interface SessionStore {
   saveDraft(draft: Draft): void
@@ -57,6 +63,10 @@ export interface SessionStore {
   /** Device-local training settings. */
   prefs(): TrainPrefs
   setPrefs(patch: Partial<TrainPrefs>): void
+  /** Step 9c: the voice field test's counts, for the kill criterion. */
+  voiceCounts(): VoiceCounts
+  countVoice(outcome: keyof VoiceCounts): void
+  resetVoiceCounts(): void
   /**
    * C2, S20: the exercise a this-workout swap replaced on this set (the first swap's, if swapped
    * again); null when the set was never swapped.
@@ -321,7 +331,33 @@ export function createSessionStore(db: SqlDb): SessionStore {
       return {
         showSteppers: steppers === undefined ? DEFAULT_PREFS.showSteppers : steppers === 'true',
         sessionView: view === 'list' || view === 'focus' ? view : DEFAULT_PREFS.sessionView,
+        voice: pref('voice') === 'true',
       }
+    },
+    voiceCounts() {
+      const count = (outcome: string) => {
+        const n = Number(pref(`voice.${outcome}`) ?? 0)
+        return Number.isInteger(n) && n > 0 ? n : 0
+      }
+      return {
+        exact: count('exact'),
+        'one-fix': count('one-fix'),
+        'many-fixes': count('many-fixes'),
+        rejected: count('rejected'),
+      }
+    },
+    countVoice(outcome) {
+      db.run(
+        `INSERT INTO local_prefs (key, value) VALUES (?, '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+        `voice.${outcome}`,
+      )
+    },
+    resetVoiceCounts() {
+      db.transaction(() => {
+        for (const outcome of VOICE_OUTCOMES)
+          db.run('DELETE FROM local_prefs WHERE key = ?', `voice.${outcome}`)
+      })
     },
     setPrefs(patch) {
       db.transaction(() => {

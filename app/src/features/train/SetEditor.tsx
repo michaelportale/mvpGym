@@ -1,10 +1,20 @@
-import { defaultStep, type Exercise, type Load, RIR_CHIPS, type RirChip } from '@gym-next/core'
-import { useEffect, useReducer } from 'react'
+import {
+  defaultStep,
+  type Exercise,
+  type Load,
+  RIR_CHIPS,
+  type RirChip,
+  type VoiceContext,
+  type VoiceOutcome,
+} from '@gym-next/core'
+import { useEffect, useReducer, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { loadWords, repsWords, rirChipLabel } from '../../a11y/labels.ts'
 import { WhyLink, WhyThisInline } from '../../components/WhyThis.tsx'
 import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
 import { Button, CheckIcon, Stepper, Tap, Text } from '../../ui/index.ts'
+import { VoiceBar } from '../voice/VoiceBar.tsx'
+import { type FilledValues, fitFill, fixOutcome } from '../voice/voice-model.ts'
 import { loadText, typedLoadText } from './format.ts'
 import { Keypad } from './Keypad.tsx'
 import type { SessionSet, SetEdit } from './session-model.ts'
@@ -50,6 +60,7 @@ export function SetEditor({
   large = false,
   message = null,
   history = false,
+  voice,
 }: {
   set: SessionSet
   /** The routine item's target RIR, shown as a hint only (never as the selected chip). */
@@ -82,10 +93,26 @@ export function SetEditor({
   message?: string | null
   /** A set of a finished workout (Progress): Save and Delete only (editorActions). */
   history?: boolean
+  /**
+   * Step 9: voice on an open set. What is heard fills this editor, which is the confirm step;
+   * Done is still the only write. `onOutcome` counts how each utterance ended (never its words).
+   */
+  voice?: { context: VoiceContext; onOutcome: (outcome: VoiceOutcome) => void }
 }) {
   const [state, dispatch] = useReducer(editorReducer, set, (s) =>
     initialEditor({ ...s, targetRir }, unit),
   )
+  // The voice fill waiting for Done: what it set, to count the fixes made by hand after it.
+  const [heard, setHeard] = useState<{
+    text: string
+    notes: string[]
+    values: FilledValues
+  } | null>(null)
+  const shownValues = () => ({
+    load: state.load,
+    reps: state.reps,
+    rir: state.rirTouched ? state.rir : null,
+  })
   const step = defaultStep(exercise ?? { primary: [] }, unit).value
   const basis = set.basis
   const entry = (): EditorEntry => editorEntry(state, set, unit)
@@ -249,6 +276,25 @@ export function SetEditor({
       )}
       {actions.includes('complete') && (
         <>
+          {voice && (
+            <VoiceBar
+              context={voice.context}
+              unit={unit}
+              heard={heard}
+              onRejected={() => voice.onOutcome('rejected')}
+              onFill={(fill, text) => {
+                // Saying it again is a fix to the fill before it.
+                if (heard) voice.onOutcome(fixOutcome(heard.values, shownValues(), true))
+                const fit = fitFill(fill, {
+                  load: state.load,
+                  lockedLoad: set.locked.load,
+                  rirShown: state.rirShown,
+                })
+                dispatch({ type: 'fill', ...fit.values })
+                setHeard({ text, notes: fit.notes, values: fit.values })
+              }}
+            />
+          )}
           <Button
             title={
               blocker === 'load'
@@ -259,7 +305,13 @@ export function SetEditor({
             }
             disabled={blocker !== null}
             accessibilityHint={blocker === null ? undefined : 'Logs the set once it is entered'}
-            onPress={() => onComplete?.(entry())}
+            onPress={() => {
+              if (voice && heard) {
+                voice.onOutcome(fixOutcome(heard.values, shownValues()))
+                setHeard(null)
+              }
+              onComplete?.(entry())
+            }}
           />
           {onSkip && <Button variant="secondary" title="Skip" onPress={onSkip} />}
         </>

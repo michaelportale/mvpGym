@@ -65,6 +65,8 @@ export type EditorAction =
   | { type: 'closeKeypad' }
   | { type: 'stepReps'; direction: 1 | -1 }
   | { type: 'rir'; chip: RirChip }
+  /** Step 9: values heard by voice. Nothing is written until Done; RIR only when it was said. */
+  | { type: 'fill'; load: number | null; reps: number | null; rir?: number }
   | { type: 'why'; id: RuleId }
   | { type: 'closeWhy' }
 
@@ -138,6 +140,11 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       if (!state.rirShown) return state
       // Only working sets show the row, so the note's kind is 'working' here.
       return { ...withRir(state, 'working', tapRirChip(state.rir, action.chip)), rirTouched: true }
+    case 'fill': {
+      const filled = { ...state, load: action.load, reps: action.reps, keypad: null }
+      if (action.rir === undefined || !state.rirShown) return filled
+      return { ...withRir(filled, 'working', action.rir), rirTouched: true }
+    }
     case 'why':
       return { ...state, why: action.id }
     case 'closeWhy':

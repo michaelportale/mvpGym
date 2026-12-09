@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Voice on the phone and its field-test count (step 9b, 9c)
+
+New dependencies (pre-approved D43, D44, exact versions): `expo-speech-recognition@58.1.0`, `expo-widgets@58.0.30`, `@expo/ui@58.0.30`. Needs a new development build.
+
+"Say the set" in the set editor, off until turned on in Settings. It listens on the phone only (on-device recognition is required, never optional), fills the editor with what it heard and shows what needs a look; nothing is saved until Done. Each use is counted as saved as heard, one fix, more than one fix or not understood, and Settings shows the rates against the kill criterion. The words are never stored. One tap starts listening and it ends on its own; it is not press-and-hold.
+
+Decision: the image picker's `microphonePermission` is no longer `false`, because that deleted the microphone text the speech plugin sets and iOS would end the app on the first tap.
+
 ## 2026-12-09 — Voice parser in core (step 9a)
 
 `voice.ts`: normalize, grammar, resolve, with table tests over 250+ distinct phrasings and 31 that must be rejected. Handles "185 for 8", "70 each for 10", "8 at 185", "same again", "plus 5", units, bodyweight and RIR. `voiceTally` computes the kill criterion (90% exact of at least 100, at most 5% needing more than one fix). No app wiring yet.

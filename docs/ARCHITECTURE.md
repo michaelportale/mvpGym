@@ -420,6 +420,19 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - `voiceTally` is the kill criterion: voice is dropped if fewer than 90% of at least 100 field
   utterances parse exactly, or more than 5% need more than one correction. Only outcomes are
   counted; transcripts are never kept.
+- On the phone (`app/src/features/voice/`, off until turned on in Settings): a tap on "Say the
+  set" in the set editor listens through the speech port (`native/speech.ts`; the adapter starts
+  the recogniser with on-device recognition required, and reports voice as unsupported where
+  the phone cannot do that). What was heard fills the editor (`fill` action) and is shown with
+  its notes; the editor is the confirm step, every fix is a tap on its fields, and Done is the
+  only write. A weight locked by the other side of a pair stays; RIR is never written on a set
+  that records none.
+- Each use is counted once in the phone's own database (`local_prefs`, never synced): saved as
+  heard, one fix, more than one fix, or not understood. A field changed by hand is a fix and so
+  is saying it again; nothing heard counts as not understood. Settings shows the two rates
+  against the bar. A fill that is closed without Done is not counted.
+- `app.json`: the image picker plugin deletes the microphone usage text when its own option is
+  `false`, so it carries the same text as the speech plugin (a test guards this).
 
 ## Mutations and sync
 
