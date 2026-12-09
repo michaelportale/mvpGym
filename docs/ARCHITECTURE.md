@@ -230,6 +230,19 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   scored workouts around a date range on demand and returns only the sport name, start, end,
   strain, average and max heart rate and seconds per zone. Nothing of it is stored on the
   server; an unscored workout reports nothing, and zones are null unless all six are present.
+- App import (`app/src/features/health/cardio-import.ts`), run inside the Apple Health pass. It
+  reads running, cycling and swimming workouts of the last 42 days from every source but this
+  app, and creates each once (a row known to the replica, live or deleted, is not queued again).
+  Intensity, in order: the WHOOP workout with the greatest overlap (asked for sessions of the
+  last 3 days on every pass, older ones once per launch, at most 31 days back); else heart-rate
+  samples in Health from one source (WHOOP's if it wrote any, else the one with the most),
+  counted against the profile's max heart rate, read once per launch per session; else the
+  session keeps no intensity data. Without a max heart rate the heart rates are kept and zones
+  are not guessed. A later WHOOP score replaces counted zones. Nothing is deleted by the import:
+  a workout removed in Health stays until it is deleted in the app.
+- The Health permission sheet now also asks to read workouts and heart rate. A phone that turned
+  Health on earlier reads no cardio until "Import runs, rides and swims" asks again
+  (`HealthState.cardio`). The changed usage text needs a new native build.
 
 ## Mutations and sync
 

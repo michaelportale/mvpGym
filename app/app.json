@@ -37,7 +37,7 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "mvpGym reads your body weight from Apple Health to show your weigh-in trend.",
+          "NSHealthShareUsageDescription": "mvpGym reads your body weight, your runs, rides and swims, and the heart rate recorded during them from Apple Health.",
           "NSHealthUpdateUsageDescription": "mvpGym saves your finished workouts and the weigh-ins you type to Apple Health.",
           "background": false
         }

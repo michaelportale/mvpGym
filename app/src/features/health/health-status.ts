@@ -11,6 +11,8 @@ export interface HealthStatus {
   weighIns: number
   waiting: number
   skipped: number
+  /** Runs, rides and swims are read from Health. */
+  cardio: boolean
   error: string | null
 }
 
@@ -29,6 +31,7 @@ export function statusOf(
     weighIns: count('bw'),
     waiting: links.filter((l) => l.state === 'pending').length,
     skipped: links.filter((l) => l.state === 'skipped').length,
+    cardio: state.enabled && state.cardio,
     error: linkError ?? state.lastError ?? state.removeError,
   }
 }
@@ -44,6 +47,9 @@ export function statusLines(status: HealthStatus): string[] {
           `Workouts: saving ${status.access.workouts}`,
           `Body weight: saving ${status.access.bodyMass}`,
           'Body weight: reading not shown (Apple keeps it private)',
+          status.cardio
+            ? 'Runs, rides and swims: reading from Health'
+            : 'Runs, rides and swims: not reading yet',
           ...(denied(status) ? [HEALTH_ACCESS_HINT] : []),
         ]
       : []),

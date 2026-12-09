@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Cardio import from Apple Health (step 5c)
+
+The Health pass imports runs, rides and swims from the last 42 days, once each, and attaches intensity from the overlapping WHOOP workout, else from heart-rate samples in Health against the profile's max heart rate, else none. The Health port gained `readCardio` and `readHeartRate`; the permission sheet asks for both reads. Decision: the import never deletes; a phone already on Health must tap "Import runs, rides and swims" once.
+
 ## 2026-12-09 — WHOOP workouts on demand (step 5b)
 
 `GET /v1/whoop/workouts` returns scored WHOOP workouts for a date range: sport name, times, strain, heart rates and zone seconds. Owner session only; fetched per call and never stored server-side.

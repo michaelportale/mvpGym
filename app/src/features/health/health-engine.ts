@@ -12,6 +12,7 @@ import {
   weighInRow,
 } from '@gym-next/core'
 import { type BodyMassPage, HealthAnchorError, type HealthPort } from '../../native/health.ts'
+import type { CardioImporter } from './cardio-import.ts'
 import {
   type ExportAction,
   type ExportItem,
@@ -42,6 +43,8 @@ export interface HealthEngineDeps {
    * replica and refills it page by page (offline in between, every row looks deleted).
    */
   replicaComplete(): boolean
+  /** Runs, rides and swims in (step 5c); absent, nothing of the kind is read. */
+  cardio?: CardioImporter
 }
 
 export interface HealthEngine {
@@ -224,6 +227,7 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
         port.saveBodyMass({ syncId: a.syncId, version: a.version, ...a.item.payload }),
       )
       await importIn(gen, sinceDay)
+      if (deps.cardio !== undefined && store.state().cardio) await deps.cardio.run(() => live(gen))
     } catch (error) {
       if (error === STOP) return
       if (gen === generation) store.setState({ lastError: message(error) })
@@ -269,6 +273,8 @@ export function createHealthEngine(deps: HealthEngineDeps): HealthEngine {
         sinceDay: state.sinceDay ?? today(),
         lastError: null,
         removeError: null,
+        // The request above asked for the workout and heart-rate reads.
+        cardio: deps.cardio !== undefined,
       })
       await run()
     },

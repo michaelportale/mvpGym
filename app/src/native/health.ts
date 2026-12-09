@@ -55,6 +55,27 @@ export interface BodyMassPage {
   anchor: string
 }
 
+export type HealthCardioKind = 'run' | 'ride' | 'swim'
+
+/** A finished running, cycling or swimming workout in Health. Fields can be missing. */
+export interface HealthCardioWorkout {
+  /** The workout's UUID in Health. */
+  id: string
+  kind: HealthCardioKind
+  startedAt: string | null
+  endedAt: string | null
+  /** Moving time in seconds, as Health reports it. */
+  durationS: number | null
+  distanceM: number | null
+  sourceBundle: string
+}
+
+export interface HeartRateSample {
+  at: string | null
+  bpm: number | null
+  sourceBundle: string
+}
+
 /** The stored anchor could not be decoded; read again without one. */
 export class HealthAnchorError extends Error {
   constructor() {
@@ -64,7 +85,10 @@ export class HealthAnchorError extends Error {
 }
 
 export interface HealthPort {
-  /** Asks for write workout + body mass and read body mass. Rejects when the request fails. */
+  /**
+   * Asks for write workout + body mass and read body mass, workouts and heart rate. Rejects when
+   * the request fails. Asking again only shows the sheet for types not asked before.
+   */
   requestAccess(): Promise<void>
   /** Write access per type as HealthKit reports it (read denial is not detectable). */
   writeAccess(): Promise<HealthWriteAccess>
@@ -77,6 +101,13 @@ export interface HealthPort {
   deleteAllOwn(): Promise<void>
   /** Anchored body-mass query from the start of `sinceDay` (local). Rejects HealthAnchorError. */
   readBodyMass(options: { anchor: string | null; sinceDay: string }): Promise<BodyMassPage>
+  /**
+   * Running, cycling and swimming workouts that started at or after `since` (ISO), from every
+   * source, oldest first. A read that was not allowed looks like none.
+   */
+  readCardio(options: { since: string }): Promise<HealthCardioWorkout[]>
+  /** Heart-rate samples between `start` and `end` (ISO), from every source, oldest first. */
+  readHeartRate(options: { start: string; end: string }): Promise<HeartRateSample[]>
   /** This app's bundle identifier, as Health records it as a source. */
   ownBundle(): string
 }
@@ -107,6 +138,12 @@ export interface FakeHealth extends HealthPort {
   badAnchor: boolean
   /** Every readBodyMass request. */
   reads: { anchor: string | null; sinceDay: string }[]
+  /** Cardio workouts in Health, and every readCardio request's `since`. */
+  cardio: HealthCardioWorkout[]
+  cardioReads: string[]
+  /** Heart-rate samples in Health, and every readHeartRate request as "start..end". */
+  heartRates: HeartRateSample[]
+  heartRateReads: string[]
 }
 
 export const FAKE_BUNDLE = 'com.mvpgym.app'
@@ -130,6 +167,10 @@ export function createFakeHealth(): FakeHealth {
     gate: null,
     badAnchor: false,
     reads: [],
+    cardio: [],
+    cardioReads: [],
+    heartRates: [],
+    heartRateReads: [],
     async requestAccess() {
       fake.calls.push('requestAccess')
       if (fake.failing.has('requestAccess')) throw new Error('Health is not available')
@@ -175,6 +216,18 @@ export function createFakeHealth(): FakeHealth {
       const deleted = anchor === null ? [] : deletedSince
       deletedSince = []
       return { samples: fresh, deleted, anchor: `anchor-${fake.samples.length}` }
+    },
+    async readCardio({ since }) {
+      fake.calls.push('readCardio')
+      fake.cardioReads.push(since)
+      if (fake.failing.has('readCardio')) throw new Error('Health read failed')
+      return fake.cardio.filter((w) => w.startedAt === null || w.startedAt >= since)
+    },
+    async readHeartRate({ start, end }) {
+      fake.calls.push('readHeartRate')
+      fake.heartRateReads.push(`${start}..${end}`)
+      if (fake.failing.has('readHeartRate')) throw new Error('Health read failed')
+      return fake.heartRates.filter((s) => s.at === null || (s.at >= start && s.at <= end))
     },
     ownBundle: () => FAKE_BUNDLE,
   }

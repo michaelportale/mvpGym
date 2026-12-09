@@ -17,6 +17,8 @@ import {
   type BodyMassSample,
   type HealthAccessState,
   HealthAnchorError,
+  type HealthCardioKind,
+  type HealthCardioWorkout,
   type HealthPort,
   type HealthWriteAccess,
   SYNC_ID_PREFIX,
@@ -24,6 +26,7 @@ import {
 
 const WORKOUT = 'HKWorkoutTypeIdentifier'
 const BODY_MASS = 'HKQuantityTypeIdentifierBodyMass'
+const HEART_RATE = 'HKQuantityTypeIdentifierHeartRate'
 // Apple's own keys, so Health keeps one object per sync id and replaces it on a higher version.
 const SYNC_ID = 'HKMetadataKeySyncIdentifier'
 const SYNC_VERSION = 'HKMetadataKeySyncVersion'
@@ -54,7 +57,7 @@ export function createExpoHealth(): HealthPort | null {
     async requestAccess() {
       const ok = await HealthKit.requestAuthorization({
         toShare: [WORKOUT, BODY_MASS],
-        toRead: [BODY_MASS],
+        toRead: [BODY_MASS, WORKOUT, HEART_RATE],
       })
       if (!ok) throw new Error('Apple Health access could not be requested')
     },
@@ -138,9 +141,65 @@ export function createExpoHealth(): HealthPort | null {
       }
     },
 
+    async readCardio({ since }) {
+      // The activity types are picked here, not in the query: a predicate HealthKit dislikes
+      // raises and terminates the app (see deleteAllOwn).
+      const workouts = await HealthKit.queryWorkoutSamples({
+        limit: 0,
+        ascending: true,
+        filter: { date: { startDate: new Date(since) } },
+      })
+      return workouts.flatMap((workout): HealthCardioWorkout[] => {
+        const kind = CARDIO_KINDS.get(workout.workoutActivityType)
+        if (kind === undefined) return []
+        const distance = workout.totalDistance
+        return [
+          {
+            id: workout.uuid,
+            kind,
+            startedAt: isoOf(workout.startDate),
+            endedAt: isoOf(workout.endDate),
+            durationS: workout.duration?.unit === 's' ? finite(workout.duration.quantity) : null,
+            // The bridge reports total distance in metres, under either spelling.
+            distanceM:
+              distance?.unit === 'meters' || distance?.unit === 'm'
+                ? finite(distance.quantity)
+                : null,
+            sourceBundle: workout.sourceRevision?.source?.bundleIdentifier ?? '',
+          },
+        ]
+      })
+    },
+
+    async readHeartRate({ start, end }) {
+      const samples = await HealthKit.queryQuantitySamples(HEART_RATE, {
+        limit: 0,
+        ascending: true,
+        unit: 'count/min',
+        filter: { date: { startDate: new Date(start), endDate: new Date(end) } },
+      })
+      return samples.map((sample) => ({
+        at: isoOf(sample.startDate),
+        bpm: finite(sample.quantity),
+        sourceBundle: sample.sourceRevision?.source?.bundleIdentifier ?? '',
+      }))
+    },
+
     ownBundle: () => HealthKit.currentAppSource().bundleIdentifier,
   }
 }
+
+const CARDIO_KINDS: ReadonlyMap<WorkoutActivityType, HealthCardioKind> = new Map([
+  [WorkoutActivityType.running, 'run'],
+  [WorkoutActivityType.cycling, 'ride'],
+  [WorkoutActivityType.swimming, 'swim'],
+])
+
+const finite = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null
+
+const isoOf = (date: unknown): string | null =>
+  date instanceof Date && Number.isFinite(date.getTime()) ? date.toISOString() : null
 
 function accessOf(status: AuthorizationStatus): HealthAccessState {
   if (status === AuthorizationStatus.sharingAuthorized) return 'on'
