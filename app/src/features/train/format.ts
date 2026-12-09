@@ -1,44 +1,35 @@
 // Display text for the Train screens. Loads are stored as entered and shown in the settings unit.
 import {
-  cleanNumber,
-  convert,
+  displayLoad,
   type Load,
-  type LoadMeans,
+  type LoadBasis,
+  loadLabelOf,
   type PlateLoad,
   type PlausibilityFlag,
-  roundToIncrement,
   type SetKind,
   type Unit,
 } from '@gym-next/core'
 import { loadWords, NOT_SET, repsWords, type SetRowState } from '../../a11y/labels.ts'
 
-const DISPLAY_STEP = 0.1
-
-/** A load in the settings unit, rounded for display; null when there is none. */
-export function displayLoad(load: Load | null, unit: Unit): Load | null {
-  if (load === null) return null
-  if (load.unit === unit) return load
-  return {
-    value: cleanNumber(roundToIncrement(convert(load.value, load.unit, unit), DISPLAY_STEP)),
-    unit,
-  }
-}
+export { displayLoad }
 
 /**
  * A finish-summary PR's set, shown and spoken: "30 kg assist × 8" on an assisted exercise (C8),
  * whose load is the assistance; an assisted set with none logged reads as no assistance.
  */
 export function prSetText(
-  pr: { load: Load | null; reps: number; assisted: boolean },
+  pr: { load: Load | null; reps: number; assisted: boolean; basis?: LoadBasis | null },
   unit: Unit,
 ): { text: string; label: string } {
   const shown = displayLoad(pr.load, unit)
   const reps = repsWords(pr.reps)
-  if (!pr.assisted)
+  if (!pr.assisted) {
+    const basis = pr.basis ?? null
     return {
-      text: `${loadText(pr.load, unit)} × ${pr.reps}`,
-      label: `${loadWords(shown, null)}, ${reps}`,
+      text: `${loadText(pr.load, unit, basis)} × ${pr.reps}`,
+      label: `${loadWords(spokenLoad(pr.load, unit, basis), basis)}, ${reps}`,
     }
+  }
   return shown === null
     ? { text: `No assist × ${pr.reps}`, label: `no assistance, ${reps}` }
     : {
@@ -47,11 +38,29 @@ export function prSetText(
       }
 }
 
-/** "100 kg", or "20 lb each" for a per-hand load (S18); "No weight" when empty. */
-export function loadText(load: Load | null, unit: Unit, loadMeans?: LoadMeans | null): string {
-  const shown = displayLoad(load, unit)
-  if (shown === null) return 'No weight'
-  return `${shown.value} ${shown.unit}${loadMeans === 'each' ? ' each' : ''}`
+/**
+ * A load as shown, from core's one load label: "185 lb total", "70 lb each", "90 lb per side",
+ * "Stack 120", "Setting 7"; plain "100 kg" without a basis; "No weight" when empty.
+ */
+export function loadText(load: Load | null, unit: Unit, basis?: LoadBasis | null): string {
+  return loadLabelOf(load, basis ?? null, unit).text
+}
+
+/**
+ * The load a spoken label is given: the display unit, except a stack or setting number, which is
+ * said as logged (it is the number on the machine, not a weight to convert).
+ */
+export function spokenLoad(load: Load | null, unit: Unit, basis: LoadBasis | null): Load | null {
+  return basis === 'stack' || basis === 'setting' ? load : displayLoad(load, unit)
+}
+
+/** The weight field while it is typed, under the same basis: "70 lb each", "Stack 120". */
+export function typedLoadText(typed: string, unit: Unit, basis: LoadBasis | null): string {
+  if (typed === '') return 'No weight'
+  if (basis === 'stack') return `Stack ${typed}`
+  if (basis === 'setting') return `Setting ${typed}`
+  const suffix = basis === 'perSide' ? ' per side' : basis === null ? '' : ` ${basis}`
+  return `${typed} ${unit}${suffix}`
 }
 
 /**
@@ -62,10 +71,10 @@ export function setRowText(
   load: Load | null,
   reps: number | null,
   unit: Unit,
-  loadMeans?: LoadMeans | null,
+  basis?: LoadBasis | null,
 ): string {
   if (load === null && reps === null) return `Weight and reps ${NOT_SET}`
-  const weight = loadText(load, unit, loadMeans)
+  const weight = loadText(load, unit, basis)
   return reps === null ? `${weight}, reps ${NOT_SET}` : `${weight} × ${reps}`
 }
 

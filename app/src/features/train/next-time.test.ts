@@ -61,6 +61,8 @@ describe('next-time suggestions (S10)', () => {
       [SQUAT, { value: 100, unit: 'kg' }, 8, 'held_low_rir'],
     ])
     expect(lines[0]?.why).toBe('effort-gate')
+    // Step 3d: each line says what its load is.
+    expect(lines.map((line) => line.basis)).toEqual(['total', 'total'])
     expect(nextTimeReason(lines[1] as (typeof lines)[number])).toMatch(/close to failure/)
   })
 

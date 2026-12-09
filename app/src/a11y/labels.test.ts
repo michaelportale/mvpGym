@@ -29,19 +29,19 @@ describe('a11y labels', () => {
       setRowLabel({
         index: 2,
         load: { value: 75, unit: 'lb' },
-        loadMeans: 'total',
+        basis: 'total',
         reps: 8,
         state: 'done',
       }),
-    ).toBe('Set 2, 75 pounds, 8 reps, done')
+    ).toBe('Set 2, 75 pounds total, 8 reps, done')
     expect(
       setRowLabel({
         index: 1,
         load: { value: 102.5, unit: 'kg' },
-        loadMeans: null,
+        basis: null,
         reps: 1,
         state: 'active',
-        previous: { load: { value: 100, unit: 'kg' }, loadMeans: null, reps: 3 },
+        previous: { load: { value: 100, unit: 'kg' }, basis: null, reps: 3 },
       }),
     ).toBe('Set 1, 102.5 kilograms, 1 rep, current, previous 100 kilograms, 3 reps')
   })
@@ -50,9 +50,9 @@ describe('a11y labels', () => {
     expect(NOT_SET).toBe('not set')
     expect(repsWords(null)).toBe('reps not set')
     expect(loadWords(null, null)).toBe('weight not set')
-    expect(
-      setRowLabel({ index: 3, load: null, loadMeans: null, reps: null, state: 'pending' }),
-    ).toBe('Set 3, weight not set, reps not set, to do')
+    expect(setRowLabel({ index: 3, load: null, basis: null, reps: null, state: 'pending' })).toBe(
+      'Set 3, weight not set, reps not set, to do',
+    )
   })
 
   it('per-hand dumbbell load reads each', () => {
@@ -76,7 +76,7 @@ describe('a11y labels', () => {
       setRowLabel({
         index: 1,
         load: { value: 40, unit: 'kg' },
-        loadMeans: null,
+        basis: null,
         reps: 6,
         state: 'pending',
         warmup: true,
@@ -86,7 +86,7 @@ describe('a11y labels', () => {
       setRowLabel({
         index: 2,
         load: { value: 100, unit: 'kg' },
-        loadMeans: null,
+        basis: null,
         reps: 5,
         state: 'done',
         rir: 2,
@@ -101,7 +101,7 @@ describe('a11y labels', () => {
       setRowLabel({
         index: 2,
         load: { value: 30, unit: 'kg' },
-        loadMeans: null,
+        basis: null,
         reps: 8,
         state: 'pending',
         child: { kind: 'drop', index: 1 },
@@ -111,7 +111,7 @@ describe('a11y labels', () => {
       setRowLabel({
         index: 1,
         load: { value: 20, unit: 'lb' },
-        loadMeans: 'each',
+        basis: 'each',
         reps: 8,
         state: 'active',
         side: 'right',
@@ -156,11 +156,11 @@ describe('a11y labels', () => {
   })
 
   it('the one-tap Done button reads what it logs in words', () => {
-    expect(doneLabel({ load: { value: 100, unit: 'kg' }, loadMeans: null, reps: 8 })).toBe(
+    expect(doneLabel({ load: { value: 100, unit: 'kg' }, basis: null, reps: 8 })).toBe(
       'Done, 100 kilograms, 8 reps',
     )
     expect(
-      doneLabel({ load: { value: 20, unit: 'lb' }, loadMeans: 'each', reps: 1, side: 'left' }),
+      doneLabel({ load: { value: 20, unit: 'lb' }, basis: 'each', reps: 1, side: 'left' }),
     ).toBe('Done, left side, 20 pounds each, 1 rep')
   })
 

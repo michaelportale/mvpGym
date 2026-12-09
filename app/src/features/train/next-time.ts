@@ -5,18 +5,21 @@ import {
   type EffortOutcome,
   isDone,
   type Load,
+  type LoadBasis,
   type ProgressionDecision,
   type RowReader,
   type RuleId,
   recommendNextTime,
 } from '@gym-next/core'
-import { lookupOf, routinesOf, workoutsOf } from './session-model.ts'
+import { lookupOf, plannedBasis, routinesOf, workoutsOf } from './session-model.ts'
 
 export interface NextTimeLine {
   itemId: string
   exerciseId: string
   exerciseName: string
   load: Load | null
+  /** Step 3d: what that load is at the item's station. */
+  basis: LoadBasis | null
   reps: number
   sets: number
   decision: ProgressionDecision
@@ -55,6 +58,7 @@ export function nextTimeLines(view: RowReader, workoutId: string): NextTimeLine[
       exerciseId: item.exerciseId,
       exerciseName: exercise.name,
       load: rec.load,
+      basis: plannedBasis(view, exercise, item.stationId),
       reps: rec.targetReps,
       sets: rec.targetSets,
       decision: rec.decision,

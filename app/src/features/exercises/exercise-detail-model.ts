@@ -7,17 +7,17 @@ import {
   type Exercise,
   exerciseHistory,
   type LiftBest,
+  loadBasis,
   type RowReader,
   roleOf,
   roundToIncrement,
   type SeriesPoint,
   type SetLog,
-  setLoadMeans,
   type Unit,
 } from '@gym-next/core'
 import { EQUIPMENT_NAMES, words } from '../plan/custom-exercise-model.ts'
 import { loadText } from '../train/format.ts'
-import { lookupOf, workoutsOf } from '../train/session-model.ts'
+import { basisLookup, lookupOf, workoutsOf } from '../train/session-model.ts'
 import { MECHANIC_NAMES } from './exercises-model.ts'
 
 export const NOT_IN_LIBRARY = "This exercise isn't in your library any more."
@@ -75,17 +75,22 @@ export function sessionDate(startedAt: string): string {
   return `${Number(startedAt.slice(8, 10))} ${month} ${startedAt.slice(0, 4)}`
 }
 
-function setText(set: SetLog, exercise: Exercise, unit: Unit): string {
+function setText(
+  set: SetLog,
+  exercise: Exercise,
+  unit: Unit,
+  basisOf: ReturnType<typeof basisLookup>,
+): string {
   const reps = set.reps ?? 0
   if (set.load === null) return `${reps} reps`
-  const load = loadText(set.load, unit, setLoadMeans(set, exercise))
+  const load = loadText(set.load, unit, basisOf(set, exercise))
   return `${exercise.loadKind === 'assisted' ? `${load} assist` : load} × ${reps}`
 }
 
 function bestText(best: LiftBest, exercise: Exercise, unit: Unit): string {
   if (best.kind === 'reps') return `${best.reps} reps`
   if (best.load === null) return `${best.reps} reps`
-  const load = loadText(best.load, unit, exercise.loadMeans)
+  const load = loadText(best.load, unit, loadBasis({}, exercise, null))
   return `${best.kind === 'assisted' ? `${load} assist` : load} × ${best.reps}`
 }
 
@@ -106,6 +111,7 @@ function tagsOf(exercise: Exercise): { label: string; value: string }[] {
 
 export function exerciseDetail(view: RowReader, exerciseId: string, unit: Unit): ExerciseDetail {
   const lookup = lookupOf(view)
+  const basisOf = basisLookup(view)
   const exercise = lookup(exerciseId)
   if (exercise === undefined) return { status: 'missing', message: NOT_IN_LIBRARY }
   const found = exerciseHistory(exerciseId, workoutsOf(view), lookup)
@@ -117,7 +123,7 @@ export function exerciseDetail(view: RowReader, exerciseId: string, unit: Unit):
     pr: p.pr,
   })
   const sets = (list: readonly SetLog[]) =>
-    list.map((set) => setText(set, exercise, unit)).join(', ')
+    list.map((set) => setText(set, exercise, unit, basisOf)).join(', ')
   return {
     status: 'found',
     exercise,

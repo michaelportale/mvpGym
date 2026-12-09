@@ -47,7 +47,6 @@ import {
 } from './focus-model.ts'
 import {
   clockText,
-  displayLoad,
   flagMessage,
   loadText,
   plateText,
@@ -55,6 +54,7 @@ import {
   rowTag,
   setName,
   setRowText,
+  spokenLoad,
 } from './format.ts'
 import { OvernightSheet } from './OvernightSheet.tsx'
 import { ReplacementSheet } from './ReplacementSheet.tsx'
@@ -945,10 +945,10 @@ function PrimarySlot({
   const side = set.side === null ? '' : `${set.side} side, `
   return (
     <Button
-      title={`Done: ${side}${setRowText(shown.load, shown.reps, unit, group.exercise?.loadMeans)}`}
+      title={`Done: ${side}${setRowText(shown.load, shown.reps, unit, set.basis)}`}
       accessibilityLabel={doneLabel({
-        load: displayLoad(shown.load, unit),
-        loadMeans: group.exercise?.loadMeans ?? null,
+        load: spokenLoad(shown.load, unit, set.basis),
+        basis: set.basis,
         reps: shown.reps,
         side: set.side,
       })}
@@ -1008,8 +1008,9 @@ function ExerciseCard({
   onAddSet: (setId: string) => void
   onMore: () => void
 }) {
-  const loadMeans = group.exercise?.loadMeans ?? null
   const lastSet = group.sets[group.sets.length - 1]
+  // Step 3d: the warm-up prompt reads its loads the way the block's sets do.
+  const basis = group.sets[0]?.basis ?? null
   const finished = group.sets.every((set) => set.done)
   const [open, setOpen] = useState(false)
   const holdsCurrent = group.sets.some((set) => set.id === currentSetId)
@@ -1071,10 +1072,12 @@ function ExerciseCard({
           <Text
             variant="secondary"
             accessibilityLabel={warmupLabel(
-              warmup.map((w) => ({ load: displayLoad(w.load, unit), reps: w.reps })),
+              warmup.map((w) => ({ load: spokenLoad(w.load, unit, basis), reps: w.reps })),
+              basis,
             )}
           >
-            Warm up first: {warmup.map((w) => `${loadText(w.load, unit)} × ${w.reps}`).join(', ')}
+            Warm up first:{' '}
+            {warmup.map((w) => `${loadText(w.load, unit, basis)} × ${w.reps}`).join(', ')}
           </Text>
           <Button
             variant="secondary"
@@ -1094,8 +1097,8 @@ function ExerciseCard({
         const child = set.kind === 'drop' || set.kind === 'burst'
         const label = setRowLabel({
           index: set.number,
-          load: displayLoad(shown.load, unit),
-          loadMeans,
+          load: spokenLoad(shown.load, unit, set.basis),
+          basis: set.basis,
           reps: shown.reps,
           state,
           warmup: set.kind === 'warmup',
@@ -1130,7 +1133,7 @@ function ExerciseCard({
                 {rowTag(set)}
               </Text>
               <Text variant="number" style={styles.fill}>
-                {setRowText(shown.load, shown.reps, unit, loadMeans)}
+                {setRowText(shown.load, shown.reps, unit, set.basis)}
               </Text>
               {set.done && set.rir !== null && (
                 <Text variant="caption" tone="secondary">

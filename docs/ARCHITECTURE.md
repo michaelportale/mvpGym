@@ -86,6 +86,17 @@ the JSON body). Picking a model only fills in the station's maker, model, kind a
 convention; nothing reads the link when a set is logged, so a wrong catalogue entry cannot change
 a logged load.
 
+Every load a set carries is labelled by one core function, `loadLabel(set, exercise, station,
+unit)` in `core/src/load-label.ts`, which returns the shown text and the spoken words: "185 lb
+total", "70 lb each", "90 lb per side", "Stack 120", "Setting 7". The set's `loadMeans` snapshot
+decides total against each, so a label never disagrees with how the set counts toward volume and
+records; the station only refines it (a side, a stack number, a machine setting) and only while
+its convention still matches the snapshot. A stack or setting number is shown as logged and never
+unit-converted; it still counts as a weight in that unit for volume and records. Assistance and
+load added to bodyweight have no basis. The app's Train rows, set editor, finish summary, workout
+history, Progress, exercise detail and VoiceOver labels all call it; body weight, volume totals
+and goals are plain weights.
+
 | Table                        | Key columns                                                                                              |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3)         |

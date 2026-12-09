@@ -15,6 +15,7 @@ import {
   type ExerciseLookup,
   type LiftBest,
   listWorkoutSummaries,
+  loadBasis,
   localDayOf,
   MIN_TREND_WEIGH_INS,
   MUSCLES,
@@ -28,7 +29,6 @@ import {
   roundToIncrement,
   type SetLog,
   STRENGTH_TREND_WEEKS,
-  setLoadMeans,
   settingsRow,
   strengthTrend,
   structuralBalance,
@@ -48,8 +48,8 @@ import { words } from '../plan/custom-exercise-model.ts'
 import { planOf } from '../plan/schedule-model.ts'
 import { estimateText } from '../today/coverage-model.ts'
 import { durationText } from '../today/home-model.ts'
-import { displayLoad, loadText } from '../train/format.ts'
-import { lookupOf, routinesOf, workoutsOf } from '../train/session-model.ts'
+import { displayLoad, loadText, spokenLoad } from '../train/format.ts'
+import { basisLookup, lookupOf, routinesOf, workoutsOf } from '../train/session-model.ts'
 
 export const RANGES = ['1M', '3M', '1Y', 'All'] as const
 export type Range = (typeof RANGES)[number]
@@ -365,7 +365,7 @@ function strengthSection(
 
 function bestText(best: LiftBest, lookup: ExerciseLookup, exerciseId: string, unit: Unit) {
   if (best.kind === 'reps' || best.load === null) return plural(best.reps, 'rep')
-  const load = loadText(best.load, unit, lookup(exerciseId)?.loadMeans)
+  const load = loadText(best.load, unit, loadBasis({}, lookup(exerciseId), null))
   return `Best: ${best.kind === 'assisted' ? `${load} assist` : load} × ${best.reps}`
 }
 
@@ -606,13 +606,15 @@ export interface WorkoutDetail extends WorkoutLine {
   }[]
 }
 
-function setLine(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
+type BasisOf = ReturnType<typeof basisLookup>
+
+function setLine(set: SetLog, lookup: ExerciseLookup, unit: Unit, basisOf: BasisOf): string {
   const exercise = lookup(set.exerciseId)
   const reps = set.reps ?? 0
   const load =
     set.load === null
       ? plural(reps, 'rep')
-      : `${loadText(set.load, unit, setLoadMeans(set, exercise))}${exercise?.loadKind === 'assisted' ? ' assist' : ''} × ${reps}`
+      : `${loadText(set.load, unit, basisOf(set, exercise))}${exercise?.loadKind === 'assisted' ? ' assist' : ''} × ${reps}`
   const kind =
     set.kind === 'warmup'
       ? 'Warm-up: '
@@ -625,15 +627,16 @@ function setLine(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
 }
 
 /** A set line in words: "Warm-up, 40 kilograms, 5 reps, not done". */
-function setSpoken(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
+function setSpoken(set: SetLog, lookup: ExerciseLookup, unit: Unit, basisOf: BasisOf): string {
   const exercise = lookup(set.exerciseId)
+  const basis = basisOf(set, exercise)
   const parts: string[] = []
   if (set.kind === 'warmup' || set.kind === 'drop' || set.kind === 'burst')
     parts.push(set.kind === 'warmup' ? 'Warm-up' : set.kind === 'drop' ? 'Drop' : 'Burst')
   if (set.load === null) parts.push(repsWords(set.reps ?? 0))
   else
     parts.push(
-      `${loadWords(displayLoad(set.load, unit), setLoadMeans(set, exercise))}${exercise?.loadKind === 'assisted' ? ' assist' : ''}`,
+      `${loadWords(spokenLoad(set.load, unit, basis), basis)}${exercise?.loadKind === 'assisted' ? ' assist' : ''}`,
       repsWords(set.reps ?? 0),
     )
   if (set.completedAt === null) parts.push('not done')
@@ -649,6 +652,7 @@ export function workoutDetail(
   if (view.read('workouts', workoutId) === undefined) return null
   const workouts = workoutsOf(view)
   const lookup = lookupOf(view)
+  const basisOf = basisLookup(view)
   const workout = workouts.find((w) => w.id === workoutId)
   const summary = listWorkoutSummaries(
     workouts.filter((w) => w.endedAt !== null || w.id === workoutId),
@@ -665,8 +669,8 @@ export function workoutDetail(
       setIds: [],
     }
     entry.setIds.push(set.id)
-    entry.sets.push(setLine(set, lookup, unit))
-    entry.spokenSets.push(setSpoken(set, lookup, unit))
+    entry.sets.push(setLine(set, lookup, unit, basisOf))
+    entry.spokenSets.push(setSpoken(set, lookup, unit, basisOf))
     exercises.set(set.exerciseId, entry)
   }
   const prList = [

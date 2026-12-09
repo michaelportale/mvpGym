@@ -24,9 +24,11 @@ import {
   isFinished,
   isOver,
   type Load,
+  type LoadBasis,
   type LoadMeans,
   type LoadSource,
   lastActivityMs,
+  loadBasis,
   loadMeansOf,
   loadPrefill,
   moveWithGroups,
@@ -129,6 +131,45 @@ export function lookupOf(view: RowReader): ExerciseLookup {
   return exerciseLookup(view.list('exercises'))
 }
 
+/**
+ * Step 3d: what a set's load is, for display (core loadBasis), reading each station once. History
+ * keeps an archived station, and it still says how its numbers were read.
+ */
+export function basisLookup(
+  view: RowReader,
+): (
+  set: { loadMeans?: LoadMeans | null; stationId?: string | null },
+  exercise: Exercise | null | undefined,
+) => LoadBasis | null {
+  const stations = new Map<string, ReturnType<typeof stationRow.parse> | null>()
+  const stationOf = (id: string) => {
+    if (!stations.has(id)) {
+      const parsed = stationRow.safeParse(view.readArchived('stations', id))
+      stations.set(id, parsed.success ? parsed.data : null)
+    }
+    return stations.get(id) ?? null
+  }
+  return (set, exercise) =>
+    loadBasis(set, exercise, typeof set.stationId === 'string' ? stationOf(set.stationId) : null)
+}
+
+/**
+ * Step 3d: what a load planned for an exercise at a station will be, before any set carries it
+ * (a "next time" line): the meaning a new set there would be stamped with, then its basis.
+ */
+export function plannedBasis(
+  view: RowReader,
+  exercise: Exercise | null | undefined,
+  stationId: string | null | undefined,
+): LoadBasis | null {
+  const parsed =
+    typeof stationId === 'string'
+      ? stationRow.safeParse(view.readArchived('stations', stationId))
+      : null
+  const station = parsed?.success ? parsed.data : null
+  return loadBasis(withLoadMeans({}, exercise, station), exercise, station)
+}
+
 /** One workout with its sets, without assembling the whole history. */
 export function workoutOf(view: RowReader, workoutId: string): Workout | null {
   const row = view.read('workouts', workoutId)
@@ -208,6 +249,11 @@ export interface SessionSet {
   /** Reps in reserve as stored (S9); null when not entered. */
   rir: number | null
   side: 'left' | 'right' | null
+  /**
+   * Step 3d: what the load is (a total, each, a side, a stack or setting number), from the set's
+   * own snapshot and its station; null for assistance and bodyweight work.
+   */
+  basis: LoadBasis | null
   done: boolean
   /**
    * S17: while a per-side pair is half-done, the logged side's load and reps are locked, and the
@@ -414,6 +460,7 @@ export function sessionView(
   const grouped = blocks(rows, recordedOf(swaps, workoutId))
   const items = itemsForBlocks(routineOf(view, workout.routineId), grouped, swapSourceOf(swaps))
   const draftOf = new Map(drafts.map((d) => [d.setId, d]))
+  const basisOf = basisLookup(view)
   const groups = grouped.map((block, index): ExerciseGroup => {
     const first = block[0] as SetRowData
     const exercise = lookup(first.exerciseId) ?? null
@@ -447,6 +494,7 @@ export function sessionView(
           reps: row.reps,
           rir: row.rir,
           side: row.side ?? null,
+          basis: basisOf(row, exercise),
           done: row.completedAt !== null,
           locked: sideLock(rows, row),
           draft:
@@ -2305,7 +2353,12 @@ export function discardWorkout(
  * The finish summary's PRs carry the exercise name for display, and whether the load is
  * assistance (C8), so it reads "20 kg assist".
  */
-export type SummaryPr = PrEvent & { exerciseName: string; assisted: boolean }
+export type SummaryPr = PrEvent & {
+  exerciseName: string
+  assisted: boolean
+  /** Step 3d: what the record set's load is, from that set. */
+  basis: LoadBasis | null
+}
 
 export interface FinishSummary {
   name: string | null
@@ -2322,6 +2375,8 @@ export function finishSummary(view: RowReader, workoutId: string): FinishSummary
   const workout = workouts.find((w) => w.id === workoutId)
   if (workout === undefined) return null
   const lookup = lookupOf(view)
+  const basisOf = basisLookup(view)
+  const setOf = new Map(workout.sets.map((set) => [set.id, set]))
   const end = workout.endedAt === null ? Number.NaN : Date.parse(workout.endedAt)
   return {
     name: workout.name,
@@ -2336,6 +2391,7 @@ export function finishSummary(view: RowReader, workoutId: string): FinishSummary
         ...event,
         exerciseName: lookup(event.exerciseId)?.name ?? 'Unknown exercise',
         assisted: lookup(event.exerciseId)?.loadKind === 'assisted',
+        basis: basisOf(setOf.get(event.setId) ?? {}, lookup(event.exerciseId)),
       })),
   }
 }

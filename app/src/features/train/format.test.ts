@@ -11,6 +11,8 @@ import {
   rowTag,
   setName,
   setRowText,
+  spokenLoad,
+  typedLoadText,
   wallTime,
 } from './format.ts'
 
@@ -51,7 +53,20 @@ describe('train format', () => {
 
   it('a per-hand load reads each (S18)', () => {
     expect(loadText({ value: 20, unit: 'lb' }, 'lb', 'each')).toBe('20 lb each')
-    expect(loadText({ value: 20, unit: 'lb' }, 'lb', 'total')).toBe('20 lb')
+    expect(loadText({ value: 20, unit: 'lb' }, 'lb', 'total')).toBe('20 lb total')
+    expect(loadText({ value: 20, unit: 'lb' }, 'lb')).toBe('20 lb')
+    expect(loadText({ value: 90, unit: 'lb' }, 'kg', 'perSide')).toBe('40.8 kg per side')
+    // A stack or setting number is the machine's own: never converted, no unit.
+    expect(loadText({ value: 120, unit: 'lb' }, 'kg', 'stack')).toBe('Stack 120')
+    expect(loadText({ value: 7, unit: 'lb' }, 'kg', 'setting')).toBe('Setting 7')
+    expect(spokenLoad({ value: 120, unit: 'lb' }, 'kg', 'stack')).toEqual({
+      value: 120,
+      unit: 'lb',
+    })
+    expect(typedLoadText('70', 'lb', 'each')).toBe('70 lb each')
+    expect(typedLoadText('90', 'lb', 'perSide')).toBe('90 lb per side')
+    expect(typedLoadText('120', 'lb', 'stack')).toBe('Stack 120')
+    expect(typedLoadText('', 'lb', 'total')).toBe('No weight')
     expect(loadText(null, 'lb', 'each')).toBe('No weight')
   })
 
@@ -117,6 +132,17 @@ describe('prSetText', () => {
       text: '100 kg × 5',
       label: '100 kilograms, 5 reps',
     })
+    // Step 3d: the record set's basis, when it has one.
+    expect(prSetText({ load: kg(100), reps: 5, assisted: false, basis: 'perSide' }, 'kg')).toEqual({
+      text: '100 kg per side × 5',
+      label: '100 kilograms per side, 5 reps',
+    })
+    expect(
+      prSetText(
+        { load: { value: 120, unit: 'lb' }, reps: 8, assisted: false, basis: 'stack' },
+        'kg',
+      ),
+    ).toEqual({ text: 'Stack 120 × 8', label: 'stack 120, 8 reps' })
     expect(prSetText({ load: kg(20), reps: 8, assisted: true }, 'lb')).toEqual({
       text: '44.1 lb assist × 8',
       label: '44.1 pounds of assistance, 8 reps',

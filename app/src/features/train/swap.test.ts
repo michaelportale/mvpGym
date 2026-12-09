@@ -187,12 +187,12 @@ describe('explained replacements in a workout (§10)', () => {
     swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
     const setId = String(rows(s)[0]?.id)
     expect(loadHint(s.engine.view(), setId, s.store, 'kg')).toBe(
-      'Last on Barbell Bench Press - Medium Grip: 80 kg',
+      'Last on Barbell Bench Press - Medium Grip: 80 kg total',
     )
     // The hint survives a relaunch (device-local swap record) and the guard is the empty load.
     const again = relaunch(s)
     expect(loadHint(again.engine.view(), setId, again.store, 'kg')).toBe(
-      'Last on Barbell Bench Press - Medium Grip: 80 kg',
+      'Last on Barbell Bench Press - Medium Grip: 80 kg total',
     )
     expect(completeSet(again.engine, setId, 'as_prescribed', { now, confirmed: true }).status).toBe(
       'blocked',

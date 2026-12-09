@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — One load label (step 3d)
+
+- `loadLabel(set, exercise, station, unit)` in `core/src/load-label.ts` is the one place a set's load becomes text and spoken words: "185 lb total", "70 lb each", "90 lb per side", "Stack 120", "Setting 7". The app's three formatters (`loadText`, `loadWords` and the set editor's own suffix) now call it.
+- The set's own `loadMeans` snapshot decides total against each. The station refines it only while its convention still matches that snapshot: per side reads "per side", a machine setting reads "Setting", and a total at a station whose machine model is a single stack reads "Stack". A stack or setting number is never unit-converted.
+- Used in Train (set rows, the Done button, the set editor, the warm-up prompt, the load hint), the finish summary (records and next-time lines), workout history, Progress best lines, exercise detail, and the VoiceOver label of each. Train previously read the exercise's meaning, not the set's snapshot or its station.
+- Visible change: a total now always says "total" ("100 kg total × 5"). Body weight, volume totals, goals and swap previews stay plain weights; assistance keeps "assist".
+- Stated limits: a stack or setting number is still stored as a weight in the logging unit, so it counts toward volume and records as that weight; the set editor shows it converted if the display unit is later switched; "best" lines carry the exercise's meaning, not a station's (step 3e narrows what they count).
+
 ## 2026-12-09 — Machine model catalogue (step 3c)
 
 - `npm run machines` converts the machine research sheet (kept outside git; SHA-256 pinned in the script) into the committed `core/src/machine-catalogue.json`: 447 models from Hammer Strength, Life Fitness, Matrix, Nautilus, Precor and Hoist (plus one Cybex), each with maker, line, model, code, movement family, arms, load type and label meaning. Never edited by hand, never synced (decision D45).
