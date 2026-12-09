@@ -51,7 +51,7 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v7)
+## Data model (schema v8)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
@@ -202,6 +202,30 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   one of them (the later push wins).
 - Compatibility: the pull feed is strict, so an app build from before contract v8 stops
   pulling once a goal or a profile answer exists. Ship the app with the server.
+
+### Cardio (step 5)
+
+- Contract v9 (schema v8) adds the `cardio_sessions` table: source (`health`, `gym`, `manual`),
+  sport, start and end, moving time, distance, and optionally average and max heart rate, seconds
+  in zones 0 to 5, the wearable's strain, a machine with the settings entered on it, net
+  calories, and an effort rating (0 to 10). A field means one thing whatever the source: the
+  Health id only on a Health import, machine settings only on a gym session, strain only from
+  the wearable. Migration v8 only creates the empty table and writes nothing to the change feed.
+- Dedupe is the row id. A Health import derives it from the workout's Health UUID and start
+  (`healthCardioId`), so every device computes the same id; `logCardioSession` treats a taken id
+  as already imported, including one deleted here, and creates nothing.
+- `cardio.ts` holds the rules. Zones are shares of max heart rate with floors at 50, 60, 70, 80
+  and 90%, the same whether the wearable reported them or they were counted from heart-rate
+  samples (each sample stands until the next, for at most a minute). Max heart rate is the
+  measured one from the profile, else 208 - 0.7 x age. A session joins the wearable workout
+  that overlaps it most, and none that overlaps under half of the shorter of the two.
+- Machine calories come from the ACSM walking, running and leg-cycling equations on the
+  settings entered, net of rest; never from a display or a wearable. An incline above 10%, a
+  speed between walking and running, and watts outside 50 to 200 are marked low confidence. A
+  bike without watts and a stair climber get no calorie figure.
+- An agent token receives a session without the numbers that came from the wearable (heart
+  rates, zones, strain) until the owner opts in to sharing them with an AI (step 8).
+- Cardio sessions count as sessions in the activity factor of the energy estimate.
 
 ## Mutations and sync
 

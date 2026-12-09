@@ -427,6 +427,53 @@ describe('F8 scoped agent tokens', () => {
       expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
+  it('an agent gets a cardio session without the numbers that came from the wearable (step 5a)', async () => {
+    const session = (n: number, extra: object) => ({
+      id: `019adc00-0000-7000-8000-00000000b00${n}`,
+      source: 'manual',
+      sport: 'run',
+      startedAt: `2026-11-2${n}T07:00:00Z`,
+      endedAt: `2026-11-2${n}T07:40:00Z`,
+      durationS: 2400,
+      distanceM: 8000,
+      avgHr: 150,
+      maxHr: 176,
+      zoneS: [0, 300, 900, 900, 300, 0],
+      ...extra,
+    })
+    const worn = session(1, { intensitySource: 'whoop', strain: 11.4 })
+    const own = session(2, { intensitySource: 'health-hr' })
+    for (const row of [worn, own])
+      expect((await mutate(alice, 'logCardioSession', row)).status).toBe(200)
+    const pulled = async (token: string) => {
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      expect(res.status).toBe(200)
+      const changes = res.body.changes as { table: string; id: string; row?: object }[]
+      return [worn.id, own.id].map((id) => changes.findLast((c) => c.id === id)?.row)
+    }
+    expect(await pulled(alice)).toMatchObject([worn, own])
+    const agent = await mintToken(alice, ['training:read', 'workouts:write'])
+    const [hidden, shown] = await pulled(agent.token)
+    expect(hidden).toMatchObject({
+      distanceM: 8000,
+      durationS: 2400,
+      avgHr: null,
+      maxHr: null,
+      zoneS: null,
+      strain: null,
+      intensitySource: null,
+    })
+    expect(shown).toMatchObject(own)
+    // An agent's edit of the session it sees does not wipe what it could not see.
+    expect(
+      (await mutate(agent.token, 'updateCardioSession', { id: worn.id, patch: { rpe: 6 } })).status,
+    ).toBe(200)
+    expect((await pulled(alice))[0]).toMatchObject({ ...worn, rpe: 6 })
+    for (const { id } of [worn, own])
+      expect((await mutate(alice, 'deleteCardioSession', { id })).status).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${agent.id}`, alice)).status).toBe(204)
+  })
+
   it('updateSettings needs body:write for goalWeight and nutrition:write for targets', async () => {
     const settingsOnly = await mintToken(alice, ['settings:write'])
     const withBody = await mintToken(alice, ['settings:write', 'body:write'])

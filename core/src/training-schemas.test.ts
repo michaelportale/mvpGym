@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { goalRow, gymRow, routineItemRow, settingsRow, stationRow } from './training-schemas.ts'
+import {
+  cardioSessionRow,
+  goalRow,
+  gymRow,
+  routineItemRow,
+  settingsRow,
+  stationRow,
+} from './training-schemas.ts'
 
 const item = {
   id: '018f693a-db81-7f20-b82c-000000000003',
@@ -220,5 +227,94 @@ describe('goals (step 4b)', () => {
     expect(
       settingsRow.safeParse({ ...settings, profile: { ...profile, maxHr: 300 } }).success,
     ).toBe(false)
+  })
+})
+
+describe('cardio sessions (step 5a)', () => {
+  const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
+  const run = {
+    id: id(1),
+    source: 'health',
+    externalId: '8f2c1a77-3b5d-4e0a-9c41-6d2e7f9a0b13',
+    sport: 'run',
+    startedAt: '2026-12-01T07:00:00Z',
+    endedAt: '2026-12-01T07:42:00Z',
+    durationS: 2400,
+    distanceM: 8000,
+  }
+  const walk = {
+    id: id(2),
+    source: 'gym',
+    sport: 'walk',
+    startedAt: '2026-12-01T18:00:00Z',
+    endedAt: '2026-12-01T18:30:00Z',
+    durationS: 1800,
+    machine: 'treadmill',
+    speedKph: 4.8,
+    gradePct: 12,
+    kcal: 303,
+    kcalLowConfidence: true,
+  }
+  const ok = (row: Record<string, unknown>) => cardioSessionRow.safeParse(row).success
+
+  it('fills every optional field with null, so a missing number is never read as zero', () => {
+    expect(cardioSessionRow.parse(run)).toEqual({
+      ...run,
+      avgHr: null,
+      maxHr: null,
+      zoneS: null,
+      intensitySource: null,
+      strain: null,
+      machine: null,
+      speedKph: null,
+      gradePct: null,
+      watts: null,
+      level: null,
+      kcal: null,
+      kcalLowConfidence: false,
+      rpe: null,
+      note: null,
+    })
+    expect(ok(walk)).toBe(true)
+  })
+
+  it('a Health session carries its Health id and nothing else does', () => {
+    expect(ok({ ...run, externalId: null })).toBe(false)
+    expect(ok({ ...walk, externalId: 'abc' })).toBe(false)
+    expect(ok({ ...run, source: 'manual', externalId: null })).toBe(true)
+  })
+
+  it('ends after it starts, and moving time fits inside it', () => {
+    expect(ok({ ...run, endedAt: run.startedAt })).toBe(false)
+    expect(ok({ ...run, endedAt: '2026-12-01T06:59:00Z' })).toBe(false)
+    expect(ok({ ...run, durationS: 2520 })).toBe(true)
+    expect(ok({ ...run, durationS: 2600 })).toBe(false)
+    expect(ok({ ...run, durationS: 0 })).toBe(false)
+  })
+
+  it('machine settings belong to a gym session with a machine', () => {
+    expect(ok({ ...walk, machine: null })).toBe(false)
+    expect(ok({ ...run, machine: 'treadmill' })).toBe(false)
+    expect(ok({ ...run, speedKph: 10 })).toBe(false)
+    expect(ok({ ...run, watts: 150 })).toBe(false)
+    expect(ok({ ...walk, machine: 'bike', speedKph: null, gradePct: null, watts: 150 })).toBe(true)
+  })
+
+  it("zones are six whole numbers of seconds with a named source; strain is the wearable's", () => {
+    const zones = { zoneS: [0, 300, 900, 900, 300, 0], avgHr: 150, maxHr: 176 }
+    expect(ok({ ...run, ...zones, intensitySource: 'health-hr' })).toBe(true)
+    expect(ok({ ...run, ...zones })).toBe(false)
+    expect(ok({ ...run, ...zones, intensitySource: 'whoop', strain: 11.4 })).toBe(true)
+    expect(ok({ ...run, ...zones, intensitySource: 'health-hr', strain: 11.4 })).toBe(false)
+    expect(ok({ ...run, intensitySource: 'whoop', zoneS: [0, 300, 900, 900, 300] })).toBe(false)
+    expect(ok({ ...run, intensitySource: 'whoop', zoneS: [0, 300, 900, 900, 300, 0.5] })).toBe(
+      false,
+    )
+    expect(ok({ ...run, intensitySource: 'whoop', avgHr: 300 })).toBe(false)
+  })
+
+  it('takes an effort rating from 0 to 10', () => {
+    expect(ok({ ...run, rpe: 6 })).toBe(true)
+    expect(ok({ ...run, rpe: 11 })).toBe(false)
   })
 })

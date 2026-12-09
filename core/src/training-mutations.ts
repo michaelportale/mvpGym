@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { defineMutation } from './mutation.ts'
 import {
   bodyFatPercent,
+  cardioSessionFields,
+  cardioSessionRow,
   DAY_TYPES,
   daySchema,
   exerciseInput,
@@ -37,6 +39,7 @@ export type TrainingEntityTable =
   | 'stations'
   | 'gyms'
   | 'goals'
+  | 'cardio_sessions'
   | 'weigh_ins'
   | 'measurements'
   | 'nutrition_days'
@@ -284,6 +287,36 @@ export const trainingMutations = [
     goalRow,
   ),
   deleteMutation('deleteGoal', 'body:write', 'goals'),
+  defineMutation({
+    name: 'logCardioSession',
+    scope: 'workouts:write',
+    args: cardioSessionRow,
+    /**
+     * A Health import is idempotent: its id is derived from the Health workout (cardio.ts
+     * healthCardioId), so the same workout from another device, or one deleted here, is not
+     * created again. Any other session with a taken id is refused like every create.
+     */
+    apply(tx: TrainingTx, input) {
+      if (Date.parse(input.startedAt) > Date.parse(tx.now) + 86_400_000)
+        throw new InvalidMutationError('Session is in the future')
+      try {
+        tx.create('cardio_sessions', input)
+      } catch (error) {
+        const taken = (error as { code?: unknown }).code === 'id_taken'
+        if (!taken || input.source !== 'health') throw error
+      }
+      return { id: input.id }
+    },
+  }),
+  updateMutation(
+    'updateCardioSession',
+    'workouts:write',
+    'cardio_sessions',
+    // A session's identity (where it came from) is not editable.
+    patchOf(cardioSessionFields.omit({ id: true, source: true, externalId: true })),
+    cardioSessionRow,
+  ),
+  deleteMutation('deleteCardioSession', 'workouts:write', 'cardio_sessions'),
   ...bodyMutations(),
   ...nutritionMutations(),
 ] as const

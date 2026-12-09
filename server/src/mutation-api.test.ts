@@ -353,6 +353,37 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
     put('goals', { ...goal, ratePctPerWeek: -0.75 }),
   )
   await verify('deleteGoal', { id: goal.id }, tombstone('goals', goal.id))
+  const cardio = {
+    id: id(32),
+    source: 'gym',
+    externalId: null,
+    sport: 'walk',
+    startedAt: '2026-11-20T18:00:00Z',
+    endedAt: '2026-11-20T18:30:00Z',
+    durationS: 1800,
+    distanceM: null,
+    avgHr: null,
+    maxHr: null,
+    zoneS: null,
+    intensitySource: null,
+    strain: null,
+    machine: 'treadmill',
+    speedKph: 4.8,
+    gradePct: 12,
+    watts: null,
+    level: null,
+    kcal: 303,
+    kcalLowConfidence: true,
+    rpe: null,
+    note: null,
+  }
+  await verify('logCardioSession', cardio, put('cardio_sessions', cardio))
+  await verify(
+    'updateCardioSession',
+    { id: cardio.id, patch: { rpe: 5 } },
+    put('cardio_sessions', { ...cardio, rpe: 5 }),
+  )
+  await verify('deleteCardioSession', { id: cardio.id }, tombstone('cardio_sessions', cardio.id))
   await verify('setWeighIn', weighIn, put('weigh_ins', weighIn))
   await verify('removeWeighIn', { day }, tombstone('weigh_ins', weighIn.id), weighIn.id)
   const measurement = {

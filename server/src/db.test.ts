@@ -2,7 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { assembleWorkouts, goalRow, gymRow, planRow, settingsRow, stationRow } from '@gym-next/core'
+import {
+  assembleWorkouts,
+  cardioSessionRow,
+  goalRow,
+  gymRow,
+  planRow,
+  settingsRow,
+  stationRow,
+} from '@gym-next/core'
 import { afterEach, expect, it } from 'vitest'
 import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
 import { pullChanges, pushMutations } from './sync.ts'
@@ -500,8 +508,7 @@ it('migration v6 to v7 adds an empty goals table and touches nothing else on a p
   const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
   const db = openDatabase(file)
   try {
-    expect(SCHEMA_VERSION).toBe(7)
-    expect(schemaVersion(db)).toBe(7)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('SELECT count(*) AS n FROM goals').get()?.n).toBe(0)
     // No row and no change-feed entry is added or altered, so no device re-pulls anything.
     expect(counts(db)).toEqual(before)
@@ -533,8 +540,79 @@ it('migration v6 to v7 adds an empty goals table to a database with no training 
 
   const db = openDatabase(file)
   try {
-    expect(schemaVersion(db)).toBe(7)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('SELECT count(*) AS n FROM goals').get()?.n).toBe(0)
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v7 to v8 adds an empty cardio table and touches nothing else on a populated database', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+  const v7 = new DatabaseSync(file)
+  v7.exec('PRAGMA foreign_keys = ON')
+  transaction(v7, () => migrate(v7, 7))
+  expect(schemaVersion(v7)).toBe(7)
+  // A goal made at v7 must come through untouched.
+  const goal = { id: uid(40), kind: 'base', ceilingMiles: 25 }
+  pushMutations(v7, actor, [{ id: uid(41), name: 'createGoal', args: goal }])
+  const before = counts(v7)
+  const goals = v7.prepare('SELECT body FROM goals ORDER BY id').all()
+  const cursor = Number(v7.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)
+  v7.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(SCHEMA_VERSION).toBe(8)
+    expect(schemaVersion(db)).toBe(8)
+    expect(db.prepare('SELECT count(*) AS n FROM cardio_sessions').get()?.n).toBe(0)
+    // No row and no change-feed entry is added or altered, so no device re-pulls anything.
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('SELECT body FROM goals ORDER BY id').all()).toEqual(goals)
+    expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    // The new table takes a session, owner-scoped like every other.
+    const session = {
+      id: uid(42),
+      source: 'manual',
+      sport: 'run',
+      startedAt: '2026-12-01T07:00:00Z',
+      endedAt: '2026-12-01T07:40:00Z',
+      durationS: 2400,
+      distanceM: 8000,
+    }
+    pushMutations(db, actor, [{ id: uid(43), name: 'logCardioSession', args: session }])
+    const stored = db.prepare('SELECT owner_id, body, deleted_at FROM cardio_sessions').all()
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toMatchObject({ owner_id: uid(1), deleted_at: null })
+    expect(cardioSessionRow.parse(JSON.parse(String(stored[0]?.body)))).toMatchObject(session)
+    const other = { kind: 'session' as const, userId: uid(2), sessionHash: 'test' }
+    expect(
+      pullChanges(db, other, 0, 250).changes.filter((c) => c.table === 'cardio_sessions'),
+    ).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v7 to v8 adds an empty cardio table to a database with no training data', () => {
+  const file = path()
+  seedV1(file)
+  const v7 = new DatabaseSync(file)
+  v7.exec('PRAGMA foreign_keys = ON')
+  transaction(v7, () => migrate(v7, 7))
+  const before = counts(v7)
+  v7.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(8)
+    expect(db.prepare('SELECT count(*) AS n FROM cardio_sessions').get()?.n).toBe(0)
     expect(counts(db)).toEqual(before)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   } finally {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CARDIO_MACHINES, CARDIO_SOURCES, CARDIO_SPORTS, INTENSITY_SOURCES } from './cardio.ts'
 import { CATALOGUE } from './catalogue.ts'
 import { EQUIPMENT, type Exercise, MOVEMENT_ROLES, MUSCLES } from './exercise.ts'
 import { BASE_KIND, GOAL_KIND_IDS, goalKind } from './goal-kinds.ts'
@@ -340,6 +341,72 @@ export const goalRow = goalFields.superRefine((goal, ctx) => {
 })
 
 /** Step 3b: a place the owner trains. Stations belong to one, or to none (any gym). */
+const heartRate = z.int().min(20).max(250).nullable().default(null)
+const MACHINE_SETTINGS = ['speedKph', 'gradePct', 'watts', 'level'] as const
+
+export const cardioSessionFields = z.strictObject({
+  id: rowId,
+  source: z.enum(CARDIO_SOURCES),
+  /** Health: the workout's UUID in Apple Health. With `source` it is the dedupe key. */
+  externalId: z.string().min(1).max(64).nullable().default(null),
+  sport: z.enum(CARDIO_SPORTS),
+  startedAt: timestamp,
+  endedAt: timestamp,
+  /** Moving time in seconds; never more than start to end. */
+  durationS: positiveInteger.max(172_800),
+  distanceM: z.number().positive().max(1_000_000).nullable().default(null),
+  avgHr: heartRate,
+  maxHr: heartRate,
+  /** Seconds in zones 0 to 5 (cardio.ts ZONE_FLOORS, shares of max heart rate). */
+  zoneS: z.array(nonnegativeInteger.max(172_800)).length(6).nullable().default(null),
+  /** Where avgHr, maxHr, zoneS and strain came from; null means no intensity data. */
+  intensitySource: z.enum(INTENSITY_SOURCES).nullable().default(null),
+  /** The wearable's own 0 to 21 strain score, kept as reported. */
+  strain: z.number().min(0).max(21).nullable().default(null),
+  /** Gym cardio: the machine and the settings entered on it. */
+  machine: z.enum(CARDIO_MACHINES).nullable().default(null),
+  speedKph: z.number().positive().max(40).nullable().default(null),
+  gradePct: z.number().min(0).max(40).nullable().default(null),
+  watts: z.number().min(0).max(2000).nullable().default(null),
+  level: z.number().min(0).max(100).nullable().default(null),
+  /** Net calories from the ACSM equations; never a machine's or a wearable's figure. */
+  kcal: z.number().min(0).max(20_000).nullable().default(null),
+  kcalLowConfidence: z.boolean().default(false),
+  /** Effort for the whole session, 0 to 10 (CR-10). */
+  rpe: z.number().min(0).max(10).nullable().default(null),
+  note: z.string().max(500).nullable().default(null),
+})
+
+/** Milliseconds a session's moving time may exceed start-to-end (clock rounding). */
+const DURATION_SLACK_MS = 1000
+
+/**
+ * Step 5a: one cardio session. A field means one thing whatever the source: the Health id only
+ * on a Health import, machine settings only on a gym session, strain only from the wearable.
+ */
+export const cardioSessionRow = cardioSessionFields.superRefine((session, ctx) => {
+  const issue = (path: string, message: string) =>
+    ctx.addIssue({ code: 'custom', path: [path], message })
+  const elapsed = Date.parse(session.endedAt) - Date.parse(session.startedAt)
+  if (!(elapsed > 0)) issue('endedAt', 'Must be after startedAt')
+  else if (session.durationS * 1000 > elapsed + DURATION_SLACK_MS)
+    issue('durationS', 'Must not exceed the time from start to end')
+  if ((session.externalId !== null) !== (session.source === 'health'))
+    issue('externalId', 'Required for a Health session and for nothing else')
+  if ((session.machine !== null) !== (session.source === 'gym'))
+    issue('machine', 'Required for a gym session and for nothing else')
+  if (session.machine === null)
+    for (const field of MACHINE_SETTINGS)
+      if (session[field] !== null) issue(field, 'Only a machine session has settings')
+  if (
+    session.intensitySource === null &&
+    (session.zoneS !== null || session.avgHr !== null || session.maxHr !== null)
+  )
+    issue('intensitySource', 'Heart-rate data needs its source')
+  if (session.strain !== null && session.intensitySource !== 'whoop')
+    issue('strain', 'Strain comes only from the wearable')
+})
+
 export const gymRow = z.strictObject({
   id: rowId,
   name: label(80),

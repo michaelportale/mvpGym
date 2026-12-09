@@ -1,5 +1,6 @@
 export * from './adjust.ts'
 export * from './bodyweight-trend.ts'
+export * from './cardio.ts'
 export * from './catalogue.ts'
 export * from './coverage.ts'
 export * from './custom-exercise.ts'
@@ -62,6 +63,7 @@ export * from './today.ts'
 export * from './training-mutations.ts'
 export * from './training-rows.ts'
 export {
+  cardioSessionRow,
   DAY_TYPES,
   daySchema,
   displayNameSchema,

@@ -116,6 +116,21 @@ describe('goals read from rows', () => {
     expect(targetsFromRows(view, NOW, 0).energy.lowCarb).toEqual({ days: 2, meanGPerKg: 2.5 })
   })
 
+  it('counts cardio sessions as sessions in the activity estimate', () => {
+    const cardio = (n: number, ago: number): TrainingRow => ({
+      id: id(n),
+      startedAt: `${back(ago)}T07:00:00+00:00`,
+      endedAt: `${back(ago)}T07:40:00+00:00`,
+    })
+    const base = { goals, settings: [settings], weigh_ins: [weighIn(20, 1, 80)] }
+    const idle = targetsFromRows(reader(base), NOW, 0).energy.tdee?.kcal
+    // Four runs in four weeks is one session a week: the next activity factor up.
+    const runs = [cardio(50, 2), cardio(51, 9), cardio(52, 16), cardio(53, 23)]
+    const active = targetsFromRows(reader({ ...base, cardio_sessions: runs }), NOW, 0).energy.tdee
+    expect(idle).toBe(2140)
+    expect(active?.kcal).toBe(2450)
+  })
+
   it('says what is missing when nothing is set up', () => {
     const result = targetsFromRows(reader({}), NOW, 0)
     expect(result.goal).toBeNull()

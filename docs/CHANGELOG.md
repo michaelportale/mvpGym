@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Cardio sessions table and rules (step 5a)
+
+Contract v9, schema v8: a synced `cardio_sessions` table with `logCardioSession`, `updateCardioSession` and `deleteCardioSession`. A Health import has a row id derived from the Health workout, so it is created once across devices and stays deleted when deleted. Core rules for heart-rate zones, joining a session to the wearable workout that overlaps it most, max heart rate, and ACSM net calories from machine settings with low-confidence flags. Agent tokens do not receive wearable-derived numbers. Decision: a device's own calorie figure is not stored at all.
+
 ## 2026-12-09 — Step 4 review fixes
 
 Found by review, one outside reviewer included. Weight change is now read between two weekly averages (two weigh-ins each), so one low reading no longer moves the adaptive estimate or the weekly rate. A weight over 60 days old seeds nothing. An adaptive estimate below resting energy is discarded as partly logged days. The carbohydrate range is cut to a floor of 3 g/kg on training days, because the load-based bands could exceed the calorie target in a deficit. With no body goal chosen the goal is to hold weight. A day with no type counts as training when a workout ended on it. Goal edits send only changed fields; a profile save keeps answers stored since the screen opened.

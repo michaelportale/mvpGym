@@ -413,6 +413,50 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(codeOf('addRoutineItem', { ...item(7, 2), stationId: id(99) })).toBe('row_not_found')
     })
 
+    it('imports a Health cardio session once, even after it was deleted here', () => {
+      const { run, codeOf, list } = setup()
+      const session = (n: number, extra: Record<string, unknown> = {}) => ({
+        id: id(n),
+        source: 'health',
+        externalId: `health-${n}`,
+        sport: 'run',
+        startedAt: '2026-11-29T07:00:00Z',
+        endedAt: '2026-11-29T07:40:00Z',
+        durationS: 2400,
+        distanceM: 8000,
+        ...extra,
+      })
+      run('logCardioSession', session(1))
+      expect(list('cardio_sessions')).toHaveLength(1)
+      // The same workout from a second device, or a second import, is the same row.
+      expect(codeOf('logCardioSession', session(1, { distanceM: 9000 }))).toBe('ok')
+      expect(list('cardio_sessions')[0]?.distanceM).toBe(8000)
+      run('updateCardioSession', { id: id(1), patch: { rpe: 4, note: 'Easy' } })
+      expect(list('cardio_sessions')[0]).toMatchObject({ rpe: 4, note: 'Easy', distanceM: 8000 })
+      // The identity of a session cannot be patched.
+      expect(() => run('updateCardioSession', { id: id(1), patch: { source: 'manual' } })).toThrow(
+        ZodError,
+      )
+      // A patch must leave a valid row.
+      expect(() => run('updateCardioSession', { id: id(1), patch: { durationS: 9999 } })).toThrow(
+        ZodError,
+      )
+      // Deleted here, it stays deleted: the next import does not bring it back.
+      run('deleteCardioSession', { id: id(1) })
+      expect(codeOf('logCardioSession', session(1))).toBe('ok')
+      expect(list('cardio_sessions')).toEqual([])
+      // A session typed in or logged on a machine is an ordinary create.
+      const manual = { ...session(2), source: 'manual', externalId: null }
+      run('logCardioSession', manual)
+      expect(codeOf('logCardioSession', manual)).toBe('id_taken')
+      expect(
+        codeOf(
+          'logCardioSession',
+          session(3, { startedAt: '2999-01-01T00:00:00Z', endedAt: '2999-01-01T00:40:00Z' }),
+        ),
+      ).toBe('invalid_input')
+    })
+
     it('keeps one body goal, one base goal and one primary goal; events are free', () => {
       const { run, codeOf, list } = setup()
       const goal = (n: number, kind: string, extra: Record<string, unknown> = {}) => ({

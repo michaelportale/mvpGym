@@ -246,6 +246,7 @@ describe('OpenAPI', () => {
     if (!plain) throw new Error('no plain tombstone schema')
     expect((plain.properties.table as { enum: string[] }).enum.sort()).toEqual(
       [
+        'cardio_sessions',
         'goals',
         'gyms',
         'measurements',

@@ -72,7 +72,8 @@ export function targetsFromRows(
     return kg === null ? [] : [{ day, kg }]
   })
   const chosen = bodyGoalOf(goals)
-  const workouts = view.list('workouts').map((row) => ({
+  // Lifting and cardio both count as sessions, for the activity factor and for the day type.
+  const workouts = [...view.list('workouts'), ...view.list('cardio_sessions')].map((row) => ({
     endedAt: typeof row.endedAt === 'string' ? row.endedAt : null,
   }))
   const energy = energyView({

@@ -288,6 +288,14 @@ function migrateToV7(db: DatabaseSync): void {
   db.exec(trainingTable('goals'))
 }
 
+/**
+ * Contract v9 (step 5a): cardio sessions. Only the table is new. No row is written and nothing
+ * enters the change feed, so the upgrade is invisible to devices until a session is logged.
+ */
+function migrateToV8(db: DatabaseSync): void {
+  db.exec(trainingTable('cardio_sessions'))
+}
+
 const MIGRATIONS = [
   migrateToV1,
   migrateToV2,
@@ -296,6 +304,7 @@ const MIGRATIONS = [
   migrateToV5,
   migrateToV6,
   migrateToV7,
+  migrateToV8,
 ]
 export const SCHEMA_VERSION = MIGRATIONS.length
 

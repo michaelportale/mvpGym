@@ -197,6 +197,25 @@ const EMPTY_PROFILE = settingsRow.shape.profile.parse(undefined)
 function visibleChange(actor: Actor, change: Change): Change | null {
   const scope = READ_SCOPE[change.table]
   if (scope !== undefined && !can(actor, scope, actor.userId)) return null
+  // Numbers that came from the wearable stay with the owner's own sessions: an agent token gets
+  // the session without them until the owner opts in to sharing them with an AI (step 8).
+  if (
+    change.table === 'cardio_sessions' &&
+    change.op === 'put' &&
+    actor.kind === 'token' &&
+    change.row.intensitySource === 'whoop'
+  )
+    return {
+      ...change,
+      row: {
+        ...change.row,
+        avgHr: null,
+        maxHr: null,
+        zoneS: null,
+        strain: null,
+        intensitySource: null,
+      },
+    }
   if (change.table !== 'settings' || change.op !== 'put') return change
   // Settings fields that belong to a read scope read as their defaults without it.
   const row = { ...change.row }
