@@ -404,6 +404,23 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - Compatibility: the pull feed is strict, so a build from before contract v12 stops pulling
   once it meets a proposal. Ship the app with the server.
 
+### Voice logging (step 9)
+
+- `voice.ts` is the parser, pure and in three stages. `normalizeVoice` turns what a recogniser
+  heard into tokens: number words to numbers ("one eighty five" 185, "four oh five" 405, "two
+  and a half" 2.5), units, phrases ("per side", "in reserve", "same again") and the homophones
+  a recogniser writes ("ate", "to", a "for" heard as "4"). The grammar reads a set ("185 for
+  8", "8 at 185", "70 each for 10", "bodyweight for 12"), "same again", "plus 5" / "minus 5"
+  and RIR, and must use every token or it rejects the phrase. `resolveVoice` turns a parse and
+  the open set's context (account unit, prescription, last set, load kind and meaning) into the
+  values the set editor writes.
+- Nothing is guessed silently. A number alone is rejected. "each" on an exercise logged as a
+  total is kept as said and flagged; reps or a load that were not said come from the set and
+  are flagged; RIR is written only when said. The phone shows a confirm card before any write.
+- `voiceTally` is the kill criterion: voice is dropped if fewer than 90% of at least 100 field
+  utterances parse exactly, or more than 5% need more than one correction. Only outcomes are
+  counted; transcripts are never kept.
+
 ## Mutations and sync
 
 Every write is a named mutation defined once in `core/`. In P2, its argument schema is a

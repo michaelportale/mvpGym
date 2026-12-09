@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Voice parser in core (step 9a)
+
+`voice.ts`: normalize, grammar, resolve, with table tests over 250+ distinct phrasings and 31 that must be rejected. Handles "185 for 8", "70 each for 10", "8 at 185", "same again", "plus 5", units, bodyweight and RIR. `voiceTally` computes the kill criterion (90% exact of at least 100, at most 5% needing more than one fix). No app wiring yet.
+
 ## 2026-12-09 — Step 8 review fixes
 
 From my own pass and one outside review. A proposal is now shown to a token only with the read scope of every change in it (a `training:read` token could read proposed body and nutrition values). "No lifting last week" states only what was done: it no longer claims sessions were planned in a week the plan may not have covered. Coach distances read miles on lb accounts. A session finished today no longer counts as still ahead. Two citations reworded to match the plan's evidence; the load-spike line says "two to three weeks ago".

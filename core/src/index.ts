@@ -94,6 +94,7 @@ export {
   workoutRow,
 } from './training-schemas.ts'
 export * from './units.ts'
+export * from './voice.ts'
 export * from './volume.ts'
 export * from './warmup.ts'
 export * from './week-schedule.ts'
