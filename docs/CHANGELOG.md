@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Plan versions table (step 7c)
+
+Contract v11, schema v9: `plan_versions` stores each version of a running plan as made, with `createPlanVersion` and `deletePlanVersion`. The row schema refuses any plan with a run over 110% of the longest run of the prior 30 days, or a week with no strength session. Migration v9 only creates the empty table.
+
 ## 2026-12-09 — Weekly scheduler in core (step 7b)
 
 `week-schedule.ts` places runs and gym cardio around fixed lifting days: no heavy legs on the day of or before a long or quality run, lift first on a shared day, and notes where a rule is in hours. Lifting days are never moved or removed.

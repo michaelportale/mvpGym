@@ -385,6 +385,38 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
     put('cardio_sessions', { ...cardio, rpe: 5 }),
   )
   await verify('deleteCardioSession', { id: cardio.id }, tombstone('cardio_sessions', cardio.id))
+  const week = (index: number, start: string, longKm: number) => ({
+    index,
+    start,
+    phase: 'base',
+    cutback: false,
+    km: longKm * 2,
+    longKm,
+    runs: [
+      { kind: 'long', km: longKm },
+      { kind: 'easy', km: longKm },
+    ],
+    quality: 0,
+    easyShare: 0.8,
+    strength: { min: 2, max: 3 },
+  })
+  const version = {
+    id: id(33),
+    goalId: goal.id,
+    createdAt: '2026-12-01T10:00:00Z',
+    cause: 'created',
+    kind: 'base',
+    eventDate: null,
+    startLongestKm: 10,
+    startWeeklyKm: 20,
+    runsPerWeek: 2,
+    conservative: false,
+    finishOnly: false,
+    flags: [],
+    weeks: [week(0, '2026-11-30', 11), week(1, '2026-12-07', 12.1)],
+  }
+  await verify('createPlanVersion', version, put('plan_versions', version))
+  await verify('deletePlanVersion', { id: version.id }, tombstone('plan_versions', version.id))
   await verify('setWeighIn', weighIn, put('weigh_ins', weighIn))
   await verify('removeWeighIn', { day }, tombstone('weigh_ins', weighIn.id), weighIn.id)
   const measurement = {

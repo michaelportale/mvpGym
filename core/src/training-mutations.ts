@@ -17,6 +17,7 @@ import {
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,
   planRow,
+  planVersionRow,
   routineItemFields,
   routineItemRow,
   routineRow,
@@ -40,6 +41,7 @@ export type TrainingEntityTable =
   | 'gyms'
   | 'goals'
   | 'cardio_sessions'
+  | 'plan_versions'
   | 'weigh_ins'
   | 'measurements'
   | 'nutrition_days'
@@ -345,6 +347,8 @@ export const trainingMutations = [
     cardioSessionRow,
   ),
   deleteMutation('deleteCardioSession', 'workouts:write', 'cardio_sessions'),
+  createMutation('createPlanVersion', 'body:write', 'plan_versions', planVersionRow),
+  deleteMutation('deletePlanVersion', 'body:write', 'plan_versions'),
   ...bodyMutations(),
   ...nutritionMutations(),
 ] as const

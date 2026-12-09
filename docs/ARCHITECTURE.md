@@ -51,7 +51,7 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v8)
+## Data model (schema v9)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
@@ -325,6 +325,15 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   day (and leave 6 hours), leave 8 hours before tomorrow's leg session, heavy legs two days
   before a key run. All runs are tried on all open days and the cheapest week wins; the costs
   below the hard rule only order choices the evidence leaves open.
+- Contract v11 (schema v9) adds the `plan_versions` table: one version of a running plan,
+  stored as it was made (the goal it plans, why it was made in `cause`, where the owner
+  started, and every week). Versions are never edited: `createPlanVersion` writes a new one
+  and the newest per goal is the plan, so a changed date keeps the previous version.
+  `planVersionRow` checks the 110% rule and that every week keeps at least one strength
+  session, so no writer, agent or app, can store a compressed progression. Read under
+  `body:read`, written under `body:write`, like goals. Migration v9 only creates the empty
+  table and writes nothing to the change feed. As with every new table, a build from before
+  contract v11 stops pulling once it meets a plan version.
 
 ## Mutations and sync
 

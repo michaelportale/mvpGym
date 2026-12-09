@@ -127,6 +127,38 @@ export function leadTime(currentKm: number, targetKm: number, taperWeeks: number
 
 export type RunPhase = 'base' | 'build' | 'peak' | 'taper'
 
+/** Why a plan version was made. `finish-only` is the too-close choice that keeps the date. */
+export const PLAN_REASONS = [
+  'created',
+  'date-changed',
+  'rebuilt',
+  'extended',
+  'restarted',
+  'finish-only',
+] as const
+export const PLAN_FLAGS = ['runs-capped', 'under-two-runs', 'marathon-volume-low'] as const
+
+/**
+ * The first run of a plan that breaks the 110% rule, or null. The longest run before the plan
+ * counts for the first four weeks (about 30 days); after that only the plan's own weeks do.
+ */
+export function longRunRuleBreak(
+  weeks: readonly { longKm: number; runs: readonly { km: number }[] }[],
+  historyLongestKm: number,
+): { week: number; km: number; capKm: number } | null {
+  for (let k = 0; k < weeks.length; k++) {
+    const prior = [
+      ...(k <= 3 ? [historyLongestKm] : []),
+      ...weeks.slice(Math.max(0, k - 4), k).map((week) => week.longKm),
+    ]
+    const capKm = LONG_RUN_STEP * Math.max(...prior)
+    for (const run of weeks[k]?.runs ?? [])
+      if (run.km > capKm + 1e-6) return { week: k, km: run.km, capKm }
+    if ((weeks[k]?.longKm ?? 0) > capKm + 1e-6) return { week: k, km: weeks[k]?.longKm ?? 0, capKm }
+  }
+  return null
+}
+
 export interface PlannedRun {
   kind: 'long' | 'easy' | 'quality'
   km: number
@@ -151,13 +183,12 @@ export interface PlanWeek {
   race?: RunDay
 }
 
-export type PlanFlag =
-  /** The 110% rule would not let the asked number of runs carry the weekly distance. */
-  | 'runs-capped'
-  /** A week has one run; two or more keep fitness. [E 02#15] */
-  | 'under-two-runs'
-  /** A marathon build averaging under 30 km a week. [O 03#7] */
-  | 'marathon-volume-low'
+/**
+ * `runs-capped`: the 110% rule would not let the asked number of runs carry the weekly distance.
+ * `under-two-runs`: a week has one run; two or more keep fitness. [E 02#15]
+ * `marathon-volume-low`: a marathon build averaging under 30 km a week. [O 03#7]
+ */
+export type PlanFlag = (typeof PLAN_FLAGS)[number]
 
 export interface PlanInput {
   today: string

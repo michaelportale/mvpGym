@@ -180,6 +180,8 @@ describe('training mutations', () => {
       logCardioSession: 'workouts:write',
       updateCardioSession: 'workouts:write',
       deleteCardioSession: 'workouts:write',
+      createPlanVersion: 'body:write',
+      deletePlanVersion: 'body:write',
       setWeighIn: 'body:write',
       removeWeighIn: 'body:write',
       setMeasurement: 'body:write',

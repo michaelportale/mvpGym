@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { planRuns } from './run-plan.ts'
 import {
   cardioSessionRow,
   goalRow,
   gymRow,
+  planVersionRow,
   routineItemRow,
   settingsRow,
   stationRow,
@@ -339,5 +341,68 @@ describe('session effort on a workout (step 6a)', () => {
     expect(workoutRow.parse({ ...workout, rpe: 0 }).rpe).toBe(0)
     for (const rpe of [-1, 10.5, 7.3, Number.NaN])
       expect(workoutRow.safeParse({ ...workout, rpe }).success).toBe(false)
+  })
+})
+
+describe('plan versions (step 7c)', () => {
+  const planned = planRuns({
+    today: '2026-12-09',
+    weekStart: 'monday',
+    goal: { kind: 'marathon', eventDate: '2027-03-07' },
+    longestKm: 16,
+    weeklyKm: 32,
+    runsPerWeek: 3,
+    conservative: false,
+  })
+  if (planned.status !== 'planned') throw new Error('expected a plan')
+  const version = {
+    id: '018f693a-db81-7f20-b82c-0000000000b1',
+    goalId: '018f693a-db81-7f20-b82c-0000000000b2',
+    createdAt: '2026-12-09T10:00:00+01:00',
+    cause: 'created',
+    kind: 'marathon',
+    eventDate: '2027-03-07',
+    startLongestKm: 16,
+    startWeeklyKm: 32,
+    runsPerWeek: 3,
+    conservative: false,
+    flags: planned.flags,
+    weeks: planned.weeks,
+  }
+
+  it('stores what the planner made, as made', () => {
+    const row = planVersionRow.parse(version)
+    expect(row.weeks).toEqual(planned.weeks)
+    expect(row).toMatchObject({ finishOnly: false, cause: 'created' })
+  })
+
+  it('refuses a plan with a run over 110% of the longest run of the prior 30 days', () => {
+    const weeks = planned.weeks.map((week, i) =>
+      i === 1
+        ? { ...week, longKm: 22, runs: [{ kind: 'long', km: 22 }, ...week.runs.slice(1)] }
+        : week,
+    )
+    const result = planVersionRow.safeParse({ ...version, weeks })
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error?.issues)).toMatch(/110%/)
+    // Compressing the first week is refused the same way.
+    const first = planned.weeks.map((week, i) =>
+      i === 0 ? { ...week, longKm: 18, runs: [{ kind: 'long', km: 18 }] } : week,
+    )
+    expect(planVersionRow.safeParse({ ...version, weeks: first }).success).toBe(false)
+  })
+
+  it('refuses a week with no strength session, weeks out of order, and an event with no date', () => {
+    const zero = planned.weeks.map((week, i) =>
+      i === 12 ? { ...week, strength: { min: 0, max: 1 } } : week,
+    )
+    expect(planVersionRow.safeParse({ ...version, weeks: zero }).success).toBe(false)
+    const shuffled = [...planned.weeks.slice(1), ...planned.weeks.slice(0, 1)]
+    expect(planVersionRow.safeParse({ ...version, weeks: shuffled }).success).toBe(false)
+    expect(planVersionRow.safeParse({ ...version, eventDate: null }).success).toBe(false)
+    expect(planVersionRow.safeParse({ ...version, kind: 'base' }).success).toBe(false)
+    expect(planVersionRow.safeParse({ ...version, kind: 'lose', eventDate: null }).success).toBe(
+      false,
+    )
   })
 })

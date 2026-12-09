@@ -251,6 +251,7 @@ describe('OpenAPI', () => {
         'gyms',
         'measurements',
         'nutrition_days',
+        'plan_versions',
         'routine_items',
         'sets',
         'weigh_ins',

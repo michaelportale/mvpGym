@@ -4,6 +4,7 @@ import { CATALOGUE } from './catalogue.ts'
 import { EQUIPMENT, type Exercise, MOVEMENT_ROLES, MUSCLES } from './exercise.ts'
 import { BASE_KIND, GOAL_KIND_IDS, goalKind } from './goal-kinds.ts'
 import { MAX_ITEM_SETS, type Routine, type RoutineItem } from './routine.ts'
+import { longRunRuleBreak, PLAN_FLAGS, PLAN_REASONS } from './run-plan.ts'
 import { ruleValue } from './science.ts'
 import type { SetLog, Workout } from './workout.ts'
 
@@ -351,6 +352,90 @@ export const goalRow = goalFields.superRefine((goal, ctx) => {
       code: 'custom',
       path: ['ratePctPerWeek'],
       message: `Must be between ${kind.rate.min} and ${kind.rate.max}`,
+    })
+})
+
+const plannedRun = z.strictObject({
+  kind: z.enum(['long', 'easy', 'quality']),
+  km: z.number().positive().max(500),
+})
+const planWeek = z.strictObject({
+  index: nonnegativeInteger.max(200),
+  start: daySchema,
+  phase: z.enum(['base', 'build', 'peak', 'taper']),
+  cutback: z.boolean(),
+  km: z.number().min(0).max(2000),
+  longKm: z.number().positive().max(500),
+  runs: z.array(plannedRun).min(1).max(7),
+  quality: z.union([z.literal(0), z.literal(1)]),
+  easyShare: z.number().min(0).max(1),
+  /** Strength sessions a week; the minimum is never zero, in any phase. [E 03#14-18] */
+  strength: z.strictObject({ min: z.int().min(1).max(7), max: z.int().min(1).max(7) }),
+  race: z.strictObject({ day: daySchema, km: z.number().positive().max(500) }).optional(),
+})
+
+export const planVersionFields = z.strictObject({
+  id: rowId,
+  /** The base or event goal this plans. Not a foreign key: a deleted goal leaves its history. */
+  goalId: rowId,
+  createdAt: timestamp,
+  /** Why this version was made. Named `cause` because `reason` belongs to the mutation envelope. */
+  cause: z.enum(PLAN_REASONS),
+  kind: z.enum(GOAL_KIND_IDS),
+  eventDate: daySchema.nullable().default(null),
+  /** Where the owner was when the plan was made: longest run of 30 days and weekly distance, km. */
+  startLongestKm: z.number().positive().max(500),
+  startWeeklyKm: z.number().positive().max(2000),
+  runsPerWeek: z.int().min(1).max(7),
+  conservative: z.boolean(),
+  /** The too-close choice: the same steps cut short, arriving short of the peak long run. */
+  finishOnly: z.boolean().default(false),
+  flags: z.array(z.enum(PLAN_FLAGS)).max(PLAN_FLAGS.length).default([]),
+  weeks: z.array(planWeek).min(1).max(160),
+})
+
+/**
+ * Step 7c: one version of a running plan, stored as it was made. Versions are never edited:
+ * a new date or a rebuild writes a new one, and the newest per goal is the plan. The 110%
+ * long-run rule is checked here too, so no writer can store a compressed progression.
+ */
+export const planVersionRow = planVersionFields.superRefine((plan, ctx) => {
+  const kind = goalKind(plan.kind)
+  if (kind?.family === 'body')
+    ctx.addIssue({ code: 'custom', path: ['kind'], message: 'Not a running goal' })
+  if ((kind?.family === 'event') !== (plan.eventDate !== null))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['eventDate'],
+      message: 'Required for an event, and only for an event',
+    })
+  plan.weeks.forEach((week, i) => {
+    const before = plan.weeks[i - 1]
+    if (week.index !== i)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['weeks', i, 'index'],
+        message: 'Weeks must be in order',
+      })
+    if (before && Date.parse(week.start) - Date.parse(before.start) !== 7 * 86_400_000)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['weeks', i, 'start'],
+        message: 'Weeks must follow each other',
+      })
+    if (week.strength.min > week.strength.max)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['weeks', i, 'strength'],
+        message: 'Minimum above maximum',
+      })
+  })
+  const broken = longRunRuleBreak(plan.weeks, plan.startLongestKm)
+  if (broken)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['weeks', broken.week, 'runs'],
+      message: `A ${broken.km} km run is over 110% of the longest run of the prior 30 days`,
     })
 })
 

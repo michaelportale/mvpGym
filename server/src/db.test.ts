@@ -8,6 +8,8 @@ import {
   goalRow,
   gymRow,
   planRow,
+  planRuns,
+  planVersionRow,
   settingsRow,
   stationRow,
 } from '@gym-next/core'
@@ -567,8 +569,7 @@ it('migration v7 to v8 adds an empty cardio table and touches nothing else on a 
 
   const db = openDatabase(file)
   try {
-    expect(SCHEMA_VERSION).toBe(8)
-    expect(schemaVersion(db)).toBe(8)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('SELECT count(*) AS n FROM cardio_sessions').get()?.n).toBe(0)
     // No row and no change-feed entry is added or altered, so no device re-pulls anything.
     expect(counts(db)).toEqual(before)
@@ -611,8 +612,93 @@ it('migration v7 to v8 adds an empty cardio table to a database with no training
 
   const db = openDatabase(file)
   try {
-    expect(schemaVersion(db)).toBe(8)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('SELECT count(*) AS n FROM cardio_sessions').get()?.n).toBe(0)
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v8 to v9 adds an empty plan versions table and touches nothing else on a populated database', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+  const v8 = new DatabaseSync(file)
+  v8.exec('PRAGMA foreign_keys = ON')
+  transaction(v8, () => migrate(v8, 8))
+  expect(schemaVersion(v8)).toBe(8)
+  // A goal made at v8 must come through untouched.
+  const goal = { id: uid(40), kind: 'base', ceilingMiles: 25 }
+  pushMutations(v8, actor, [{ id: uid(41), name: 'createGoal', args: goal }])
+  const before = counts(v8)
+  const goals = v8.prepare('SELECT body FROM goals ORDER BY id').all()
+  const cursor = Number(v8.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)
+  v8.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(SCHEMA_VERSION).toBe(9)
+    expect(schemaVersion(db)).toBe(9)
+    expect(db.prepare('SELECT count(*) AS n FROM plan_versions').get()?.n).toBe(0)
+    // No row and no change-feed entry is added or altered, so no device re-pulls anything.
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('SELECT body FROM goals ORDER BY id').all()).toEqual(goals)
+    expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    // The new table takes a plan version, owner-scoped like every other.
+    const planned = planRuns({
+      today: '2026-12-09',
+      weekStart: 'monday',
+      goal: { kind: 'base', ceilingKm: 40 },
+      longestKm: 10,
+      weeklyKm: 20,
+      runsPerWeek: 3,
+      conservative: false,
+    })
+    if (planned.status !== 'planned') throw new Error('expected a plan')
+    const version = {
+      id: uid(42),
+      goalId: goal.id,
+      createdAt: '2026-12-09T10:00:00Z',
+      cause: 'created',
+      kind: 'base',
+      startLongestKm: 10,
+      startWeeklyKm: 20,
+      runsPerWeek: 3,
+      conservative: false,
+      flags: planned.flags,
+      weeks: planned.weeks,
+    }
+    pushMutations(db, actor, [{ id: uid(43), name: 'createPlanVersion', args: version }])
+    const stored = db.prepare('SELECT owner_id, body, deleted_at FROM plan_versions').all()
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toMatchObject({ owner_id: uid(1), deleted_at: null })
+    expect(planVersionRow.parse(JSON.parse(String(stored[0]?.body)))).toMatchObject(version)
+    const other = { kind: 'session' as const, userId: uid(2), sessionHash: 'test' }
+    expect(
+      pullChanges(db, other, 0, 250).changes.filter((c) => c.table === 'plan_versions'),
+    ).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v8 to v9 adds an empty plan versions table to a database with no training data', () => {
+  const file = path()
+  seedV1(file)
+  const v8 = new DatabaseSync(file)
+  v8.exec('PRAGMA foreign_keys = ON')
+  transaction(v8, () => migrate(v8, 8))
+  const before = counts(v8)
+  v8.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(9)
+    expect(db.prepare('SELECT count(*) AS n FROM plan_versions').get()?.n).toBe(0)
     expect(counts(db)).toEqual(before)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   } finally {

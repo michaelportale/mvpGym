@@ -77,6 +77,7 @@ export {
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,
   planRow,
+  planVersionRow,
   routineItemRow,
   routineRow,
   rowId as uuidv7Schema,
