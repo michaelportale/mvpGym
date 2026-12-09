@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Energy estimate and targets (step 4c)
+
+`core/src/energy.ts`: seed and adaptive daily spending, the observed weekly rate from the smoothed weight, targets from the body goal (calories, protein, carbohydrate range) with the 500 kcal deficit cap and 20% surplus cap, and a low-carbohydrate flag. Not built: energy availability per kg of fat-free mass and the Cunningham formula (no fat-free mass is stored); carbohydrate bands above 5-7 g/kg (no training-load measure before step 6). Two constants are conventions the evidence review does not cover: the activity factor and 7700 kcal/kg.
+
 ## 2026-12-09 — Goals table and profile (step 4b)
 
 Contract v8, schema v7. New synced `goals` table with `createGoal`, `updateGoal` and `deleteGoal` (`body:write`; read with `body:read`). One live body-composition goal and one live base goal are allowed, a second is refused with `goal_exists`; any number of events; at most one primary goal, kept by demoting the previous one. Settings gain `profile` (onboarding answers), null until answered. Migration v7 creates the empty table only; tested from a populated and an empty v6 database. Decision: goal mutations reuse `body:write` rather than adding a scope.

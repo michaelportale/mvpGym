@@ -173,6 +173,17 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   the last 12 months, restarting running), every field null until answered. Writing it needs
   `body:write`; without `body:read` it reads as unanswered. It lives in the settings JSON, so
   migration v7 only creates the empty `goals` table and writes nothing to the change feed.
+- `energy.ts` turns the body goal into daily targets. Spending is seeded from Mifflin-St Jeor
+  times a conventional activity factor (sessions a week over four weeks), shown with a 20% band;
+  once 14 of the last 21 days carry calories and the smoothed weight spans 14 days, it is read
+  from intake and the weight trend instead (10% band). The goal's weekly rate becomes calories
+  at 7700 kcal/kg; a deficit is capped at 500 kcal a day and a surplus at 20% of spending, and
+  the view reports the rate the cap actually gives. Protein is 1.6 g/kg, or 1.9 g/kg whenever
+  calories are below spending. Carbohydrate is a range by day type. The only low-energy flag is
+  logged training days averaging under 3 g/kg of carbohydrate; energy availability per kg of
+  fat-free mass is not computed because fat-free mass is not stored. `energyView` is the one
+  entry point for the app and MCP. The activity factor and 7700 kcal/kg are conventions (H),
+  not verified evidence; the code says so beside each constant.
 
 ## Mutations and sync
 
