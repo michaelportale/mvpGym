@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Machine sheet in the repo (step 3f)
+
+`npm run machines` read a sheet that was git-ignored, so it failed on any other clone. The sheet is now source data at `scripts/data/07-machines.csv` (makers, models and manufacturer pages only). The generated catalogue is byte-identical.
+
 ## 2026-12-09 — Plausibility check per machine and meaning
 
 The "load jump" and "unit mix-up" checks compared a set with the exercise's best anywhere: 80 kg as a total after 45 kg per side at another gym asked for a confirm, and a typo on a light machine passed because a heavier machine held the best.
