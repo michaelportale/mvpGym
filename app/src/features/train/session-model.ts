@@ -25,12 +25,14 @@ import {
   isOver,
   type Load,
   type LoadBasis,
+  type LoadContext,
   type LoadMeans,
   type LoadSource,
   lastActivityMs,
   loadBasis,
   loadMeansOf,
   loadPrefill,
+  machineOf,
   moveWithGroups,
   nextBurstReps,
   nextSession,
@@ -63,6 +65,7 @@ import {
   sortRoutines,
   startRest,
   startSessionMutations,
+  stationLoadMeans,
   stationRow,
   type TrainingRow,
   type Unit,
@@ -169,6 +172,62 @@ export function plannedBasis(
   const station = parsed?.success ? parsed.data : null
   return loadBasis(withLoadMeans({}, exercise, station), exercise, station)
 }
+
+/** A station row, live or archived (history keeps a deleted station); null without one. */
+function stationAt(view: RowReader, stationId: string | null | undefined) {
+  if (typeof stationId !== 'string') return null
+  const parsed = stationRow.safeParse(view.readArchived('stations', stationId))
+  return parsed.success ? parsed.data : null
+}
+
+/**
+ * Step 3e: the meaning a set of a routine item is logged under at the item's station, for the
+ * planner's per-machine history (undefined without a station: the exercise's own meaning).
+ */
+export function plannedMeans(
+  view: RowReader,
+): (item: { stationId?: string | null }) => LoadMeans | undefined {
+  return (item) => {
+    const station = stationAt(view, item.stationId)
+    return station === null ? undefined : stationLoadMeans(station)
+  }
+}
+
+/** Step 3e: what a load for an exercise at a station is compared with: its meaning and machine. */
+function loadTarget(view: RowReader, exercise: Exercise, stationId: string | null): LoadContext {
+  return {
+    exerciseId: exercise.id,
+    loadMeans: withLoadMeans({}, exercise, stationAt(view, stationId)).loadMeans,
+    machine: machineOf({ stationId }, exercise),
+  }
+}
+
+/**
+ * Step 3e: "different machine" for a block at a station that has no history of its own for the
+ * exercise, when its loads came from the exercise's history elsewhere. Null otherwise.
+ */
+export function machineNote(
+  view: RowReader,
+  workoutId: string,
+  exerciseId: string,
+  stationId: string | null,
+): string | null {
+  const exercise = lookupOf(view)(exerciseId)
+  if (exercise === undefined || stationId === null) return null
+  const machine = machineOf({ stationId }, exercise)
+  if (machine === null) return null
+  let elsewhere = false
+  for (const row of view.list('sets')) {
+    if (row.exerciseId !== exerciseId || row.workoutId === workoutId) continue
+    if (row.kind !== 'working' || row.completedAt == null) continue
+    if (row.stationId === machine) return null
+    elsewhere = true
+  }
+  return elsewhere ? DIFFERENT_MACHINE : null
+}
+
+export const DIFFERENT_MACHINE =
+  'No history on this machine yet. Loads are from a different machine.'
 
 /** One workout with its sets, without assembling the whole history. */
 export function workoutOf(view: RowReader, workoutId: string): Workout | null {
@@ -1139,7 +1198,7 @@ export function startFromRoutine(
         : item,
     ),
   }
-  const plan = planSession(routine, lookupOf(view), workoutsOf(view))
+  const plan = planSession(routine, lookupOf(view), workoutsOf(view), plannedMeans(view))
   const workoutId = deps.newId()
   const writes = startSessionMutations(routine, plan, {
     workoutId,
@@ -1863,7 +1922,11 @@ function itemPlan(
     if (other.id === item.id) break
     if (other.exerciseId === item.exerciseId) offset += other.targetSets
   }
-  return planItem(item, exercise, workoutsOf(view), { routineId, offset })
+  return planItem(item, exercise, workoutsOf(view), {
+    routineId,
+    offset,
+    loadMeans: plannedMeans(view)(item),
+  })
 }
 
 /** Rows for an item's planned sets, with per-side parents linked. */
@@ -2410,6 +2473,7 @@ function loadSources(view: RowReader, exerciseIds: ReadonlySet<string>): LoadSou
       {
         exerciseId: set.exerciseId,
         loadMeans: set.loadMeans ?? (exercise === undefined ? null : loadMeansOf(exercise)),
+        machine: exercise === undefined ? null : machineOf(set, exercise),
         kind: set.kind,
         load: set.load,
         completedAt: set.completedAt,
@@ -2418,12 +2482,16 @@ function loadSources(view: RowReader, exerciseIds: ReadonlySet<string>): LoadSou
   })
 }
 
-/** S20: the load a swapped-in exercise starts from (comparable history only), else null. */
-function swapPrefill(view: RowReader, exerciseId: string): Load | null {
+/**
+ * S20: the load a swapped-in exercise starts from (comparable history only), else null. Step 3e:
+ * at a station it is that machine's own latest load, else the exercise's from elsewhere, under
+ * the meaning the station logs.
+ */
+function swapPrefill(view: RowReader, exerciseId: string, stationId: string | null): Load | null {
   const exercise = lookupOf(view)(exerciseId)
   if (exercise === undefined) return null
   return loadPrefill(
-    { exerciseId, loadMeans: loadMeansOf(exercise) },
+    loadTarget(view, exercise, stationId),
     loadSources(view, new Set([exerciseId])),
   ).load
 }
@@ -2473,7 +2541,7 @@ export function swapInWorkout(
     (row) => row.parentId != null && swapped.has(row.id) !== swapped.has(row.parentId),
   )
   if (split) return { status: 'refused', reason: 'half_logged' }
-  const prefill = swapPrefill(view, toExerciseId)
+  const prefill = swapPrefill(view, toExerciseId, opts.stationId ?? null)
   return guarded(engine, workoutId, opts, () => {
     const result = transact(engine, workoutId, (w) => {
       for (const row of open)
@@ -2525,7 +2593,11 @@ export function loadHint(
   const from = swapSourceOf(store)(setId)
   const ids = new Set([set.exerciseId, ...(from === null ? [] : [from])])
   const { load, hint } = loadPrefill(
-    { exerciseId: set.exerciseId, loadMeans: setLoadMeans(set, exercise) },
+    {
+      exerciseId: set.exerciseId,
+      loadMeans: setLoadMeans(set, exercise),
+      machine: machineOf(set, exercise),
+    },
     loadSources(view, ids),
   )
   if (load !== null || hint === null || hint.load === null) return null
@@ -2550,9 +2622,29 @@ export function setStation(
     recordedOf(opts.store, workoutId),
   )
   if (block.some((row) => row.completedAt !== null)) return { status: 'locked' }
+  // Step 3e: a machine's numbers are its own. When the change moves the block to another machine
+  // or another load meaning, its working sets take that machine's latest load (else the
+  // exercise's from elsewhere, else empty), like a swap; a free weight moved between racks keeps
+  // its planned loads.
+  const view = engine.view()
+  const first = block[0]
+  const exercise = first === undefined ? undefined : lookupOf(view)(first.exerciseId)
+  let reload: { load: Load | null } | null = null
+  if (first !== undefined && exercise !== undefined) {
+    const before = loadTarget(view, exercise, first.stationId ?? null)
+    const after = loadTarget(view, exercise, stationId)
+    if (before.machine !== after.machine || before.loadMeans !== after.loadMeans)
+      reload = { load: loadPrefill(after, loadSources(view, new Set([exercise.id]))).load }
+  }
   return guarded(engine, workoutId, opts, () =>
     transact(engine, workoutId, (w) => {
-      for (const row of block) w.updateSet(row.id, { stationId })
+      for (const row of block)
+        w.updateSet(
+          row.id,
+          reload === null
+            ? { stationId }
+            : { stationId, load: row.kind === 'working' ? reload.load : null },
+        )
     }),
   )
 }
@@ -2579,7 +2671,7 @@ export function previewPlanSwap(
   return {
     before,
     item: { ...before, exerciseId: toExerciseId, stationId },
-    startLoad: swapPrefill(view, toExerciseId),
+    startLoad: swapPrefill(view, toExerciseId, stationId),
   }
 }
 

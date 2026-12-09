@@ -13,7 +13,7 @@ import {
   cleanNumber,
   convert,
   type ExerciseLookup,
-  type LiftBest,
+  type LiftRow,
   listWorkoutSummaries,
   loadBasis,
   localDayOf,
@@ -46,10 +46,17 @@ import type { DayValue } from '../charts/chart-model.ts'
 import { sessionDate } from '../exercises/exercise-detail-model.ts'
 import { words } from '../plan/custom-exercise-model.ts'
 import { planOf } from '../plan/schedule-model.ts'
+import { stationName } from '../plan/stations-model.ts'
 import { estimateText } from '../today/coverage-model.ts'
 import { durationText } from '../today/home-model.ts'
 import { displayLoad, loadText, spokenLoad } from '../train/format.ts'
-import { basisLookup, lookupOf, routinesOf, workoutsOf } from '../train/session-model.ts'
+import {
+  basisLookup,
+  lookupOf,
+  plannedBasis,
+  routinesOf,
+  workoutsOf,
+} from '../train/session-model.ts'
 
 export const RANGES = ['1M', '3M', '1Y', 'All'] as const
 export type Range = (typeof RANGES)[number]
@@ -363,17 +370,33 @@ function strengthSection(
   }))
 }
 
-function bestText(best: LiftBest, lookup: ExerciseLookup, exerciseId: string, unit: Unit) {
+/**
+ * Step 3e: a best counts free weights and sets without a station; an exercise logged only on
+ * machines shows the newest machine's best and names it ("Best on Chest press: Stack 120 × 8").
+ */
+function bestText(view: RowReader, row: LiftRow, lookup: ExerciseLookup, unit: Unit) {
+  const { best } = row
   if (best.kind === 'reps' || best.load === null) return plural(best.reps, 'rep')
-  const load = loadText(best.load, unit, loadBasis({}, lookup(exerciseId), null))
-  return `Best: ${best.kind === 'assisted' ? `${load} assist` : load} × ${best.reps}`
+  const exercise = lookup(row.exerciseId)
+  const basis =
+    row.stationId === null
+      ? loadBasis({}, exercise, null)
+      : plannedBasis(view, exercise, row.stationId)
+  const load = loadText(best.load, unit, basis)
+  const on = row.stationId === null ? null : stationName(view, row.stationId)
+  return `Best${on === null ? '' : ` on ${on}`}: ${best.kind === 'assisted' ? `${load} assist` : load} × ${best.reps}`
 }
 
-function liftsSection(workouts: readonly Workout[], lookup: ExerciseLookup, unit: Unit) {
+function liftsSection(
+  view: RowReader,
+  workouts: readonly Workout[],
+  lookup: ExerciseLookup,
+  unit: Unit,
+) {
   return yourLifts(workouts, lookup).map((row) => ({
     exerciseId: row.exerciseId,
     name: row.name,
-    best: bestText(row.best, lookup, row.exerciseId, unit),
+    best: bestText(view, row, lookup, unit),
   }))
 }
 
@@ -560,7 +583,9 @@ export function createProgressModel(): ProgressModel {
         strength: strength([base, unit, ctx.today], () =>
           strengthSection(base.workouts, base.lookup, unit, ctx.nowIso),
         ),
-        lifts: lifts([base, unit], () => liftsSection(base.workouts, base.lookup, unit)),
+        lifts: lifts([base, unit, view.list('stations')], () =>
+          liftsSection(view, base.workouts, base.lookup, unit),
+        ),
         history: history([base, unit, view.list('routines')], () => {
           const all = listWorkoutSummaries(base.finished, base.lookup).map((s) =>
             workoutLine(view, s, unit),

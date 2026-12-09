@@ -290,3 +290,33 @@ describe('findPrEvents', () => {
     expect(events.some((e) => e.metric === 'load')).toBe(false)
   })
 })
+
+describe('records per machine (step 3e)', () => {
+  const press: Exercise = { ...mkExercise('press'), equipment: 'machine' }
+  const find = (id: string) => (id === 'press' ? press : lookup(id))
+  const at = (id: string, stationId: string | null, load: number, day: string) =>
+    mkSet(id, 'press', kg(load), 5, `2026-11-${day}T10:10:00Z`, { stationId })
+  const workouts = [
+    mkWorkout('w1', '2026-11-01T10:00:00Z', [at('a1', 'a', 100, '01')]),
+    // A lighter stack on another machine is not a step back, and its first set is not a record.
+    mkWorkout('w2', '2026-11-08T10:00:00Z', [at('b1', 'b', 60, '08')]),
+    mkWorkout('w3', '2026-11-15T10:00:00Z', [at('b2', 'b', 65, '15')]),
+    mkWorkout('w4', '2026-11-22T10:00:00Z', [at('n1', null, 40, '22')]),
+  ]
+
+  it('a record compares only with the same machine', () => {
+    const events = findPrEvents(workouts, find).filter((e) => e.metric === 'load')
+    expect(events.map((e) => [e.setId, e.value, e.previousValue])).toEqual([['b2', 65, 60]])
+  })
+
+  it('all-time bests count free-weight and no-station sets only', () => {
+    expect(exercisePRs(workouts, press).heaviestLoad).toMatchObject({ setId: 'n1', kg: 40 })
+    // A free weight counts wherever it was logged.
+    const rack = [
+      mkWorkout('w1', '2026-11-01T10:00:00Z', [
+        mkSet('r1', 'bench', kg(100), 5, '2026-11-01T10:10:00Z', { stationId: 'rack' }),
+      ]),
+    ]
+    expect(exercisePRs(rack, bench).heaviestLoad).toMatchObject({ setId: 'r1', kg: 100 })
+  })
+})

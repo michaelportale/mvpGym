@@ -101,6 +101,8 @@ export interface HistorySet {
   kg: number
   reps: number
   rir?: number | null
+  /** Step 3e: the machine the set was logged on. */
+  stationId?: string | null
 }
 
 /** A finished workout on the routine with the given done working sets. */
@@ -129,6 +131,7 @@ export function history(
       load: { value: set.kg, unit: 'kg' },
       reps: set.reps,
       rir: set.rir ?? null,
+      stationId: set.stationId ?? null,
       completedAt: `${day}T18:10:00+01:00`,
     })
   })

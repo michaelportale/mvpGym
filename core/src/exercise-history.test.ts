@@ -158,3 +158,39 @@ describe('exerciseHistory', () => {
     expect(history?.sessions.find((s) => s.pr)?.workoutId).toBe('w2')
   })
 })
+
+describe('exercise history per machine (step 3e)', () => {
+  const press = exercise('press', { equipment: 'machine' })
+  const find = (id: string) => (id === 'press' ? press : lookup(id))
+  const workouts = [
+    workout(1, [set('press', kg(200), 5, { stationId: 'a' })]),
+    workout(2, [set('press', kg(60), 5, { stationId: 'b' })]),
+    workout(3, [set('press', kg(65), 5, { stationId: 'b' })]),
+  ]
+
+  it('reads one machine at a time, the newest by default, and lists the others', () => {
+    const history = exerciseHistory('press', workouts, find)
+    expect(history?.machine).toBe('b')
+    expect(history?.machines).toEqual(['b', 'a'])
+    expect(history?.best).toMatchObject({ kg: 65 })
+    expect(history?.chart.top.map((p) => p.value)).toEqual([60, 65])
+    expect(history?.last.workoutId).toBe('w3')
+  })
+
+  it('a chosen machine filters the best, the sessions and the chart', () => {
+    const history = exerciseHistory('press', workouts, find, undefined, 'a')
+    expect(history?.machine).toBe('a')
+    expect(history?.best).toMatchObject({ kg: 200 })
+    expect(history?.sessions.map((s) => s.workoutId)).toEqual(['w1'])
+    // A machine without history falls back to the default.
+    expect(exerciseHistory('press', workouts, find, undefined, 'gone')?.machine).toBe('b')
+  })
+
+  it('no-station sets come first when there are any; a free weight has no filter', () => {
+    const mixed = [...workouts, workout(4, [set('press', kg(40), 5)])]
+    expect(exerciseHistory('press', mixed, find)?.machine).toBeNull()
+    const squat = exerciseHistory('squat', [workout(1, [set('squat', kg(100), 5)])], find)
+    expect(squat?.machines).toEqual([])
+    expect(squat?.machine).toBeNull()
+  })
+})

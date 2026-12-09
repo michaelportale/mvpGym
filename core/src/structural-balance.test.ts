@@ -408,3 +408,18 @@ describe('structuralBalance', () => {
     expect(REGISTER['structural-balance'].values.windowWeeks).toBe(12)
   })
 })
+
+describe('structural balance and machines (step 3e)', () => {
+  it('a ratio counts free-weight and no-station sets, never a number from a machine station', () => {
+    const ratio = (sets: SetLog[]) =>
+      byId(structuralBalance([workout(3, sets)], lookup, [], opts), 'bench-row')
+    // A cable row without a station counts, as before.
+    expect(ratio([set(BENCH, 100), set(CABLE_ROW, 110)])?.bottom.exerciseId).toBe(CABLE_ROW)
+    // The same set at a station is that machine's number: no ratio is drawn from it.
+    expect(ratio([set(BENCH, 100), set(CABLE_ROW, 110, { stationId: 'a' })])).toBeUndefined()
+    // A barbell at a rack station is a free weight and still counts.
+    expect(
+      ratio([set(BENCH, 100, { stationId: 'rack' }), set(ROW, 80, { stationId: 'rack' })])?.value,
+    ).toBe(1.25)
+  })
+})

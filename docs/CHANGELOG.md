@@ -2,6 +2,16 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Per-machine history (step 3e)
+
+- `core/src/machine-history.ts`: every set has a machine bucket, its station for machine and cable exercises logged at a station, and none for free weights and sets without a station. No history reader compares across buckets. No contract or schema change.
+- Next-time loads, session start, the swap pre-fill and the load hint read only the same exercise at the same station when the block has one. A station with no history falls back to the exercise's other history under the same load meaning, and the block says "No history on this machine yet. Loads are from a different machine."
+- Changing a block's station mid-session now re-reads its loads from that machine when the machine or the load meaning changes (empty when there is nothing comparable). A free weight moved between racks keeps its planned loads.
+- Records run per exercise and machine: a first set on a new machine is not a record. All-time bests for the friend card and MCP, and the strength-balance ratios, count free weights and no-station sets only.
+- Progress "Your lifts" keeps an exercise logged only on machines, showing the newest machine's best and naming it ("Best on Chest press: …"). The step 3 plan would have dropped those exercises from the list; they are kept and never compared across machines instead.
+- Exercise detail (best set, last session, sessions and both charts) reads one machine at a time, with a station filter when the exercise has history on more than one. Sets without a station are their own choice and the default when present.
+- Not done: the Progress strength trend and the plausibility check still read all machines together; a station's own history is read even if its convention was changed after those sets were logged; old sets are not given a station.
+
 ## 2026-12-09 — One load label (step 3d)
 
 - `loadLabel(set, exercise, station, unit)` in `core/src/load-label.ts` is the one place a set's load becomes text and spoken words: "185 lb total", "70 lb each", "90 lb per side", "Stack 120", "Setting 7". The app's three formatters (`loadText`, `loadWords` and the set editor's own suffix) now call it.

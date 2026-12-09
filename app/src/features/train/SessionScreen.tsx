@@ -86,6 +86,7 @@ import {
   leaveSuperset,
   loadHint,
   lookupOf,
+  machineNote,
   moveExercise,
   type PrimaryAction,
   pinExerciseNote,
@@ -1016,8 +1017,14 @@ function ExerciseCard({
   const holdsCurrent = group.sets.some((set) => set.id === currentSetId)
   // C1: the station planned for this exercise, stamped on its sets when the session started.
   const view = useView()
-  const stationId = view.read('sets', group.sets[0]?.id ?? '')?.stationId
+  const firstRow = view.read('sets', group.sets[0]?.id ?? '')
+  const stationId = firstRow?.stationId
   const station = stationName(view, typeof stationId === 'string' ? stationId : null)
+  // Step 3e: a block on a machine with no history of its own says where its loads came from.
+  const otherMachine =
+    finished || typeof stationId !== 'string'
+      ? null
+      : machineNote(view, String(firstRow?.workoutId ?? ''), group.exerciseId, stationId)
   const nextUndone = group.sets.find((set) => !set.done)
   const superset =
     partners.length === 0 ? null : (
@@ -1055,6 +1062,11 @@ function ExerciseCard({
       {station !== null && (
         <Text variant="caption" tone="secondary">
           {`At ${station}`}
+        </Text>
+      )}
+      {otherMachine !== null && (
+        <Text variant="caption" tone="secondary">
+          {otherMachine}
         </Text>
       )}
       {holdsCurrent && (

@@ -97,6 +97,25 @@ load added to bodyweight have no basis. The app's Train rows, set editor, finish
 history, Progress, exercise detail and VoiceOver labels all call it; body weight, volume totals
 and goals are plain weights.
 
+History is read per machine (`core/src/machine-history.ts`). A number read off a machine belongs
+to that machine, while a free weight reads the same anywhere, so every set has a bucket
+(`machineOf`): its station's id for machine and cable exercises logged at a station, and null for
+free weights and for sets without a station. Nothing compares sets across buckets:
+
+- Planning (`recommendNextTime`, `planItem`, `loadPrefill`): an item or block at a station reads
+  only that exercise's sets at that station. A station with no history falls back to the
+  exercise's other history under the same load meaning, flagged `different` so the screen says
+  "different machine". Without a station the whole history is read, as before.
+- Records (`findPrEvents`) run one line per exercise and machine: a first set on a new machine is
+  not a record and a lighter stack elsewhere is not a step back.
+- All-time bests (`exercisePRs`, used by the friend card and MCP) and strength-balance ratios
+  count free weights and sets without a station only. `yourLifts` does the same, and for an
+  exercise logged only on machines shows the newest machine's best with its station id.
+- `exerciseHistory` reads one machine at a time and lists the others; the exercise detail screen
+  offers them as a station filter.
+
+Old sets have no station and are never backfilled, so they stay in the no-station bucket.
+
 | Table                        | Key columns                                                                                              |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3)         |

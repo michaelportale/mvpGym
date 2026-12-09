@@ -347,3 +347,65 @@ describe('defaultProgression', () => {
     })
   })
 })
+
+describe('next time at a station (step 3e)', () => {
+  const machine: Exercise = { ...press, equipment: 'machine' }
+  const at = (stationId: string | null, load: number, reps: number, over = {}) =>
+    set(kg(load), reps, 2, { stationId, ...over })
+  // Station a: three sets of 5 at 100. Station b, later: three sets of 5 at 60.
+  const history = [
+    session(1, [at('a', 100, 5), at('a', 100, 5), at('a', 100, 5)]),
+    session(2, [at('b', 60, 5), at('b', 60, 5), at('b', 60, 5)]),
+  ]
+
+  it('plans from the same exercise at the same station only', () => {
+    const onA = recommendNextTime(linearItem({ stationId: 'a' }), machine, history)
+    expect(onA).toMatchObject({ load: kg(102.5), machine: 'same' })
+    const onB = recommendNextTime(linearItem({ stationId: 'b' }), machine, history)
+    expect(onB).toMatchObject({ load: kg(62.5), machine: 'same' })
+  })
+
+  it('falls back to the exercise history on a new station, flagged as a different machine', () => {
+    const rec = recommendNextTime(linearItem({ stationId: 'c' }), machine, history)
+    expect(rec).toMatchObject({ load: kg(62.5), machine: 'different' })
+  })
+
+  it('the fallback never reads a load logged under another meaning', () => {
+    const each = [session(1, [at('a', 45, 5, { loadMeans: 'each' })])]
+    const item = linearItem({ stationId: 'c', targetSets: 1 })
+    const none = recommendNextTime(item, machine, each, undefined, 'total')
+    expect(none).toMatchObject({ decision: 'no_history', machine: null })
+    const same = recommendNextTime(item, machine, each, undefined, 'each')
+    expect(same).toMatchObject({ load: kg(47.5), machine: 'different' })
+  })
+
+  it('without a station, and for a free weight, the whole history is read as before', () => {
+    expect(recommendNextTime(linearItem(), machine, history)).toMatchObject({
+      load: kg(62.5),
+      machine: null,
+    })
+    expect(recommendNextTime(linearItem({ stationId: 'a' }), press, history)).toMatchObject({
+      load: kg(62.5),
+      machine: null,
+    })
+  })
+
+  it('a session plan carries the station scope and the meaning to each item', () => {
+    const routine = {
+      id: 'r',
+      name: 'Day',
+      note: null,
+      items: [linearItem({ stationId: 'a' })],
+    }
+    const [planned] = planSession(routine, () => machine, history)
+    expect(planned?.sets.map((s) => s.load)).toEqual([kg(102.5), kg(102.5), kg(102.5)])
+    const elsewhere = { ...routine, items: [linearItem({ stationId: 'c' })] }
+    const [blocked] = planSession(
+      elsewhere,
+      () => machine,
+      history,
+      () => 'each',
+    )
+    expect(blocked?.recommendation.decision).toBe('no_history')
+  })
+})

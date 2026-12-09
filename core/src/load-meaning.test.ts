@@ -170,7 +170,31 @@ describe('loadPrefill', () => {
     expect(loadPrefill({ exerciseId: 'incline_db', loadMeans: 'each' }, sources)).toEqual({
       load: lb(40),
       hint: null,
+      machine: null,
     })
+  })
+
+  it('at a station, pre-fills from that machine; else another machine, flagged (step 3e)', () => {
+    const sources = [
+      src({ machine: 'a', load: lb(90), completedAt: '2026-11-20T10:00:00Z' }),
+      src({ machine: 'b', load: lb(60), completedAt: '2026-12-01T10:00:00Z' }),
+      src({ machine: null, load: lb(40), completedAt: '2026-12-02T10:00:00Z' }),
+    ]
+    const target = { exerciseId: 'incline_db', loadMeans: 'each' as const }
+    expect(loadPrefill({ ...target, machine: 'a' }, sources)).toMatchObject({
+      load: lb(90),
+      machine: 'same',
+    })
+    expect(loadPrefill({ ...target, machine: 'c' }, sources)).toMatchObject({
+      load: lb(40),
+      machine: 'different',
+    })
+    // No station on the block: the latest comparable load anywhere, as before.
+    expect(loadPrefill(target, sources)).toMatchObject({ load: lb(40), machine: null })
+    // Another machine under another meaning is never a pre-fill.
+    expect(
+      loadPrefill({ exerciseId: 'incline_db', loadMeans: 'total', machine: 'c' }, sources),
+    ).toMatchObject({ load: null, machine: null })
   })
 
   it('a swapped exercise opens with an empty load and a hint from the old one', () => {
@@ -178,6 +202,7 @@ describe('loadPrefill', () => {
     expect(loadPrefill({ exerciseId: 'flat_db', loadMeans: 'each' }, [old])).toEqual({
       load: null,
       hint: old,
+      machine: null,
     })
   })
 
@@ -187,6 +212,7 @@ describe('loadPrefill', () => {
     expect(loadPrefill({ exerciseId: 'incline_db', loadMeans: 'each' }, [total, unknown])).toEqual({
       load: null,
       hint: unknown,
+      machine: null,
     })
   })
 
@@ -194,6 +220,7 @@ describe('loadPrefill', () => {
     expect(loadPrefill({ exerciseId: 'x', loadMeans: 'total' }, [])).toEqual({
       load: null,
       hint: null,
+      machine: null,
     })
   })
 })

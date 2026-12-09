@@ -17,7 +17,9 @@ export function ExerciseDetailScreen({ exerciseId }: { exerciseId: string }) {
   const nav = useNav()
   const unit = useUnit()
   const [metric, setMetric] = useState<'top' | 'e1rm'>('top')
-  const detail = exerciseDetail(view, exerciseId, unit)
+  // Step 3e: which machine's history is shown; undefined is the model's default.
+  const [machine, setMachine] = useState<string | null | undefined>(undefined)
+  const detail = exerciseDetail(view, exerciseId, unit, machine)
   if (detail.status === 'missing')
     return (
       <Screen title="Exercise">
@@ -63,6 +65,19 @@ export function ExerciseDetailScreen({ exerciseId }: { exerciseId: string }) {
           <Text variant="headline" accessibilityRole="header">
             Your history
           </Text>
+          {history.machines.length > 1 && (
+            <View style={styles.machines}>
+              {history.machines.map((choice) => (
+                <Chip
+                  key={choice.id ?? 'none'}
+                  label={choice.name}
+                  accessibilityLabel={`History at ${choice.name}`}
+                  selected={choice.id === history.machine}
+                  onPress={() => setMachine(choice.id)}
+                />
+              ))}
+            </View>
+          )}
           <ListRow title="Best set" value={history.best} />
           <ListRow title="Last session" detail={history.last.date} value={history.last.sets} />
           {history.offersE1rm && (
@@ -94,4 +109,5 @@ const styles = StyleSheet.create({
   step: { flexDirection: 'row', gap: spacing.sm },
   stepText: { flex: 1 },
   toggle: { flexDirection: 'row', gap: spacing.sm },
+  machines: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 })

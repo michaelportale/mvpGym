@@ -7,6 +7,7 @@
 import { bestE1RM, estimate1RM } from './e1rm.ts'
 import { loadMeansOf } from './exercise.ts'
 import { dayIndex, localDate, localDayOf, MS_PER_DAY } from './local-day.ts'
+import { machineOf } from './machine-history.ts'
 import type { ExerciseLookup } from './prs.ts'
 import { REGISTER, type Register, type RuleId, ruleValue } from './science.ts'
 import { isDone, isFinished, type Load, loadKg, type SetLog, type Workout } from './workout.ts'
@@ -208,7 +209,8 @@ function textOf(
  * Ratios between related lifts from done working sets (never warm-ups) in finished workouts of
  * the register's window. A ratio needs both sides. A pull-up set also needs a weigh-in on or
  * before its workout's local day, inside the same window; the latest such weigh-in is its body
- * weight, and a set without one is skipped. Unknown lifts give no ratio.
+ * weight, and a set without one is skipped. Unknown lifts give no ratio. Sets logged at a machine
+ * station never count (step 3e).
  */
 export function structuralBalance(
   workouts: readonly Workout[],
@@ -245,7 +247,13 @@ export function structuralBalance(
     if (!isFinished(workout) || !(started >= since && started <= opts.now)) continue
     const day = dayIndex(localDayOf(workout.startedAt, opts.timeZoneOffset))
     const bodyKg = day === null ? null : bodyKgOn(day)
-    for (const set of workout.sets) dated.push({ set, bodyKg })
+    for (const set of workout.sets) {
+      // Step 3e: a ratio compares lifts, not machines. A number read off a machine at a station
+      // is that machine's own, so only free weights and sets without a station count.
+      const exercise = lookup(set.exerciseId)
+      if (exercise !== undefined && machineOf(set, exercise) !== null) continue
+      dated.push({ set, bodyKg })
+    }
   }
 
   const sides = new Map<LiftGroup, RatioSide | null>()
