@@ -3,11 +3,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { useAnnouncer, useHaptics, useHost, useNow, useView } from '../../app-context.tsx'
 import { createExpoKeepAwake } from '../../native/expo-keep-awake.ts'
 import { createExpoNotifications } from '../../native/expo-notifications.ts'
+import { createExpoRestActivity } from '../../native/expo-rest-activity.ts'
 import { useNav } from '../../nav/nav-context.ts'
 import { createAppSessionStore } from '../../platform.ts'
 import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from './clock.ts'
 import { newRowId } from './ids.ts'
+import { createRestActivity } from './rest-activity.ts'
 import { alertSnapshotOf, createRestAlerts, type RestAlerts } from './rest-alerts.ts'
 import { type StartOutcome, startEmpty, startFromRoutine, tryStart } from './session-model.ts'
 import type { SessionStore } from './session-store.ts'
@@ -31,15 +33,41 @@ export function useRestAlerts(): {
 } {
   const host = useHost()
   const store = useSessionStore()
-  restAlerts ??= createRestAlerts({
-    port: createExpoNotifications(),
-    setTimer: (fn, ms) => void setTimeout(fn, ms),
-  })
+  restAlerts ??= withRestActivity(
+    createRestAlerts({
+      port: createExpoNotifications(),
+      setTimer: (fn, ms) => void setTimeout(fn, ms),
+    }),
+  )
   const snapshot = useCallback(
     () => alertSnapshotOf(host.engine.view(), store, Date.now()),
     [host, store],
   )
   return { alerts: restAlerts, snapshot }
+}
+
+type RestSnapshot = () => ReturnType<typeof alertSnapshotOf>
+
+/**
+ * Step 9d: the Live Activity follows the same moments as the rest alert (launch, foreground,
+ * every rest change), so it is synced wherever the alert is reconciled. It is display only and
+ * does not wait for, or depend on, the notification permission.
+ */
+function withRestActivity(alerts: RestAlerts): RestAlerts {
+  const activity = createRestActivity(createExpoRestActivity())
+  const sync = (snapshot: () => unknown) =>
+    void activity.sync((snapshot as RestSnapshot)().activity ?? null)
+  return {
+    ...alerts,
+    reconcile(snapshot) {
+      sync(snapshot)
+      return alerts.reconcile(snapshot)
+    },
+    restStarted(snapshot) {
+      sync(snapshot)
+      return alerts.restStarted(snapshot)
+    },
+  }
 }
 
 /** The settings unit loads are shown and entered in; kg until the settings row arrives. */

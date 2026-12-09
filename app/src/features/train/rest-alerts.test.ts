@@ -262,10 +262,19 @@ describe('rest alert snapshot from the session (S4, S5)', () => {
       fireAtMs: Date.parse(now) + 60_000,
       body: 'Next: Barbell Bench Press - Medium Grip, set 2',
     })
+    // Step 9d: the Live Activity shows the same rest and the same next set.
+    expect(snap.activity).toEqual({
+      status: 'resting',
+      fromMs: Date.parse(now),
+      endsAtMs: Date.parse(now) + 60_000,
+      pausedText: '',
+      next: 'Next: Barbell Bench Press - Medium Grip, set 2',
+    })
     finishWorkout(s.engine, workoutId, { now: at('18:36:00'), store: s.store })
     expect(alertSnapshotOf(s.engine.view(), s.store, Date.parse(now))).toEqual({
       desired: null,
       openWorkoutId: null,
+      activity: null,
     })
   })
 })

@@ -10,6 +10,8 @@ import type {
   OsPermission,
   ScheduledAlert,
 } from '../../native/notifications.ts'
+import type { RestActivityContent } from '../../native/rest-activity.ts'
+import { restActivityContent } from './rest-activity.ts'
 import { activeWorkoutId, type SessionView, sessionView } from './session-model.ts'
 import type { SessionStore } from './session-store.ts'
 
@@ -57,19 +59,28 @@ export function nextLine(session: SessionView | null): string | null {
   return null
 }
 
-/** The alert the stored rest of the open session implies, for reconcile. */
+/**
+ * The alert the stored rest of the open session implies, for reconcile, and what the Live
+ * Activity shows for the same rest (step 9d).
+ */
 export function alertSnapshotOf(
   view: RowReader,
   store: SessionStore,
   nowMs: number,
-): { desired: AlertRequest | null; openWorkoutId: string | null } {
+): {
+  desired: AlertRequest | null
+  openWorkoutId: string | null
+  activity: RestActivityContent | null
+} {
   const openWorkoutId = activeWorkoutId(view)
-  if (openWorkoutId === null) return { desired: null, openWorkoutId }
+  if (openWorkoutId === null) return { desired: null, openWorkoutId, activity: null }
   const session = sessionView(view, openWorkoutId, store.draftsFor(openWorkoutId), null, store)
   const next = nextLine(session)
+  const rest = store.rest(openWorkoutId)
   return {
-    desired: desiredAlert(store.rest(openWorkoutId), { workoutId: openWorkoutId, next }, nowMs),
+    desired: desiredAlert(rest, { workoutId: openWorkoutId, next }, nowMs),
     openWorkoutId,
+    activity: restActivityContent(rest, { workoutId: openWorkoutId, next }, nowMs),
   }
 }
 

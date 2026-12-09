@@ -404,6 +404,26 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - Compatibility: the pull feed is strict, so a build from before contract v12 stops pulling
   once it meets a proposal. Ship the app with the server.
 
+### Rest Live Activity (step 9d)
+
+- Display only, built with `expo-widgets` and `@expo/ui` (no Swift): the rest countdown, the next
+  set, and a tap that opens the app on Train (`mvpgym://train`). It has no buttons and never
+  alerts. The rest notification stays the one rest-end alert, which departs from Apple's
+  guidance for Live Activities on purpose: the app is not running at the deadline, so only a
+  scheduled notification can make a sound then [F 10 + verify].
+- `restActivityContent` (`app/src/features/train/rest-activity.ts`) derives what to show from the
+  stored rest: running (counts down to the deadline), paused (the time left) or over. A running
+  rest is sent with the deadline as its stale date; the layout reads "Rest over" once the system
+  marks it stale, with the app suspended. No rest or no open session removes the activity.
+- `createRestActivity` sends a change once, in order, and swallows native failures; it is synced
+  wherever the rest alert is reconciled (launch, foreground, every rest change) and does not
+  depend on the notification permission. The first sync removes an activity left by an earlier
+  launch.
+- `native/rest-activity-layout.tsx` is the layout. Its function runs in the widget extension's
+  own runtime and can use only its props and what it declares itself. The `expo-widgets` plugin
+  adds a widget extension target and an App Group (`group.<bundle id>`), so it needs a new
+  build and both identifiers signed.
+
 ### Voice logging (step 9)
 
 - `voice.ts` is the parser, pure and in three stages. `normalizeVoice` turns what a recogniser

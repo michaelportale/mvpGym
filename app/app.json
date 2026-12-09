@@ -48,7 +48,8 @@
           "microphonePermission": "mvpGym listens when you tap the microphone, so you can say a set instead of typing it. The audio stays on this phone.",
           "speechRecognitionPermission": "mvpGym turns what you say into a set on this phone. Nothing is sent to a server."
         }
-      ]
+      ],
+      "expo-widgets"
     ],
     "extra": {
       "serverUrl": "http://localhost:3000"

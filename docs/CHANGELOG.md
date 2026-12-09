@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Rest Live Activity (step 9d)
+
+A display-only Live Activity for the rest timer: the countdown, the next set and a tap that opens Train. It flips to "Rest over" by itself at the deadline (stale date), shows the time left while paused, and goes away when the session ends. The rest notification is still the only rest-end alert. Built with `expo-widgets` and `@expo/ui`, no Swift.
+
+Native change: the `expo-widgets` plugin adds a widget extension target (`<bundle id>.ExpoWidgetsTarget`) and an App Group (`group.<bundle id>`). A new development build is required, and both identifiers must be signed for the dev and the TestFlight bundle ids.
+
 ## 2026-12-09 — Voice on the phone and its field-test count (step 9b, 9c)
 
 New dependencies (pre-approved D43, D44, exact versions): `expo-speech-recognition@58.1.0`, `expo-widgets@58.0.30`, `@expo/ui@58.0.30`. Needs a new development build.
