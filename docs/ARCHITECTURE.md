@@ -58,9 +58,14 @@ migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v
 agent, audit and vault tables below to the v2 training, body and nutrition tables, v4 the
 three friends tables (contract v3 content), and v5 the nullable `mutations.reason`.
 Contract v6 adds a set's `loadMeans` (`total` or `each`) inside the JSON body, so it needs no
-migration: the app snapshots it from the exercise whenever it writes a set, and a null (every set
-logged before v6, or a writer that omits it) reads as the exercise's meaning (`setLoadMeans`). A
-catalogue test pins which entries are `each`, so older sets can never be silently reinterpreted.
+migration: the app snapshots it whenever it writes a set, and a null (every set logged before v6,
+or a writer that omits it) reads as the exercise's meaning (`setLoadMeans`). A catalogue test pins
+which entries are `each`, so older sets can never be silently reinterpreted. The snapshot comes
+from the station the set is at when it has one (`stationLoadMeans`: per hand and per side are
+`each`; total and machine setting are `total`), else from the exercise. Changing a block's station,
+or editing a station's convention during a workout, restamps only the sets not yet logged; a logged
+set is never rewritten. The server does not derive it: an agent that writes a set at a station
+sends `loadMeans` itself, or the set reads as the exercise's meaning.
 
 | Table                        | Key columns                                                                                              |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------- |

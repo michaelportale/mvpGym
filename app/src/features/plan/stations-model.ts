@@ -5,6 +5,7 @@ import {
   type Equipment,
   type RowReader,
   type SyncEngine,
+  stationLoadMeans,
   stationRow,
   stationsFor,
 } from '@gym-next/core'
@@ -106,10 +107,32 @@ export function saveStation(
       engine.mutate('createStation', { id, ...fields })
       return { status: 'saved', id }
     }
+    const before = engine.view().read('stations', editingId)?.loadConvention
     engine.mutate('updateStation', { id: editingId, patch: fields })
+    if (before !== fields.loadConvention) restampOpenSets(engine, editingId, fields.loadConvention)
     return { status: 'saved', id: editingId }
   } catch (error) {
     return { status: 'failed', error }
+  }
+}
+
+/**
+ * Step 3a: a station's convention is fixed at the machine, often mid-session. The sets still to
+ * do at it in a workout in progress take the new meaning; a logged set is never rewritten.
+ */
+function restampOpenSets(
+  engine: SyncEngine,
+  stationId: string,
+  loadConvention: LoadConvention,
+): void {
+  const view = engine.view()
+  const loadMeans = stationLoadMeans({ loadConvention })
+  for (const set of view.list('sets')) {
+    if (set.stationId !== stationId || set.completedAt != null || set.loadMeans === loadMeans)
+      continue
+    const workout = typeof set.workoutId === 'string' ? view.read('workouts', set.workoutId) : null
+    if (workout == null || workout.endedAt != null) continue
+    engine.mutate('updateSet', { id: set.id, patch: { loadMeans } })
   }
 }
 

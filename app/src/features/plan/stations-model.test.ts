@@ -104,4 +104,47 @@ describe('stations model (P7)', () => {
     expect(workoutOf(engine.view(), second)?.sets.every((s) => s.stationId == null)).toBe(true)
     expect(routineOf(engine.view(), routineId)?.items[0]?.stationId).toBe(saved.id)
   })
+  it('a changed load convention reaches the unlogged sets of the open workout only', () => {
+    const { engine } = onDb()
+    const form = { ...blankStation(), name: 'Hammer row', exerciseIds: [SQUAT] }
+    const saved = saveStation(engine, form, null, deps)
+    if (saved.status !== 'saved') throw new Error('station')
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT, sets: 3, stationId: saved.id }])
+    const means = (workoutId: string) =>
+      workoutOf(engine.view(), workoutId)?.sets.map((set) => set.loadMeans)
+    // A finished workout: nothing in it changes, logged or not.
+    const before = startFromRoutine(engine, routineId, {
+      now: () => '2026-12-04T18:30:00.000+01:00',
+      newId,
+    })
+    engine.mutate('updateWorkout', {
+      id: before,
+      patch: { endedAt: '2026-12-04T19:30:00.000+01:00' },
+    })
+    const open = startFromRoutine(engine, routineId, {
+      now: () => '2026-12-05T18:30:00.000+01:00',
+      newId,
+    })
+    const first = workoutOf(engine.view(), open)?.sets[0]
+    if (first === undefined) throw new Error('set')
+    engine.mutate('updateSet', {
+      id: first.id,
+      patch: { load: { value: 70, unit: 'lb' }, reps: 8, completedAt: '2026-12-05T18:40:00+01:00' },
+    })
+    expect(means(open)).toEqual(['total', 'total', 'total'])
+    // At the machine the numbers turn out to be per side.
+    const edited = saveStation(engine, { ...form, loadConvention: 'perSide' }, saved.id, deps)
+    expect(edited.status).toBe('saved')
+    expect(means(open)).toEqual(['total', 'each', 'each'])
+    expect(means(before)).toEqual(['total', 'total', 'total'])
+    // Saving without changing the convention writes no set.
+    const pending = engine.pending().length
+    saveStation(
+      engine,
+      { ...form, name: 'Hammer row #2', loadConvention: 'perSide' },
+      saved.id,
+      deps,
+    )
+    expect(engine.pending().length).toBe(pending + 1)
+  })
 })

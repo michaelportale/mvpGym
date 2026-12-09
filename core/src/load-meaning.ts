@@ -33,15 +33,31 @@ export function setLoadMeans(
   return set.loadMeans ?? (exercise ? loadMeansOf(exercise) : 'total')
 }
 
+/** How a station's numbers are read: one total, one per hand or side, or a machine's own setting. */
+export type LoadConvention = 'total' | 'perHand' | 'perSide' | 'machineSetting'
+
 /**
- * A set write with its load meaning snapshotted from the exercise when the writer did not say.
- * An explicit value, null included (an earlier row put back as it was), is kept.
+ * How a load logged at a station counts: per hand and per side are `each`; a total is `total`, and
+ * so is a machine setting (a pin or dial number has no second side to double).
+ */
+export function stationLoadMeans(station: { loadConvention: LoadConvention }): LoadMeans {
+  return station.loadConvention === 'perHand' || station.loadConvention === 'perSide'
+    ? 'each'
+    : 'total'
+}
+
+/**
+ * A set write with its load meaning snapshotted when the writer did not say: from the station the
+ * set is at (its convention wins), else from the exercise. An explicit value, null included (an
+ * earlier row put back as it was), is kept.
  */
 export function withLoadMeans<Row extends { loadMeans?: LoadMeans | null }>(
   row: Row,
   exercise?: { loadMeans?: LoadMeans } | null,
+  station?: { loadConvention: LoadConvention } | null,
 ): Row & { loadMeans: LoadMeans | null } {
   if (row.loadMeans !== undefined) return row as Row & { loadMeans: LoadMeans | null }
+  if (station) return { ...row, loadMeans: stationLoadMeans(station) }
   return { ...row, loadMeans: exercise ? loadMeansOf(exercise) : null }
 }
 

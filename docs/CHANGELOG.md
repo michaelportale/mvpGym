@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — A station's load convention drives the set (step 3a)
+
+- A station's load convention was stored but never read: a set at a "per side" station for an exercise the catalogue calls total was logged as total. The app now snapshots `loadMeans` from the set's station when it has one (`stationLoadMeans` in `core/src/load-meaning.ts`: per hand and per side are `each`, total and machine setting are `total`) and from the exercise only without one. No contract or schema change.
+- Changing a block's station mid-session, swapping to a station, or editing a station's convention while a workout is open restamps the sets not yet logged. A logged set is never rewritten, so a block can hold both meanings if the convention is corrected after its first set.
+- Not done: the server does not derive `loadMeans` from a station, so a set an agent writes at a station without `loadMeans` still reads as the exercise's meaning. A machine setting counts as a total until labels land (step 3d).
+- Repo: Biome skips the local `.impeccable` folder, like the other agent-state folders.
+
 ## 2026-12-09 — Sets record how their load counts
 
 - Contract v6: each set carries `loadMeans` (`total`, or `each` for per hand or per side), snapshotted from its exercise when the app logs the set or swaps its exercise. Volume, history lines and load prefill read the set's own value; a null reads as the exercise's meaning, so sets logged before v6 read exactly as before. No schema migration (the field lives in the row's JSON body); agents and imports that omit it get null.

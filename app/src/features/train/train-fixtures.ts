@@ -67,6 +67,7 @@ export interface ItemSpec {
   group?: string | null
   intensifier?: Intensifier | null
   note?: string | null
+  stationId?: string | null
 }
 
 export function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
@@ -87,7 +88,7 @@ export function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
       note: spec.note ?? null,
       group: spec.group ?? null,
       intensifier: spec.intensifier ?? null,
-      stationId: null,
+      stationId: spec.stationId ?? null,
       pyramid: null,
     })
     return id

@@ -6,6 +6,7 @@ import {
   type LoadSource,
   loadPrefill,
   setLoadMeans,
+  stationLoadMeans,
   withLoadMeans,
 } from './load-meaning.ts'
 import { checkSet } from './plausibility.ts'
@@ -41,6 +42,42 @@ describe('withLoadMeans', () => {
       'total',
     )
     expect(withLoadMeans({ loadMeans: null }, { loadMeans: 'each' }).loadMeans).toBeNull()
+  })
+})
+
+describe('stationLoadMeans', () => {
+  it('per hand and per side read as each; a total or a machine setting as total', () => {
+    expect(stationLoadMeans({ loadConvention: 'perHand' })).toBe('each')
+    expect(stationLoadMeans({ loadConvention: 'perSide' })).toBe('each')
+    expect(stationLoadMeans({ loadConvention: 'total' })).toBe('total')
+    expect(stationLoadMeans({ loadConvention: 'machineSetting' })).toBe('total')
+  })
+})
+
+describe('withLoadMeans at a station', () => {
+  const row: { id: string; loadMeans?: 'total' | 'each' | null } = { id: 's' }
+
+  it("the station's convention wins over the exercise's meaning", () => {
+    expect(withLoadMeans(row, { loadMeans: 'total' }, { loadConvention: 'perSide' })).toEqual({
+      id: 's',
+      loadMeans: 'each',
+    })
+    expect(withLoadMeans(row, { loadMeans: 'each' }, { loadConvention: 'total' }).loadMeans).toBe(
+      'total',
+    )
+    expect(withLoadMeans(row, undefined, { loadConvention: 'perHand' }).loadMeans).toBe('each')
+  })
+
+  it("without a station the exercise's meaning stands", () => {
+    expect(withLoadMeans(row, { loadMeans: 'each' }, null).loadMeans).toBe('each')
+    expect(withLoadMeans(row, { loadMeans: 'each' }, undefined).loadMeans).toBe('each')
+  })
+
+  it('an explicit value is kept at a station too', () => {
+    expect(
+      withLoadMeans({ loadMeans: null }, { loadMeans: 'total' }, { loadConvention: 'perSide' })
+        .loadMeans,
+    ).toBeNull()
   })
 })
 

@@ -61,6 +61,7 @@ import {
   sortRoutines,
   startRest,
   startSessionMutations,
+  stationRow,
   type TrainingRow,
   type Unit,
   undoneSets,
@@ -743,28 +744,39 @@ interface Writer {
 
 /** Writes straight to the engine, recording nothing (rollback only). */
 function rawWriter(engine: SyncEngine): Writer {
-  // Contract v6: every set the app writes records how its load counts, taken from its exercise
-  // at that moment, so a later catalogue or exercise edit never reinterprets it.
+  // Contract v6: every set the app writes records how its load counts, taken at that moment from
+  // the station it is at (step 3a: the station's convention wins), else from its exercise, so a
+  // later catalogue, exercise or station edit never reinterprets it.
   const exerciseOf = (exerciseId: unknown) =>
     typeof exerciseId === 'string' ? lookupOf(engine.view())(exerciseId) : undefined
+  const stationOf = (stationId: unknown) => {
+    if (typeof stationId !== 'string') return null
+    // History keeps an archived station, and it still says how its numbers were read.
+    const station = stationRow.safeParse(engine.view().readArchived('stations', stationId))
+    return station.success ? station.data : null
+  }
   return {
     startWorkout: (args) => void engine.mutate('startWorkout', args),
-    updateSet: (id, patch) =>
-      void engine.mutate('updateSet', {
-        id,
-        patch:
-          'exerciseId' in patch && !('loadMeans' in patch)
-            ? withLoadMeans(patch, exerciseOf(patch.exerciseId))
-            : patch,
-      }),
-    logSet: (row) =>
+    updateSet: (id, patch) => {
+      let full = patch
+      if (!('loadMeans' in patch) && ('exerciseId' in patch || 'stationId' in patch)) {
+        const row = engine.view().read('sets', id)
+        // A logged set is never rewritten: it keeps the meaning it was logged under.
+        if (row?.completedAt == null) {
+          const exerciseId = 'exerciseId' in patch ? patch.exerciseId : row?.exerciseId
+          const stationId = 'stationId' in patch ? patch.stationId : row?.stationId
+          full = withLoadMeans(patch, exerciseOf(exerciseId), stationOf(stationId))
+        }
+      }
+      void engine.mutate('updateSet', { id, patch: full })
+    },
+    logSet: (row) => {
+      const set = row as { exerciseId?: unknown; stationId?: unknown; loadMeans?: LoadMeans | null }
       void engine.mutate(
         'logSet',
-        withLoadMeans(
-          row as { exerciseId?: unknown; loadMeans?: LoadMeans | null },
-          exerciseOf((row as { exerciseId?: unknown }).exerciseId),
-        ),
-      ),
+        withLoadMeans(set, exerciseOf(set.exerciseId), stationOf(set.stationId)),
+      )
+    },
     deleteSet: (id) => void engine.mutate('deleteSet', { id }),
     updateWorkout: (id, patch) => void engine.mutate('updateWorkout', { id, patch }),
     updateItem: (id, patch) => void engine.mutate('updateRoutineItem', { id, patch }),
