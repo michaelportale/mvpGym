@@ -204,6 +204,8 @@ describe('WHOOP on Today', () => {
       kind: 'ok',
       lines: { recovery: '—', sleep: '6.5 h', strain: '11.0' },
       readiness: expect.objectContaining({ headline: 'HRV range is not ready yet' }),
+      // What the coach's readiness rule reads: the band is unknown, last night was 6.5 hours.
+      signals: { hrv: 'unknown', sleepHours: 6.5 },
     })
     expect(api.calls.map((call) => call.path)).toEqual([
       '/v1/whoop/status',

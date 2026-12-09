@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react'
 import { AppState } from 'react-native'
+import { useView } from '../../app-context.tsx'
 import { appApi } from '../../platform.ts'
 import { deviceOffset } from '../../time-words.ts'
 import { Card, ListRow, Text } from '../../ui/index.ts'
+import { SuggestionLines } from '../coach/CoachTodayCard.tsx'
+import { readinessCards } from '../coach/coach-model.ts'
+import { useRunCtx } from '../running/RunPlanScreen.tsx'
 import { useWhoopLinks } from './use-whoop-links.ts'
 import { loadWhoopToday, localDays, onWhoopChange, type WhoopToday } from './whoop-model.ts'
 
@@ -13,6 +17,8 @@ import { loadWhoopToday, localDays, onWhoopChange, type WhoopToday } from './who
  */
 export function WhoopTodayCard() {
   const [state, setState] = useState<WhoopToday>({ kind: 'hidden' })
+  const view = useView()
+  const ctx = useRunCtx()
   useWhoopLinks()
 
   useEffect(() => {
@@ -67,6 +73,10 @@ export function WhoopTodayCard() {
             <Text key={line} variant="secondary">
               {line}
             </Text>
+          ))}
+          {/* Today's own plan against these numbers: a quality run to swap, a short night. */}
+          {readinessCards(view, ctx, state.signals).map((card) => (
+            <SuggestionLines key={card.id} card={card} />
           ))}
           <Text variant="caption" tone="secondary">
             {state.readiness.caption}

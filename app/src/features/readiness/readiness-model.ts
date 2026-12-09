@@ -1,7 +1,7 @@
 // Readiness on Today: what the last four weeks of WHOOP nights say about a hard run. The nights
 // are read from the server on demand and kept only in the card's state, never stored. The rule
 // and its evidence live in core readiness.ts; this file only words it.
-import { addDays, hrvBand, runAdvice, shortNight } from '@gym-next/core'
+import { addDays, type HrvBand, hrvBand, runAdvice, shortNight } from '@gym-next/core'
 import type { WhoopDay } from '../whoop/whoop-model.ts'
 
 /** Days asked for: the server's limit, which covers the 28-day baseline. */
@@ -20,6 +20,22 @@ const HEADLINE = {
   above: 'HRV is above your usual range',
 } as const
 const count = (n: number) => (n === 1 ? 'There is 1.' : `There are ${n}.`)
+
+/** What the coach's readiness rule reads: where HRV sits against the band, and last night. */
+export interface ReadinessSignals {
+  hrv: HrvBand['status']
+  sleepHours: number | null
+}
+
+export function readinessSignals(days: readonly WhoopDay[], today: string): ReadinessSignals {
+  return {
+    hrv: hrvBand(
+      days.map(({ date, hrvMs }) => ({ date, rmssdMs: hrvMs })),
+      today,
+    ).status,
+    sleepHours: days.find(({ date }) => date === today)?.sleepHours ?? null,
+  }
+}
 
 export function readinessView(days: readonly WhoopDay[], today: string): ReadinessView {
   const band = hrvBand(

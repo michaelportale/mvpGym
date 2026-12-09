@@ -7,6 +7,7 @@ import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Chip, ListRow, Screen, Text } from '../../ui/index.ts'
 import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
 import { CardioScreen } from '../cardio/CardioScreen.tsx'
+import { CoachTodayCard } from '../coach/CoachTodayCard.tsx'
 import { FriendsScreen } from '../friends/FriendsScreen.tsx'
 import { type FriendEntry, friendActivity, listFriends } from '../friends/friends-model.ts'
 import { EffortTodayCard } from '../load/EffortTodayCard.tsx'
@@ -132,6 +133,7 @@ export function TodayScreen() {
       <NutritionTodayCard today={ctx.today} />
       <GoalsTodayCard nowIso={ctx.nowIso} />
       <RunsTodayCard />
+      <CoachTodayCard />
       <ListRow
         title="Cardio"
         detail="Log a gym machine session, or see your runs, rides and swims"

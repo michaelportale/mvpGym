@@ -4,7 +4,13 @@
 import { isoAtOffset } from '@gym-next/core'
 import type { Api, ApiResult } from '../../api/api-client.ts'
 import { failureWords, type Outcome } from '../../api/api-words.ts'
-import { type ReadinessView, readinessFrom, readinessView } from '../readiness/readiness-model.ts'
+import {
+  type ReadinessSignals,
+  type ReadinessView,
+  readinessFrom,
+  readinessSignals,
+  readinessView,
+} from '../readiness/readiness-model.ts'
 
 /** Server codes the WHOOP routes answer, in plain words (F1: no raw codes on screen). */
 const WHOOP_WORDS: Readonly<Record<string, string>> = {
@@ -258,7 +264,13 @@ export function whoopTodayLines(
 export type WhoopToday =
   /** WHOOP is off on the server, not connected, or the status could not be read. */
   | { kind: 'hidden' }
-  | { kind: 'ok'; lines: WhoopTodayLines; readiness: ReadinessView }
+  | {
+      kind: 'ok'
+      lines: WhoopTodayLines
+      readiness: ReadinessView
+      /** For the coach's readiness rule; held in the card's state like the rest, never stored. */
+      signals: ReadinessSignals
+    }
   | { kind: 'failed'; message: string }
 
 export async function loadWhoopToday(
@@ -284,5 +296,6 @@ export async function loadWhoopToday(
     kind: 'ok',
     lines: whoopTodayLines(read, days.today, days.yesterday),
     readiness: readinessView(read, days.today),
+    signals: readinessSignals(read, days.today),
   }
 }

@@ -6,7 +6,6 @@ import {
   addDays,
   BASE_KIND,
   canPlanRuns,
-  cardioSessionRow,
   dayIndex,
   exerciseLookup,
   type Goal,
@@ -14,7 +13,6 @@ import {
   growthFlag,
   isLegWork,
   type LiftDay,
-  liveGoals,
   localDayOf,
   longRunCapKm,
   MIN_START_KM,
@@ -23,13 +21,16 @@ import {
   type PLAN_REASONS,
   type PlacementNote,
   type PlannedRun,
+  type PlanVersion,
   type PlanWeek,
+  planIsStale,
   planRow,
   planRuns,
-  planVersionRow,
+  planVersionsOf,
   type RowReader,
-  type RunDay,
   type RunPhase,
+  runDays,
+  runningGoals,
   runState,
   type SyncEngine,
   scheduledOn,
@@ -40,11 +41,9 @@ import {
   weekdayOf,
   weekStartDay,
 } from '@gym-next/core'
-import type { z } from 'zod'
 import { dayWords } from '../goals/goals-model.ts'
 import { planRoutines } from '../plan/plan-model.ts'
 
-export type PlanVersion = z.output<typeof planVersionRow>
 export type PlanCause = (typeof PLAN_REASONS)[number]
 
 export interface RunCtx {
@@ -69,39 +68,9 @@ export function kmFrom(input: string, unit: Unit): number | null {
   return km >= MIN_START_KM ? km : null
 }
 
-/** Runs with a distance, on their local day. A row this build cannot read is left out. */
-export function runsOf(view: RowReader, offsetMinutes: number): RunDay[] {
-  return view
-    .list('cardio_sessions')
-    .flatMap((row): RunDay[] => {
-      const parsed = cardioSessionRow.safeParse(row)
-      if (!parsed.success || parsed.data.sport !== 'run' || parsed.data.distanceM === null)
-        return []
-      return [
-        {
-          day: localDayOf(parsed.data.startedAt, offsetMinutes),
-          km: parsed.data.distanceM / 1000,
-        },
-      ]
-    })
-    .sort((a, b) => a.day.localeCompare(b.day))
-}
-
-/** A goal's plan versions, newest first. */
-export function planVersionsOf(view: RowReader, goalId: string): PlanVersion[] {
-  return view
-    .list('plan_versions')
-    .flatMap((row) => {
-      const parsed = planVersionRow.safeParse(row)
-      return parsed.success && parsed.data.goalId === goalId ? [parsed.data] : []
-    })
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id))
-}
-
-/** The base goal and the events: the goals running is planned for, the main goal first. */
-export function runningGoals(view: RowReader): Goal[] {
-  return liveGoals(view).filter((goal) => goalKind(goal.kind)?.family !== 'body')
-}
+export { planVersionsOf, runningGoals }
+/** Runs with a distance, on their local day. */
+export const runsOf = runDays
 
 function settingsOf(view: RowReader) {
   const row = view.list('settings')[0]
@@ -256,13 +225,7 @@ export function makePlan(
 
 const ceilingKmOf = (goal: Goal) =>
   (goal.ceilingMiles ?? BASE_KIND.ceilingMiles.default) * KM_PER_MILE
-
-/** The goal no longer matches its plan: another kind or date, or a base ceiling under the plan. */
-const staleFor = (version: PlanVersion, goal: Goal) =>
-  version.kind !== goal.kind ||
-  version.eventDate !== goal.eventDate ||
-  (goal.kind === 'base' &&
-    Math.max(...version.weeks.map((week) => week.km)) > ceilingKmOf(goal) + 0.5)
+const staleFor = planIsStale
 
 /**
  * After a goal is edited: when its date, kind or ceiling no longer matches its plan, plans again
@@ -337,6 +300,7 @@ const shortDate = (day: string) => dayWords(day).split(' ').slice(0, 2).join(' '
 export interface RunRow {
   key: string
   day: string
+  kind: PlannedRun['kind'] | 'race'
   /** "Wed 9 Dec · Long run 17.6 km" */
   title: string
   /** "Long run 17.6 km" */
@@ -412,6 +376,7 @@ function weekRuns(
           {
             key: `race-${week.race.day}`,
             day: week.race.day,
+            kind: 'race',
             title: `${shortDay(week.race.day)} ${shortDate(week.race.day)} · Race ${distance(week.race.km, unit)}`,
             what: `Race ${distance(week.race.km, unit)}`,
             notes: [],
@@ -446,6 +411,7 @@ function weekRuns(
       {
         key: `${placed.day}-${i}`,
         day: placed.day,
+        kind: planned.kind,
         title: `${shortDay(placed.day)} ${shortDate(placed.day)} · ${what}`,
         what,
         notes: [
@@ -637,6 +603,8 @@ export function runningRows(
 
 export interface TodayRuns {
   goalId: string
+  /** The run placed on today, for the coach's readiness rule. */
+  today: 'quality' | 'long' | 'easy' | null
   /** "Marathon plan · week 1 of 13" */
   title: string
   lines: string[]
@@ -657,13 +625,16 @@ export function todayRuns(view: RowReader, ctx: RunCtx): TodayRuns | null {
       return {
         goalId: goal.id,
         title,
+        today: null,
         lines: ['Your goal changed after this plan was made. Open it to plan again.'],
         note: null,
       }
     if (at === -1) continue
+    const placed = shown.thisWeek.find((row) => row.day === ctx.today)?.kind
     return {
       goalId: goal.id,
       title,
+      today: placed === undefined || placed === 'race' ? null : placed,
       lines:
         shown.thisWeek.length === 0
           ? [shown.thisWeekNote ?? "This week's runs are done."]
