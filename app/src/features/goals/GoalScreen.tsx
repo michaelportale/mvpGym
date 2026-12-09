@@ -35,8 +35,9 @@ export function GoalScreen({ goalId }: { goalId: string | null }) {
   const [kinds] = useState(() =>
     existing === undefined ? addableKinds(view) : siblingKinds(existing.kind),
   )
-  const [form, setForm, latestForm] = useLatest<GoalForm>(() =>
-    existing === undefined ? blankGoal(kinds[0]?.id ?? 'lose') : goalForm(existing),
+  const [opened] = useState(() => (existing === undefined ? undefined : goalForm(existing)))
+  const [form, setForm, latestForm] = useLatest<GoalForm>(
+    () => opened ?? blankGoal(kinds[0]?.id ?? 'lose'),
   )
   const [tried, setTried] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -51,7 +52,7 @@ export function GoalScreen({ goalId }: { goalId: string | null }) {
 
   function save() {
     setTried(true)
-    const result = saveGoal(host.engine, latestForm(), goalId, { newId: newRowId })
+    const result = saveGoal(host.engine, latestForm(), goalId, { newId: newRowId }, opened)
     if (result.status === 'invalid') return fail('Fix the marked fields first.')
     if (result.status === 'refused') return fail(result.reason)
     if (result.status === 'failed') {

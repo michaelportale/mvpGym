@@ -173,24 +173,35 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   the last 12 months, restarting running), every field null until answered. Writing it needs
   `body:write`; without `body:read` it reads as unanswered. It lives in the settings JSON, so
   migration v7 only creates the empty `goals` table and writes nothing to the change feed.
-- `energy.ts` turns the body goal into daily targets. Spending is seeded from Mifflin-St Jeor
-  times a conventional activity factor (sessions a week over four weeks), shown with a 20% band;
-  once 14 of the last 21 days carry calories and the smoothed weight spans 14 days, it is read
-  from intake and the weight trend instead (10% band). The goal's weekly rate becomes calories
-  at 7700 kcal/kg; a deficit is capped at 500 kcal a day and a surplus at 20% of spending, and
-  the view reports the rate the cap actually gives. Protein is 1.6 g/kg, or 1.9 g/kg whenever
-  calories are below spending. Carbohydrate is a range by day type. The only low-energy flag is
-  logged training days averaging under 3 g/kg of carbohydrate; energy availability per kg of
-  fat-free mass is not computed because fat-free mass is not stored. `energyView` is the one
-  entry point for the app and MCP. The activity factor and 7700 kcal/kg are conventions (H),
-  not verified evidence; the code says so beside each constant.
+- `energy.ts` turns the body goal into daily targets. There is always a body goal: until one
+  is chosen it is to hold weight. Spending is seeded from Mifflin-St Jeor times a conventional
+  activity factor (sessions a week over four weeks), shown with a 20% band; the weight is the
+  7-day average at the newest weigh-in, and a weight over 60 days old seeds nothing. Once 14 of
+  the last 21 days carry calories and both the first and last week of that window hold two
+  weigh-ins, spending is read from intake and the change between those weekly averages instead
+  (10% band), unless that falls below resting energy, which means days were only partly logged.
+  The observed weekly rate compares the last 7 days with the 7 days two weeks earlier, again
+  two weigh-ins each: one reading never moves an estimate. The goal's weekly rate becomes
+  calories at 7700 kcal/kg; a deficit is capped at 500 kcal a day and a surplus at 20% of
+  spending, and the view reports the rate the cap actually gives. Protein is 1.6 g/kg, or
+  1.9 g/kg whenever calories are below spending. Carbohydrate is a floor only (3 g/kg on
+  training days): the plan's bands by training load do not fit inside a deficit, and no load is
+  measured before step 6. The only low-energy flag is logged training days averaging under that
+  floor; energy availability per kg of fat-free mass is not computed because fat-free mass is
+  not stored. `energyView` is the one entry point for the app and MCP. The activity factor and
+  7700 kcal/kg are conventions (H), not verified evidence; the code says so beside each constant.
 - App: `app/src/features/goals/` holds the Goals screen (list, "Add goal", daily targets with
   their band and caveats, "Use as my nutrition targets"), the goal editor (kind, then the one
   field its family needs, the main-goal flag and the kind's citations with their tags in plain
   words) and "About you" (the profile). Today shows one Goals row. All text and numbers come
   from `goals-model.ts` over core; the screens hold no arithmetic. Copying targets writes the
   calorie and protein targets for both day types and leaves fibre alone; nothing is copied
-  until the owner taps it.
+  until the owner taps it. An edit sends only the fields changed since the screen opened, so
+  a stale screen cannot hand the main-goal flag back or overwrite an edit made elsewhere. The
+  profile is one settings field: answers given on two devices while one is offline can lose
+  one of them (the later push wins).
+- Compatibility: the pull feed is strict, so an app build from before contract v8 stops
+  pulling once a goal or a profile answer exists. Ship the app with the server.
 
 ## Mutations and sync
 

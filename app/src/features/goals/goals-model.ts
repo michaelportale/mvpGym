@@ -95,6 +95,11 @@ export function goalLines(view: RowReader, today: string): GoalLine[] {
   })
 }
 
+/** True while no body goal is chosen: the goal is then to hold weight, and Goals says so. */
+export function needsBodyGoal(view: RowReader): boolean {
+  return !goalsOf(view).some((goal) => goalKind(goal.kind)?.family === 'body')
+}
+
 /** The kinds "Add goal" offers: every event, and the body and base kinds while their slot is free. */
 export function addableKinds(view: RowReader): GoalKind[] {
   const taken = new Set(goalsOf(view).map((goal) => goalKind(goal.kind)?.family))
@@ -195,6 +200,8 @@ export function saveGoal(
   form: GoalForm,
   editingId: string | null,
   deps: { newId: () => string },
+  /** The form as the edit screen first showed it; absent, every field is sent. */
+  opened?: GoalForm,
 ): Write {
   const errors = checkGoal(form)
   if (Object.keys(errors).length > 0) return { status: 'invalid', errors }
@@ -204,7 +211,16 @@ export function saveGoal(
       engine.mutate('createGoal', { id, ...fieldsOf(form) })
       return { status: 'saved', id }
     }
-    engine.mutate('updateGoal', { id: editingId, patch: fieldsOf(form) })
+    // Only what this edit changed since the screen `opened` is sent: a screen opened before
+    // another change (the main-goal flag moving to another goal, an edit on another device) must
+    // not write its old values back.
+    const before = opened === undefined ? null : fieldsOf(opened)
+    const patch = Object.fromEntries(
+      Object.entries(fieldsOf(form)).filter(
+        ([field, value]) => before === null || before[field as keyof typeof before] !== value,
+      ),
+    )
+    if (Object.keys(patch).length > 0) engine.mutate('updateGoal', { id: editingId, patch })
     return { status: 'saved', id: editingId }
   } catch (error) {
     if ((error as { code?: string }).code === 'goal_exists')
@@ -285,10 +301,17 @@ export function checkProfile(form: ProfileForm, today: string): ProfileErrors {
   return errors
 }
 
+/**
+ * Saves the answers. The profile is one settings field, so the whole of it is written: fields
+ * the form did not change since it was `opened` keep what is stored now, not what the screen
+ * first showed. Two devices answering different questions while one is offline can still lose
+ * one answer (the later push wins); it is asked again.
+ */
 export function saveProfile(
   engine: SyncEngine,
   form: ProfileForm,
   today: string,
+  opened: ProfileForm,
 ):
   | { status: 'saved' }
   | { status: 'invalid'; errors: ProfileErrors }
@@ -296,21 +319,23 @@ export function saveProfile(
   const errors = checkProfile(form, today)
   if (Object.keys(errors).length > 0) return { status: 'invalid', errors }
   try {
-    const settingsId = engine.view().list('settings')[0]?.id
-    if (settingsId === undefined) throw new RangeError('no settings row')
-    engine.mutate('updateSettings', {
-      id: settingsId,
-      patch: {
-        profile: {
-          sex: form.sex,
-          birthYear: numberOf(form.birthYear),
-          heightCm: numberOf(form.heightCm),
-          maxHr: numberOf(form.maxHr),
-          injuryLast12Months: form.injuryLast12Months,
-          restartingRunning: form.restartingRunning,
-        },
-      },
-    })
+    const settings = settingsOf(engine.view())
+    if (settings === null) throw new RangeError('no settings row')
+    const typed = {
+      sex: form.sex,
+      birthYear: numberOf(form.birthYear),
+      heightCm: numberOf(form.heightCm),
+      maxHr: numberOf(form.maxHr),
+      injuryLast12Months: form.injuryLast12Months,
+      restartingRunning: form.restartingRunning,
+    }
+    const profile = Object.fromEntries(
+      (Object.keys(typed) as (keyof ProfileForm)[]).map((field) => [
+        field,
+        form[field] === opened[field] ? settings.profile[field] : typed[field],
+      ]),
+    )
+    engine.mutate('updateSettings', { id: settings.id, patch: { profile } })
     return { status: 'saved' }
   } catch (error) {
     return { status: 'failed', error }
@@ -335,21 +360,22 @@ export function targetLines(read: GoalTargetsRead, unit: 'kg' | 'lb'): TargetLin
   const { targets, tdee } = energy
   const lines: string[] = []
   if (targets) {
-    const { rest, training } = targets.carbsG
     lines.push(
       `Protein ${targets.proteinG} g (${targets.proteinGPerKg} g per kg)`,
-      `Carbohydrate ${rest.min} to ${rest.max} g on rest days, ${training.min} to ${training.max} g on training days`,
+      `Carbohydrate at least ${targets.carbsFloorG} g on training days`,
     )
   }
   if (tdee) {
     lines.push(`Estimated spending ${tdee.kcal} kcal a day, likely ${tdee.low} to ${tdee.high}`)
     if (energy.weightKg !== null && energy.weightDay !== null) {
       const weight = Math.round(fromKg(energy.weightKg, unit) * 10) / 10
-      lines.push(`Based on a weight of ${weight} ${unit} (trend on ${dayWords(energy.weightDay)})`)
+      lines.push(
+        `Based on a weight of ${weight} ${unit} (7-day average to ${dayWords(energy.weightDay)})`,
+      )
     }
     lines.push(
       energy.observedRatePct === null
-        ? 'Weekly change: not enough weigh-ins yet (needs two weeks)'
+        ? 'Weekly change: not enough weigh-ins yet (two in each of two weeks)'
         : `Weekly change: ${energy.observedRatePct > 0 ? '+' : ''}${energy.observedRatePct}% of body weight`,
     )
   }
@@ -363,11 +389,7 @@ export function targetLines(read: GoalTargetsRead, unit: 'kg' | 'lb'): TargetLin
 /** Today's one-row summary of the goal and its targets. */
 export function todayGoalsLine(view: RowReader, nowIso: string): { title: string; detail: string } {
   const read = targetsAt(view, nowIso)
-  const goals = goalsOf(view)
-  if (goals.length === 0) return { title: 'Goals', detail: 'Set a goal to get daily targets' }
-  const body = read.goal === null ? null : goalKind(read.goal.kind)
-  const title = `Goals · ${body?.name ?? goals[0]?.name ?? goalKind(goals[0]?.kind ?? '')?.name ?? ''}`
-  if (read.goal === null) return { title, detail: 'Add a body goal to get daily targets' }
+  const title = `Goals · ${goalKind(read.bodyGoal.kind)?.name ?? ''}`
   const { targets } = read.energy
   if (targets === null) return { title, detail: 'Add your details and a weigh-in to get targets' }
   return {

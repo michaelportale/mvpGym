@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Step 4 review fixes
+
+Found by review, one outside reviewer included. Weight change is now read between two weekly averages (two weigh-ins each), so one low reading no longer moves the adaptive estimate or the weekly rate. A weight over 60 days old seeds nothing. An adaptive estimate below resting energy is discarded as partly logged days. The carbohydrate range is cut to a floor of 3 g/kg on training days, because the load-based bands could exceed the calorie target in a deficit. With no body goal chosen the goal is to hold weight. A day with no type counts as training when a workout ended on it. Goal edits send only changed fields; a profile save keeps answers stored since the screen opened.
+
 ## 2026-12-09 — Goals in the app (step 4d)
 
 Goals screen with "Add goal", a body-composition picker with its pace, the base ceiling, events by date, a main-goal flag, the profile questions, and daily targets shown with their band. Today gains a Goals row. Targets become the nutrition targets only when the owner taps "Use as my nutrition targets". Height is entered in centimetres only. Not yet run on a phone or simulator.

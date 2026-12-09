@@ -20,7 +20,8 @@ export function ProfileScreen() {
   const announcer = useAnnouncer()
   const haptics = useHaptics()
   const { today } = useHomeCtx()
-  const [form, setForm, latestForm] = useLatest<ProfileForm>(() => profileForm(view))
+  const [opened] = useState(() => profileForm(view))
+  const [form, setForm, latestForm] = useLatest<ProfileForm>(() => opened)
   const [tried, setTried] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const errors = tried ? checkProfile(form, today) : {}
@@ -33,7 +34,7 @@ export function ProfileScreen() {
 
   function save() {
     setTried(true)
-    const result = saveProfile(host.engine, latestForm(), today)
+    const result = saveProfile(host.engine, latestForm(), today, opened)
     if (result.status === 'invalid') return fail('Fix the marked fields first.')
     if (result.status === 'failed') {
       haptics.play('write-failed')

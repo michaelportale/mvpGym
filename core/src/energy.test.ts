@@ -46,31 +46,38 @@ describe('resting energy and the seed estimate', () => {
 describe('adaptive estimate', () => {
   const logged = (count: number, kcal: number) =>
     Array.from({ length: count }, (_, i) => ({ day: back(i + 1), kcal }))
+  // First week averages 80.0 kg, last week 79.4 kg, 18 days apart.
   const falling = [
-    { day: back(21), kg: 80 },
-    { day: back(11), kg: 79.7 },
-    { day: back(1), kg: 79.4 },
+    { day: back(21), kg: 80.2 },
+    { day: back(19), kg: 79.8 },
+    { day: back(3), kg: 79.5 },
+    { day: back(1), kg: 79.3 },
   ]
 
-  it('reads spending from logged intake and the change in the smoothed weight', () => {
-    // 0.6 kg lost over 20 days is 231 kcal a day below intake.
+  it('reads spending from logged intake and the change between two weekly averages', () => {
+    // 0.6 kg lost over 18 days is 257 kcal a day below intake.
     expect(adaptiveTdee(logged(21, 2500), falling, TODAY)).toEqual({
-      kcal: 2730,
-      low: 2460,
-      high: 3000,
+      kcal: 2760,
+      low: 2480,
+      high: 3030,
       basis: 'adaptive',
     })
   })
 
-  it('waits for 14 logged days, three trend points and 14 days between the ends', () => {
+  it('waits for 14 logged days and two weigh-ins in each end week', () => {
     expect(adaptiveTdee(logged(13, 2500), falling, TODAY)).toBeNull()
     expect(adaptiveTdee(logged(21, 2500), falling.slice(1), TODAY)).toBeNull()
-    const short = [
-      { day: back(13), kg: 80 },
-      { day: back(7), kg: 79.8 },
-      { day: back(1), kg: 79.6 },
+    expect(adaptiveTdee(logged(21, 2500), falling.slice(0, 3), TODAY)).toBeNull()
+  })
+
+  it('is not moved by one low reading (it can be water)', () => {
+    const oneLow = [
+      { day: back(21), kg: 80 },
+      { day: back(14), kg: 80 },
+      { day: back(6), kg: 79 },
     ]
-    expect(adaptiveTdee(logged(21, 2500), short, TODAY)).toBeNull()
+    expect(adaptiveTdee(logged(21, 2500), oneLow, TODAY)).toBeNull()
+    expect(trendRate(oneLow, TODAY)).toBeNull()
   })
 
   it('ignores today (not finished), days without calories and anything older than the window', () => {
@@ -80,52 +87,39 @@ describe('adaptive estimate', () => {
       { day: back(2), kcal: null },
       ...logged(21, 2500).filter((entry) => entry.day !== back(2)),
     ]
-    const trend = [{ day: back(40), kg: 90 }, ...falling]
-    expect(adaptiveTdee(days, trend, TODAY)?.kcal).toBe(2730)
+    const weighIns = [{ day: back(40), kg: 90 }, { day: TODAY, kg: 70 }, ...falling]
+    expect(adaptiveTdee(days, weighIns, TODAY)?.kcal).toBe(2760)
   })
 })
 
 describe('observed rate', () => {
-  it('is the change in the smoothed weight as % of body weight per week', () => {
-    const trend = [
-      { day: back(15), kg: 80 },
-      { day: back(8), kg: 79.6 },
-      { day: back(1), kg: 79.2 },
+  it('compares the last 7 days with the 7 days two weeks earlier, as % of body weight a week', () => {
+    const weighIns = [
+      { day: back(19), kg: 80.1 },
+      { day: back(15), kg: 79.9 },
+      { day: back(5), kg: 79.3 },
+      { day: back(1), kg: 79.1 },
     ]
-    // 0.8 kg of 80 kg over two weeks.
-    expect(trendRate(trend, TODAY)).toBe(-0.5)
+    // 80.0 kg to 79.2 kg between averages 14 days apart.
+    expect(trendRate(weighIns, TODAY)).toBe(-0.5)
   })
 
-  it('needs two points 14 to 28 days apart and a recent one; never one weigh-in', () => {
+  it('needs two weigh-ins in each week; never one weigh-in', () => {
     expect(trendRate([{ day: back(1), kg: 80 }], TODAY)).toBeNull()
-    expect(
-      trendRate(
-        [
-          { day: back(10), kg: 80 },
-          { day: back(1), kg: 79 },
-        ],
-        TODAY,
-      ),
-    ).toBeNull()
-    expect(
-      trendRate(
-        [
-          { day: back(40), kg: 80 },
-          { day: back(1), kg: 79 },
-        ],
-        TODAY,
-      ),
-    ).toBeNull()
-    // The newest point is too old to describe now.
-    expect(
-      trendRate(
-        [
-          { day: back(30), kg: 80 },
-          { day: back(10), kg: 79 },
-        ],
-        TODAY,
-      ),
-    ).toBeNull()
+    const recentOnly = [
+      { day: back(5), kg: 80 },
+      { day: back(1), kg: 79 },
+    ]
+    expect(trendRate(recentOnly, TODAY)).toBeNull()
+    expect(trendRate([...recentOnly, { day: back(16), kg: 81 }], TODAY)).toBeNull()
+    // Old weigh-ins describe nothing about now.
+    const old = [
+      { day: back(40), kg: 80 },
+      { day: back(38), kg: 80 },
+      { day: back(26), kg: 79 },
+      { day: back(24), kg: 79 },
+    ]
+    expect(trendRate(old, TODAY)).toBeNull()
   })
 })
 
@@ -140,7 +134,7 @@ describe('targets from a goal', () => {
       effectiveRatePct: -0.5,
       proteinGPerKg: 1.9,
       proteinG: 152,
-      carbsG: { rest: { min: 240, max: 400 }, training: { min: 400, max: 560 } },
+      carbsFloorG: 240,
     })
   })
 
@@ -153,6 +147,14 @@ describe('targets from a goal', () => {
       capped: 'deficit',
       effectiveRatePct: -0.57,
     })
+  })
+
+  it('asks for nothing the calories cannot hold: protein and the carbohydrate floor fit', () => {
+    // A small athlete in a deficit, where load-based carbohydrate bands would not fit.
+    const small = { kcal: 2000, low: 1600, high: 2400, basis: 'seed' } as const
+    const targets = goalTargets({ kind: 'lose', ratePctPerWeek: -0.5 }, 60, small)
+    expect(targets).toMatchObject({ kcal: 1670, proteinG: 114, carbsFloorG: 180 })
+    expect(targets.proteinG * 4 + targets.carbsFloorG * 4).toBeLessThan(targets.kcal * 0.75)
   })
 
   it('caps a surplus at 20% of the estimate', () => {
@@ -215,10 +217,12 @@ describe('low carbohydrate flag', () => {
 })
 
 describe('energy view', () => {
-  const trend = [
-    { day: back(21), kg: 60.6 },
-    { day: back(11), kg: 60.3 },
-    { day: back(1), kg: 60 },
+  // First week averages 60.6 kg, the last week 60.0 kg, 17 days apart.
+  const weighIns = [
+    { day: back(20), kg: 60.7 },
+    { day: back(18), kg: 60.5 },
+    { day: back(3), kg: 60.1 },
+    { day: back(1), kg: 59.9 },
   ]
   const workouts = Array.from({ length: 12 }, (_, i) => ({
     endedAt: `${back(i * 2 + 1)}T18:00:00+00:00`,
@@ -226,13 +230,19 @@ describe('energy view', () => {
   const base = {
     profile: WOMAN,
     goal: { kind: 'lose', ratePctPerWeek: -0.5 } as const,
-    trend,
+    weighIns,
     nutritionDays: [],
     workouts,
     today: TODAY,
   }
+  const logged = (kcal: number) =>
+    Array.from({ length: 16 }, (_, i) => ({
+      day: back(i + 1),
+      dayType: 'rest' as const,
+      totals: { kcal, proteinG: 110, carbsG: 200, fatG: 60, fiberG: 25 },
+    }))
 
-  it('seeds from the profile and the smoothed weight until the logs carry an estimate', () => {
+  it('seeds from the profile and the averaged weight until the logs carry an estimate', () => {
     const view = energyView(base)
     expect(view.missing).toEqual([])
     expect(view.weightKg).toBe(60)
@@ -240,35 +250,56 @@ describe('energy view', () => {
     // 12 sessions in 28 days is 3 a week: factor 1.55 on 1320.25 kcal at rest.
     expect(view.tdee).toEqual({ kcal: 2050, low: 1640, high: 2460, basis: 'seed' })
     expect(view.targets).toMatchObject({ kcal: 1720, deltaKcal: -330, proteinG: 114 })
-    // 0.6 kg of 60.6 kg over 20 days.
-    expect(view.observedRatePct).toBe(-0.35)
+    // 0.6 kg of 60.6 kg over 17 days.
+    expect(view.observedRatePct).toBe(-0.41)
     expect(view.lowCarb).toBeNull()
   })
 
   it('switches to the adaptive estimate once 14 days are logged', () => {
-    const nutritionDays = Array.from({ length: 16 }, (_, i) => ({
-      day: back(i + 1),
-      dayType: 'rest' as const,
-      totals: { kcal: 1800, proteinG: 110, carbsG: 200, fatG: 60, fiberG: 25 },
-    }))
-    // 0.6 kg over 20 days is 231 kcal a day.
-    expect(energyView({ ...base, nutritionDays }).tdee).toEqual({
-      kcal: 2030,
-      low: 1830,
-      high: 2230,
+    // 0.6 kg over 17 days is 272 kcal a day.
+    expect(energyView({ ...base, nutritionDays: logged(1800) }).tdee).toEqual({
+      kcal: 2070,
+      low: 1860,
+      high: 2280,
       basis: 'adaptive',
     })
+  })
+
+  it('keeps the seed when the logs would put spending below resting energy (days half logged)', () => {
+    // The logs alone say 970 kcal a day; this athlete rests at 1320.
+    expect(energyView({ ...base, nutritionDays: logged(700) }).tdee?.basis).toBe('seed')
+    // Without the profile there is no resting figure to check against, so the logs stand.
+    const unknown = { sex: null, birthYear: null, heightCm: null }
+    expect(
+      energyView({ ...base, profile: unknown, nutritionDays: logged(700) }).tdee,
+    ).toMatchObject({ kcal: 970, basis: 'adaptive' })
   })
 
   it('names what is missing instead of guessing', () => {
     const view = energyView({
       ...base,
       profile: { sex: null, birthYear: null, heightCm: 165 },
-      trend: [],
+      weighIns: [],
     })
     expect(view.missing).toEqual(['sex', 'birthYear', 'weight'])
     expect(view.tdee).toBeNull()
     expect(view.targets).toBeNull()
+  })
+
+  it('does not seed from a weight more than 60 days old, or from a day after today', () => {
+    const stale = energyView({ ...base, weighIns: [{ day: back(61), kg: 60 }] })
+    expect(stale.missing).toEqual(['weight'])
+    expect(stale.weightKg).toBeNull()
+    expect(stale.targets).toBeNull()
+    expect(energyView({ ...base, weighIns: [{ day: back(60), kg: 60 }] }).weightKg).toBe(60)
+    const future = energyView({
+      ...base,
+      weighIns: [
+        { day: back(1), kg: 60 },
+        { day: addDays(TODAY, 2), kg: 90 },
+      ],
+    })
+    expect(future.weightKg).toBe(60)
   })
 
   it('gives an estimate but no targets without a body goal', () => {

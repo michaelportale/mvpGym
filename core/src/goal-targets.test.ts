@@ -71,6 +71,7 @@ describe('goals read from rows', () => {
     })
     const result = targetsFromRows(view, NOW, 0)
     expect(result.goal?.id).toBe(id(4))
+    expect(result.bodyGoal).toEqual({ kind: 'lose', ratePctPerWeek: -0.5, chosen: true })
     expect(result.energy.weightKg).toBe(80)
     // No workouts logged: factor 1.2 on 1780 kcal at rest.
     expect(result.energy.tdee).toEqual({ kcal: 2140, low: 1710, high: 2560, basis: 'seed' })
@@ -78,11 +79,51 @@ describe('goals read from rows', () => {
     expect(result.notes).toEqual(energyNotes(result.energy))
   })
 
+  it('holds weight by default: with no body goal chosen the target is the estimate itself', () => {
+    const view = reader({
+      goals: goals.slice(0, 3),
+      settings: [settings],
+      weigh_ins: [weighIn(20, 1, 80)],
+    })
+    const result = targetsFromRows(view, NOW, 0)
+    expect(result.goal).toBeNull()
+    expect(result.bodyGoal).toEqual({ kind: 'maintain', ratePctPerWeek: 0, chosen: false })
+    expect(result.energy.targets).toMatchObject({ kcal: 2140, deltaKcal: 0, proteinGPerKg: 1.6 })
+  })
+
+  it('counts a day with no type as a training day when a workout ended on it', () => {
+    const day = (n: number, ago: number): TrainingRow => ({
+      id: id(n),
+      day: back(ago),
+      totals: { kcal: 2400, proteinG: 150, carbsG: 200, fatG: 80, fiberG: 30 },
+      dayType: null,
+      note: null,
+      supplementIds: [],
+    })
+    const workout = (n: number, ago: number): TrainingRow => ({
+      id: id(n),
+      startedAt: `${back(ago)}T17:00:00+00:00`,
+      endedAt: `${back(ago)}T18:00:00+00:00`,
+    })
+    const view = reader({
+      goals,
+      settings: [settings],
+      weigh_ins: [weighIn(20, 1, 80)],
+      nutrition_days: [day(30, 1), day(31, 2), day(32, 3)],
+      workouts: [workout(40, 1), workout(41, 3)],
+    })
+    // 200 g on an 80 kg athlete is 2.5 g/kg on the two days that were trained.
+    expect(targetsFromRows(view, NOW, 0).energy.lowCarb).toEqual({ days: 2, meanGPerKg: 2.5 })
+  })
+
   it('says what is missing when nothing is set up', () => {
     const result = targetsFromRows(reader({}), NOW, 0)
     expect(result.goal).toBeNull()
+    expect(result.bodyGoal).toEqual({ kind: 'maintain', ratePctPerWeek: 0, chosen: false })
     expect(result.energy.missing).toEqual(['sex', 'birthYear', 'heightCm', 'weight'])
-    expect(result.notes).toEqual(['An estimate needs your sex, birth year, height and a weigh-in.'])
+    expect(result.notes).toEqual([
+      'An estimate needs your sex, birth year, height and a weigh-in from the last 60 days.',
+    ])
   })
 })
 
@@ -94,7 +135,7 @@ describe('energy notes', () => {
     effectiveRatePct: -0.57,
     proteinGPerKg: 1.9,
     proteinG: 152,
-    carbsG: { rest: { min: 240, max: 400 }, training: { min: 400, max: 560 } },
+    carbsFloorG: 240,
   }
   const view: EnergyView = {
     weightKg: 80,

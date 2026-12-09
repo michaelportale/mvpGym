@@ -754,6 +754,39 @@ describe('F10 agent review and revert', () => {
     expect((await call('DELETE', `/v1/tokens/${coach.id}`, alice)).status).toBe(204)
   })
 
+  it('reverting an agent making a goal the main one gives the flag back to the goal that had it', async () => {
+    const coach = await mintToken(alice, ['body:write'])
+    const first = newId()
+    const second = newId()
+    const event = (id: string, eventDate: string, primary: boolean) =>
+      mutate(alice, 'createGoal', { id, kind: '10k', eventDate, primary })
+    expect((await event(first, '2027-02-07', true)).status).toBe(200)
+    expect((await event(second, '2027-03-07', false)).status).toBe(200)
+    const change = newId()
+    await mutate(coach.token, 'updateGoal', { id: second, patch: { primary: true } }, change)
+    const primary = (id: string) => bodyOf('goals', id)?.primary as boolean
+    expect([primary(first), primary(second)]).toEqual([false, true])
+    expect((await call('POST', `/v1/agent-mutations/${change}/revert`, alice)).status).toBe(200)
+    expect([primary(first), primary(second)]).toEqual([true, false])
+
+    // The same when the agent created the new main goal.
+    const third = newId()
+    const creation = newId()
+    await mutate(
+      coach.token,
+      'createGoal',
+      { id: third, kind: 'half', eventDate: '2027-04-04', primary: true },
+      creation,
+    )
+    expect([primary(first), primary(third)]).toEqual([false, true])
+    expect((await call('POST', `/v1/agent-mutations/${creation}/revert`, alice)).status).toBe(200)
+    expect(primary(first)).toBe(true)
+    expect(bodyOf('goals', third)?.deletedAt).not.toBeNull()
+    for (const id of [first, second])
+      expect((await mutate(alice, 'deleteGoal', { id })).status).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${coach.id}`, alice)).status).toBe(204)
+  })
+
   it('reverts an agent create by archiving the row, and an agent delete by restoring it', async () => {
     const agent = await mintToken(alice, ['workouts:write', 'workouts:delete'])
     const workoutId = newId()

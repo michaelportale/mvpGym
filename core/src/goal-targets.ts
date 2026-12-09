@@ -2,12 +2,13 @@
 // tools turn stored rows into the numbers they show.
 
 import type { z } from 'zod'
-import { bodyweightView } from './bodyweight-trend.ts'
 import { type EnergyView, energyNotes, energyView } from './energy.ts'
 import { type BodyKind, GOAL_KIND_IDS, goalKind } from './goal-kinds.ts'
 import { localDate } from './local-day.ts'
+import { guessDayType } from './nutrition.ts'
 import type { RowReader } from './replica.ts'
 import { goalRow, nutritionDayRow, settingsRow, weighInRow } from './training-schemas.ts'
+import { loadKg } from './workout.ts'
 
 export type Goal = z.infer<typeof goalRow>
 
@@ -41,9 +42,14 @@ export function bodyGoalOf(
   return null
 }
 
+/** There is always a body goal: until the owner chooses one, it is to hold weight. [Part A 1] */
+export const DEFAULT_BODY_GOAL = { kind: 'maintain', ratePctPerWeek: 0 } as const
+
 export interface GoalTargetsRead {
-  /** The live body-composition goal row, or null. */
+  /** The live body-composition goal row, or null when none is chosen. */
   goal: Goal | null
+  /** The body goal the targets follow; `chosen` is false for the default (hold weight). */
+  bodyGoal: { kind: BodyKind['id']; ratePctPerWeek: number; chosen: boolean }
   energy: EnergyView
   /** Plain sentences that carry each number's band and caveat. */
   notes: string[]
@@ -60,20 +66,30 @@ export function targetsFromRows(
   const profile = settingsRowRaw
     ? settingsRow.parse(settingsRowRaw).profile
     : { sex: null, birthYear: null, heightCm: null }
-  const weighIns = view.list('weigh_ins').map((row) => weighInRow.parse(row))
-  const { trend } = bodyweightView(weighIns, { now, rangeDays: null, timeZoneOffset })
+  const weighIns = view.list('weigh_ins').flatMap((row) => {
+    const { day, load } = weighInRow.parse(row)
+    const kg = loadKg(load)
+    return kg === null ? [] : [{ day, kg }]
+  })
+  const chosen = bodyGoalOf(goals)
+  const workouts = view.list('workouts').map((row) => ({
+    endedAt: typeof row.endedAt === 'string' ? row.endedAt : null,
+  }))
   const energy = energyView({
     profile,
-    goal: bodyGoalOf(goals),
-    trend,
-    nutritionDays: view.list('nutrition_days').map((row) => nutritionDayRow.parse(row)),
-    workouts: view.list('workouts').map((row) => ({
-      endedAt: typeof row.endedAt === 'string' ? row.endedAt : null,
-    })),
+    goal: chosen ?? DEFAULT_BODY_GOAL,
+    weighIns,
+    // A day the owner gave no type counts as training when a workout ended on it.
+    nutritionDays: view.list('nutrition_days').map((row) => {
+      const day = nutritionDayRow.parse(row)
+      return { ...day, dayType: day.dayType ?? guessDayType(day.day, workouts) }
+    }),
+    workouts,
     today: localDate(now, timeZoneOffset),
   })
   return {
     goal: goals.find((goal) => familyOf(goal) === 'body') ?? null,
+    bodyGoal: { ...(chosen ?? DEFAULT_BODY_GOAL), chosen: chosen !== null },
     energy,
     notes: energyNotes(energy),
   }

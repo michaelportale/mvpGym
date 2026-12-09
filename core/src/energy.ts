@@ -5,9 +5,8 @@
 // number without its band. Energy availability per kg of fat-free mass is not computed because
 // fat-free mass is not stored; the carbohydrate check below is the only low-energy flag.
 
-import type { TrendPoint } from './bodyweight-trend.ts'
-import { BODY_KINDS, type BodyKind, type Range } from './goal-kinds.ts'
-import { dayIndex, localDate, offsetMinutesOf } from './local-day.ts'
+import { BODY_KINDS, type BodyKind } from './goal-kinds.ts'
+import { dayFromIndex, dayIndex, localDate, offsetMinutesOf } from './local-day.ts'
 import type { DayType, NutritionTotals } from './nutrition.ts'
 
 /** Energy in a kilogram of body-weight change. [H: a convention, not in the verified evidence.] */
@@ -23,17 +22,15 @@ export const ADAPTIVE_BAND = 0.1
 /** Logged intake and weigh-ins over 14 to 21 days before the adaptive estimate is used. [H] */
 export const ADAPTIVE_WINDOW_DAYS = 21
 export const ADAPTIVE_MIN_LOGGED_DAYS = 14
-/** A weight trend is read over at least 14 days, never from one weigh-in. [O 05#21-22] */
-export const TREND_MIN_DAYS = 14
-export const TREND_MAX_DAYS = 28
-const TREND_MIN_POINTS = 3
-/** A trend point older than this no longer describes now. [H] */
-const TREND_STALE_DAYS = 7
-/** Carbohydrate by day, g per kg: 3-5 on light days, 5-7 on training days. [E position stand, 05#15-16] */
-export const CARBS_G_PER_KG: Readonly<Record<DayType, Range>> = {
-  rest: { min: 3, max: 5 },
-  training: { min: 5, max: 7 },
-}
+/**
+ * A weight change is read between two weekly averages two weeks apart, never from one weigh-in
+ * [O 05#21-22]. Each week needs at least two weigh-ins [H].
+ */
+export const WEEK_DAYS = 7
+export const WEEKS_APART_DAYS = 14
+export const MIN_WEEK_WEIGH_INS = 2
+/** A weight older than this no longer seeds an estimate. [H] */
+export const WEIGHT_MAX_AGE_DAYS = 60
 /** Under 3 g/kg on training days is one sign of low energy availability; never a diagnosis. [E IOC 2023, 05#17-20] */
 export const LOW_CARB_G_PER_KG = 3
 const LOW_CARB_WINDOW_DAYS = 7
@@ -57,6 +54,12 @@ export interface TdeeEstimate {
   basis: 'seed' | 'adaptive'
 }
 
+/** A weigh-in in kg on a local day. */
+export interface WeighPoint {
+  day: string
+  kg: number
+}
+
 const round10 = (kcal: number) => Math.round(kcal / 10) * 10
 const round = (value: number, places: number) => {
   const scale = 10 ** places
@@ -66,6 +69,25 @@ const indexOf = (day: string): number => {
   const index = dayIndex(day)
   if (index === null) throw new RangeError(`invalid day ${day}`)
   return index
+}
+
+/** The mean weight and mean day of the weigh-ins on days `from` to `to` (day indexes), if any. */
+function weekMean(
+  weighIns: readonly WeighPoint[],
+  from: number,
+  to: number,
+): { kg: number; day: number; count: number } | null {
+  let kg = 0
+  let day = 0
+  let count = 0
+  for (const point of weighIns) {
+    const index = indexOf(point.day)
+    if (index < from || index > to) continue
+    kg += point.kg
+    day += index
+    count += 1
+  }
+  return count === 0 ? null : { kg: kg / count, day: day / count, count }
 }
 
 /** Mifflin-St Jeor resting energy, kcal a day. [E 05#12] */
@@ -111,51 +133,43 @@ export function seedTdee(
 }
 
 /**
- * Spending read from the logs: mean logged intake minus the energy of the change in smoothed
- * weight, over the 21 days before today. Null until 14 of those days carry calories and the
- * window holds three trend points whose ends are 14 days apart.
+ * Spending read from the logs: mean logged intake minus the energy of the change in weight
+ * between the first and last week of the 21 days before today. Null until 14 of those days carry
+ * calories and each of the two weeks holds two weigh-ins.
  */
 export function adaptiveTdee(
   days: readonly { day: string; kcal: number | null }[],
-  trend: readonly TrendPoint[],
+  weighIns: readonly WeighPoint[],
   today: string,
 ): TdeeEstimate | null {
   const end = indexOf(today) - 1
   const start = end - ADAPTIVE_WINDOW_DAYS + 1
-  const inWindow = (day: string) => {
+  const logged = days.flatMap(({ day, kcal }) => {
     const index = indexOf(day)
-    return index >= start && index <= end
-  }
-  const logged = days.flatMap(({ day, kcal }) => (kcal !== null && inWindow(day) ? [kcal] : []))
+    return kcal !== null && index >= start && index <= end ? [kcal] : []
+  })
   if (logged.length < ADAPTIVE_MIN_LOGGED_DAYS) return null
-  const points = trend
-    .filter((point) => inWindow(point.day))
-    .sort((a, b) => indexOf(a.day) - indexOf(b.day))
-  const first = points[0]
-  const last = points.at(-1)
-  if (!first || !last || points.length < TREND_MIN_POINTS) return null
-  const span = indexOf(last.day) - indexOf(first.day)
-  if (span < TREND_MIN_DAYS) return null
+  const first = weekMean(weighIns, start, start + WEEK_DAYS - 1)
+  const last = weekMean(weighIns, end - WEEK_DAYS + 1, end)
+  if (!first || !last) return null
+  if (first.count < MIN_WEEK_WEIGH_INS || last.count < MIN_WEEK_WEIGH_INS) return null
   const intake = logged.reduce((sum, kcal) => sum + kcal, 0) / logged.length
-  const stored = ((last.kg - first.kg) * KCAL_PER_KG) / span
+  const stored = ((last.kg - first.kg) * KCAL_PER_KG) / (last.day - first.day)
   return estimate(intake - stored, ADAPTIVE_BAND, 'adaptive')
 }
 
 /**
- * The observed change in smoothed weight, % of body weight per week, between the newest trend
- * point and one 14 to 28 days before it. Null without both, or when the newest is over a week old.
+ * The observed change in weight, % of body weight per week: the average of the last 7 days
+ * against the average of the 7 days two weeks earlier. Null unless each week holds two weigh-ins.
  */
-export function trendRate(trend: readonly TrendPoint[], today: string): number | null {
-  const points = [...trend].sort((a, b) => indexOf(a.day) - indexOf(b.day))
-  const last = points.at(-1)
-  if (!last) return null
-  const lastIndex = indexOf(last.day)
-  if (lastIndex < indexOf(today) - TREND_STALE_DAYS) return null
-  const earlier = points.findLast((point) => indexOf(point.day) <= lastIndex - TREND_MIN_DAYS)
-  if (!earlier || earlier.kg <= 0) return null
-  const span = lastIndex - indexOf(earlier.day)
-  if (span > TREND_MAX_DAYS) return null
-  return round((((last.kg - earlier.kg) / earlier.kg) * 100) / (span / 7), 2)
+export function trendRate(weighIns: readonly WeighPoint[], today: string): number | null {
+  const end = indexOf(today)
+  const recent = weekMean(weighIns, end - WEEK_DAYS + 1, end)
+  const earlier = weekMean(weighIns, end - WEEKS_APART_DAYS - WEEK_DAYS + 1, end - WEEKS_APART_DAYS)
+  if (!recent || !earlier || earlier.kg <= 0) return null
+  if (recent.count < MIN_WEEK_WEIGH_INS || earlier.count < MIN_WEEK_WEIGH_INS) return null
+  const weeks = (recent.day - earlier.day) / 7
+  return round((((recent.kg - earlier.kg) / earlier.kg) * 100) / weeks, 2)
 }
 
 export interface GoalTargets {
@@ -169,7 +183,11 @@ export interface GoalTargets {
   effectiveRatePct: number
   proteinGPerKg: number
   proteinG: number
-  carbsG: Record<DayType, Range>
+  /**
+   * The least carbohydrate on a training day, grams (3 g/kg). No upper range is given: the
+   * bands by training load do not fit inside a deficit, and no load is measured yet.
+   */
+  carbsFloorG: number
 }
 
 /** Daily targets for a body goal at a body weight and a spending estimate. */
@@ -186,10 +204,6 @@ export function goalTargets(
   const kind = BODY_KINDS.find(({ id }) => id === goal.kind)
   // At least 1.9 g/kg whenever the calories are below spending, whatever the goal is called.
   const proteinGPerKg = delta < 0 ? 1.9 : (kind?.proteinGPerKg ?? 1.6)
-  const carbs = (range: Range) => ({
-    min: Math.round(range.min * weightKg),
-    max: Math.round(range.max * weightKg),
-  })
   return {
     kcal: round10(tdee.kcal + delta),
     deltaKcal: Math.round(delta),
@@ -197,7 +211,7 @@ export function goalTargets(
     effectiveRatePct: round(delta / perPct, 2),
     proteinGPerKg,
     proteinG: Math.round(proteinGPerKg * weightKg),
-    carbsG: { rest: carbs(CARBS_G_PER_KG.rest), training: carbs(CARBS_G_PER_KG.training) },
+    carbsFloorG: Math.round(LOW_CARB_G_PER_KG * weightKg),
   }
 }
 
@@ -232,9 +246,9 @@ export function lowCarbFlag(
 export type EnergyMissing = 'sex' | 'birthYear' | 'heightCm' | 'weight'
 
 export interface EnergyView {
-  /** The newest smoothed weight, kg; null without a weigh-in. */
+  /** The 7-day average weight at the newest weigh-in, kg; null without one in the last 60 days. */
   weightKg: number | null
-  /** The day of that weight, so a screen can say how old it is. */
+  /** The newest weigh-in's day, so a screen can say how old the weight is. */
   weightDay: string | null
   /** What the estimate still needs, in asking order. */
   missing: EnergyMissing[]
@@ -249,8 +263,8 @@ export interface EnergyInput {
   profile: EnergyProfile
   /** The live body-composition goal, or null. */
   goal: { kind: BodyKind['id']; ratePctPerWeek: number } | null
-  /** The smoothed weight at each weigh-in (`bodyweightView(...).trend` over every weigh-in). */
-  trend: readonly TrendPoint[]
+  /** Every weigh-in, in kg. Days after today are ignored. */
+  weighIns: readonly WeighPoint[]
   nutritionDays: readonly { day: string; dayType: DayType | null; totals: NutritionTotals | null }[]
   workouts: readonly { endedAt: string | null }[]
   /** The owner's local day. */
@@ -259,10 +273,15 @@ export interface EnergyInput {
 
 /** Everything the Goals screen, Today and the MCP `get_targets` tool show, from one place. */
 export function energyView(input: EnergyInput): EnergyView {
-  const { profile, goal, trend, nutritionDays, workouts, today } = input
+  const { profile, goal, nutritionDays, workouts, today } = input
   const todayIndex = indexOf(today)
-  const newest = [...trend].sort((a, b) => indexOf(a.day) - indexOf(b.day)).at(-1)
-  const weightKg = newest ? newest.kg : null
+  const weighIns = input.weighIns.filter((point) => indexOf(point.day) <= todayIndex)
+  const newestIndex = weighIns.reduce((max, point) => Math.max(max, indexOf(point.day)), -1)
+  const current =
+    newestIndex >= todayIndex - WEIGHT_MAX_AGE_DAYS
+      ? weekMean(weighIns, newestIndex - WEEK_DAYS + 1, newestIndex)
+      : null
+  const weightKg = current ? current.kg : null
   const missing: EnergyMissing[] = []
   if (profile.sex === null) missing.push('sex')
   if (profile.birthYear === null) missing.push('birthYear')
@@ -275,18 +294,32 @@ export function energyView(input: EnergyInput): EnergyView {
     return index !== null && index > todayIndex - ACTIVITY_WINDOW_DAYS && index <= todayIndex
   })
   const sessionsPerWeek = recent.length / (ACTIVITY_WINDOW_DAYS / 7)
-  const tdee =
-    adaptiveTdee(
-      nutritionDays.map(({ day, totals }) => ({ day, kcal: totals?.kcal ?? null })),
-      trend,
-      today,
-    ) ?? (weightKg === null ? null : seedTdee(profile, weightKg, sessionsPerWeek, today))
+  const seed = weightKg === null ? null : seedTdee(profile, weightKg, sessionsPerWeek, today)
+  const fromLogs = adaptiveTdee(
+    nutritionDays.map(({ day, totals }) => ({ day, kcal: totals?.kcal ?? null })),
+    weighIns,
+    today,
+  )
+  // Nobody spends less than they do at rest: logs that say so are days only partly logged. [H]
+  const resting =
+    weightKg !== null &&
+    profile.sex !== null &&
+    profile.birthYear !== null &&
+    profile.heightCm !== null
+      ? restingKcal({
+          sex: profile.sex,
+          weightKg,
+          heightCm: profile.heightCm,
+          ageYears: Number(today.slice(0, 4)) - profile.birthYear,
+        })
+      : null
+  const tdee = fromLogs !== null && (resting === null || fromLogs.kcal >= resting) ? fromLogs : seed
 
   return {
     weightKg: weightKg === null ? null : round(weightKg, 1),
-    weightDay: newest?.day ?? null,
+    weightDay: current ? dayFromIndex(newestIndex) : null,
     missing,
-    observedRatePct: trendRate(trend, today),
+    observedRatePct: trendRate(weighIns, today),
     tdee,
     targets: goal && tdee && weightKg !== null ? goalTargets(goal, weightKg, tdee) : null,
     lowCarb:
@@ -308,7 +341,7 @@ const MISSING_LABEL: Readonly<Record<EnergyMissing, string>> = {
   sex: 'your sex',
   birthYear: 'birth year',
   heightCm: 'height',
-  weight: 'a weigh-in',
+  weight: `a weigh-in from the last ${WEIGHT_MAX_AGE_DAYS} days`,
 }
 
 function listOf(parts: readonly string[]): string {
