@@ -6,7 +6,7 @@ import { createExpoSpeech } from '../../native/expo-speech.ts'
 import type { Speech } from '../../native/speech.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Text } from '../../ui/index.ts'
-import { STARTED, type VoiceFill, voiceFill } from './voice-model.ts'
+import { BROKE, STARTED, type VoiceFill, voiceFill } from './voice-model.ts'
 
 let speech: Speech | null = null
 
@@ -68,9 +68,16 @@ export function VoiceBar({
       onHeard: (said) => {
         text = said
       },
-      onEnd: () => {
+      onEnd: (broke) => {
         if (!alive.current) return
         setListening(false)
+        // The recogniser failed and heard nothing: not a set that was misunderstood, so it is
+        // not scored against voice.
+        if (broke && text === '') {
+          setMessage(BROKE)
+          announcer.failure(BROKE)
+          return
+        }
         finish(text)
       },
     })

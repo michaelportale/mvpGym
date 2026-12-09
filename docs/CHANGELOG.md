@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Step 9 review fixes (speech port)
+
+The listening flow moved from the native adapter into the tested port (`createSpeech`): it never starts where on-device recognition is unavailable, lets go of its listeners when a start throws, and tells a quiet microphone from a recogniser that failed. A recogniser failure is shown as such and no longer counted against voice in the kill criterion. Verified: a simulator build of the dev variant compiles with both native modules and the widget extension target.
+
 ## 2026-12-09 — Step 9 review fixes (parser)
 
 The voice parser now reads "-5" as minus 5 and "the 70s" as 70 each, and refuses "5 by 5" and "3 x 10" (sets and reps, not a weight): a small bare number is a weight only before "for", or with a unit or "each".

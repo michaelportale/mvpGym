@@ -2,7 +2,7 @@
 // started without `requiresOnDeviceRecognition`, so no audio leaves the phone. On iOS that mode
 // needs the microphone permission only. The module is loaded on first use, so a build made
 // before it was added still opens and simply reports voice as unsupported.
-import type { Speech } from './speech.ts'
+import { createSpeech, type NativeSpeech, type Speech } from './speech.ts'
 
 /** Words the grammar expects, to bias the recogniser toward them. */
 const HINTS = [
@@ -19,34 +19,27 @@ const HINTS = [
   'bodyweight',
 ]
 
-type Native = typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule
-
-async function load(): Promise<Native | null> {
+async function load(): Promise<NativeSpeech | null> {
   try {
-    return (await import('expo-speech-recognition')).ExpoSpeechRecognitionModule
-  } catch {
-    return null
-  }
-}
-
-export function createExpoSpeech(): Speech {
-  let native: Native | null = null
-  return {
-    async start(handlers) {
-      try {
-        native ??= await load()
-        if (native === null || !native.supportsOnDeviceRecognition()) return 'unsupported'
-        const permission = await native.requestMicrophonePermissionsAsync()
-        if (!permission.granted) return 'denied'
-        const result = native.addListener('result', (event) => {
-          const text = event.results[0]?.transcript
-          if (event.isFinal && typeof text === 'string') handlers.onHeard(text)
-        })
-        const end = native.addListener('end', () => {
-          result.remove()
-          end.remove()
-          handlers.onEnd()
-        })
+    const native = (await import('expo-speech-recognition')).ExpoSpeechRecognitionModule
+    return {
+      supported: () => native.supportsOnDeviceRecognition(),
+      askMicrophone: async () => (await native.requestMicrophonePermissionsAsync()).granted,
+      onResult: (listener) => {
+        const sub = native.addListener('result', (event) =>
+          listener(event.results[0]?.transcript ?? null, event.isFinal),
+        )
+        return () => sub.remove()
+      },
+      onError: (listener) => {
+        const sub = native.addListener('error', (event) => listener(event.error))
+        return () => sub.remove()
+      },
+      onEnd: (listener) => {
+        const sub = native.addListener('end', listener)
+        return () => sub.remove()
+      },
+      start: () =>
         native.start({
           lang: 'en-US',
           interimResults: false,
@@ -55,18 +48,14 @@ export function createExpoSpeech(): Speech {
           requiresOnDeviceRecognition: true,
           addsPunctuation: false,
           contextualStrings: HINTS,
-        })
-        return 'started'
-      } catch {
-        return 'failed'
-      }
-    },
-    stop() {
-      try {
-        native?.stop()
-      } catch {
-        // Nothing was running.
-      }
-    },
+        }),
+      stop: () => native.stop(),
+    }
+  } catch {
+    return null
   }
+}
+
+export function createExpoSpeech(): Speech {
+  return createSpeech(load)
 }

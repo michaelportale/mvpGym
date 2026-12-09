@@ -1,7 +1,10 @@
-// The rest Live Activity (step 9d, Part A §8): what it should show for the stored rest, and a
-// small controller that sends a change once and never lets a native failure reach logging. It is
-// display only. The rest notification remains the one rest-end alert; the activity only flips to
-// "Rest over" when the system marks it stale at the deadline.
+// The rest Live Activity (step 9d, Part A §8 [F 10 + verify]): what it should show for the
+// stored rest, and a small controller that sends a change once and never lets a native failure
+// reach logging. It is display only. The rest notification remains the one rest-end alert; the
+// activity only flips to
+// "Rest over" when the system marks it stale at the deadline. Alerting from a notification
+// instead of the activity departs from Apple's guidance on purpose: the app is not running at
+// the deadline, and whether the flip is prompt on a real phone is still to be verified.
 import type { Rest } from '@gym-next/core'
 import { remainingMs } from '@gym-next/core'
 import type { RestActivityContent, RestActivityPort } from '../../native/rest-activity.ts'

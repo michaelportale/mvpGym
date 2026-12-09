@@ -1,7 +1,7 @@
-// Voice logging on the phone (step 9b, 9c). The parser is core's (`voice.ts`). Voice never
-// writes: what was heard fills the set editor, the editor is the confirm card, and Done is the
-// only write. Fixes are taps on the editor's own fields. Only how each utterance ended is
-// counted, for the kill criterion; the words themselves are never kept.
+// Voice logging on the phone (step 9b, 9c; Part A 8 [F 11]). The parser is core's (`voice.ts`).
+// Voice never writes: what was heard fills the set editor, the editor is the confirm card, and
+// Done is the only write. Fixes are taps on the editor's own fields. Only how each utterance
+// ended is counted, for the kill criterion; the words themselves are never kept.
 import {
   convert,
   type Exercise,
@@ -168,6 +168,9 @@ export const STARTED: Readonly<Record<Exclude<SpeechStart, 'started'>, string>> 
   denied: 'Voice needs the microphone. Allow it in Settings, or type the set.',
   failed: 'Voice did not start. Type the set.',
 }
+
+/** The recogniser stopped on its own fault (unavailable, interrupted) before hearing anything. */
+export const BROKE = 'Voice stopped before it heard anything. Try again, or type the set.'
 
 const percent = (rate: number | null) => (rate === null ? '—' : `${Math.round(rate * 100)}%`)
 
