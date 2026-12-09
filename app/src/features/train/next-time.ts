@@ -11,7 +11,14 @@ import {
   type RuleId,
   recommendNextTime,
 } from '@gym-next/core'
-import { lookupOf, plannedBasis, plannedMeans, routinesOf, workoutsOf } from './session-model.ts'
+import {
+  itemsHere,
+  lookupOf,
+  plannedBasis,
+  plannedMeans,
+  routinesOf,
+  workoutsOf,
+} from './session-model.ts'
 
 export interface NextTimeLine {
   itemId: string
@@ -48,7 +55,8 @@ export function nextTimeLines(view: RowReader, workoutId: string): NextTimeLine[
   const means = plannedMeans(view)
   const seen = new Set<string>()
   const lines: NextTimeLine[] = []
-  for (const item of routine.items) {
+  // The next session links an item's station only at that station's gym, so plan the same way.
+  for (const item of itemsHere(view, routine.items)) {
     // A repeated exercise gets one line, from its first item.
     if (!trained.has(item.exerciseId) || seen.has(item.exerciseId)) continue
     seen.add(item.exerciseId)

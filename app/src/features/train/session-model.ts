@@ -173,6 +173,23 @@ export function plannedBasis(
   return loadBasis(withLoadMeans({}, exercise, station), exercise, station)
 }
 
+/**
+ * Routine items as a session here uses them: an item's station is kept only when it is a live
+ * station at the current gym (`stationsHere`). Everything that plans or writes an item's sets
+ * goes through this, so the load it plans and the station it writes always agree.
+ */
+export function itemsHere<Item extends { stationId?: string | null }>(
+  view: RowReader,
+  items: readonly Item[],
+): Item[] {
+  const here = new Set(stationsHere(view).map((station) => station.id))
+  return items.map((item) =>
+    typeof item.stationId === 'string' && !here.has(item.stationId)
+      ? { ...item, stationId: null }
+      : item,
+  )
+}
+
 /** A station row, live or archived (history keeps a deleted station); null without one. */
 function stationAt(view: RowReader, stationId: string | null | undefined) {
   if (typeof stationId !== 'string') return null
@@ -214,13 +231,15 @@ export function machineNote(
 ): string | null {
   const exercise = lookupOf(view)(exerciseId)
   if (exercise === undefined || stationId === null) return null
-  const machine = machineOf({ stationId }, exercise)
-  if (machine === null) return null
+  const target = loadTarget(view, exercise, stationId)
+  if (target.machine == null) return null
   let elsewhere = false
   for (const row of view.list('sets')) {
     if (row.exerciseId !== exerciseId || row.workoutId === workoutId) continue
     if (row.kind !== 'working' || row.completedAt == null) continue
-    if (row.stationId === machine) return null
+    // Only history under the block's own meaning is ever read (a per-side number is no total).
+    if (setLoadMeans(setRow.parse(row), exercise) !== target.loadMeans) continue
+    if (row.stationId === target.machine) return null
     elsewhere = true
   }
   return elsewhere ? DIFFERENT_MACHINE : null
@@ -1189,15 +1208,7 @@ export function startFromRoutine(
   // refuses new links to an archived station), so its sets start without one. Step 3b: routines
   // are gym-agnostic, so a station at another gym than the one you are at is not linked either;
   // the block starts without a station and "Change station" offers this gym's.
-  const here = new Set(stationsHere(view).map((station) => station.id))
-  const routine = {
-    ...stored,
-    items: stored.items.map((item) =>
-      typeof item.stationId === 'string' && !here.has(item.stationId)
-        ? { ...item, stationId: null }
-        : item,
-    ),
-  }
+  const routine = { ...stored, items: itemsHere(view, stored.items) }
   const plan = planSession(routine, lookupOf(view), workoutsOf(view), plannedMeans(view))
   const workoutId = deps.newId()
   const writes = startSessionMutations(routine, plan, {
@@ -1954,7 +1965,8 @@ function plannedRows(
       side: set.side,
       // Added mid-session it stands alone; it never joins a superset by accident.
       group: null,
-      stationId: null,
+      // The station its loads were planned for (step 3e), as at session start.
+      stationId: plan.item.stationId ?? null,
     }
   })
 }
@@ -2001,10 +2013,11 @@ export function addExercise(
     const exercise = lookupOf(view)(exerciseId)
     const workout = view.read('workouts', workoutId)
     const routineId = typeof workout?.routineId === 'string' ? workout.routineId : null
+    // The item as a session here uses it: its station only when that station is at this gym.
     const item =
       itemId === undefined || routineId === null
         ? undefined
-        : routineOf(view, routineId)?.items.find((i) => i.id === itemId)
+        : itemsHere(view, routineOf(view, routineId)?.items ?? []).find((i) => i.id === itemId)
     if (item !== undefined && exercise !== undefined && routineId !== null) {
       // Planned once, with history, so the positions match the rows (a triple can add a set).
       const plan = itemPlan(item, exercise, view, routineId)
@@ -2656,6 +2669,8 @@ export interface PlanSwapPreview {
   item: RoutineItem
   /** Where the next session starts: the new exercise's comparable history, else empty. */
   startLoad: Load | null
+  /** Step 3d: what that load is at the new exercise's station. */
+  startBasis: LoadBasis | null
 }
 
 export function previewPlanSwap(
@@ -2672,6 +2687,7 @@ export function previewPlanSwap(
     before,
     item: { ...before, exerciseId: toExerciseId, stationId },
     startLoad: swapPrefill(view, toExerciseId, stationId),
+    startBasis: plannedBasis(view, lookupOf(view)(toExerciseId), stationId),
   }
 }
 

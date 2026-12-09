@@ -199,7 +199,9 @@ export function saveStation(
 
 /**
  * Step 3a: a station's convention is fixed at the machine, often mid-session. The sets still to
- * do at it in a workout in progress take the new meaning; a logged set is never rewritten.
+ * do at it in a workout in progress take the new meaning; a logged set is never rewritten. Their
+ * loads are emptied with it: a number planned under the old meaning (a total) is not the same
+ * number under the new one (per side), so it is entered again rather than relabelled.
  */
 function restampOpenSets(
   engine: SyncEngine,
@@ -213,7 +215,7 @@ function restampOpenSets(
       continue
     const workout = typeof set.workoutId === 'string' ? view.read('workouts', set.workoutId) : null
     if (workout == null || workout.endedAt != null) continue
-    engine.mutate('updateSet', { id: set.id, patch: { loadMeans } })
+    engine.mutate('updateSet', { id: set.id, patch: { loadMeans, load: null } })
   }
 }
 

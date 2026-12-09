@@ -498,7 +498,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       message: `The routine will use ${toName} instead of ${group.name}, keeping its sets, reps, rest and rule. ${
         preview.startLoad === null
           ? 'The weight starts empty next time.'
-          : `Next time starts from ${loadText(preview.startLoad, unit)}.`
+          : `Next time starts from ${loadText(preview.startLoad, unit, preview.startBasis)}.`
       } Not now keeps the change to this workout only.`,
       confirmLabel: 'Update plan',
     })

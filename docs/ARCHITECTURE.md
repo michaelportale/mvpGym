@@ -102,10 +102,17 @@ to that machine, while a free weight reads the same anywhere, so every set has a
 (`machineOf`): its station's id for machine and cable exercises logged at a station, and null for
 free weights and for sets without a station. Nothing compares sets across buckets:
 
-- Planning (`recommendNextTime`, `planItem`, `loadPrefill`): an item or block at a station reads
-  only that exercise's sets at that station. A station with no history falls back to the
-  exercise's other history under the same load meaning, flagged `different` so the screen says
-  "different machine". Without a station the whole history is read, as before.
+- Planning (`recommendNextTime`, `planItem`, `loadPrefill`) always reads history under the load
+  meaning the block's sets are logged as (the station's convention, else the exercise's), with
+  or without a station: a per-side number is never planned as a total. An item or block at a
+  station reads only that exercise's sets at that station; a station with no history falls back
+  to the exercise's other history, flagged `different` so the screen says "different machine".
+  Without a station every machine is read.
+- A routine item's station counts only at that station's gym (`itemsHere` in the app's session
+  model). Session start, an item added mid-session and the finish summary's next-time lines all
+  go through it, so the load planned and the station written always agree.
+- A number never changes meaning in place: moving a block to another machine or meaning re-reads
+  its unlogged loads, and editing a station's convention empties them.
 - Records (`findPrEvents`) run one line per exercise and machine: a first set on a new machine is
   not a record and a lighter stack elsewhere is not a step back.
 - All-time bests (`exercisePRs`, used by the friend card and MCP) and strength-balance ratios

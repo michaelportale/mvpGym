@@ -103,6 +103,8 @@ export interface HistorySet {
   rir?: number | null
   /** Step 3e: the machine the set was logged on. */
   stationId?: string | null
+  /** The meaning the set was logged under; absent reads as the exercise's own. */
+  loadMeans?: 'total' | 'each'
 }
 
 /** A finished workout on the routine with the given done working sets. */
@@ -132,6 +134,7 @@ export function history(
       reps: set.reps,
       rir: set.rir ?? null,
       stationId: set.stationId ?? null,
+      ...(set.loadMeans === undefined ? {} : { loadMeans: set.loadMeans }),
       completedAt: `${day}T18:10:00+01:00`,
     })
   })

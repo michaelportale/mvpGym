@@ -1,4 +1,4 @@
-import type { Exercise, LoadMeans } from './exercise.ts'
+import { type Exercise, type LoadMeans, loadMeansOf } from './exercise.ts'
 import { setLoadMeans } from './load-meaning.ts'
 import type { ExerciseLookup } from './prs.ts'
 import { compareWorkouts, isDone, isFinished, type SetLog, type Workout } from './workout.ts'
@@ -73,11 +73,13 @@ export function machinesOf(
 }
 
 export interface MachineScope {
-  /** The block's station; null reads the whole history, as before stations. */
+  /** The block's station; null reads every machine, as before stations. */
   stationId: string | null
   /**
-   * The meaning a set at that station is logged under. When given, the fallback to other
-   * machines keeps only sets under the same meaning: a per-side number is never read as a total.
+   * The meaning a set of the block is logged under. History under another meaning is never
+   * read: a per-side number is not a total. Absent without a station, it is the exercise's own
+   * meaning (what such a set is stamped with); absent with a station, or null, it is unknown and
+   * nothing is filtered.
    */
   loadMeans?: LoadMeans | null
 }
@@ -89,26 +91,32 @@ export interface MachineHistory {
 }
 
 /**
- * The history a block at a station plans from (next-time load, pre-fill, last time): the same
- * exercise at the same station; when it has none there, the exercise's other history, flagged
- * `different` so the screen can say so. Without a station, or for a free weight, the whole
- * history.
+ * The history a block plans from (next-time load, pre-fill, last time), always under the block's
+ * own load meaning. At a station it is the same exercise at the same station; when it has none
+ * there, the exercise's other history, flagged `different` so the screen can say so. Without a
+ * station, or for a free weight, every machine is read.
  */
 export function machineHistory(
   workouts: readonly Workout[],
   exercise: Pick<Exercise, 'id' | 'equipment' | 'loadMeans'>,
   scope: MachineScope,
 ): MachineHistory {
-  if (scope.stationId === null || isFreeWeight(exercise)) return { workouts, from: null }
-  const same = scopeWorkouts(workouts, exercise, scope.stationId)
-  if (hasHistory(same, exercise.id)) return { workouts: same, from: 'same' }
-  const means = scope.loadMeans
-  const rest =
-    means == null
+  const means =
+    scope.loadMeans !== undefined
+      ? scope.loadMeans
+      : scope.stationId === null
+        ? loadMeansOf(exercise)
+        : null
+  const comparable =
+    means === null
       ? workouts
       : keepSets(
           workouts,
           (set) => set.exerciseId !== exercise.id || setLoadMeans(set, exercise) === means,
         )
-  return { workouts: rest, from: hasHistory(rest, exercise.id) ? 'different' : null }
+  if (scope.stationId === null || isFreeWeight(exercise))
+    return { workouts: comparable, from: null }
+  const same = scopeWorkouts(comparable, exercise, scope.stationId)
+  if (hasHistory(same, exercise.id)) return { workouts: same, from: 'same' }
+  return { workouts: comparable, from: hasHistory(comparable, exercise.id) ? 'different' : null }
 }

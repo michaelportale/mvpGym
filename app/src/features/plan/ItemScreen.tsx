@@ -147,7 +147,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
       message: `${toName} takes its place, keeping its sets, reps, rest and rule. ${
         preview.startLoad === null
           ? 'The weight starts empty next time.'
-          : `Next time starts from ${loadText(preview.startLoad, unit)}.`
+          : `Next time starts from ${loadText(preview.startLoad, unit, preview.startBasis)}.`
       }`,
       confirmLabel: 'Replace',
     })

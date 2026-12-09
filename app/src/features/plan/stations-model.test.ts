@@ -134,11 +134,20 @@ describe('stations model (P7)', () => {
       patch: { load: { value: 70, unit: 'lb' }, reps: 8, completedAt: '2026-12-05T18:40:00+01:00' },
     })
     expect(means(open)).toEqual(['total', 'total', 'total'])
+    // The sets still to do carry a planned total.
+    const loads = (workoutId: string) =>
+      workoutOf(engine.view(), workoutId)?.sets.map((set) => set.load?.value ?? null)
+    for (const set of workoutOf(engine.view(), open)?.sets.slice(1) ?? [])
+      engine.mutate('updateSet', { id: set.id, patch: { load: { value: 70, unit: 'lb' } } })
+    expect(loads(open)).toEqual([70, 70, 70])
     // At the machine the numbers turn out to be per side.
     const edited = saveStation(engine, { ...form, loadConvention: 'perSide' }, saved.id, deps)
     expect(edited.status).toBe('saved')
     expect(means(open)).toEqual(['total', 'each', 'each'])
     expect(means(before)).toEqual(['total', 'total', 'total'])
+    // A planned total is not a per-side number: the unlogged loads are emptied, never relabelled.
+    // The logged set keeps both its number and its meaning.
+    expect(loads(open)).toEqual([70, null, null])
     // Saving without changing the convention writes no set.
     const pending = engine.pending().length
     saveStation(

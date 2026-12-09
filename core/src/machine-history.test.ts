@@ -90,9 +90,31 @@ describe('machine history (step 3e)', () => {
     const each = machineHistory(workouts, press, { stationId: 'c', loadMeans: 'each' })
     expect(each.from).toBe('different')
     expect(ids(each.workouts)).toEqual([[], [b.id]])
-    // No station on the block, or a free weight: the whole history, as before.
-    expect(machineHistory(workouts, press, { stationId: null })).toEqual({ workouts, from: null })
+    // A free weight at a rack whose meaning is not given: the whole history, as before.
     expect(machineHistory(workouts, bench, { stationId: 'rack' })).toEqual({ workouts, from: null })
+  })
+
+  it('never reads a load under another meaning, with or without a station', () => {
+    const total = set({ exerciseId: 'press', stationId: 'a', loadMeans: 'total' })
+    const each = set({ exerciseId: 'press', stationId: 'b', loadMeans: 'each' })
+    const workouts = [workout(1, [total]), workout(2, [each])]
+    // No station: the block is stamped with the exercise's meaning (total), so only that is read.
+    const none = machineHistory(workouts, press, { stationId: null })
+    expect(none.from).toBeNull()
+    expect(ids(none.workouts)).toEqual([[total.id], []])
+    // The station's own sets under an older meaning do not count as its history.
+    const changed = machineHistory(workouts, press, { stationId: 'a', loadMeans: 'each' })
+    expect(changed.from).toBe('different')
+    expect(ids(changed.workouts)).toEqual([[], [each.id]])
+    // A free weight is one history, but still one meaning at a time.
+    const db = { ...bench, id: 'press', loadMeans: 'each' as const }
+    const atTotalRack = machineHistory(workouts, db, { stationId: 'rack', loadMeans: 'total' })
+    expect(ids(atTotalRack.workouts)).toEqual([[total.id], []])
+    expect(ids(machineHistory(workouts, db, { stationId: null }).workouts)).toEqual([[], [each.id]])
+    // An explicit null says the meaning is unknown: nothing is filtered.
+    expect(machineHistory(workouts, press, { stationId: null, loadMeans: null }).workouts).toBe(
+      workouts,
+    )
   })
 
   it('only done working sets in finished workouts make a station count as used', () => {

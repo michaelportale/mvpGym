@@ -2,10 +2,30 @@
 import type { SyncEngine } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
 import { exerciseDetail, NO_STATION } from '../exercises/exercise-detail-model.ts'
+import { chooseGym } from '../plan/gyms-model.ts'
 import { createProgressModel } from '../progress/progress-model.ts'
-import { nextTimeReason } from './next-time.ts'
-import { DIFFERENT_MACHINE, machineNote, setStation } from './session-model.ts'
-import { at, BENCH, history, newId, onDb, routine, setIds, start, view } from './train-fixtures.ts'
+import { nextTimeLines, nextTimeReason } from './next-time.ts'
+import {
+  addExercise,
+  completeSet,
+  DIFFERENT_MACHINE,
+  finishWorkout,
+  machineNote,
+  removeExercise,
+  setStation,
+} from './session-model.ts'
+import {
+  at,
+  BENCH,
+  history,
+  newId,
+  onDb,
+  routine,
+  setIds,
+  start,
+  view,
+  withSettings,
+} from './train-fixtures.ts'
 
 const PRESS = 'Leverage_Chest_Press'
 const kg = (value: number) => ({ value, unit: 'kg' as const })
@@ -128,5 +148,105 @@ describe('per-machine history in the app (step 3e)', () => {
       'Every set reached the top with reps to spare. From a different machine.',
     )
     expect(nextTimeReason({ ...line, machine: 'same' })).not.toMatch(/different machine/)
+  })
+
+  // Review fixes: a load is never planned under another meaning than the one it will be logged as.
+  const BENCH_MACHINE = 'Machine_Bench_Press' // the catalogue reads it as a total
+
+  /** A per-side station at gym A holding 45 kg each; the lifter is at gym B. */
+  function atAnotherGym() {
+    const s = withSettings(onDb(), {})
+    const gymA = newId()
+    const gymB = newId()
+    s.engine.mutate('createGym', { id: gymA, name: 'Gym A', note: null })
+    s.engine.mutate('createGym', { id: gymB, name: 'Gym B', note: null })
+    const hammer = station(s.engine, 'Hammer press', BENCH_MACHINE)
+    s.engine.mutate('updateStation', { id: hammer, patch: { gymId: gymA } })
+    const done = {
+      exerciseId: BENCH_MACHINE,
+      kg: 45,
+      reps: 5,
+      stationId: hammer,
+      loadMeans: 'each' as const,
+    }
+    history(s.engine, null, [done, done], '2026-11-20')
+    const linear = { kind: 'linear' as const, step: kg(2.5), deload: null }
+    const planned = routine(s.engine, [
+      { exerciseId: BENCH, progression: linear },
+      { exerciseId: BENCH_MACHINE, stationId: hammer, progression: linear },
+    ])
+    expect(chooseGym(s.engine, gymB).status).toBe('saved')
+    return { ...s, ...planned, gymA, gymB, hammer }
+  }
+  const pressSets = (engine: SyncEngine, workoutId: string) =>
+    view(engine, workoutId).groups.find((g) => g.exerciseId === BENCH_MACHINE)?.sets ?? []
+
+  it('a station left behind at another gym never lends its per-side load as a total', () => {
+    const s = atAnotherGym()
+    const workoutId = start(s.engine, s.routineId)
+    // No station here, so the sets count totals: 45 each from gym A is not their history.
+    expect(pressSets(s.engine, workoutId).map((set) => [set.load, set.basis])).toEqual([
+      [null, 'total'],
+      [null, 'total'],
+    ])
+  })
+
+  it('a next-time line plans for the station the next session will use here', () => {
+    const s = atAnotherGym()
+    const workoutId = start(s.engine, s.routineId)
+    // Confirmed: the plausibility check still compares with gym A's per-side number.
+    const now = { now: at('18:40:00'), confirmed: true }
+    for (const set of pressSets(s.engine, workoutId))
+      expect(completeSet(s.engine, set.id, { load: kg(80), reps: 5, rir: 3 }, now).status).toBe(
+        'logged',
+      )
+    finishWorkout(s.engine, workoutId, { now: at('19:15:00') })
+    const line = nextTimeLines(s.engine.view(), workoutId).find(
+      (l) => l.exerciseId === BENCH_MACHINE,
+    )
+    // From today's totals at gym B, not gym A's per-side history; and the next start agrees.
+    expect(line).toMatchObject({ load: kg(82.5), basis: 'total', machine: null })
+    const next = start(s.engine, s.routineId, '2026-12-08T18:00:00.000+01:00')
+    expect(pressSets(s.engine, next).map((set) => set.load)).toEqual([kg(82.5), kg(82.5)])
+  })
+
+  it('a routine item added mid-session is at its station, like one planned at the start', () => {
+    const s = atAnotherGym()
+    expect(chooseGym(s.engine, s.gymA).status).toBe('saved')
+    const workoutId = start(s.engine, s.routineId)
+    const [first] = pressSets(s.engine, workoutId)
+    expect(removeExercise(s.engine, workoutId, String(first?.id), opts).status).toBe('saved')
+    const item = String(s.itemIds[1])
+    expect(addExercise(s.engine, workoutId, BENCH_MACHINE, { newId }, opts, item).status).toBe(
+      'saved',
+    )
+    const added = pressSets(s.engine, workoutId)
+    expect(added.map((set) => [set.load, set.basis])).toEqual([
+      [kg(47.5), 'perSide'],
+      [kg(47.5), 'perSide'],
+    ])
+    expect(added.map((set) => s.engine.view().read('sets', set.id)?.stationId)).toEqual([
+      s.hammer,
+      s.hammer,
+    ])
+    // At the other gym the same item is added without the station, and without its loads.
+    finishWorkout(s.engine, workoutId, { now: at('19:15:00') })
+    chooseGym(s.engine, s.gymB)
+    const elsewhere = start(s.engine, s.routineId, '2026-12-08T18:00:00.000+01:00')
+    const [again] = pressSets(s.engine, elsewhere)
+    removeExercise(s.engine, elsewhere, String(again?.id), opts)
+    addExercise(s.engine, elsewhere, BENCH_MACHINE, { newId }, opts, item)
+    expect(pressSets(s.engine, elsewhere).map((set) => [set.load, set.basis])).toEqual([
+      [null, 'total'],
+      [null, 'total'],
+    ])
+  })
+
+  it('the different-machine note is only shown when a load could come from elsewhere', () => {
+    const s = atAnotherGym()
+    const workoutId = start(s.engine, s.routineId)
+    // A total-convention station here: the only other history is per side, so nothing was read.
+    const here = station(s.engine, 'Stack press', BENCH_MACHINE, 'cable')
+    expect(machineNote(s.engine.view(), workoutId, BENCH_MACHINE, here)).toBeNull()
   })
 })

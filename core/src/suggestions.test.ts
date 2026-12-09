@@ -390,6 +390,19 @@ describe('next time at a station (step 3e)', () => {
     })
   })
 
+  it('an item without a station never plans from a load logged under another meaning', () => {
+    // Logged per side at another gym's station; here the block has no station and counts totals.
+    const each = [session(1, [at('a', 45, 5, { loadMeans: 'each' })])]
+    const item = linearItem({ targetSets: 1 })
+    expect(recommendNextTime(item, machine, each)).toMatchObject({ decision: 'no_history' })
+    const [planned] = planSession(
+      { id: 'r', name: 'Day', note: null, items: [item] },
+      () => machine,
+      each,
+    )
+    expect(planned?.sets.map((s) => s.load)).toEqual([null])
+  })
+
   it('a session plan carries the station scope and the meaning to each item', () => {
     const routine = {
       id: 'r',

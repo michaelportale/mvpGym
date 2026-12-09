@@ -374,7 +374,10 @@ it('a fresh database has the reason column', () => {
   }
 })
 
-/** A v5 database: user 1 has two live stations and an archived one; user 2 has none. */
+/**
+ * A v5 database: user 1 has two live stations and an archived one; user 2 has only an archived
+ * one, which earns no gym.
+ */
 function seedV5WithStations(file: string) {
   seedV1(file)
   const db = new DatabaseSync(file)
@@ -393,6 +396,7 @@ function seedV5WithStations(file: string) {
   add.run(uid(1), uid(20), JSON.stringify(station(uid(20), 'Hammer row')), null)
   add.run(uid(1), uid(21), JSON.stringify(station(uid(21), 'Leg press')), null)
   add.run(uid(1), uid(22), JSON.stringify(station(uid(22), 'Sold rack')), T)
+  add.run(uid(2), uid(23), JSON.stringify(station(uid(23), 'Old cable')), T)
   db.close()
 }
 
@@ -431,6 +435,7 @@ it('migration v5 to v6 gives a user with stations one gym and points their live 
       [uid(20), 'Hammer row', gymId],
       [uid(21), 'Leg press', gymId],
       [uid(22), 'Sold rack', null],
+      [uid(23), 'Old cable', null],
     ])
     expect(stations.every((s) => s.loadConvention === 'perSide')).toBe(true)
 

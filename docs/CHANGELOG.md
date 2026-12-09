@@ -2,6 +2,18 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Review fixes for step 3
+
+An independent review of steps 3a to 3e found four paths that could plan a load under one meaning and log it under another (a per-side number as a total, or the reverse). All four are fixed, each with a test that failed first.
+
+- Planning now reads history only under the meaning the block's sets are logged as, in every case. Before, a block without a station, or a free weight, read any meaning: a routine item whose per-side station is at another gym started here with that per-side load, stamped as a total.
+- A routine item added mid-session is written at its station when that station is at the current gym, as at session start; before, it was planned for the station and written without one.
+- The finish summary's next-time lines plan for the station the next session will use here, not the routine item's station at another gym.
+- Editing a station's convention mid-workout empties the loads of its unlogged sets instead of relabelling them. Logged sets are untouched.
+- This also closes a limit stated in step 3e: a station's own history under an older convention is no longer read.
+- Smaller: the "different machine" note only shows when a load under the same meaning exists elsewhere; the swap preview's "Next time starts from" carries its basis; the v6 migration test covers an owner with only archived stations.
+- Left as they are: "best" lines take their basis from the exercise or station, not from the best set's own snapshot; the MCP session preview does not know a station's convention, so its fallback for an item at a station is not filtered by meaning; changing a block's station empties its warm-up and drop loads; the plausibility check still compares across machines and meanings.
+
 ## 2026-12-09 — Per-machine history (step 3e)
 
 - `core/src/machine-history.ts`: every set has a machine bucket, its station for machine and cable exercises logged at a station, and none for free weights and sets without a station. No history reader compares across buckets. No contract or schema change.
