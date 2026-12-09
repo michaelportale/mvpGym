@@ -4,7 +4,11 @@ Newest first. Facts only; see git history for detail.
 
 ## 2026-12-09 — Plausibility check per machine and meaning
 
-The "load jump" and "unit mix-up" checks compared a set with the exercise's best anywhere: 80 kg as a total after 45 kg per side at another gym asked for a confirm, and so did a heavier stack on a different machine. The check now reads only loads under the same meaning, and for a set at a station only that machine. A machine never used has no baseline, so its first session is not checked for load. The friend card drops unconfirmed outliers by the same rule, so a first set on a heavier machine is no longer dropped from a card.
+The "load jump" and "unit mix-up" checks compared a set with the exercise's best anywhere: 80 kg as a total after 45 kg per side at another gym asked for a confirm, and a typo on a light machine passed because a heavier machine held the best.
+
+- A set is now judged on its own machine under its own load meaning. A machine never used falls back to the same meaning on other machines, the history planning reads there, so a first visit can still ask once. Logging never compares across load meanings.
+- The friend card's filter for sets nobody confirmed goes one step further when nothing is comparable and judges on the exercise's whole history. Review found that without it an agent-written set under another meaning (1000 kg "each" on a barbell lift) reached the card unjudged.
+- Decision: a first session on a new machine keeps the load-jump check against other machines rather than dropping it. It costs one confirm when a machine is much heavier, and keeps the net under a new gym's first entry.
 
 ## 2026-12-09 — Drafts follow the same rule (PR review)
 

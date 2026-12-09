@@ -18,27 +18,38 @@ export interface PlausibilityEntry {
   loadMeans?: LoadMeans | null
 }
 
+type SetFilter = (set: Workout['sets'][number]) => boolean
+
 /**
- * Step 3e: a load is judged only against loads it can be compared with: the same load meaning,
- * and for a set at a station that machine alone. A set without a station reads every machine,
- * as planning does, so a load planning offered is never then questioned.
+ * Step 3e: the histories a load may be judged against, nearest first; the first that has a load
+ * is the baseline. A set at a station is judged on that machine under its load meaning; a
+ * machine never used falls back to the same meaning on other machines, which is what planning
+ * reads there, so an extra digit or the other unit is still caught on a first visit. A set
+ * without a station reads every machine. With `any`, a set with nothing comparable is judged
+ * on the exercise's whole history: for sets nobody confirmed, where the meaning itself may be
+ * the mistake.
  */
-function comparable(
+function baselines(
   entry: PlausibilityEntry,
   exercise: PlausibilityExercise | undefined,
-): (set: Workout['sets'][number]) => boolean {
+  any: boolean,
+): SetFilter[] {
   const means = setLoadMeans(entry, exercise)
   const machine = exercise === undefined ? null : machineOf(entry, exercise)
-  return (set) =>
-    setLoadMeans(set, exercise) === means &&
-    (machine === null || exercise === undefined || machineOf(set, exercise) === machine)
+  const sameMeaning: SetFilter = (set) => setLoadMeans(set, exercise) === means
+  const tiers: SetFilter[] = []
+  if (machine !== null && exercise !== undefined)
+    tiers.push((set) => sameMeaning(set) && machineOf(set, exercise) === machine)
+  tiers.push(sameMeaning)
+  if (any) tiers.push(() => true)
+  return tiers
 }
 
 function recentBestKg(
   exerciseId: string,
   workouts: readonly Workout[],
   recentWorkouts: number,
-  counts: (set: Workout['sets'][number]) => boolean,
+  counts: SetFilter,
 ): number | null {
   const bests: { workout: Workout; best: number }[] = []
   for (const workout of workouts) {
@@ -64,6 +75,8 @@ export function checkSet(
     workouts: readonly Workout[]
     /** The entry's exercise; undefined (not in the library) compares by load meaning alone. */
     exercise: PlausibilityExercise | undefined
+    /** `any`: with nothing comparable, judge on the exercise's whole history. */
+    baseline?: 'comparable' | 'any'
   },
   register: Register = REGISTER,
 ): PlausibilityFlag[] {
@@ -76,12 +89,11 @@ export function checkSet(
   const best =
     entry.load === null
       ? null
-      : recentBestKg(
-          entry.exerciseId,
-          context.workouts,
-          value('recentWorkouts'),
-          comparable(entry, context.exercise),
-        )
+      : (baselines(entry, context.exercise, context.baseline === 'any')
+          .map((counts) =>
+            recentBestKg(entry.exerciseId, context.workouts, value('recentWorkouts'), counts),
+          )
+          .find((kg) => kg !== null) ?? null)
   if (entry.load !== null && best !== null && best > 0) {
     const asEntered = toKg(entry.load.value, entry.load.unit)
     const swapped = toKg(entry.load.value, entry.load.unit === 'kg' ? 'lb' : 'kg')

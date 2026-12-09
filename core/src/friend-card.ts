@@ -30,8 +30,13 @@ export function friendCardWorkouts(
         !(
           set.kind === 'working' &&
           isUnconfirmed(set.id) &&
-          checkSet(set, { prescribed: null, workouts: kept, exercise: lookup(set.exerciseId) })
-            .length > 0
+          checkSet(set, {
+            prescribed: null,
+            workouts: kept,
+            exercise: lookup(set.exerciseId),
+            // Nobody confirmed it, so even its load meaning may be the mistake.
+            baseline: 'any',
+          }).length > 0
         ),
     )
     kept.push({ ...workout, sets })

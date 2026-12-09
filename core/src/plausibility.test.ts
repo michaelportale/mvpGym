@@ -71,11 +71,37 @@ describe('checkSet', () => {
     // 90 is normal on machine B and a jump on machine A.
     expect(onPress(100, 'b', 'total', history)).toEqual([])
     expect(onPress(100, 'a', 'total', history)).toEqual(['load_jump'])
-    // A machine never used has nothing to be judged against.
-    expect(onPress(200, 'c', 'total', history)).toEqual([])
+    // A machine never used is judged against the exercise's other machines, as planning reads
+    // them: an extra digit is still caught, and so is a stack that reads in the other unit.
+    expect(onPress(120, 'c', 'total', history)).toEqual([])
+    expect(onPress(900, 'c', 'total', history)).toEqual(['load_jump'])
+    expect(onPress(198, 'c', 'total', history)).toEqual(['unit_mixup'])
+    // Once it has a session of its own, only that counts.
+    const used = [...history, pressed('w3', 3, 200, 'c', 'total')]
+    expect(onPress(220, 'c', 'total', used)).toEqual([])
     // Without a station every machine is read, as planning does: the best there is 90.
     expect(onPress(100, null, 'total', history)).toEqual([])
     expect(onPress(140, null, 'total', history)).toEqual(['load_jump'])
+  })
+
+  it('falls back to any history only when asked, for sets nobody confirmed', () => {
+    // A barbell lift logged as a total, then 1000 written as "each": nothing comparable.
+    const entry = { exerciseId: 'bench', load: kg(1000), reps: 5, loadMeans: 'each' as const }
+    expect(checkSet(entry, { ...none, workouts: history })).toEqual([])
+    expect(checkSet(entry, { ...none, workouts: history, baseline: 'any' })).toEqual(['load_jump'])
+    // With comparable history, 'any' changes nothing.
+    const total = { exerciseId: 'bench', load: kg(105), reps: 5 }
+    expect(checkSet(total, { ...none, workouts: history, baseline: 'any' })).toEqual([])
+  })
+
+  it('compares by meaning alone when the exercise is not in the library', () => {
+    const elsewhere = [pressed('w1', 1, 40, 'a', 'total')]
+    expect(
+      checkSet(
+        { exerciseId: 'press', load: kg(100), reps: 5, stationId: 'c', loadMeans: 'total' },
+        { prescribed: null, exercise: undefined, workouts: elsewhere },
+      ),
+    ).toEqual(['load_jump'])
   })
 
   it('does not split a free weight by the rack it was logged at', () => {

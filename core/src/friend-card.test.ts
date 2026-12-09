@@ -399,7 +399,7 @@ describe('friendCardWorkouts', () => {
     expect(card.mainLifts[0]?.e1rmKg).toBeLessThan(200)
   })
 
-  it('does not drop an unconfirmed set for being heavier than another machine or meaning', () => {
+  it('judges an unconfirmed set on its own machine first, then on anything', () => {
     const press: Exercise = { ...mkExercise('press', 'Chest Press'), equipment: 'machine' }
     const find = (id: string) => (id === press.id ? press : lookup(id))
     const at = (
@@ -408,21 +408,23 @@ describe('friendCardWorkouts', () => {
       n: number,
       stationId: string,
       loadMeans: 'total' | 'each',
-    ) => ({
-      ...mkSet(id, 'press', kg(value), 5, day(n)),
-      stationId,
-      loadMeans,
-    })
+    ) => ({ ...mkSet(id, 'press', kg(value), 5, day(n)), stationId, loadMeans })
     const workouts = [
       mkWorkout('w1', day(2), [at('side', 45, 2, 'a', 'each')]),
-      // A total at the same station, and a heavier stack on another machine: neither is a typo.
-      mkWorkout('w2', day(9), [at('total', 90, 9, 'a', 'total')]),
-      mkWorkout('w3', day(16), [at('other', 150, 16, 'b', 'total')]),
-      // On its own machine and meaning a real outlier still goes.
-      mkWorkout('w4', day(23), [at('typo', 900, 23, 'b', 'total')]),
+      mkWorkout('w2', day(3), [at('heavy', 150, 3, 'b', 'total')]),
+      // Normal for machine B, though far above machine A.
+      mkWorkout('w3', day(9), [at('more', 160, 9, 'b', 'total')]),
+      // A jump for machine A, though below machine B's best.
+      mkWorkout('w4', day(16), [at('typo-a', 80, 16, 'a', 'each')]),
+      // A barbell lift written under another meaning has nothing comparable: judged on anything.
+      mkWorkout('w5', day(17), [mkSet('b1', 'bench', kg(100), 5, day(17))]),
+      mkWorkout('w6', day(23), [
+        { ...mkSet('typo-each', 'bench', kg(1000), 5, day(23)), loadMeans: 'each' as const },
+      ]),
     ]
-    const kept = friendCardWorkouts(workouts, () => true, find)
-    expect(kept.flatMap((w) => w.sets.map((s) => s.id))).toEqual(['side', 'total', 'other'])
+    const unconfirmed = new Set(['more', 'typo-a', 'typo-each'])
+    const kept = friendCardWorkouts(workouts, (id) => unconfirmed.has(id), find)
+    expect(kept.flatMap((w) => w.sets.map((s) => s.id))).toEqual(['side', 'heavy', 'more', 'b1'])
   })
 
   it('names the four main barbell lifts from the catalogue', () => {
