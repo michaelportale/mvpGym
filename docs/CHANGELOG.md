@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Run planner in core (step 7a)
+
+`run-plan.ts`: the no-event base plan and the backward event planner, with the 110% long-run rule as an invariant, lead time (16 km to 32 km is 13 weeks), options instead of compression when a race is too close, a growth check and a missed-training check. Triathlon and ultra are not planned.
+
 ## 2026-12-09 — Step 6 review fixes
 
 Readiness wording: the missing-history line says what is needed (nights going back 28 days), and a short night is stated as hours asleep, which is what WHOOP reports.

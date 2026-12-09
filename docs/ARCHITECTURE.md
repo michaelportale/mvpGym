@@ -293,6 +293,32 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   hard run" from `hrvBand`, with what is missing when the range is not ready. WHOOP's own
   recovery and strain stay on screen as context; no rule uses them.
 
+### Planner (step 7)
+
+- `run-plan.ts` plans running in km. The one hard rule is that no planned run is over 110% of
+  the longest run of the prior 30 days (`LONG_RUN_STEP`), checked for every run of every week;
+  `longRunCapKm` gives the same cap from what was actually run. Everything else that shapes a
+  plan (cutback every fourth week at 80%, the taper's slope inside the 41 to 60% cut, up to two
+  peak weeks, half-rate growth after an injury or a restart) is a heuristic and is shown as low
+  confidence.
+- `runState` reads the owner's longest run of 30 days and the average of the last 4 full weeks.
+  With no run in 30 days there is no state, and the owner is asked for a starting long run and
+  weekly distance; nothing is invented.
+- Base goal: 12 weeks ahead, weekly distance up 10% a week to the owner's ceiling, the long run
+  at the owner's own share of the week, about 80% of time easy and at most one quality session.
+- Event goal: one engine built backward from the race week: taper (length from the goal-kind
+  registry), up to two peak weeks, a build of 110% long-run steps with a cutback after every
+  third, and base weeks that hold. Weekly distance scales with the long run. `leadTime` is the
+  count the plan uses: 16 km to a 32 km long run is 13 weeks with a marathon taper. A kind with
+  no stated peak long run aims at the race distance. Triathlon and ultra are not planned: the
+  registry gives them no lead-time rule or run distance.
+- A date that is too close returns options and never a compressed plan (D41): a finish-only
+  plan (the same steps cut short, then the taper), the shorter events that fit, and the first
+  week a race could fall in.
+- `growthFlag` compares a week with the higher of the two before it (20% allowed) and with two
+  weeks back (warn above 30%). `missedTraining` offers skip, rebuild, extend or restart after
+  more than 3 missed runs or an empty week in the last two finished plan weeks.
+
 ## Mutations and sync
 
 Every write is a named mutation defined once in `core/`. In P2, its argument schema is a
