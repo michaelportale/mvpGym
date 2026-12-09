@@ -5,23 +5,35 @@ import {
   type EffortOutcome,
   isDone,
   type Load,
+  type LoadBasis,
   type ProgressionDecision,
   type RowReader,
   type RuleId,
   recommendNextTime,
 } from '@gym-next/core'
-import { lookupOf, routinesOf, workoutsOf } from './session-model.ts'
+import {
+  itemsHere,
+  lookupOf,
+  plannedBasis,
+  plannedMeans,
+  routinesOf,
+  workoutsOf,
+} from './session-model.ts'
 
 export interface NextTimeLine {
   itemId: string
   exerciseId: string
   exerciseName: string
   load: Load | null
+  /** Step 3d: what that load is at the item's station. */
+  basis: LoadBasis | null
   reps: number
   sets: number
   decision: ProgressionDecision
   effort: EffortOutcome
   reviewSuggested: boolean
+  /** Step 3e: `different` when the load comes from another machine than the item's station. */
+  machine: 'same' | 'different' | null
   /** The register entry the line's Why? opens (S11). */
   why: RuleId
 }
@@ -40,26 +52,30 @@ export function nextTimeLines(view: RowReader, workoutId: string): NextTimeLine[
   const trained = new Set(
     workout.sets.filter((set) => set.kind === 'working' && isDone(set)).map((s) => s.exerciseId),
   )
+  const means = plannedMeans(view)
   const seen = new Set<string>()
   const lines: NextTimeLine[] = []
-  for (const item of routine.items) {
+  // The next session links an item's station only at that station's gym, so plan the same way.
+  for (const item of itemsHere(view, routine.items)) {
     // A repeated exercise gets one line, from its first item.
     if (!trained.has(item.exerciseId) || seen.has(item.exerciseId)) continue
     seen.add(item.exerciseId)
     const exercise = lookup(item.exerciseId)
     if (exercise === undefined) continue
-    const rec = recommendNextTime(item, exercise, workouts)
+    const rec = recommendNextTime(item, exercise, workouts, undefined, means(item))
     if (!rec.showLine) continue
     lines.push({
       itemId: item.id,
       exerciseId: item.exerciseId,
       exerciseName: exercise.name,
       load: rec.load,
+      basis: plannedBasis(view, exercise, item.stationId),
       reps: rec.targetReps,
       sets: rec.targetSets,
       decision: rec.decision,
       effort: rec.effort,
       reviewSuggested: rec.reviewSuggested,
+      machine: rec.machine,
       why: whyFor(rec.decision, rec.effort, rec.reviewSuggested, rec.ruleIds),
     })
   }
@@ -79,6 +95,15 @@ function whyFor(
 
 /** Why the line says what it says, in plain words. It never claims an effort it did not see. */
 export function nextTimeReason(
+  line: Pick<NextTimeLine, 'decision' | 'effort' | 'reviewSuggested'> &
+    Partial<Pick<NextTimeLine, 'machine'>>,
+): string {
+  const reason = progressionReason(line)
+  // Step 3e: the item's station has no history of its own, so this came from another machine.
+  return line.machine === 'different' ? `${reason} From a different machine.` : reason
+}
+
+function progressionReason(
   line: Pick<NextTimeLine, 'decision' | 'effort' | 'reviewSuggested'>,
 ): string {
   if (line.decision === 'deload') return 'Lighter after repeated misses.'

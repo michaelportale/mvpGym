@@ -1,12 +1,85 @@
 import { describe, expect, it } from 'vitest'
 import type { Exercise } from './exercise.ts'
-import { completeBlocker, isComparableLoad, type LoadSource, loadPrefill } from './load-meaning.ts'
+import {
+  completeBlocker,
+  isComparableLoad,
+  type LoadSource,
+  loadPrefill,
+  setLoadMeans,
+  stationLoadMeans,
+  withLoadMeans,
+} from './load-meaning.ts'
 import { checkSet } from './plausibility.ts'
 import { exercisePRs } from './prs.ts'
 import { toKg } from './units.ts'
 import type { Workout } from './workout.ts'
 
 const lb = (value: number) => ({ value, unit: 'lb' as const })
+
+describe('setLoadMeans', () => {
+  it("prefers the set's snapshot over the exercise's current meaning", () => {
+    expect(setLoadMeans({ loadMeans: 'total' }, { loadMeans: 'each' })).toBe('total')
+    expect(setLoadMeans({ loadMeans: 'each' }, { loadMeans: 'total' })).toBe('each')
+  })
+
+  it("reads an earlier row (null or absent) as the exercise's meaning, else total", () => {
+    expect(setLoadMeans({ loadMeans: null }, { loadMeans: 'each' })).toBe('each')
+    expect(setLoadMeans({}, {})).toBe('total')
+    expect(setLoadMeans({}, undefined)).toBe('total')
+  })
+})
+
+describe('withLoadMeans', () => {
+  it("snapshots the exercise's meaning when the writer did not say", () => {
+    const row: { id: string; loadMeans?: 'total' | 'each' | null } = { id: 's' }
+    expect(withLoadMeans(row, { loadMeans: 'each' })).toEqual({ id: 's', loadMeans: 'each' })
+    expect(withLoadMeans(row, {})).toEqual({ id: 's', loadMeans: 'total' })
+    expect(withLoadMeans(row, undefined)).toEqual({ id: 's', loadMeans: null })
+  })
+
+  it('keeps an explicit value, null included', () => {
+    expect(withLoadMeans({ loadMeans: 'total' as const }, { loadMeans: 'each' }).loadMeans).toBe(
+      'total',
+    )
+    expect(withLoadMeans({ loadMeans: null }, { loadMeans: 'each' }).loadMeans).toBeNull()
+  })
+})
+
+describe('stationLoadMeans', () => {
+  it('per hand and per side read as each; a total or a machine setting as total', () => {
+    expect(stationLoadMeans({ loadConvention: 'perHand' })).toBe('each')
+    expect(stationLoadMeans({ loadConvention: 'perSide' })).toBe('each')
+    expect(stationLoadMeans({ loadConvention: 'total' })).toBe('total')
+    expect(stationLoadMeans({ loadConvention: 'machineSetting' })).toBe('total')
+  })
+})
+
+describe('withLoadMeans at a station', () => {
+  const row: { id: string; loadMeans?: 'total' | 'each' | null } = { id: 's' }
+
+  it("the station's convention wins over the exercise's meaning", () => {
+    expect(withLoadMeans(row, { loadMeans: 'total' }, { loadConvention: 'perSide' })).toEqual({
+      id: 's',
+      loadMeans: 'each',
+    })
+    expect(withLoadMeans(row, { loadMeans: 'each' }, { loadConvention: 'total' }).loadMeans).toBe(
+      'total',
+    )
+    expect(withLoadMeans(row, undefined, { loadConvention: 'perHand' }).loadMeans).toBe('each')
+  })
+
+  it("without a station the exercise's meaning stands", () => {
+    expect(withLoadMeans(row, { loadMeans: 'each' }, null).loadMeans).toBe('each')
+    expect(withLoadMeans(row, { loadMeans: 'each' }, undefined).loadMeans).toBe('each')
+  })
+
+  it('an explicit value is kept at a station too', () => {
+    expect(
+      withLoadMeans({ loadMeans: null }, { loadMeans: 'total' }, { loadConvention: 'perSide' })
+        .loadMeans,
+    ).toBeNull()
+  })
+})
 
 describe('isComparableLoad', () => {
   it('history under a different load meaning is not comparable', () => {
@@ -97,7 +170,31 @@ describe('loadPrefill', () => {
     expect(loadPrefill({ exerciseId: 'incline_db', loadMeans: 'each' }, sources)).toEqual({
       load: lb(40),
       hint: null,
+      machine: null,
     })
+  })
+
+  it('at a station, pre-fills from that machine; else another machine, flagged (step 3e)', () => {
+    const sources = [
+      src({ machine: 'a', load: lb(90), completedAt: '2026-11-20T10:00:00Z' }),
+      src({ machine: 'b', load: lb(60), completedAt: '2026-12-01T10:00:00Z' }),
+      src({ machine: null, load: lb(40), completedAt: '2026-12-02T10:00:00Z' }),
+    ]
+    const target = { exerciseId: 'incline_db', loadMeans: 'each' as const }
+    expect(loadPrefill({ ...target, machine: 'a' }, sources)).toMatchObject({
+      load: lb(90),
+      machine: 'same',
+    })
+    expect(loadPrefill({ ...target, machine: 'c' }, sources)).toMatchObject({
+      load: lb(40),
+      machine: 'different',
+    })
+    // No station on the block: the latest comparable load anywhere, as before.
+    expect(loadPrefill(target, sources)).toMatchObject({ load: lb(40), machine: null })
+    // Another machine under another meaning is never a pre-fill.
+    expect(
+      loadPrefill({ exerciseId: 'incline_db', loadMeans: 'total', machine: 'c' }, sources),
+    ).toMatchObject({ load: null, machine: null })
   })
 
   it('a swapped exercise opens with an empty load and a hint from the old one', () => {
@@ -105,6 +202,7 @@ describe('loadPrefill', () => {
     expect(loadPrefill({ exerciseId: 'flat_db', loadMeans: 'each' }, [old])).toEqual({
       load: null,
       hint: old,
+      machine: null,
     })
   })
 
@@ -114,6 +212,7 @@ describe('loadPrefill', () => {
     expect(loadPrefill({ exerciseId: 'incline_db', loadMeans: 'each' }, [total, unknown])).toEqual({
       load: null,
       hint: unknown,
+      machine: null,
     })
   })
 
@@ -121,6 +220,7 @@ describe('loadPrefill', () => {
     expect(loadPrefill({ exerciseId: 'x', loadMeans: 'total' }, [])).toEqual({
       load: null,
       hint: null,
+      machine: null,
     })
   })
 })

@@ -116,6 +116,43 @@ describe('strengthTrend', () => {
     ])
   })
 
+  it('never compares one machine or load meaning with another', () => {
+    const local = new Map(library)
+    local.set('chest', exercise('chest', { equipment: 'machine' }))
+    const find = (id: string) => local.get(id)
+    const at = (stationId: string | null, kg: number, loadMeans: 'total' | 'each') =>
+      set('chest', kg, { stationId, loadMeans })
+    // Two sessions on machine A as a total, then one on machine B per side: no drop of 57 kg.
+    const moved = [
+      workout(20, [at('a', 80, 'total')]),
+      workout(10, [at('a', 90, 'total')]),
+      workout(1, [at('b', 45, 'each')]),
+    ]
+    expect(strengthTrend(moved, find, { now: NOW })).toEqual([])
+    // A second session on machine B is a trend of its own, read from machine B alone.
+    const settled = [...moved, workout(0, [at('b', 47.5, 'each')])]
+    expect(strengthTrend(settled, find, { now: NOW })).toEqual([
+      {
+        exerciseId: 'chest',
+        name: 'CHEST',
+        sessions: 2,
+        currentKg: e1(47.5),
+        changeKg: e1(47.5) - e1(45),
+      },
+    ])
+    // The same station under a corrected convention does not compare with its older meaning.
+    const corrected = [workout(20, [at('a', 45, 'each')]), workout(10, [at('a', 90, 'total')])]
+    expect(strengthTrend(corrected, find, { now: NOW })).toEqual([])
+    // A free weight has no machine: a station on its sets does not split its trend.
+    const free = [
+      workout(20, [set('bench', 80, { stationId: 'rack-1' })]),
+      workout(10, [set('bench', 85, { stationId: 'rack-2' })]),
+    ]
+    expect(strengthTrend(free, lookup, { now: NOW })).toMatchObject([
+      { exerciseId: 'bench', sessions: 2, changeKg: e1(85) - e1(80) },
+    ])
+  })
+
   it('throws RangeError on a bad now, weeks or limit', () => {
     expect(() => strengthTrend([], lookup, { now: Number.NaN })).toThrow(RangeError)
     expect(() => strengthTrend([], lookup, { now: NOW, weeks: 0 })).toThrow(RangeError)

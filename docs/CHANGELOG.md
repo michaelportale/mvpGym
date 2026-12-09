@@ -2,6 +2,82 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Drafts follow the same rule (PR review)
+
+The review of the last two commits found one more way for a number to change meaning in place: a draft (a load typed and kept without logging) is shown and logged before the set's own load, and it survived both a station's convention change and a move to another station. 70 typed as a total could be logged as 70 per side. Both actions now drop the drafts of the sets they re-read; moving a block restores them on Undo.
+
+- Left: the strength trend's number carries no basis, so a per-side lift shows a plain kg figure on Progress and in the MCP trend.
+
+## 2026-12-09 — Step 3 run in the simulator
+
+Steps 3a to 3e were driven on an iPhone 17 Pro simulator against a local server and a test account: two gyms, a station from the machine catalogue, a routine at that station, a convention edited mid-workout, a second gym with its own station, the history filter and Progress.
+
+- Found and fixed: the strength trend compared e1RM across machines and load meanings (a move from 90 kg total on one machine to 45 kg per side on another showed "−57 kg in 8 weeks"). It now reads one machine under one meaning, from where the lift was trained last.
+- Seen and left: a set logged per side reads "each" once its station's convention is changed, because the set keeps only total or each; a routine item holds one station, so a routine used at two gyms is at its station in one of them and plans from the other gym's numbers in the rest.
+
+## 2026-12-09 — Review fixes for step 3
+
+An independent review of steps 3a to 3e found four paths that could plan a load under one meaning and log it under another (a per-side number as a total, or the reverse). All four are fixed, each with a test that failed first.
+
+- Planning now reads history only under the meaning the block's sets are logged as, in every case. Before, a block without a station, or a free weight, read any meaning: a routine item whose per-side station is at another gym started here with that per-side load, stamped as a total.
+- A routine item added mid-session is written at its station when that station is at the current gym, as at session start; before, it was planned for the station and written without one.
+- The finish summary's next-time lines plan for the station the next session will use here, not the routine item's station at another gym.
+- Editing a station's convention mid-workout empties the loads of its unlogged sets instead of relabelling them. Logged sets are untouched.
+- This also closes a limit stated in step 3e: a station's own history under an older convention is no longer read.
+- Smaller: the "different machine" note only shows when a load under the same meaning exists elsewhere; the swap preview's "Next time starts from" carries its basis; the v6 migration test covers an owner with only archived stations.
+- Left as they are: "best" lines take their basis from the exercise or station, not from the best set's own snapshot; the MCP session preview does not know a station's convention, so its fallback for an item at a station is not filtered by meaning; changing a block's station empties its warm-up and drop loads; the plausibility check still compares across machines and meanings.
+
+## 2026-12-09 — Per-machine history (step 3e)
+
+- `core/src/machine-history.ts`: every set has a machine bucket, its station for machine and cable exercises logged at a station, and none for free weights and sets without a station. No history reader compares across buckets. No contract or schema change.
+- Next-time loads, session start, the swap pre-fill and the load hint read only the same exercise at the same station when the block has one. A station with no history falls back to the exercise's other history under the same load meaning, and the block says "No history on this machine yet. Loads are from a different machine."
+- Changing a block's station mid-session now re-reads its loads from that machine when the machine or the load meaning changes (empty when there is nothing comparable). A free weight moved between racks keeps its planned loads.
+- Records run per exercise and machine: a first set on a new machine is not a record. All-time bests for the friend card and MCP, and the strength-balance ratios, count free weights and no-station sets only.
+- Progress "Your lifts" keeps an exercise logged only on machines, showing the newest machine's best and naming it ("Best on Chest press: …"). The step 3 plan would have dropped those exercises from the list; they are kept and never compared across machines instead.
+- Exercise detail (best set, last session, sessions and both charts) reads one machine at a time, with a station filter when the exercise has history on more than one. Sets without a station are their own choice and the default when present.
+- Not done: the Progress strength trend and the plausibility check still read all machines together; a station's own history is read even if its convention was changed after those sets were logged; old sets are not given a station.
+
+## 2026-12-09 — One load label (step 3d)
+
+- `loadLabel(set, exercise, station, unit)` in `core/src/load-label.ts` is the one place a set's load becomes text and spoken words: "185 lb total", "70 lb each", "90 lb per side", "Stack 120", "Setting 7". The app's three formatters (`loadText`, `loadWords` and the set editor's own suffix) now call it.
+- The set's own `loadMeans` snapshot decides total against each. The station refines it only while its convention still matches that snapshot: per side reads "per side", a machine setting reads "Setting", and a total at a station whose machine model is a single stack reads "Stack". A stack or setting number is never unit-converted.
+- Used in Train (set rows, the Done button, the set editor, the warm-up prompt, the load hint), the finish summary (records and next-time lines), workout history, Progress best lines, exercise detail, and the VoiceOver label of each. Train previously read the exercise's meaning, not the set's snapshot or its station.
+- Visible change: a total now always says "total" ("100 kg total × 5"). Body weight, volume totals, goals and swap previews stay plain weights; assistance keeps "assist".
+- Stated limits: a stack or setting number is still stored as a weight in the logging unit, so it counts toward volume and records as that weight; the set editor shows it converted if the display unit is later switched; "best" lines carry the exercise's meaning, not a station's (step 3e narrows what they count).
+
+## 2026-12-09 — Machine model catalogue (step 3c)
+
+- `npm run machines` converts the machine research sheet (kept outside git; SHA-256 pinned in the script) into the committed `core/src/machine-catalogue.json`: 447 models from Hammer Strength, Life Fitness, Matrix, Nautilus, Precor and Hoist (plus one Cybex), each with maker, line, model, code, movement family, arms, load type and label meaning. Never edited by hand, never synced (decision D45).
+- Contract v8: a station gains an optional `machineModelId` (in the JSON body, no migration). The station editor searches the catalogue; picking a model fills in maker, model, kind and load convention, and every field stays editable.
+- The suggested convention: one stack is a total, one stack per arm is per side, two stacks behind two handles are per hand, plates on a machine are per side (as the owner already logs lever machines), and a Smith bar is a total.
+- Stated limits: Rogue, Prime, Arsenal, Freemotion, EGYM and most Cybex are not listed and Precor is partial; a sample check found about a 2% error rate, so the editor says to check the decal. The link is a convenience: logging never reads it.
+- Not carried over from the sheet: pulley ratios, stack sizes, start resistance and source links.
+- Repo: Biome skips the generated JSON, like the exercise catalogue.
+
+## 2026-12-09 — Gyms (step 3b)
+
+- Contract v7, schema v6 (decision D37): a synced `gyms` table (name, note) with `createGym`, `updateGym` and `deleteGym` (scope `routines:write`), a station's `gymId` and the settings' `currentGymId`. A null `gymId` reads as any gym. Stations were kept and extended; the v3 plan's `gym_machines` table was dropped as a rename with no benefit.
+- Migration v6 creates the `gyms` table. Each user who already has stations gets one gym named "My gym" and their live stations point at it; archived stations and users without stations are untouched. The gym and the moved stations enter the change feed, gym first.
+- The current gym is the one chosen on Train, else the only gym, else none. Train shows a gym switcher when more than one gym exists. Plan, Stations groups stations by gym and manages gyms; a new station starts at the current gym.
+- Routines stay gym-agnostic: a routine item's station is linked at session start only at that station's gym; elsewhere the block starts without a station. Station pickers list the current gym's stations first and name the gym of the rest. Replacements no longer offer a machine found only at another gym.
+- Deleting a gym keeps its stations, at no gym. Reverting an agent's change never restores a station into a deleted gym.
+- Not compatible with older app builds: their sync parser rejects a change for the unknown `gyms` table, so they stop pulling (logging and pushing continue) until updated. The server and the app ship together. The step 3 plan's claim that old builds keep working was wrong.
+- Not done: no Google place id, and a workout does not record which gym it was at.
+
+## 2026-12-09 — A station's load convention drives the set (step 3a)
+
+- A station's load convention was stored but never read: a set at a "per side" station for an exercise the catalogue calls total was logged as total. The app now snapshots `loadMeans` from the set's station when it has one (`stationLoadMeans` in `core/src/load-meaning.ts`: per hand and per side are `each`, total and machine setting are `total`) and from the exercise only without one. No contract or schema change.
+- Changing a block's station mid-session, swapping to a station, or editing a station's convention while a workout is open restamps the sets not yet logged. A logged set is never rewritten, so a block can hold both meanings if the convention is corrected after its first set.
+- Not done: the server does not derive `loadMeans` from a station, so a set an agent writes at a station without `loadMeans` still reads as the exercise's meaning. A machine setting counts as a total until labels land (step 3d).
+- Repo: Biome skips the local `.impeccable` folder, like the other agent-state folders.
+
+## 2026-12-09 — Sets record how their load counts
+
+- Contract v6: each set carries `loadMeans` (`total`, or `each` for per hand or per side), snapshotted from its exercise when the app logs the set or swaps its exercise. Volume, history lines and load prefill read the set's own value; a null reads as the exercise's meaning, so sets logged before v6 read exactly as before. No schema migration (the field lives in the row's JSON body); agents and imports that omit it get null.
+- The Dec 8 lever-machine change was right for existing history: the owner logged those sets per side, so they now read as `each`, and their volume, previously undercounted by half, is correct.
+- A catalogue test pins the 100 `each` entries by hash; changing them fails until the old meanings are frozen for earlier sets.
+- Not done here: richer load types (plates, stack, bar plus plates), machine profiles and display labels come with the machine catalogue (v3 plan step 3). PR "best" lines still use the exercise's meaning.
+
 ## 2026-12-08 — Lever machines record weight per side
 
 - The eight plate-loaded `Leverage_*` catalogue machines (high row, iso row, chest, incline, decline and shoulder press, shrug, deadlift) now record `loadMeans: each`, so a high row logged as 70 lb reads "70 lb each" and counts 140 lb toward volume, matching how they are loaded. Dumbbell pairs already worked this way; other machines still record the stack total.

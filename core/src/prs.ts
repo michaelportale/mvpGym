@@ -1,5 +1,6 @@
 import { type E1rmOptions, estimate1RM } from './e1rm.ts'
 import type { Exercise } from './exercise.ts'
+import { machineOf } from './machine-history.ts'
 import {
   compareWorkouts,
   isDone,
@@ -171,6 +172,9 @@ export function exercisePRs(
   const ordered = workouts.filter(isFinished).sort(compareWorkouts)
   for (const workout of ordered) {
     for (const set of workout.sets) {
+      // Step 3e: an all-time best never mixes machines; it counts free weights and sets
+      // without a station.
+      if (machineOf(set, exercise) !== null) continue
       considerSet(best, workout.id, set, exercise, options?.e1rm)
     }
   }
@@ -271,24 +275,28 @@ export function findPrEvents(
   const events: PrEvent[] = []
 
   for (const workout of ordered) {
-    const setsByExercise = new Map<string, SetLog[]>()
+    // Step 3e: a record compares only with the same machine (`machineOf`), so sets group by
+    // exercise and machine; a first set on a new machine starts its own line of records.
+    const groups = new Map<string, { exercise: Exercise; sets: SetLog[] }>()
     for (const set of workout.sets) {
-      let group = setsByExercise.get(set.exerciseId)
+      const exercise = lookupExercise(set.exerciseId)
+      if (!exercise) continue
+      const key = `${set.exerciseId}\u0000${machineOf(set, exercise) ?? ''}`
+      let group = groups.get(key)
       if (!group) {
-        group = []
-        setsByExercise.set(set.exerciseId, group)
+        group = { exercise, sets: [] }
+        groups.set(key, group)
       }
-      group.push(set)
+      group.sets.push(set)
     }
 
-    for (const [exerciseId, sets] of setsByExercise) {
-      const exercise = lookupExercise(exerciseId)
-      if (!exercise) continue
+    for (const [key, { exercise, sets }] of groups) {
+      const exerciseId = exercise.id
 
-      let prev = running.get(exerciseId)
+      let prev = running.get(key)
       if (!prev) {
         prev = emptyPRs(exerciseId)
-        running.set(exerciseId, prev)
+        running.set(key, prev)
       }
 
       const sessionBest = emptyPRs(exerciseId)
@@ -347,12 +355,12 @@ export function findPrEvents(
       }
 
       if (exercise.loadKind === 'assisted') {
-        const seen = assistedSeen.get(exerciseId) ?? []
+        const seen = assistedSeen.get(key) ?? []
         const points = assistedPoints(workout.id, sets, exercise)
         const pr = assistedRepsPr(seen, points, includeFirst)
         if (pr !== null)
           recordEvent(events, exerciseId, 'reps', pr.record, pr.record.reps, pr.previous, true)
-        assistedSeen.set(exerciseId, frontier([...seen, ...points]))
+        assistedSeen.set(key, frontier([...seen, ...points]))
       } else if (
         sessionBest.mostReps !== null &&
         (prev.mostReps === null || sessionBest.mostReps.reps > prev.mostReps.reps)

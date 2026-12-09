@@ -1,3 +1,4 @@
+import type { LoadMeans } from './exercise.ts'
 import { toKg, type Unit } from './units.ts'
 
 export interface Load {
@@ -24,6 +25,12 @@ export interface SetLog {
   /** Superset group shared by adjacent exercises. */
   group?: string | null
   stationId?: string | null
+  /**
+   * Contract v6: how the load was recorded, snapshotted when the set is logged (`each` is per hand
+   * or per side). Null or absent on earlier rows and when a writer omits it; those read as the
+   * exercise's own meaning (`setLoadMeans`).
+   */
+  loadMeans?: LoadMeans | null
 }
 
 export interface Workout {

@@ -151,3 +151,37 @@ describe('exerciseSeries', () => {
     expect(exerciseSeries('gone', workouts, lookup, 'top')).toEqual([])
   })
 })
+
+describe('your lifts per machine (step 3e)', () => {
+  const press = exercise('press', 'Chest Press', { equipment: 'machine' })
+  const find = (id: string) => (id === 'press' ? press : lookup(id))
+  const at = (stationId: string | null, load: number) => set('press', kg(load), 5, { stationId })
+
+  it('the best counts no-station sets, never a heavier number from a machine', () => {
+    const rows = yourLifts([workout(1, [at('a', 200)]), workout(2, [at(null, 80)])], find)
+    expect(rows).toEqual([
+      {
+        exerciseId: 'press',
+        name: 'Chest Press',
+        best: { kind: 'load', load: kg(80), kg: 80, reps: 5 },
+        stationId: null,
+      },
+    ])
+  })
+
+  it('with only machine sets, the best is the newest machine and names it', () => {
+    const rows = yourLifts(
+      [workout(1, [at('a', 200)]), workout(2, [at('b', 60), at('b', 70)])],
+      find,
+    )
+    expect(rows[0]).toMatchObject({ best: { kg: 70 }, stationId: 'b' })
+  })
+
+  it('a free weight is one lift wherever it was logged', () => {
+    const rows = yourLifts(
+      [workout(1, [set('squat', kg(100), 5, { stationId: 'rack' }), set('squat', kg(120), 3)])],
+      find,
+    )
+    expect(rows[0]).toMatchObject({ best: { kg: 120 }, stationId: null })
+  })
+})

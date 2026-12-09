@@ -9,7 +9,7 @@ import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Empty, ListRow, Screen, Text } from '../../ui/index.ts'
 import { ExportCard } from '../diagnostics/DiagnosticsScreen.tsx'
 import { deviceNow } from './clock.ts'
-import { clockText, displayLoad, loadText, prSetText, wallTime } from './format.ts'
+import { clockText, loadText, prSetText, spokenLoad, wallTime } from './format.ts'
 import { nextTimeLines, nextTimeReason } from './next-time.ts'
 import { canReopen, type FinishUndo, finishSummary, reopenWorkout } from './session-model.ts'
 import { newRowId, useSessionStore, useUnit } from './use-train.ts'
@@ -156,8 +156,12 @@ function NextTime({
         <View key={line.itemId} style={styles.line}>
           <ListRow
             title={line.exerciseName}
-            value={`${loadText(line.load, unit)} × ${line.reps}`}
-            valueLabel={performanceLabel(displayLoad(line.load, unit), null, line.reps)}
+            value={`${loadText(line.load, unit, line.basis)} × ${line.reps}`}
+            valueLabel={performanceLabel(
+              spokenLoad(line.load, unit, line.basis),
+              line.basis,
+              line.reps,
+            )}
             detail={nextTimeReason(line)}
           />
           <WhyLink

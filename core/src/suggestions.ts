@@ -1,5 +1,6 @@
-import type { Exercise } from './exercise.ts'
+import type { Exercise, LoadMeans } from './exercise.ts'
 import { defaultStep } from './increments.ts'
+import { type MachineHistory, machineHistory } from './machine-history.ts'
 import { flatSetReps, type ProgressionRecommendation, recommendProgression } from './progression.ts'
 import type { ProgressionRule, RoutineItem } from './routine.ts'
 import { REGISTER, type Register, type RuleId, ruleValue } from './science.ts'
@@ -26,6 +27,11 @@ export interface NextTimeRecommendation extends ProgressionRecommendation {
   ruleIds: RuleId[]
   /** False when no "Next time" line is shown: no history, progression none or an intensifier. */
   showLine: boolean
+  /**
+   * Step 3e: where the history came from when the item has a station: `same` is that station's
+   * own sets, `different` is the exercise's other history because the station has none yet.
+   */
+  machine: MachineHistory['from']
 }
 
 const LOAD_EPSILON_KG = 1e-6
@@ -63,13 +69,23 @@ function lastSessionSets(
  * prescribed set (both sides when per-side) done at one load, each at the top of the range, and a
  * final-set RIR of at least the register's cut-off. Applies to linear and double progression;
  * Triple and Greyskull follow their own rules (progression.ts).
+ *
+ * Step 3e: an item with a station reads only that exercise's sets at that station
+ * (`machineHistory`); `loadMeans` is the meaning a set at the station is logged under, which
+ * keeps the fallback to other machines from reading a load under another meaning.
  */
 export function recommendNextTime(
   item: SuggestionItem,
   exercise: Exercise,
-  workouts: readonly SuggestionWorkout[],
+  allWorkouts: readonly SuggestionWorkout[],
   register: Register = REGISTER,
+  loadMeans?: LoadMeans | null,
 ): NextTimeRecommendation {
+  const history = machineHistory(allWorkouts, exercise, {
+    stationId: item.stationId ?? null,
+    loadMeans,
+  })
+  const workouts = history.workouts
   const base = recommendProgression(item, exercise, workouts, register)
   const ruleIds: RuleId[] = ['rep-ranges']
   if (item.progression.kind === 'double') ruleIds.push('double-progression')
@@ -82,6 +98,7 @@ export function recommendNextTime(
     reviewSuggested: false,
     ruleIds,
     showLine: true,
+    machine: history.from,
     ...extra,
   })
 

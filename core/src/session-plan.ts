@@ -1,6 +1,7 @@
-import type { Exercise } from './exercise.ts'
+import type { Exercise, LoadMeans } from './exercise.ts'
 import { defaultStep } from './increments.ts'
 import { planDrops, splitTotalReps } from './intensifiers.ts'
+import { machineHistory } from './machine-history.ts'
 import type { ExerciseLookup } from './prs.ts'
 import type { PyramidSet, Routine, RoutineItem } from './routine.ts'
 import { type NextTimeRecommendation, recommendNextTime } from './suggestions.ts'
@@ -127,18 +128,28 @@ function pyramidTargets(pyramid: readonly PyramidSet[], last: readonly SetLog[])
  * `context` places it in a routine: pyramids read their loads from the same routine's last
  * workout, starting `offset` sets in (a repeated exercise reads its own slice). Without a
  * routine a pyramid takes the item's own loads.
+ *
+ * Step 3e: an item with a station plans from that station's sets only (`machineHistory`);
+ * `context.loadMeans` is the meaning a set at the station is logged under.
  */
 export function planItem(
   item: RoutineItem,
   exercise: Exercise,
   workouts: readonly Workout[],
-  context: { routineId: string | null; offset: number } = { routineId: null, offset: 0 },
+  context: { routineId: string | null; offset: number; loadMeans?: LoadMeans | null } = {
+    routineId: null,
+    offset: 0,
+  },
 ): PlannedExercise {
-  const recommendation = recommendNextTime(item, exercise, workouts)
+  const recommendation = recommendNextTime(item, exercise, workouts, undefined, context.loadMeans)
+  const scoped = machineHistory(workouts, exercise, {
+    stationId: item.stationId ?? null,
+    loadMeans: context.loadMeans,
+  }).workouts
   const last =
     context.routineId === null
       ? []
-      : lastRoutineSets(context.routineId, item.exerciseId, workouts).slice(context.offset)
+      : lastRoutineSets(context.routineId, item.exerciseId, scoped).slice(context.offset)
   const targets = item.pyramid
     ? pyramidTargets(item.pyramid, last)
     : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
@@ -149,6 +160,8 @@ export function planSession(
   routine: Routine,
   exercises: ExerciseLookup,
   workouts: readonly Workout[],
+  /** Step 3e: the meaning a set of the item is logged under at its station, when it has one. */
+  meansOf?: (item: RoutineItem) => LoadMeans | null | undefined,
 ): PlannedExercise[] {
   const plan: PlannedExercise[] = []
   /** Planned sets of each exercise so far: a repeated exercise reads its own slice of last time. */
@@ -158,7 +171,13 @@ export function planSession(
     seen.set(item.exerciseId, offset + item.targetSets)
     const exercise = exercises(item.exerciseId)
     if (exercise === undefined) continue
-    plan.push(planItem(item, exercise, workouts, { routineId: routine.id, offset }))
+    plan.push(
+      planItem(item, exercise, workouts, {
+        routineId: routine.id,
+        offset,
+        loadMeans: meansOf?.(item),
+      }),
+    )
   }
   return plan
 }

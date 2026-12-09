@@ -67,6 +67,7 @@ export interface ItemSpec {
   group?: string | null
   intensifier?: Intensifier | null
   note?: string | null
+  stationId?: string | null
 }
 
 export function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
@@ -87,7 +88,7 @@ export function routine(engine: SyncEngine, items: ItemSpec[], name = 'Day A') {
       note: spec.note ?? null,
       group: spec.group ?? null,
       intensifier: spec.intensifier ?? null,
-      stationId: null,
+      stationId: spec.stationId ?? null,
       pyramid: null,
     })
     return id
@@ -100,6 +101,10 @@ export interface HistorySet {
   kg: number
   reps: number
   rir?: number | null
+  /** Step 3e: the machine the set was logged on. */
+  stationId?: string | null
+  /** The meaning the set was logged under; absent reads as the exercise's own. */
+  loadMeans?: 'total' | 'each'
 }
 
 /** A finished workout on the routine with the given done working sets. */
@@ -128,6 +133,8 @@ export function history(
       load: { value: set.kg, unit: 'kg' },
       reps: set.reps,
       rir: set.rir ?? null,
+      stationId: set.stationId ?? null,
+      ...(set.loadMeans === undefined ? {} : { loadMeans: set.loadMeans }),
       completedAt: `${day}T18:10:00+01:00`,
     })
   })

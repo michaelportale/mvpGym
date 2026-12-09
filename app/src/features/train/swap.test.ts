@@ -58,6 +58,8 @@ describe('explained replacements in a workout (§10)', () => {
     expect(result.status).toBe('saved')
     const after = rows(s)
     expect(after.map((row) => row.exerciseId)).toEqual([BENCH, DB_BENCH, DB_BENCH])
+    // Contract v6: swapped sets take the new exercise's load meaning (a dumbbell pair is each).
+    expect(after.map((row) => row.loadMeans)).toEqual(['total', 'each', 'each'])
     expect(after[0]?.load).toEqual({ value: 80, unit: 'kg' })
     // S20: no comparable history for the new exercise, so its loads open empty.
     expect(after.slice(1).map((row) => row.load)).toEqual([null, null])
@@ -185,12 +187,12 @@ describe('explained replacements in a workout (§10)', () => {
     swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
     const setId = String(rows(s)[0]?.id)
     expect(loadHint(s.engine.view(), setId, s.store, 'kg')).toBe(
-      'Last on Barbell Bench Press - Medium Grip: 80 kg',
+      'Last on Barbell Bench Press - Medium Grip: 80 kg total',
     )
     // The hint survives a relaunch (device-local swap record) and the guard is the empty load.
     const again = relaunch(s)
     expect(loadHint(again.engine.view(), setId, again.store, 'kg')).toBe(
-      'Last on Barbell Bench Press - Medium Grip: 80 kg',
+      'Last on Barbell Bench Press - Medium Grip: 80 kg total',
     )
     expect(completeSet(again.engine, setId, 'as_prescribed', { now, confirmed: true }).status).toBe(
       'blocked',
@@ -282,6 +284,98 @@ describe('stations in a workout (§7)', () => {
     // A load edit never moves the station either; changing it needs a swap.
     editSet(s.engine, first.id, { reps: 4 }, { now })
     expect(rows(s)[0]?.stationId).toBe(stationId)
+  })
+})
+
+describe("a station's load convention drives the set (step 3a)", () => {
+  function station(
+    engine: Session['engine'],
+    exerciseIds: string[],
+    loadConvention: 'total' | 'perHand' | 'perSide' | 'machineSetting',
+  ): string {
+    const id = newId()
+    engine.mutate('createStation', {
+      id,
+      name: `Station ${loadConvention}`,
+      maker: null,
+      model: null,
+      equipment: 'machine',
+      exerciseIds,
+      loadConvention,
+    })
+    return id
+  }
+  const meansOf = (engine: Session['engine'], workoutId: string) =>
+    engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === workoutId)
+      .sort((a, b) => Number(a.position) - Number(b.position))
+      .map((row) => `${row.exerciseId === BENCH ? 'bench' : row.exerciseId}:${row.loadMeans}`)
+
+  it('a per-side station on a total exercise logs each', () => {
+    const s = onDb()
+    const perSide = station(s.engine, [BENCH], 'perSide')
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH, sets: 2, stationId: perSide }])
+    const workoutId = start(s.engine, routineId)
+    expect(meansOf(s.engine, workoutId)).toEqual(['bench:each', 'bench:each'])
+    // Logging a set keeps the meaning it was planned under.
+    const [first] = view(s.engine, workoutId).groups[0]?.sets ?? []
+    if (first === undefined) throw new Error('no set')
+    const entry = { load: { value: 70, unit: 'kg' as const }, reps: 5 }
+    expect(completeSet(s.engine, first.id, entry, { now, confirmed: true }).status).toBe('logged')
+    expect(meansOf(s.engine, workoutId)).toEqual(['bench:each', 'bench:each'])
+  })
+
+  it('a total station on an each exercise logs total', () => {
+    const s = onDb()
+    const total = station(s.engine, [DB_BENCH], 'total')
+    const { routineId } = routine(s.engine, [{ exerciseId: DB_BENCH, sets: 1, stationId: total }])
+    const workoutId = start(s.engine, routineId)
+    expect(meansOf(s.engine, workoutId)).toEqual([`${DB_BENCH}:total`])
+  })
+
+  it('changing the station mid-block updates only unlogged sets', () => {
+    const s = onDb()
+    const perSide = station(s.engine, [BENCH, CURL], 'perSide')
+    const { routineId } = routine(s.engine, [
+      { exerciseId: BENCH, sets: 2 },
+      { exerciseId: CURL, sets: 2 },
+    ])
+    const workoutId = start(s.engine, routineId)
+    const groups = view(s.engine, workoutId).groups
+    const bench = groups[0]?.sets[0]
+    const curl = groups[1]?.sets[0]
+    if (bench === undefined || curl === undefined) throw new Error('no set')
+    const entry = { load: { value: 80, unit: 'kg' as const }, reps: 5 }
+    expect(completeSet(s.engine, bench.id, entry, { now, confirmed: true }).status).toBe('logged')
+    // The bench block has a logged set: its station, and so its load meaning, is fixed.
+    expect(setStation(s.engine, workoutId, bench.id, perSide, { now }).status).toBe('locked')
+    const moved = setStation(s.engine, workoutId, curl.id, perSide, { now })
+    expect(moved.status).toBe('saved')
+    expect(meansOf(s.engine, workoutId)).toEqual([
+      'bench:total',
+      'bench:total',
+      `${CURL}:each`,
+      `${CURL}:each`,
+    ])
+    // Leaving the station puts the exercise's own meaning back; undo restores the station's.
+    const left = setStation(s.engine, workoutId, curl.id, null, { now })
+    if (left.status !== 'saved') throw new Error('station')
+    expect(meansOf(s.engine, workoutId).slice(2)).toEqual([`${CURL}:total`, `${CURL}:total`])
+    expect(undo(s.engine, left.undo, { newId }, { now }).status).toBe('saved')
+    expect(meansOf(s.engine, workoutId).slice(2)).toEqual([`${CURL}:each`, `${CURL}:each`])
+  })
+
+  it('a swap to a station takes its convention and leaves the logged set alone', () => {
+    const s = benchSession()
+    const perSide = station(s.engine, [CURL], 'perSide')
+    const [first] = view(s.engine, s.workoutId).groups[0]?.sets ?? []
+    if (first === undefined) throw new Error('no set')
+    completeSet(s.engine, first.id, 'as_prescribed', { now, confirmed: true })
+    const result = swapInWorkout(s.engine, s.workoutId, BENCH, CURL, { now, stationId: perSide })
+    expect(result.status).toBe('saved')
+    expect(rows(s).map((row) => row.loadMeans)).toEqual(['total', 'each', 'each'])
   })
 })
 

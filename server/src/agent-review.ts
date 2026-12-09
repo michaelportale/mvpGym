@@ -86,8 +86,8 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
 
   /**
    * A row coming back live must not point at a row deleted since: a routine item needs a live
-   * exercise and station, a drop or burst a live parent set (history keeps archived links), and
-   * a supplement a name no live supplement has taken since.
+   * exercise and station, a drop or burst a live parent set (history keeps archived links), a
+   * station a live gym, and a supplement a name no live supplement has taken since.
    */
   function assertLinksLive(
     backend: RowBackend,
@@ -105,6 +105,7 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       live('stations', row.stationId)
     }
     if (table === 'sets') live('sets', row.parentId)
+    if (table === 'stations') live('gyms', row.gymId)
     // A supplement coming back must not share its name with one added since.
     if (table === 'supplements') {
       const key = supplementNameKey(row.name)

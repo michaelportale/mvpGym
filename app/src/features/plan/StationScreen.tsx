@@ -15,14 +15,18 @@ import {
   useLatest,
 } from '../../ui/index.ts'
 import { lookupOf } from '../train/session-model.ts'
-import { newRowId } from '../train/use-train.ts'
+import { newRowId, useSessionStore } from '../train/use-train.ts'
 import { EQUIPMENT_NAMES } from './custom-exercise-model.ts'
 import { ExercisePickerSheet } from './ExercisePickerSheet.tsx'
+import { gymsOf } from './gyms-model.ts'
 import {
+  applyMachineModel,
   blankStation,
   checkStation,
   deleteStation,
   LOAD_CONVENTIONS,
+  machineModelChoices,
+  machineModelName,
   type StationForm,
   saveStation,
   stationForm,
@@ -32,6 +36,7 @@ import {
 /** Create (stationId null) or edit a station: name, maker, model, kind, exercises, convention. */
 export function StationScreen({ stationId }: { stationId: string | null }) {
   const host = useHost()
+  const store = useSessionStore()
   const view = useView()
   const nav = useNav()
   const announcer = useAnnouncer()
@@ -39,13 +44,17 @@ export function StationScreen({ stationId }: { stationId: string | null }) {
   const existing = stationId === null ? undefined : stationsOf(view).find((s) => s.id === stationId)
   // Save reads the latest form: fast typing then Save loses nothing.
   const [form, setForm, latestForm] = useLatest<StationForm>(() =>
-    existing === undefined ? blankStation() : stationForm(existing),
+    existing === undefined ? blankStation(view) : stationForm(existing),
   )
   const [picking, setPicking] = useState(false)
+  const [modelQuery, setModelQuery] = useState('')
   const [tried, setTried] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const errors = tried ? checkStation(form) : {}
   const lookup = lookupOf(view)
+  const gyms = gymsOf(view)
+  const modelName = machineModelName(form.machineModelId)
+  const models = machineModelChoices(modelQuery)
   const set = (patch: Partial<StationForm>) => setForm((f) => ({ ...f, ...patch }))
 
   function fail(text: string) {
@@ -56,7 +65,7 @@ export function StationScreen({ stationId }: { stationId: string | null }) {
   function save() {
     setTried(true)
     const typed = latestForm()
-    const result = saveStation(host.engine, typed, stationId, { newId: newRowId })
+    const result = saveStation(host.engine, typed, stationId, { newId: newRowId, store })
     if (result.status === 'invalid') return fail('Fix the marked fields first.')
     if (result.status === 'failed') {
       haptics.play('write-failed')
@@ -112,6 +121,67 @@ export function StationScreen({ stationId }: { stationId: string | null }) {
           onChangeText={(model) => set({ model })}
         />
       </Card>
+      <Card>
+        <Text variant="headline" accessibilityRole="header">
+          Machine model (optional)
+        </Text>
+        {modelName !== null && (
+          <View style={styles.row}>
+            <ListRow title={modelName} detail="Filled in below. Check the decal." />
+            <Button
+              variant="secondary"
+              title="Clear model"
+              onPress={() => setForm((f) => applyMachineModel(f, null))}
+            />
+          </View>
+        )}
+        <TextField
+          label="Find a model by maker, name or code"
+          value={modelQuery}
+          onChangeText={setModelQuery}
+        />
+        {models.map((model) => (
+          <ListRow
+            key={model.id}
+            title={model.title}
+            detail={model.detail}
+            accessibilityHint="Fills in maker, model, kind and how weight is entered"
+            onPress={() => {
+              setForm((f) => applyMachineModel(f, model.id))
+              setModelQuery('')
+              announcer.success(`${model.title} filled in. Check the decal.`)
+            }}
+          />
+        ))}
+        {modelQuery.trim() !== '' && models.length === 0 && (
+          <Text tone="secondary">No model found. Type the maker and model below instead.</Text>
+        )}
+        <Text variant="secondary" tone="secondary">
+          Lists Hammer Strength, Life Fitness, Matrix, Nautilus, Hoist and part of Precor. Not
+          Rogue, Prime, Arsenal or most Cybex. About 1 in 50 entries is wrong, so check the decal.
+        </Text>
+      </Card>
+      {gyms.length > 0 && (
+        <Card>
+          <Text variant="headline" accessibilityRole="header">
+            Gym
+          </Text>
+          {gyms.map((gym) => (
+            <ListRow
+              key={gym.id}
+              title={gym.name}
+              selected={form.gymId === gym.id}
+              onPress={() => set({ gymId: gym.id })}
+            />
+          ))}
+          <ListRow
+            title="Any gym"
+            detail="Counts wherever you train"
+            selected={form.gymId === null}
+            onPress={() => set({ gymId: null })}
+          />
+        </Card>
+      )}
       <Card>
         <Text variant="headline" accessibilityRole="header">
           Exercises it supports

@@ -1,20 +1,16 @@
 // Spoken text for VoiceOver, built in one place so it can be tested and never drifts (F4.1).
 // Labels read as words: no symbols, dashes or unit shorthand.
-import type { Load, LoadMeans, RirChip } from '@gym-next/core'
+import { type Load, type LoadBasis, loadLabelOf, type RirChip } from '@gym-next/core'
 
 export const NOT_SET = 'not set'
 
-const UNIT_WORDS = {
-  kg: ['kilogram', 'kilograms'],
-  lb: ['pound', 'pounds'],
-} as const
-
-/** "75 pounds", "30 pounds each" for a per-hand load, "weight not set" when empty. */
-export function loadWords(load: Load | null, loadMeans: LoadMeans | null): string {
-  if (load === null) return `weight ${NOT_SET}`
-  const [one, many] = UNIT_WORDS[load.unit]
-  const words = `${load.value} ${load.value === 1 ? one : many}`
-  return loadMeans === 'each' ? `${words} each` : words
+/**
+ * A load in words, from core's one load label: "75 pounds total", "30 pounds each", "90 pounds
+ * per side", "stack 120", "setting 7"; plain "75 pounds" without a basis (a body weight, a
+ * volume); "weight not set" when empty. The load is spoken in the unit it is given in.
+ */
+export function loadWords(load: Load | null, basis: LoadBasis | null): string {
+  return loadLabelOf(load, basis, load?.unit ?? 'kg').words
 }
 
 /** "8 reps", "1 rep", "reps not set". */
@@ -35,11 +31,11 @@ export interface SetRowLabelInput {
   /** 1-based position shown to the user. */
   index: number
   load: Load | null
-  loadMeans: LoadMeans | null
+  basis: LoadBasis | null
   reps: number | null
   state: SetRowState
   /** Last time's values, read as part of the same stop. */
-  previous?: { load: Load | null; loadMeans: LoadMeans | null; reps: number | null } | null
+  previous?: { load: Load | null; basis: LoadBasis | null; reps: number | null } | null
   /** A warm-up row reads "Warm-up 1" instead of "Set 1". */
   warmup?: boolean
   /** The logged reps in reserve, read after the state. */
@@ -55,11 +51,11 @@ export function setRowLabel(row: SetRowLabelInput): string {
   const parts = [`${row.warmup === true ? 'Warm-up' : 'Set'} ${row.index}`]
   if (row.child) parts.push(`${row.child.kind} ${row.child.index}`)
   if (row.side) parts.push(`${row.side} side`)
-  parts.push(loadWords(row.load, row.loadMeans), repsWords(row.reps), STATE_WORDS[row.state])
+  parts.push(loadWords(row.load, row.basis), repsWords(row.reps), STATE_WORDS[row.state])
   if (row.rir != null) parts.push(rirWords(row.rir))
   if (row.previous)
     parts.push(
-      `previous ${loadWords(row.previous.load, row.previous.loadMeans)}`,
+      `previous ${loadWords(row.previous.load, row.previous.basis)}`,
       repsWords(row.previous.reps),
     )
   return parts.join(', ')
@@ -145,19 +141,22 @@ export function loadStepLabel(steps: number, amount: number, unit: 'kg' | 'lb'):
 /** The one-tap Done button: "Done, left side, 20 pounds each, 8 reps". */
 export function doneLabel(input: {
   load: Load | null
-  loadMeans: LoadMeans | null
+  basis: LoadBasis | null
   reps: number | null
   side?: 'left' | 'right' | null
 }): string {
   const parts = ['Done']
   if (input.side) parts.push(`${input.side} side`)
-  parts.push(loadWords(input.load, input.loadMeans), repsWords(input.reps))
+  parts.push(loadWords(input.load, input.basis), repsWords(input.reps))
   return parts.join(', ')
 }
 
 /** The warm-up offer: "Warm up first: 40 kilograms for 5 reps, then 60 kilograms for 3 reps". */
-export function warmupLabel(sets: readonly { load: Load | null; reps: number | null }[]): string {
-  const each = sets.map((set) => `${loadWords(set.load, null)} for ${repsWords(set.reps)}`)
+export function warmupLabel(
+  sets: readonly { load: Load | null; reps: number | null }[],
+  basis: LoadBasis | null = null,
+): string {
+  const each = sets.map((set) => `${loadWords(set.load, basis)} for ${repsWords(set.reps)}`)
   return `Warm up first: ${each.join(', then ')}`
 }
 
@@ -169,10 +168,10 @@ export function durationLabel(ms: number): string {
 /** A logged load and reps: "100 kilograms, 5 reps", "20 pounds each, 1 rep". */
 export function performanceLabel(
   load: Load | null,
-  loadMeans: LoadMeans | null,
+  basis: LoadBasis | null,
   reps: number | null,
 ): string {
-  return `${loadWords(load, loadMeans)}, ${repsWords(reps)}`
+  return `${loadWords(load, basis)}, ${repsWords(reps)}`
 }
 
 /**

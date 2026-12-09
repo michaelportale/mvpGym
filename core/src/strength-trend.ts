@@ -1,4 +1,6 @@
 import { bestE1RM, type E1rmOptions } from './e1rm.ts'
+import { setLoadMeans } from './load-meaning.ts'
+import { machineOf } from './machine-history.ts'
 import type { ExerciseLookup } from './prs.ts'
 import { compareWorkouts, isFinished, type Workout } from './workout.ts'
 
@@ -29,7 +31,13 @@ export interface StrengthTrendOptions {
   e1rm?: E1rmOptions
 }
 
-/** Lifts with enough e1RM estimates in the last weeks, most-trained first (then by name). */
+/**
+ * Lifts with enough e1RM estimates in the last weeks, most-trained first (then by name).
+ *
+ * Step 3e: an estimate only compares with estimates from the same machine under the same load
+ * meaning. A lift's trend is read from where it was trained last, so after a move to another
+ * machine there is no trend until that machine has two sessions of its own.
+ */
 export function strengthTrend(
   workouts: readonly Workout[],
   lookup: ExerciseLookup,
@@ -41,23 +49,32 @@ export function strengthTrend(
   if (!(Number.isInteger(limit) && limit >= 0)) throw new RangeError(`limit must be >= 0: ${limit}`)
   const from = now - weeks * MS_PER_WEEK
 
-  const estimates = new Map<string, number[]>()
+  const estimates = new Map<string, { bucket: string; kg: number }[]>()
   const ordered = workouts.filter(isFinished).sort(compareWorkouts)
   for (const workout of ordered) {
     const startedMs = Date.parse(workout.startedAt)
     if (!(startedMs >= from && startedMs <= now)) continue
     for (const exerciseId of new Set(workout.sets.map((set) => set.exerciseId))) {
       const exercise = lookup(exerciseId)
-      const best = exercise === undefined ? null : bestE1RM(workout.sets, exercise, options.e1rm)
-      if (best === null) continue
-      const list = estimates.get(exerciseId) ?? []
-      list.push(best.kg)
-      estimates.set(exerciseId, list)
+      if (exercise === undefined) continue
+      const bucketOf = (set: (typeof workout.sets)[number]) =>
+        `${machineOf(set, exercise) ?? ''}\u0000${setLoadMeans(set, exercise)}`
+      const mine = workout.sets.filter((set) => set.exerciseId === exerciseId)
+      for (const bucket of new Set(mine.map(bucketOf))) {
+        const sets = mine.filter((set) => bucketOf(set) === bucket)
+        const best = bestE1RM(sets, exercise, options.e1rm)
+        if (best === null) continue
+        const list = estimates.get(exerciseId) ?? []
+        list.push({ bucket, kg: best.kg })
+        estimates.set(exerciseId, list)
+      }
     }
   }
 
   const rows: StrengthTrendRow[] = []
-  for (const [exerciseId, kgs] of estimates) {
+  for (const [exerciseId, all] of estimates) {
+    const latest = all.at(-1)?.bucket
+    const kgs = all.filter((entry) => entry.bucket === latest).map((entry) => entry.kg)
     const first = kgs[0]
     const last = kgs.at(-1)
     if (kgs.length < MIN_TREND_ESTIMATES || first === undefined || last === undefined) continue

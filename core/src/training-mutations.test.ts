@@ -65,6 +65,7 @@ const set = {
   side: null,
   group: null,
   stationId: null,
+  loadMeans: null,
 }
 
 class MemoryTrainingTx implements TrainingTx {
@@ -168,6 +169,9 @@ describe('training mutations', () => {
       createStation: 'routines:write',
       updateStation: 'routines:write',
       deleteStation: 'routines:write',
+      createGym: 'routines:write',
+      updateGym: 'routines:write',
+      deleteGym: 'routines:write',
       setWeighIn: 'body:write',
       removeWeighIn: 'body:write',
       setMeasurement: 'body:write',
@@ -267,6 +271,7 @@ describe('training mutations', () => {
         rest: { kcal: null, proteinG: null, fiberG: null },
       },
       goalWeight: null,
+      currentGymId: null,
     })
   })
 

@@ -1,5 +1,6 @@
 import { bestE1RM, type E1rmOptions } from './e1rm.ts'
 import type { Exercise } from './exercise.ts'
+import { machineOf } from './machine-history.ts'
 import type { ExerciseLookup } from './prs.ts'
 import {
   compareWorkouts,
@@ -20,6 +21,11 @@ export interface LiftRow {
   exerciseId: string
   name: string
   best: LiftBest
+  /**
+   * Step 3e: null when the best counts free-weight and no-station sets; a station id when the
+   * exercise has only been logged on machines, and the best is the newest machine's own.
+   */
+  stationId: string | null
 }
 
 export type SeriesMetric = 'top' | 'e1rm'
@@ -68,24 +74,50 @@ function setBest(exercise: Exercise, set: SetLog): LiftBest | null {
   return { kind: 'reps', reps }
 }
 
-/** Every exercise with logged working sets: heaviest best load first, then by name. */
+/**
+ * Every exercise with logged working sets: heaviest best load first, then by name. Step 3e: a
+ * best never mixes machines. It counts free weights and sets without a station; an exercise
+ * logged only at machine stations shows the best on the machine used most recently.
+ */
 export function yourLifts(workouts: readonly Workout[], lookup: ExerciseLookup): LiftRow[] {
-  const bests = new Map<string, { exercise: Exercise; best: LiftBest | null }>()
+  interface Bucket {
+    best: LiftBest | null
+    /** The newest workout that holds a set of this bucket. */
+    latest: Workout
+  }
+  const lifts = new Map<string, { exercise: Exercise; buckets: Map<string | null, Bucket> }>()
   for (const workout of workouts) {
     if (!isFinished(workout)) continue
     for (const set of workout.sets) {
       if (set.kind !== 'working' || !isDone(set)) continue
       const exercise = lookup(set.exerciseId)
       if (exercise === undefined) continue
-      const entry = bests.get(exercise.id) ?? { exercise, best: null }
+      const entry = lifts.get(exercise.id) ?? { exercise, buckets: new Map() }
+      lifts.set(exercise.id, entry)
+      const machine = machineOf(set, exercise)
+      const bucket = entry.buckets.get(machine) ?? { best: null, latest: workout }
+      entry.buckets.set(machine, bucket)
+      if (compareWorkouts(workout, bucket.latest) > 0) bucket.latest = workout
       const candidate = setBest(exercise, set)
-      if (candidate !== null && better(exercise, candidate, entry.best)) entry.best = candidate
-      bests.set(exercise.id, entry)
+      if (candidate !== null && better(exercise, candidate, bucket.best)) bucket.best = candidate
     }
   }
   const rows: LiftRow[] = []
-  for (const { exercise, best } of bests.values()) {
-    if (best !== null) rows.push({ exerciseId: exercise.id, name: exercise.name, best })
+  for (const { exercise, buckets } of lifts.values()) {
+    let stationId: string | null = null
+    let chosen = buckets.get(null)
+    if (chosen === undefined || chosen.best === null) {
+      chosen = undefined
+      for (const [machine, bucket] of buckets) {
+        if (machine === null || bucket.best === null) continue
+        if (chosen === undefined || compareWorkouts(bucket.latest, chosen.latest) > 0) {
+          chosen = bucket
+          stationId = machine
+        }
+      }
+    }
+    if (chosen?.best != null)
+      rows.push({ exerciseId: exercise.id, name: exercise.name, best: chosen.best, stationId })
   }
   const loadKgOf = (row: LiftRow) => (row.best.kind === 'load' ? row.best.kg : null)
   return rows.sort((a, b) => {

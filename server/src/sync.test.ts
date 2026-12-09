@@ -38,6 +38,7 @@ const set = {
   side: null,
   group: null,
   stationId: null,
+  loadMeans: null,
 }
 /** A settings row after an update, which writes every field with its default. */
 const updatedSettings = (userId: string, displayName: string, unit = 'kg') => {
@@ -56,6 +57,7 @@ const updatedSettings = (userId: string, displayName: string, unit = 'kg') => {
         rest: { kcal: null, proteinG: null, fiberG: null },
       },
       goalWeight: null,
+      currentGymId: null,
     },
   }
 }

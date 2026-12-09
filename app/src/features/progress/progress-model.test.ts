@@ -184,8 +184,8 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
     history(engine, null, [{ exerciseId: SQUAT, kg: 120, reps: 3 }], '2026-12-01')
     const view = createProgressModel().build(engine.view(), ctx)
     expect(view.lifts.map((l) => [l.name, l.best])).toEqual([
-      ['Barbell Full Squat', 'Best: 120 kg × 3'],
-      ['Barbell Bench Press - Medium Grip', 'Best: 85 kg × 5'],
+      ['Barbell Full Squat', 'Best: 120 kg total × 3'],
+      ['Barbell Bench Press - Medium Grip', 'Best: 85 kg total × 5'],
     ])
     expect(view.strength).toHaveLength(1)
     expect(view.strength[0]).toMatchObject({
@@ -434,20 +434,37 @@ describe('workout detail', () => {
       {
         exerciseId: SQUAT,
         name: 'Barbell Full Squat',
-        sets: ['110 kg × 5'],
-        spokenSets: ['110 kilograms, 5 reps'],
+        sets: ['110 kg total × 5'],
+        spokenSets: ['110 kilograms total, 5 reps'],
         setIds: [ids[0]],
       },
       {
         exerciseId: BENCH,
         name: 'Barbell Bench Press - Medium Grip',
-        sets: ['80 kg × 8'],
-        spokenSets: ['80 kilograms, 8 reps'],
+        sets: ['80 kg total × 8'],
+        spokenSets: ['80 kilograms total, 8 reps'],
         setIds: [ids[1]],
       },
     ])
     expect(detail.prList).toContain('Barbell Full Squat: heaviest load')
     expect(workoutDetail(engine.view(), newId(), 'kg')).toBeNull()
+
+    // Step 3d: a set logged on a selectorized machine reads as its stack number, unconverted.
+    const station = newId()
+    engine.mutate('createStation', {
+      id: station,
+      name: 'Chest press',
+      maker: null,
+      model: null,
+      equipment: 'machine',
+      exerciseIds: [BENCH],
+      loadConvention: 'total',
+      machineModelId: 'cybex:20000',
+    })
+    engine.mutate('updateSet', { id: String(ids[1]), patch: { stationId: station } })
+    const onMachine = workoutDetail(engine.view(), id, 'lb')?.exercises[1]
+    expect(onMachine?.sets).toEqual(['Stack 80 × 8'])
+    expect(onMachine?.spokenSets).toEqual(['stack 80, 8 reps'])
     expect(detail.inProgress).toBe(false)
   })
 

@@ -9,6 +9,7 @@ export * from './exercise.ts'
 export * from './exercise-history.ts'
 export * from './exercise-search.ts'
 export * from './friend-card.ts'
+export * from './gyms.ts'
 export * from './http-transport.ts'
 export * from './ids.ts'
 export * from './import/csv.ts'
@@ -17,8 +18,11 @@ export * from './import/plan.ts'
 export * from './increments.ts'
 export * from './intensifiers.ts'
 export * from './lift-history.ts'
+export * from './load-label.ts'
 export * from './load-meaning.ts'
 export * from './local-day.ts'
+export * from './machine-catalogue.ts'
+export * from './machine-history.ts'
 export * from './measurements.ts'
 export * from './memory-store.ts'
 export * from './muscle-balance.ts'
@@ -59,6 +63,7 @@ export {
   daySchema,
   displayNameSchema,
   exerciseRow,
+  gymRow,
   measurementRow,
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,

@@ -24,10 +24,15 @@ import {
   isFinished,
   isOver,
   type Load,
+  type LoadBasis,
+  type LoadContext,
+  type LoadMeans,
   type LoadSource,
   lastActivityMs,
+  loadBasis,
   loadMeansOf,
   loadPrefill,
+  machineOf,
   moveWithGroups,
   nextBurstReps,
   nextSession,
@@ -55,18 +60,23 @@ import {
   type SetKind,
   type SetLog,
   type SyncEngine,
+  setLoadMeans,
   setRow,
   sortRoutines,
   startRest,
   startSessionMutations,
+  stationLoadMeans,
+  stationRow,
   type TrainingRow,
   type Unit,
   undoneSets,
   type WarmupSet,
   type Workout,
   warmupPromptFor,
+  withLoadMeans,
   workoutVolumeKg,
 } from '@gym-next/core'
+import { stationsHere } from '../plan/stations-model.ts'
 import { loadText } from './format.ts'
 import { newRowId } from './ids.ts'
 import type { Draft, SessionLayout, SessionStore } from './session-store.ts'
@@ -123,6 +133,120 @@ export function workoutsOf(view: RowReader): Workout[] {
 export function lookupOf(view: RowReader): ExerciseLookup {
   return exerciseLookup(view.list('exercises'))
 }
+
+/**
+ * Step 3d: what a set's load is, for display (core loadBasis), reading each station once. History
+ * keeps an archived station, and it still says how its numbers were read.
+ */
+export function basisLookup(
+  view: RowReader,
+): (
+  set: { loadMeans?: LoadMeans | null; stationId?: string | null },
+  exercise: Exercise | null | undefined,
+) => LoadBasis | null {
+  const stations = new Map<string, ReturnType<typeof stationRow.parse> | null>()
+  const stationOf = (id: string) => {
+    if (!stations.has(id)) {
+      const parsed = stationRow.safeParse(view.readArchived('stations', id))
+      stations.set(id, parsed.success ? parsed.data : null)
+    }
+    return stations.get(id) ?? null
+  }
+  return (set, exercise) =>
+    loadBasis(set, exercise, typeof set.stationId === 'string' ? stationOf(set.stationId) : null)
+}
+
+/**
+ * Step 3d: what a load planned for an exercise at a station will be, before any set carries it
+ * (a "next time" line): the meaning a new set there would be stamped with, then its basis.
+ */
+export function plannedBasis(
+  view: RowReader,
+  exercise: Exercise | null | undefined,
+  stationId: string | null | undefined,
+): LoadBasis | null {
+  const parsed =
+    typeof stationId === 'string'
+      ? stationRow.safeParse(view.readArchived('stations', stationId))
+      : null
+  const station = parsed?.success ? parsed.data : null
+  return loadBasis(withLoadMeans({}, exercise, station), exercise, station)
+}
+
+/**
+ * Routine items as a session here uses them: an item's station is kept only when it is a live
+ * station at the current gym (`stationsHere`). Everything that plans or writes an item's sets
+ * goes through this, so the load it plans and the station it writes always agree.
+ */
+export function itemsHere<Item extends { stationId?: string | null }>(
+  view: RowReader,
+  items: readonly Item[],
+): Item[] {
+  const here = new Set(stationsHere(view).map((station) => station.id))
+  return items.map((item) =>
+    typeof item.stationId === 'string' && !here.has(item.stationId)
+      ? { ...item, stationId: null }
+      : item,
+  )
+}
+
+/** A station row, live or archived (history keeps a deleted station); null without one. */
+function stationAt(view: RowReader, stationId: string | null | undefined) {
+  if (typeof stationId !== 'string') return null
+  const parsed = stationRow.safeParse(view.readArchived('stations', stationId))
+  return parsed.success ? parsed.data : null
+}
+
+/**
+ * Step 3e: the meaning a set of a routine item is logged under at the item's station, for the
+ * planner's per-machine history (undefined without a station: the exercise's own meaning).
+ */
+export function plannedMeans(
+  view: RowReader,
+): (item: { stationId?: string | null }) => LoadMeans | undefined {
+  return (item) => {
+    const station = stationAt(view, item.stationId)
+    return station === null ? undefined : stationLoadMeans(station)
+  }
+}
+
+/** Step 3e: what a load for an exercise at a station is compared with: its meaning and machine. */
+function loadTarget(view: RowReader, exercise: Exercise, stationId: string | null): LoadContext {
+  return {
+    exerciseId: exercise.id,
+    loadMeans: withLoadMeans({}, exercise, stationAt(view, stationId)).loadMeans,
+    machine: machineOf({ stationId }, exercise),
+  }
+}
+
+/**
+ * Step 3e: "different machine" for a block at a station that has no history of its own for the
+ * exercise, when its loads came from the exercise's history elsewhere. Null otherwise.
+ */
+export function machineNote(
+  view: RowReader,
+  workoutId: string,
+  exerciseId: string,
+  stationId: string | null,
+): string | null {
+  const exercise = lookupOf(view)(exerciseId)
+  if (exercise === undefined || stationId === null) return null
+  const target = loadTarget(view, exercise, stationId)
+  if (target.machine == null) return null
+  let elsewhere = false
+  for (const row of view.list('sets')) {
+    if (row.exerciseId !== exerciseId || row.workoutId === workoutId) continue
+    if (row.kind !== 'working' || row.completedAt == null) continue
+    // Only history under the block's own meaning is ever read (a per-side number is no total).
+    if (setLoadMeans(setRow.parse(row), exercise) !== target.loadMeans) continue
+    if (row.stationId === target.machine) return null
+    elsewhere = true
+  }
+  return elsewhere ? DIFFERENT_MACHINE : null
+}
+
+export const DIFFERENT_MACHINE =
+  'No history on this machine yet. Loads are from a different machine.'
 
 /** One workout with its sets, without assembling the whole history. */
 export function workoutOf(view: RowReader, workoutId: string): Workout | null {
@@ -203,6 +327,11 @@ export interface SessionSet {
   /** Reps in reserve as stored (S9); null when not entered. */
   rir: number | null
   side: 'left' | 'right' | null
+  /**
+   * Step 3d: what the load is (a total, each, a side, a stack or setting number), from the set's
+   * own snapshot and its station; null for assistance and bodyweight work.
+   */
+  basis: LoadBasis | null
   done: boolean
   /**
    * S17: while a per-side pair is half-done, the logged side's load and reps are locked, and the
@@ -409,6 +538,7 @@ export function sessionView(
   const grouped = blocks(rows, recordedOf(swaps, workoutId))
   const items = itemsForBlocks(routineOf(view, workout.routineId), grouped, swapSourceOf(swaps))
   const draftOf = new Map(drafts.map((d) => [d.setId, d]))
+  const basisOf = basisLookup(view)
   const groups = grouped.map((block, index): ExerciseGroup => {
     const first = block[0] as SetRowData
     const exercise = lookup(first.exerciseId) ?? null
@@ -442,6 +572,7 @@ export function sessionView(
           reps: row.reps,
           rir: row.rir,
           side: row.side ?? null,
+          basis: basisOf(row, exercise),
           done: row.completedAt !== null,
           locked: sideLock(rows, row),
           draft:
@@ -740,10 +871,39 @@ interface Writer {
 
 /** Writes straight to the engine, recording nothing (rollback only). */
 function rawWriter(engine: SyncEngine): Writer {
+  // Contract v6: every set the app writes records how its load counts, taken at that moment from
+  // the station it is at (step 3a: the station's convention wins), else from its exercise, so a
+  // later catalogue, exercise or station edit never reinterprets it.
+  const exerciseOf = (exerciseId: unknown) =>
+    typeof exerciseId === 'string' ? lookupOf(engine.view())(exerciseId) : undefined
+  const stationOf = (stationId: unknown) => {
+    if (typeof stationId !== 'string') return null
+    // History keeps an archived station, and it still says how its numbers were read.
+    const station = stationRow.safeParse(engine.view().readArchived('stations', stationId))
+    return station.success ? station.data : null
+  }
   return {
     startWorkout: (args) => void engine.mutate('startWorkout', args),
-    updateSet: (id, patch) => void engine.mutate('updateSet', { id, patch }),
-    logSet: (row) => void engine.mutate('logSet', row),
+    updateSet: (id, patch) => {
+      let full = patch
+      if (!('loadMeans' in patch) && ('exerciseId' in patch || 'stationId' in patch)) {
+        const row = engine.view().read('sets', id)
+        // A logged set is never rewritten: it keeps the meaning it was logged under.
+        if (row?.completedAt == null) {
+          const exerciseId = 'exerciseId' in patch ? patch.exerciseId : row?.exerciseId
+          const stationId = 'stationId' in patch ? patch.stationId : row?.stationId
+          full = withLoadMeans(patch, exerciseOf(exerciseId), stationOf(stationId))
+        }
+      }
+      void engine.mutate('updateSet', { id, patch: full })
+    },
+    logSet: (row) => {
+      const set = row as { exerciseId?: unknown; stationId?: unknown; loadMeans?: LoadMeans | null }
+      void engine.mutate(
+        'logSet',
+        withLoadMeans(set, exerciseOf(set.exerciseId), stationOf(set.stationId)),
+      )
+    },
     deleteSet: (id) => void engine.mutate('deleteSet', { id }),
     updateWorkout: (id, patch) => void engine.mutate('updateWorkout', { id, patch }),
     updateItem: (id, patch) => void engine.mutate('updateRoutineItem', { id, patch }),
@@ -1045,16 +1205,11 @@ export function startFromRoutine(
   const stored = routineOf(view, routineId)
   if (stored === null) throw new RangeError(`no routine ${routineId}`)
   // C1: a deleted station still labels history, but a new session never links it (the store
-  // refuses new links to an archived station), so its sets start without one.
-  const routine = {
-    ...stored,
-    items: stored.items.map((item) =>
-      typeof item.stationId === 'string' && view.read('stations', item.stationId) === undefined
-        ? { ...item, stationId: null }
-        : item,
-    ),
-  }
-  const plan = planSession(routine, lookupOf(view), workoutsOf(view))
+  // refuses new links to an archived station), so its sets start without one. Step 3b: routines
+  // are gym-agnostic, so a station at another gym than the one you are at is not linked either;
+  // the block starts without a station and "Change station" offers this gym's.
+  const routine = { ...stored, items: itemsHere(view, stored.items) }
+  const plan = planSession(routine, lookupOf(view), workoutsOf(view), plannedMeans(view))
   const workoutId = deps.newId()
   const writes = startSessionMutations(routine, plan, {
     workoutId,
@@ -1778,7 +1933,11 @@ function itemPlan(
     if (other.id === item.id) break
     if (other.exerciseId === item.exerciseId) offset += other.targetSets
   }
-  return planItem(item, exercise, workoutsOf(view), { routineId, offset })
+  return planItem(item, exercise, workoutsOf(view), {
+    routineId,
+    offset,
+    loadMeans: plannedMeans(view)(item),
+  })
 }
 
 /** Rows for an item's planned sets, with per-side parents linked. */
@@ -1806,7 +1965,8 @@ function plannedRows(
       side: set.side,
       // Added mid-session it stands alone; it never joins a superset by accident.
       group: null,
-      stationId: null,
+      // The station its loads were planned for (step 3e), as at session start.
+      stationId: plan.item.stationId ?? null,
     }
   })
 }
@@ -1853,10 +2013,11 @@ export function addExercise(
     const exercise = lookupOf(view)(exerciseId)
     const workout = view.read('workouts', workoutId)
     const routineId = typeof workout?.routineId === 'string' ? workout.routineId : null
+    // The item as a session here uses it: its station only when that station is at this gym.
     const item =
       itemId === undefined || routineId === null
         ? undefined
-        : routineOf(view, routineId)?.items.find((i) => i.id === itemId)
+        : itemsHere(view, routineOf(view, routineId)?.items ?? []).find((i) => i.id === itemId)
     if (item !== undefined && exercise !== undefined && routineId !== null) {
       // Planned once, with history, so the positions match the rows (a triple can add a set).
       const plan = itemPlan(item, exercise, view, routineId)
@@ -2268,7 +2429,12 @@ export function discardWorkout(
  * The finish summary's PRs carry the exercise name for display, and whether the load is
  * assistance (C8), so it reads "20 kg assist".
  */
-export type SummaryPr = PrEvent & { exerciseName: string; assisted: boolean }
+export type SummaryPr = PrEvent & {
+  exerciseName: string
+  assisted: boolean
+  /** Step 3d: what the record set's load is, from that set. */
+  basis: LoadBasis | null
+}
 
 export interface FinishSummary {
   name: string | null
@@ -2285,6 +2451,8 @@ export function finishSummary(view: RowReader, workoutId: string): FinishSummary
   const workout = workouts.find((w) => w.id === workoutId)
   if (workout === undefined) return null
   const lookup = lookupOf(view)
+  const basisOf = basisLookup(view)
+  const setOf = new Map(workout.sets.map((set) => [set.id, set]))
   const end = workout.endedAt === null ? Number.NaN : Date.parse(workout.endedAt)
   return {
     name: workout.name,
@@ -2299,6 +2467,7 @@ export function finishSummary(view: RowReader, workoutId: string): FinishSummary
         ...event,
         exerciseName: lookup(event.exerciseId)?.name ?? 'Unknown exercise',
         assisted: lookup(event.exerciseId)?.loadKind === 'assisted',
+        basis: basisOf(setOf.get(event.setId) ?? {}, lookup(event.exerciseId)),
       })),
   }
 }
@@ -2316,7 +2485,8 @@ function loadSources(view: RowReader, exerciseIds: ReadonlySet<string>): LoadSou
     return [
       {
         exerciseId: set.exerciseId,
-        loadMeans: exercise === undefined ? null : loadMeansOf(exercise),
+        loadMeans: set.loadMeans ?? (exercise === undefined ? null : loadMeansOf(exercise)),
+        machine: exercise === undefined ? null : machineOf(set, exercise),
         kind: set.kind,
         load: set.load,
         completedAt: set.completedAt,
@@ -2325,12 +2495,16 @@ function loadSources(view: RowReader, exerciseIds: ReadonlySet<string>): LoadSou
   })
 }
 
-/** S20: the load a swapped-in exercise starts from (comparable history only), else null. */
-function swapPrefill(view: RowReader, exerciseId: string): Load | null {
+/**
+ * S20: the load a swapped-in exercise starts from (comparable history only), else null. Step 3e:
+ * at a station it is that machine's own latest load, else the exercise's from elsewhere, under
+ * the meaning the station logs.
+ */
+function swapPrefill(view: RowReader, exerciseId: string, stationId: string | null): Load | null {
   const exercise = lookupOf(view)(exerciseId)
   if (exercise === undefined) return null
   return loadPrefill(
-    { exerciseId, loadMeans: loadMeansOf(exercise) },
+    loadTarget(view, exercise, stationId),
     loadSources(view, new Set([exerciseId])),
   ).load
 }
@@ -2380,7 +2554,7 @@ export function swapInWorkout(
     (row) => row.parentId != null && swapped.has(row.id) !== swapped.has(row.parentId),
   )
   if (split) return { status: 'refused', reason: 'half_logged' }
-  const prefill = swapPrefill(view, toExerciseId)
+  const prefill = swapPrefill(view, toExerciseId, opts.stationId ?? null)
   return guarded(engine, workoutId, opts, () => {
     const result = transact(engine, workoutId, (w) => {
       for (const row of open)
@@ -2432,7 +2606,11 @@ export function loadHint(
   const from = swapSourceOf(store)(setId)
   const ids = new Set([set.exerciseId, ...(from === null ? [] : [from])])
   const { load, hint } = loadPrefill(
-    { exerciseId: set.exerciseId, loadMeans: loadMeansOf(exercise) },
+    {
+      exerciseId: set.exerciseId,
+      loadMeans: setLoadMeans(set, exercise),
+      machine: machineOf(set, exercise),
+    },
     loadSources(view, ids),
   )
   if (load !== null || hint === null || hint.load === null) return null
@@ -2457,11 +2635,40 @@ export function setStation(
     recordedOf(opts.store, workoutId),
   )
   if (block.some((row) => row.completedAt !== null)) return { status: 'locked' }
-  return guarded(engine, workoutId, opts, () =>
+  // Step 3e: a machine's numbers are its own. When the change moves the block to another machine
+  // or another load meaning, its working sets take that machine's latest load (else the
+  // exercise's from elsewhere, else empty), like a swap; a free weight moved between racks keeps
+  // its planned loads.
+  const view = engine.view()
+  const first = block[0]
+  const exercise = first === undefined ? undefined : lookupOf(view)(first.exerciseId)
+  let reload: { load: Load | null } | null = null
+  if (first !== undefined && exercise !== undefined) {
+    const before = loadTarget(view, exercise, first.stationId ?? null)
+    const after = loadTarget(view, exercise, stationId)
+    if (before.machine !== after.machine || before.loadMeans !== after.loadMeans)
+      reload = { load: loadPrefill(after, loadSources(view, new Set([exercise.id]))).load }
+  }
+  const result = guarded(engine, workoutId, opts, () =>
     transact(engine, workoutId, (w) => {
-      for (const row of block) w.updateSet(row.id, { stationId })
+      for (const row of block)
+        w.updateSet(
+          row.id,
+          reload === null
+            ? { stationId }
+            : { stationId, load: row.kind === 'working' ? reload.load : null },
+        )
     }),
   )
+  // A draft is shown and logged before the row's own load: one typed for the old machine or
+  // meaning goes with the loads it was typed over, as on a swap.
+  if (result.status === 'saved' && reload !== null && opts.store)
+    clearDrafts(
+      opts.store,
+      result.undo,
+      block.map((row) => row.id),
+    )
+  return result
 }
 
 /** C2 "Also update my plan": the routine item with the exercise swapped, not yet written. */
@@ -2471,6 +2678,8 @@ export interface PlanSwapPreview {
   item: RoutineItem
   /** Where the next session starts: the new exercise's comparable history, else empty. */
   startLoad: Load | null
+  /** Step 3d: what that load is at the new exercise's station. */
+  startBasis: LoadBasis | null
 }
 
 export function previewPlanSwap(
@@ -2486,7 +2695,8 @@ export function previewPlanSwap(
   return {
     before,
     item: { ...before, exerciseId: toExerciseId, stationId },
-    startLoad: swapPrefill(view, toExerciseId),
+    startLoad: swapPrefill(view, toExerciseId, stationId),
+    startBasis: plannedBasis(view, lookupOf(view)(toExerciseId), stationId),
   }
 }
 

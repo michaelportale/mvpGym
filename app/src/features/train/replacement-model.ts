@@ -9,7 +9,7 @@ import {
   rankReplacements,
 } from '@gym-next/core'
 import { ownExercises, words } from '../plan/custom-exercise-model.ts'
-import { stationName, stationsOf } from '../plan/stations-model.ts'
+import { stationName, stationsHere, stationsOf } from '../plan/stations-model.ts'
 import { lookupOf, workoutsOf } from './session-model.ts'
 
 export interface ReplacementRow {
@@ -67,10 +67,17 @@ export function replacementRows(
   const own = ownExercises(view)
   const ownIds = new Set(own.map((e) => e.id))
   const candidates = [...own, ...CATALOGUE.filter((e) => !ownIds.has(e.id))]
+  // Step 3b: a station at another gym is not here, so it counts as taken: a machine found only
+  // there is not offered, and free-weight work that also lists it stays without a station.
+  const here = new Set(stationsHere(view).map((station) => station.id))
+  const stations = stationsOf(view)
   const ranked = rankReplacements(source, candidates, {
     workouts: workoutsOf(view),
-    stations: stationsOf(view),
-    excludedStationIds,
+    stations,
+    excludedStationIds: [
+      ...excludedStationIds,
+      ...stations.filter((station) => !here.has(station.id)).map((station) => station.id),
+    ],
   })
   return ranked.map((r) => {
     const station = stationName(view, r.viaStationId)
@@ -88,7 +95,7 @@ export function replacementRows(
 
 /** Stations you can tick to exclude for this workout (not saved). */
 export function excludableStations(view: RowReader): { id: string; name: string }[] {
-  return stationsOf(view).map((s) => ({ id: s.id, name: s.name }))
+  return stationsHere(view).map((s) => ({ id: s.id, name: s.name }))
 }
 
 /** Toggles a station in the excluded list. */

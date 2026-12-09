@@ -77,12 +77,12 @@ describe('exercise detail model (P5)', () => {
     history(s.engine, null, [{ exerciseId: SQUAT, kg: 110, reps: 5 }], '2026-11-15')
     const kg = exerciseDetail(s.engine.view(), SQUAT, 'kg')
     if (kg.status !== 'found' || kg.history === null) throw new Error('no history')
-    expect(kg.history.best).toBe('120 kg × 3')
-    expect(kg.history.last).toEqual({ date: '15 Nov 2026', sets: '110 kg × 5' })
+    expect(kg.history.best).toBe('120 kg total × 3')
+    expect(kg.history.last).toEqual({ date: '15 Nov 2026', sets: '110 kg total × 5' })
     expect(kg.history.sessions.map((x) => [x.date, x.sets, x.pr])).toEqual([
-      ['15 Nov 2026', '110 kg × 5', false],
-      ['8 Nov 2026', '120 kg × 3, 110 kg × 5', true],
-      ['1 Nov 2026', '100 kg × 5', false],
+      ['15 Nov 2026', '110 kg total × 5', false],
+      ['8 Nov 2026', '120 kg total × 3, 110 kg total × 5', true],
+      ['1 Nov 2026', '100 kg total × 5', false],
     ])
     expect(kg.history.chart.top.map((p) => p.value)).toEqual([100, 120, 110])
     expect(kg.history.chart.e1rm).toHaveLength(3)
@@ -90,7 +90,7 @@ describe('exercise detail model (P5)', () => {
 
     const lb = exerciseDetail(s.engine.view(), SQUAT, 'lb')
     if (lb.status !== 'found' || lb.history === null) throw new Error('no history')
-    expect(lb.history.best).toBe('264.6 lb × 3')
+    expect(lb.history.best).toBe('264.6 lb total × 3')
     expect(lb.history.chart.top[1]?.value).toBeCloseTo(264.555, 2)
   })
 

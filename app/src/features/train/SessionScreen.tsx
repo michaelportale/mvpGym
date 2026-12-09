@@ -47,7 +47,6 @@ import {
 } from './focus-model.ts'
 import {
   clockText,
-  displayLoad,
   flagMessage,
   loadText,
   plateText,
@@ -55,6 +54,7 @@ import {
   rowTag,
   setName,
   setRowText,
+  spokenLoad,
 } from './format.ts'
 import { OvernightSheet } from './OvernightSheet.tsx'
 import { ReplacementSheet } from './ReplacementSheet.tsx'
@@ -86,6 +86,7 @@ import {
   leaveSuperset,
   loadHint,
   lookupOf,
+  machineNote,
   moveExercise,
   type PrimaryAction,
   pinExerciseNote,
@@ -497,7 +498,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       message: `The routine will use ${toName} instead of ${group.name}, keeping its sets, reps, rest and rule. ${
         preview.startLoad === null
           ? 'The weight starts empty next time.'
-          : `Next time starts from ${loadText(preview.startLoad, unit)}.`
+          : `Next time starts from ${loadText(preview.startLoad, unit, preview.startBasis)}.`
       } Not now keeps the change to this workout only.`,
       confirmLabel: 'Update plan',
     })
@@ -809,11 +810,12 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           <View style={styles.sheet}>
             {[
               ...stationChoices(view, stationFor.exerciseId),
-              { id: null as string | null, name: 'No station' },
+              { id: null as string | null, name: 'No station', gymName: null },
             ].map((station) => (
               <ListRow
                 key={station.id ?? 'none'}
                 title={station.name}
+                detail={station.gymName === null ? undefined : `At ${station.gymName}`}
                 onPress={() => {
                   const first = stationFor.sets[0]
                   if (first === undefined) return
@@ -944,10 +946,10 @@ function PrimarySlot({
   const side = set.side === null ? '' : `${set.side} side, `
   return (
     <Button
-      title={`Done: ${side}${setRowText(shown.load, shown.reps, unit, group.exercise?.loadMeans)}`}
+      title={`Done: ${side}${setRowText(shown.load, shown.reps, unit, set.basis)}`}
       accessibilityLabel={doneLabel({
-        load: displayLoad(shown.load, unit),
-        loadMeans: group.exercise?.loadMeans ?? null,
+        load: spokenLoad(shown.load, unit, set.basis),
+        basis: set.basis,
         reps: shown.reps,
         side: set.side,
       })}
@@ -1007,15 +1009,22 @@ function ExerciseCard({
   onAddSet: (setId: string) => void
   onMore: () => void
 }) {
-  const loadMeans = group.exercise?.loadMeans ?? null
   const lastSet = group.sets[group.sets.length - 1]
+  // Step 3d: the warm-up prompt reads its loads the way the block's sets do.
+  const basis = group.sets[0]?.basis ?? null
   const finished = group.sets.every((set) => set.done)
   const [open, setOpen] = useState(false)
   const holdsCurrent = group.sets.some((set) => set.id === currentSetId)
   // C1: the station planned for this exercise, stamped on its sets when the session started.
   const view = useView()
-  const stationId = view.read('sets', group.sets[0]?.id ?? '')?.stationId
+  const firstRow = view.read('sets', group.sets[0]?.id ?? '')
+  const stationId = firstRow?.stationId
   const station = stationName(view, typeof stationId === 'string' ? stationId : null)
+  // Step 3e: a block on a machine with no history of its own says where its loads came from.
+  const otherMachine =
+    finished || typeof stationId !== 'string'
+      ? null
+      : machineNote(view, String(firstRow?.workoutId ?? ''), group.exerciseId, stationId)
   const nextUndone = group.sets.find((set) => !set.done)
   const superset =
     partners.length === 0 ? null : (
@@ -1055,6 +1064,11 @@ function ExerciseCard({
           {`At ${station}`}
         </Text>
       )}
+      {otherMachine !== null && (
+        <Text variant="caption" tone="secondary">
+          {otherMachine}
+        </Text>
+      )}
       {holdsCurrent && (
         <Text variant="caption" tone="accent">
           Current exercise
@@ -1070,10 +1084,12 @@ function ExerciseCard({
           <Text
             variant="secondary"
             accessibilityLabel={warmupLabel(
-              warmup.map((w) => ({ load: displayLoad(w.load, unit), reps: w.reps })),
+              warmup.map((w) => ({ load: spokenLoad(w.load, unit, basis), reps: w.reps })),
+              basis,
             )}
           >
-            Warm up first: {warmup.map((w) => `${loadText(w.load, unit)} × ${w.reps}`).join(', ')}
+            Warm up first:{' '}
+            {warmup.map((w) => `${loadText(w.load, unit, basis)} × ${w.reps}`).join(', ')}
           </Text>
           <Button
             variant="secondary"
@@ -1093,8 +1109,8 @@ function ExerciseCard({
         const child = set.kind === 'drop' || set.kind === 'burst'
         const label = setRowLabel({
           index: set.number,
-          load: displayLoad(shown.load, unit),
-          loadMeans,
+          load: spokenLoad(shown.load, unit, set.basis),
+          basis: set.basis,
           reps: shown.reps,
           state,
           warmup: set.kind === 'warmup',
@@ -1129,7 +1145,7 @@ function ExerciseCard({
                 {rowTag(set)}
               </Text>
               <Text variant="number" style={styles.fill}>
-                {setRowText(shown.load, shown.reps, unit, loadMeans)}
+                {setRowText(shown.load, shown.reps, unit, set.basis)}
               </Text>
               {set.done && set.rir !== null && (
                 <Text variant="caption" tone="secondary">

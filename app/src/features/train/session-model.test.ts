@@ -43,6 +43,7 @@ import {
   type SessionView,
   sessionView,
   setSessionNote,
+  setStation,
   startEmpty,
   startFromRoutine,
   undo,
@@ -201,6 +202,21 @@ describe('session model: start and log (app Task 4)', () => {
     expect(v.groups[0]?.sets[0]).toMatchObject({ load: { value: 100, unit: 'kg' }, reps: 5 })
     expect(v.groups[1]?.sets[0]).toMatchObject({ load: null, reps: 5, done: false })
     expect(v.currentSetId).toBe(v.groups[0]?.sets[0]?.id)
+  })
+
+  it('every planned set records how its load counts (contract v6)', () => {
+    const { engine, routineId } = setup([
+      { exerciseId: 'Leverage_High_Row' },
+      { exerciseId: BENCH },
+    ])
+    const workoutId = start(engine, routineId)
+    const means = engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === workoutId)
+      .map((row) => `${row.exerciseId}:${row.loadMeans}`)
+    expect(means.length).toBeGreaterThan(2)
+    expect(new Set(means)).toEqual(new Set(['Leverage_High_Row:each', `${BENCH}:total`]))
   })
 
   it('refuses to start a second session while one is open', () => {
@@ -552,6 +568,56 @@ describe('session model: in-session editing (S3)', () => {
       .filter((r) => r.workoutId === workoutId && r.exerciseId === SQUAT)
     expect(squats).toHaveLength(5)
     expect(squats.map((r) => stationOf(String(r.id)))).toEqual(Array(5).fill(station))
+  })
+
+  it('a set row carries its load basis from its snapshot and its station (step 3d)', () => {
+    const { engine, workoutId } = logged()
+    const station = (loadConvention: string, machineModelId: string | null = null) => {
+      const id = newId()
+      engine.mutate('createStation', {
+        id,
+        name: `Station ${loadConvention}`,
+        maker: null,
+        model: null,
+        equipment: 'machine',
+        exerciseIds: [SQUAT],
+        loadConvention,
+        machineModelId,
+      })
+      return id
+    }
+    const [a] = setIds(engine, workoutId) as [string]
+    const basis = () => view(engine, workoutId).groups[0]?.sets.map((set) => set.basis)
+    expect(basis()).toEqual(['total', 'total', 'total'])
+    for (const [convention, model, expected] of [
+      ['perSide', null, 'perSide'],
+      ['perHand', null, 'each'],
+      ['machineSetting', null, 'setting'],
+      ['total', 'cybex:20000', 'stack'],
+      ['total', null, 'total'],
+    ] as const) {
+      expect(setStation(engine, workoutId, a, station(convention, model), opts).status).toBe(
+        'saved',
+      )
+      expect(basis()).toEqual([expected, expected, expected])
+    }
+    // A logged set keeps its own meaning: a station whose convention no longer matches the
+    // snapshot cannot relabel it.
+    const perSide = station('perSide')
+    setStation(engine, workoutId, a, perSide, opts)
+    completeSet(
+      engine,
+      a,
+      { load: { value: 110, unit: 'kg' }, reps: 5 },
+      { ...opts, confirmed: false },
+    )
+    engine.mutate('updateStation', { id: perSide, patch: { loadConvention: 'total' } })
+    expect(basis()?.[0]).toBe('each')
+    // A record's line reads the record set's own basis.
+    finishWorkout(engine, workoutId, { now: at('19:15:00') })
+    const prs = finishSummary(engine.view(), workoutId)?.prs ?? []
+    expect(prs.length).toBeGreaterThan(0)
+    expect(prs.map((pr) => pr.basis)).toEqual(prs.map(() => 'each'))
   })
 
   it('an added exercise lands after the current exercise and starts unlogged', () => {

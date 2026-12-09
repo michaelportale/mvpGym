@@ -5,7 +5,7 @@ import { loadWords, repsWords, rirChipLabel } from '../../a11y/labels.ts'
 import { WhyLink, WhyThisInline } from '../../components/WhyThis.tsx'
 import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
 import { Button, CheckIcon, Stepper, Tap, Text } from '../../ui/index.ts'
-import { loadText } from './format.ts'
+import { loadText, typedLoadText } from './format.ts'
 import { Keypad } from './Keypad.tsx'
 import type { SessionSet, SetEdit } from './session-model.ts'
 import {
@@ -87,7 +87,7 @@ export function SetEditor({
     initialEditor({ ...s, targetRir }, unit),
   )
   const step = defaultStep(exercise ?? { primary: [] }, unit).value
-  const loadMeans = exercise?.loadMeans ?? null
+  const basis = set.basis
   const entry = (): EditorEntry => editorEntry(state, set, unit)
   const blocker = editorBlocker(state, exercise?.loadKind ?? 'external')
   const shownLoad = state.load === null ? null : { value: state.load, unit }
@@ -116,8 +116,8 @@ export function SetEditor({
       )}
       {set.locked.load ? (
         <View style={styles.locked} accessible>
-          <Text variant="number" accessibilityLabel={`Weight, ${loadWords(shownLoad, loadMeans)}`}>
-            {`Weight ${loadText(shownLoad, unit, loadMeans)}`}
+          <Text variant="number" accessibilityLabel={`Weight, ${loadWords(shownLoad, basis)}`}>
+            {`Weight ${loadText(shownLoad, unit, basis)}`}
           </Text>
           <Text variant="secondary" tone="secondary">
             {set.locked.reps
@@ -128,12 +128,8 @@ export function SetEditor({
       ) : (
         <Stepper
           label="Weight"
-          valueText={loadWords(shownLoad, loadMeans)}
-          display={
-            typedText === ''
-              ? 'No weight'
-              : `${typedText} ${unit}${loadMeans === 'each' ? ' each' : ''}`
-          }
+          valueText={loadWords(shownLoad, basis)}
+          display={typedLoadText(typedText, unit, basis)}
           buttons={steppers}
           large={large}
           onIncrement={() => dispatch({ type: 'step', step, direction: 1 })}

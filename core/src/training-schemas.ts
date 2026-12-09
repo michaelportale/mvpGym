@@ -83,6 +83,11 @@ export const settingsRow = z.strictObject({
   }),
   /** D17: drawn as a level on the body-weight chart; null when no goal is set. */
   goalWeight: bodyLoad.nullable().default(null),
+  /**
+   * Step 3b: the gym the owner is training at. Null, or a gym since deleted, means none is
+   * chosen: with exactly one gym that gym counts as current (`currentGymId` in gyms.ts).
+   */
+  currentGymId: rowId.nullable().default(null),
 })
 
 export const exerciseInput = z.strictObject({
@@ -252,7 +257,23 @@ export const setRow = z.strictObject({
   side: z.enum(['left', 'right']).nullable().default(null),
   group,
   stationId,
+  loadMeans: z
+    .enum(['total', 'each'])
+    .nullable()
+    .describe(
+      'How the load was recorded: total, or each (per hand or per side). Null reads as the ' +
+        "exercise's own load meaning; the app always sends it so later catalogue changes never " +
+        'reinterpret a logged set.',
+    )
+    .default(null),
 }) satisfies z.ZodType<SetLog & { workoutId: string; position: number }>
+
+/** Step 3b: a place the owner trains. Stations belong to one, or to none (any gym). */
+export const gymRow = z.strictObject({
+  id: rowId,
+  name: label(80),
+  note: z.string().max(500).nullable().default(null),
+})
 
 export const stationRow = z.strictObject({
   id: rowId,
@@ -262,6 +283,18 @@ export const stationRow = z.strictObject({
   equipment: z.enum(EQUIPMENT),
   exerciseIds: z.array(exerciseId).max(100),
   loadConvention: z.enum(['total', 'perHand', 'perSide', 'machineSetting']),
+  /** Step 3b: the gym it is in; null (every station from before gyms) reads as any gym. */
+  gymId: rowId.nullable().default(null),
+  /**
+   * Step 3c: the machine catalogue model it was filled in from (`maker:code`), or null. Not an
+   * enum: the catalogue is reference data that can drop an entry, and an unknown id reads as none.
+   */
+  machineModelId: z
+    .string()
+    .max(120)
+    .regex(/^[a-z0-9]+(-[a-z0-9]+)*:[a-z0-9]+(-[a-z0-9]+)*$/)
+    .nullable()
+    .default(null),
 })
 
 const routineOrRest = z.union([rowId, z.literal('rest')])

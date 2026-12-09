@@ -7,6 +7,8 @@ import {
   type Exercise,
   exerciseHistory,
   type LiftBest,
+  type LoadBasis,
+  loadBasis,
   type RowReader,
   roleOf,
   roundToIncrement,
@@ -15,8 +17,9 @@ import {
   type Unit,
 } from '@gym-next/core'
 import { EQUIPMENT_NAMES, words } from '../plan/custom-exercise-model.ts'
+import { stationName } from '../plan/stations-model.ts'
 import { loadText } from '../train/format.ts'
-import { lookupOf, workoutsOf } from '../train/session-model.ts'
+import { basisLookup, lookupOf, plannedBasis, workoutsOf } from '../train/session-model.ts'
 import { MECHANIC_NAMES } from './exercises-model.ts'
 
 export const NOT_IN_LIBRARY = "This exercise isn't in your library any more."
@@ -39,6 +42,13 @@ export interface HistoryView {
   offersE1rm: boolean
   /** What chart values are in: the settings unit, or reps for unloaded work. */
   unit: Unit | 'reps'
+  /**
+   * Step 3e: the station filter. Everything above is read on one machine: `machine` is the one
+   * shown (a station id, or null for sets without a station). `machines` are the choices, newest
+   * first; fewer than two means no filter is offered.
+   */
+  machine: string | null
+  machines: { id: string | null; name: string }[]
 }
 
 export type ExerciseDetail =
@@ -74,17 +84,22 @@ export function sessionDate(startedAt: string): string {
   return `${Number(startedAt.slice(8, 10))} ${month} ${startedAt.slice(0, 4)}`
 }
 
-function setText(set: SetLog, exercise: Exercise, unit: Unit): string {
+function setText(
+  set: SetLog,
+  exercise: Exercise,
+  unit: Unit,
+  basisOf: ReturnType<typeof basisLookup>,
+): string {
   const reps = set.reps ?? 0
   if (set.load === null) return `${reps} reps`
-  const load = loadText(set.load, unit, exercise.loadMeans)
+  const load = loadText(set.load, unit, basisOf(set, exercise))
   return `${exercise.loadKind === 'assisted' ? `${load} assist` : load} × ${reps}`
 }
 
-function bestText(best: LiftBest, exercise: Exercise, unit: Unit): string {
+function bestText(best: LiftBest, unit: Unit, basis: LoadBasis | null): string {
   if (best.kind === 'reps') return `${best.reps} reps`
   if (best.load === null) return `${best.reps} reps`
-  const load = loadText(best.load, unit, exercise.loadMeans)
+  const load = loadText(best.load, unit, basis)
   return `${best.kind === 'assisted' ? `${load} assist` : load} × ${best.reps}`
 }
 
@@ -103,11 +118,20 @@ function tagsOf(exercise: Exercise): { label: string; value: string }[] {
   return tags
 }
 
-export function exerciseDetail(view: RowReader, exerciseId: string, unit: Unit): ExerciseDetail {
+export const NO_STATION = 'No station'
+
+export function exerciseDetail(
+  view: RowReader,
+  exerciseId: string,
+  unit: Unit,
+  /** Step 3e: the machine to read; undefined picks the default (core exerciseHistory). */
+  machine?: string | null,
+): ExerciseDetail {
   const lookup = lookupOf(view)
+  const basisOf = basisLookup(view)
   const exercise = lookup(exerciseId)
   if (exercise === undefined) return { status: 'missing', message: NOT_IN_LIBRARY }
-  const found = exerciseHistory(exerciseId, workoutsOf(view), lookup)
+  const found = exerciseHistory(exerciseId, workoutsOf(view), lookup, undefined, machine)
   const loaded = exercise.loadKind !== 'bodyweight' && found?.best.kind !== 'reps'
   const point = (p: SeriesPoint, kg: boolean): ChartPoint => ({
     workoutId: p.workoutId,
@@ -116,7 +140,7 @@ export function exerciseDetail(view: RowReader, exerciseId: string, unit: Unit):
     pr: p.pr,
   })
   const sets = (list: readonly SetLog[]) =>
-    list.map((set) => setText(set, exercise, unit)).join(', ')
+    list.map((set) => setText(set, exercise, unit, basisOf)).join(', ')
   return {
     status: 'found',
     exercise,
@@ -128,7 +152,13 @@ export function exerciseDetail(view: RowReader, exerciseId: string, unit: Unit):
       found === null
         ? null
         : {
-            best: bestText(found.best, exercise, unit),
+            best: bestText(
+              found.best,
+              unit,
+              found.machine === null
+                ? loadBasis({}, exercise, null)
+                : plannedBasis(view, exercise, found.machine),
+            ),
             last: { date: sessionDate(found.last.startedAt), sets: sets(found.last.sets) },
             sessions: found.sessions.map((s) => ({
               workoutId: s.workoutId,
@@ -142,6 +172,11 @@ export function exerciseDetail(view: RowReader, exerciseId: string, unit: Unit):
             },
             offersE1rm: found.chart.e1rm.length > 0,
             unit: loaded ? unit : 'reps',
+            machine: found.machine,
+            machines: found.machines.map((id) => ({
+              id,
+              name: id === null ? NO_STATION : (stationName(view, id) ?? 'Deleted station'),
+            })),
           },
   }
 }
