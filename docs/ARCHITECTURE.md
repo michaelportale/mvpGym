@@ -214,37 +214,48 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - Dedupe is the row id. A Health import derives it from the workout's Health UUID and start
   (`healthCardioId`), so every device computes the same id; `logCardioSession` treats a taken id
   as already imported, including one deleted here, and creates nothing.
-- `cardio.ts` holds the rules. Zones are shares of max heart rate with floors at 50, 60, 70, 80
-  and 90%, the same whether the wearable reported them or they were counted from heart-rate
-  samples (each sample stands until the next, for at most a minute). Max heart rate is the
-  measured one from the profile, else 208 - 0.7 x age. A session joins the wearable workout
-  that overlaps it most, and none that overlaps under half of the shorter of the two.
+- `cardio.ts` holds the rules. Zones counted from heart-rate samples are shares of max heart
+  rate with floors at 50, 60, 70, 80 and 90% (each sample stands until the next, for at most a
+  minute). Those cutoffs are an assumption, and whether the wearable's own zones use the same
+  method is unconfirmed, so counted and wearable zones are not known to be comparable. Max
+  heart rate is the measured one from the profile, else 208 - 0.7 x age; zones are not
+  recounted when it changes later. Two records are the same activity when they overlap for at
+  least half of the longer of the two: a session joins the wearable workout that shares most
+  with it under that rule, and a long workout that merely contains it joins nothing.
 - Machine calories come from the ACSM walking, running and leg-cycling equations on the
   settings entered, net of rest; never from a display or a wearable. An incline above 10%, a
   speed between walking and running, and watts outside 50 to 200 are marked low confidence. A
   bike without watts and a stair climber get no calorie figure.
-- An agent token receives a session without the numbers that came from the wearable (heart
-  rates, zones, strain) until the owner opts in to sharing them with an AI (step 8).
-- Cardio sessions count as sessions in the activity factor of the energy estimate.
+- An agent token receives a session without its heart-rate data (heart rates, zones, strain,
+  and where they came from), whichever way it arrived, until the owner opts in to sharing it
+  with an AI (step 8). It may not write those fields either: `ownerOnlyFields` names them and
+  the server answers 403 with scope `cardio:intensity`, an action only an owner session holds.
+- The activity factor of the energy estimate counts days with a finished lift or cardio
+  session, so a lift and a run on one day are one day.
 - `GET /v1/whoop/workouts?from&to` (owner session only, like every WHOOP route) fetches the
   scored workouts around a date range on demand and returns only the sport name, start, end,
   strain, average and max heart rate and seconds per zone. Nothing of it is stored on the
   server; an unscored workout reports nothing, and zones are null unless all six are present.
 - App import (`app/src/features/health/cardio-import.ts`), run inside the Apple Health pass. It
   reads running, cycling and swimming workouts of the last 42 days from every source but this
-  app, and creates each once (a row known to the replica, live or deleted, is not queued again).
+  app, and creates each once (a row known to the replica, live or deleted, is not queued again;
+  nothing is created while the replica is being refilled). The same activity written by two
+  devices is one session: the copy with a distance is kept, or lends its distance.
   Intensity, in order: the WHOOP workout with the greatest overlap (asked for sessions of the
   last 3 days on every pass, older ones once per launch, at most 31 days back); else heart-rate
   samples in Health from one source (WHOOP's if it wrote any, else the one with the most),
-  counted against the profile's max heart rate, read once per launch per session; else the
-  session keeps no intensity data. Without a max heart rate the heart rates are kept and zones
-  are not guessed. A later WHOOP score replaces counted zones. Nothing is deleted by the import:
+  counted against the profile's max heart rate, read on every pass for a session of the last 3
+  days and once per launch for an older one; else the session keeps no intensity data. Without
+  a max heart rate the heart rates are kept and zones are not guessed until one is entered. A
+  later WHOOP score replaces counted zones. After WHOOP cannot be asked it is left alone for
+  ten minutes. Nothing is deleted by the import:
   a workout removed in Health stays until it is deleted in the app.
 - The Health permission sheet now also asks to read workouts and heart rate. A phone that turned
   Health on earlier reads no cardio until "Import runs, rides and swims" asks again
   (`HealthState.cardio`). The changed usage text needs a new native build.
 - App screens (`app/src/features/cardio/`): the Cardio list (from Today and Progress), a session
-  screen that says where each number came from or that there is none, an effort rating (0 to
+  screen that says where each number came from or that there is none (and that counted zone
+  times are too low when samples cover under 90% of the session), an effort rating (0 to
   10), and "Log gym cardio": machine, minutes and the settings entered. The form previews the
   ACSM estimate with its low-confidence reason, uses the 7-day average weight, and records no
   calorie figure where no equation applies or no recent weigh-in exists. Distance and speed

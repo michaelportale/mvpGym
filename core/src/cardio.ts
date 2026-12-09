@@ -59,9 +59,10 @@ export function hrMaxOf(
 }
 
 /**
- * Zone floors as a share of max heart rate: zone 0 is below 50%, zone 5 from 90%. These are the
- * wearable's own zones [F WHOOP], used for the fallback too so a zone means one thing whatever
- * its source.
+ * Zone floors for zones counted from heart-rate samples, as a share of max heart rate: zone 0
+ * is below 50%, zone 5 from 90%. An assumption [H]: the cutoffs are not verified, and whether
+ * the wearable's own zones use the same method (it may use heart-rate reserve) is unconfirmed,
+ * so counted zones and wearable zones are not known to be comparable.
  */
 export const ZONE_FLOORS = [0.5, 0.6, 0.7, 0.8, 0.9] as const
 /** A heart-rate sample counts until the next one, for at most this long. [H] */
@@ -124,20 +125,34 @@ export function hrSummary(
   }
 }
 
-/** An overlap under this share of the shorter of the two is a different activity. [H] */
+/**
+ * Two records are the same activity when they overlap for at least this share of the longer of
+ * the two. Measured against the longer one, so a three-hour record that merely contains a
+ * 40-minute run is not that run. [H]
+ */
 export const MIN_OVERLAP_SHARE = 0.5
 
-/** The index of the candidate that overlaps the session most, or null when none overlaps enough. */
+/** Milliseconds two windows share, or 0 when they are not the same activity. */
+function sharedMs(a: TimeWindow, b: TimeWindow): number {
+  const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start)
+  const longer = Math.max(a.end - a.start, b.end - b.start)
+  return overlap > 0 && overlap >= longer * MIN_OVERLAP_SHARE ? overlap : 0
+}
+
+/** True when two records cover the same activity (the same run written by two devices). */
+export function sameActivity(a: TimeWindow, b: TimeWindow): boolean {
+  return sharedMs(a, b) > 0
+}
+
+/** The index of the candidate that overlaps the session most, or null when none is the same activity. */
 export function bestOverlap(session: TimeWindow, candidates: readonly TimeWindow[]): number | null {
   let best: number | null = null
   let bestMs = 0
   candidates.forEach((candidate, index) => {
-    const overlap = Math.min(session.end, candidate.end) - Math.max(session.start, candidate.start)
-    const shorter = Math.min(session.end - session.start, candidate.end - candidate.start)
-    if (overlap <= 0 || shorter <= 0 || overlap < shorter * MIN_OVERLAP_SHARE) return
-    if (overlap > bestMs) {
+    const shared = sharedMs(session, candidate)
+    if (shared > bestMs) {
       best = index
-      bestMs = overlap
+      bestMs = shared
     }
   })
   return best

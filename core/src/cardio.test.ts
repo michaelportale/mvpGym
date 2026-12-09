@@ -5,6 +5,7 @@ import {
   healthCardioId,
   hrMaxOf,
   hrSummary,
+  sameActivity,
   treadmillGait,
   ZONE_FLOORS,
   zoneSeconds,
@@ -94,12 +95,21 @@ describe('joining a session to the workout that overlaps it most', () => {
     expect(bestOverlap(run, candidates)).toBe(1)
   })
 
-  it('joins nothing when the overlap is under half of the shorter of the two', () => {
+  it('joins nothing when the overlap is under half of either of the two', () => {
     expect(bestOverlap(run, [{ start: T0 + 35 * MIN, end: T0 + 95 * MIN }])).toBeNull()
     expect(bestOverlap(run, [{ start: T0 + 60 * MIN, end: T0 + 90 * MIN }])).toBeNull()
     expect(bestOverlap(run, [])).toBeNull()
-    // A short workout wholly inside a long session still joins.
-    expect(bestOverlap(run, [{ start: T0 + 5 * MIN, end: T0 + 15 * MIN }])).toBe(0)
+    // A three-hour activity that contains the run is not the run: its zones would be read as
+    // the run's. Nor is a ten-minute one inside it.
+    expect(bestOverlap(run, [{ start: T0 - 60 * MIN, end: T0 + 120 * MIN }])).toBeNull()
+    expect(bestOverlap(run, [{ start: T0 + 5 * MIN, end: T0 + 15 * MIN }])).toBeNull()
+    expect(bestOverlap(run, [{ start: T0 + 5 * MIN, end: T0 + 45 * MIN }])).toBe(0)
+  })
+
+  it('tells one activity recorded twice from two activities', () => {
+    expect(sameActivity(run, { start: T0 + MIN, end: T0 + 41 * MIN })).toBe(true)
+    expect(sameActivity(run, { start: T0 + 30 * MIN, end: T0 + 70 * MIN })).toBe(false)
+    expect(sameActivity(run, { start: T0 + 40 * MIN, end: T0 + 80 * MIN })).toBe(false)
   })
 })
 

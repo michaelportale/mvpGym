@@ -1,5 +1,6 @@
 import {
   ARCHIVE_TABLES,
+  CARDIO_INTENSITY_FIELDS,
   FIELD_SCOPES,
   MAX_REASON_LENGTH,
   SYNCED_TABLES,
@@ -137,7 +138,11 @@ function mutationDescription(name: string, scope: string): string {
   const fields = Object.entries(FIELD_SCOPES[name] ?? {}).map(
     ([field, fieldScope]) => ` A patch that changes \`${field}\` also needs \`${fieldScope}\`.`,
   )
-  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}`
+  const ownerOnly =
+    name === 'logCardioSession' || name === 'updateCardioSession'
+      ? ` The heart-rate fields (${CARDIO_INTENSITY_FIELDS.join(', ')}) can be written only from the owner's own session; an agent token reads them as null.`
+      : ''
+  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}${ownerOnly}`
 }
 
 function stringLiteral(name: string): Schema {

@@ -95,7 +95,14 @@ describe('cardio list and session lines (step 5d)', () => {
     expect(lines({ avgHr: 150, maxHr: 170, zoneS: [0, 0, 600, 1200, 600, 0] })).toEqual([
       'Heart rate: average 150, max 170 bpm',
       'Time in zones: zone 2 10 min, zone 3 20 min, zone 4 10 min',
-      'Zones are counted from heart rate in Apple Health against your max heart rate.',
+      'Zones are counted from heart rate in Apple Health against your max heart rate (estimated from your age unless you entered one).',
+    ])
+    // Samples that cover half the session give zone times that are too low: say so.
+    expect(lines({ avgHr: 150, maxHr: 170, zoneS: [0, 0, 300, 600, 300, 0] })).toEqual([
+      'Heart rate: average 150, max 170 bpm',
+      'Time in zones: zone 2 5 min, zone 3 10 min, zone 4 5 min',
+      'Heart rate covers only 20 of 42 min, so these zone times are too low.',
+      'Zones are counted from heart rate in Apple Health against your max heart rate (estimated from your age unless you entered one).',
     ])
     expect(lines({ avgHr: 150, maxHr: 170 })).toEqual([
       'Heart rate: average 150, max 170 bpm',

@@ -288,12 +288,16 @@ export function energyView(input: EnergyInput): EnergyView {
   if (profile.heightCm === null) missing.push('heightCm')
   if (weightKg === null) missing.push('weight')
 
-  const recent = workouts.filter(({ endedAt }) => {
-    if (endedAt === null) return false
+  // Days with a finished session, not sessions: the factor's bands are in days a week, and a
+  // lift and a run on one day are one day.
+  const trained = new Set<number>()
+  for (const { endedAt } of workouts) {
+    if (endedAt === null) continue
     const index = dayIndex(localDate(endedAt, offsetMinutesOf(endedAt) ?? 0))
-    return index !== null && index > todayIndex - ACTIVITY_WINDOW_DAYS && index <= todayIndex
-  })
-  const sessionsPerWeek = recent.length / (ACTIVITY_WINDOW_DAYS / 7)
+    if (index !== null && index > todayIndex - ACTIVITY_WINDOW_DAYS && index <= todayIndex)
+      trained.add(index)
+  }
+  const sessionsPerWeek = trained.size / (ACTIVITY_WINDOW_DAYS / 7)
   const seed = weightKg === null ? null : seedTdee(profile, weightKg, sessionsPerWeek, today)
   const fromLogs = adaptiveTdee(
     nutritionDays.map(({ day, totals }) => ({ day, kcal: totals?.kcal ?? null })),

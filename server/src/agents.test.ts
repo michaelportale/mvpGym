@@ -463,11 +463,45 @@ describe('F8 scoped agent tokens', () => {
       strain: null,
       intensitySource: null,
     })
-    expect(shown).toMatchObject(own)
+    // Heart rate counted from Apple Health is usually the wearable's too: hidden alike.
+    expect(shown).toMatchObject({
+      distanceM: 8000,
+      avgHr: null,
+      zoneS: null,
+      intensitySource: null,
+    })
     // An agent's edit of the session it sees does not wipe what it could not see.
     expect(
       (await mutate(agent.token, 'updateCardioSession', { id: worn.id, patch: { rpe: 6 } })).status,
     ).toBe(200)
+    expect((await pulled(alice))[0]).toMatchObject({ ...worn, rpe: 6 })
+    // What it cannot read it cannot write: not change, not wipe, not invent on a new session.
+    const refused = { status: 403, body: { error: 'forbidden', scope: 'cardio:intensity' } }
+    for (const patch of [{ avgHr: 120 }, { strain: 3 }, { intensitySource: null, zoneS: null }])
+      expect(await mutate(agent.token, 'updateCardioSession', { id: worn.id, patch })).toEqual(
+        refused,
+      )
+    const plain = {
+      id: '019adc00-0000-7000-8000-00000000b003',
+      source: 'manual',
+      sport: 'run',
+      startedAt: '2026-11-23T07:00:00Z',
+      endedAt: '2026-11-23T07:40:00Z',
+      durationS: 2400,
+    }
+    expect(
+      await mutate(agent.token, 'logCardioSession', {
+        ...plain,
+        avgHr: 150,
+        intensitySource: 'whoop',
+      }),
+    ).toEqual(refused)
+    // Nulls are what the form sends for "nothing": allowed.
+    expect(
+      (await mutate(agent.token, 'logCardioSession', { ...plain, avgHr: null, zoneS: null }))
+        .status,
+    ).toBe(200)
+    expect((await mutate(alice, 'deleteCardioSession', { id: plain.id })).status).toBe(200)
     expect((await pulled(alice))[0]).toMatchObject({ ...worn, rpe: 6 })
     for (const { id } of [worn, own])
       expect((await mutate(alice, 'deleteCardioSession', { id })).status).toBe(200)

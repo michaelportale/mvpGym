@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Step 5 review fixes
+
+Agent tokens can no longer write the heart-rate fields they cannot read, and heart rate counted from Apple Health is hidden from them like the wearable's. A wearable workout joins a session only when the two overlap for half of the longer one. One activity written to Health by two devices is one session. Zones are counted once a max heart rate is entered. The energy estimate counts days trained, not sessions. Counted zones are labelled as an assumption.
+
 ## 2026-12-09 — Cardio screens and gym cardio log (step 5d)
 
 Cardio list, session detail with effort rating and delete, and a gym cardio form for treadmill, bike and stair climber. Calories are the ACSM estimate from the settings entered, shown with a low-confidence reason above 10% incline; a bike without watts and a stair climber get no figure.

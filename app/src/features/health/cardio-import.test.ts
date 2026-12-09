@@ -49,7 +49,7 @@ function setup(profile: { maxHr: number | null; birthYear: number | null } | nul
     profile === null ? onDb() : withSettings(onDb(), { profile: { ...blank, ...profile } })
   const port = createFakeHealth()
   const whoop: { workouts: WhoopWorkout[] | null; asked: string[] } = { workouts: null, asked: [] }
-  const state = { live: true }
+  const state = { live: true, complete: true, now: NOW }
   const importer = createCardioImporter({
     port,
     sync: {
@@ -60,8 +60,9 @@ function setup(profile: { maxHr: number | null; birthYear: number | null } | nul
       whoop.asked.push(`${from}..${to}`)
       return whoop.workouts
     },
-    nowMs: () => NOW,
+    nowMs: () => state.now,
     offsetMinutes: () => 60,
+    replicaComplete: () => state.complete,
   })
   const rows = () =>
     session.engine
@@ -195,9 +196,126 @@ describe('cardio import from Apple Health (step 5c)', () => {
     expect(port.heartRateReads).toEqual([
       `${new Date(START).toISOString()}..${new Date(START + 40 * MIN).toISOString()}`,
     ])
-    // Tried once per launch, not on every pass.
+    // Counted: not read again.
     await pass()
     expect(port.heartRateReads).toHaveLength(1)
+  })
+
+  it('reads heart rate again for a recent session with none yet, and once for an old one', async () => {
+    const { port, rows, pass } = setup({ maxHr: 190, birthYear: 1990 })
+    port.cardio.push(
+      run(1),
+      run(2, { startedAt: '2026-11-20T07:00:00.000Z', endedAt: '2026-11-20T07:40:00.000Z' }),
+    )
+    await pass()
+    await pass()
+    // The wearable may write its samples to Health hours after the run.
+    expect(port.heartRateReads.filter((r) => r.startsWith('2026-12-04'))).toHaveLength(2)
+    expect(port.heartRateReads.filter((r) => r.startsWith('2026-11-20'))).toHaveLength(1)
+    port.heartRates.push(...beats(135, 40))
+    await pass()
+    expect(rows()[1]).toMatchObject({ intensitySource: 'health-hr', avgHr: 135 })
+  })
+
+  it('one run written to Health by two devices is one session, with the distance either has', async () => {
+    const garmin = run(1)
+    const worn = run(2, {
+      startedAt: new Date(START + MIN).toISOString(),
+      endedAt: new Date(START + 41 * MIN).toISOString(),
+      distanceM: null,
+      sourceBundle: 'com.whoop.iphone',
+    })
+    const both = setup()
+    both.port.cardio.push(worn, garmin)
+    await both.pass()
+    expect(both.rows()).toEqual([expect.objectContaining({ externalId: uuid(1), distanceM: 8012 })])
+
+    // The wearable's copy arrived first and was imported; the watch's copy adds its distance.
+    const later = setup()
+    later.port.cardio.push(worn)
+    await later.pass()
+    later.port.cardio.push(garmin)
+    await later.pass()
+    expect(later.rows()).toEqual([
+      expect.objectContaining({ externalId: uuid(2), distanceM: 8012 }),
+    ])
+    // A ride at the same time is another activity, and so is a second run later that day.
+    const apart = setup()
+    apart.port.cardio.push(
+      garmin,
+      run(3, { kind: 'ride' }),
+      run(4, { startedAt: '2026-12-04T17:00:00.000Z', endedAt: '2026-12-04T17:30:00.000Z' }),
+    )
+    await apart.pass()
+    expect(apart.rows()).toHaveLength(3)
+  })
+
+  it('creates nothing while the local copy is being refilled, since a deleted session looks new', async () => {
+    const { port, state, rows, pass } = setup({ maxHr: 190, birthYear: 1990 })
+    port.cardio.push(run(1))
+    await pass()
+    port.cardio.push(
+      run(2, { startedAt: '2026-12-05T07:00:00.000Z', endedAt: '2026-12-05T07:30:00.000Z' }),
+    )
+    port.heartRates.push(...beats(135, 40))
+    state.complete = false
+    await pass()
+    expect(rows()).toHaveLength(1)
+    // What is already here still gets its heart rate.
+    expect(rows()[0]?.intensitySource).toBe('health-hr')
+    state.complete = true
+    await pass()
+    expect(rows()).toHaveLength(2)
+  })
+
+  it('counts zones once a max heart rate exists for a session that had none', async () => {
+    const { session, port, rows, pass } = setup({ maxHr: null, birthYear: null })
+    port.cardio.push(run(1))
+    port.heartRates.push(...beats(135, 40))
+    await pass()
+    expect(rows()[0]).toMatchObject({ intensitySource: 'health-hr', avgHr: 135, zoneS: null })
+    const settings = session.engine.view().list('settings')[0]
+    expect(settings).toBeDefined()
+    session.engine.mutate('updateSettings', {
+      id: String(settings?.id),
+      patch: {
+        profile: {
+          sex: null,
+          heightCm: null,
+          injuryLast12Months: null,
+          restartingRunning: null,
+          birthYear: null,
+          maxHr: 190,
+        },
+      },
+    })
+    await pass()
+    expect(rows()[0]?.zoneS).toEqual([0, 0, 0, 2400, 0, 0])
+    const reads = port.heartRateReads.length
+    await pass()
+    expect(port.heartRateReads).toHaveLength(reads)
+  })
+
+  it('asks WHOOP for at most 31 days, whatever the sessions span', async () => {
+    const { port, whoop, pass } = setup()
+    // Started the UTC day before the 30-day line and ended after it.
+    port.cardio.push(
+      run(1, { startedAt: '2026-11-04T23:50:00.000Z', endedAt: '2026-11-06T00:20:00.000Z' }),
+      run(2),
+    )
+    await pass()
+    expect(whoop.asked).toEqual(['2026-11-05..2026-12-04'])
+  })
+
+  it('does not ask WHOOP again for ten minutes after it could not be asked', async () => {
+    const { port, whoop, state, pass } = setup()
+    port.cardio.push(run(1))
+    await pass()
+    await pass()
+    expect(whoop.asked).toHaveLength(1)
+    state.now += 11 * MIN
+    await pass()
+    expect(whoop.asked).toHaveLength(2)
   })
 
   it('uses the estimate 208 - 0.7 x age without a measured max, and no zones without either', async () => {
@@ -301,6 +419,10 @@ describe('WHOOP workouts as the server sends them', () => {
         ],
       }),
     ).toEqual([good, { ...good, zoneS: null, strain: null }])
+    // A heart rate no one has is "not recorded", not a number.
+    expect(parseWhoopWorkouts({ workouts: [{ ...good, avgHr: 0, maxHr: 400 }] })).toEqual([
+      { ...good, avgHr: null, maxHr: null },
+    ])
     expect(parseWhoopWorkouts(null)).toEqual([])
   })
 })
@@ -324,7 +446,13 @@ describe('cardio import inside the Health pass', () => {
       unit: () => 'kg',
       newId,
       replicaComplete: () => true,
-      cardio: createCardioImporter({ port, sync, whoopWorkouts: async () => null, ...clock }),
+      cardio: createCardioImporter({
+        port,
+        sync,
+        whoopWorkouts: async () => null,
+        replicaComplete: () => true,
+        ...clock,
+      }),
     })
     const sessions = () => session.engine.view().list('cardio_sessions')
     return { port, store, health, sessions }

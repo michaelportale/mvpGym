@@ -239,6 +239,7 @@ export function appHealth(host: EngineHost): HealthEngine | null {
                 },
                 nowMs: () => Date.now(),
                 offsetMinutes: () => -new Date().getTimezoneOffset(),
+                replicaComplete: host.replicaComplete,
               }),
             }),
     }

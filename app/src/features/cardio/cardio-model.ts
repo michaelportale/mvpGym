@@ -20,6 +20,8 @@ import { dayWords } from '../goals/goals-model.ts'
 export type CardioSession = ReturnType<typeof cardioSessionRow.parse>
 
 const KM_PER_MILE = 1.609344
+/** Below this share of the session, counted zone times are said to be too low. [H] */
+const ZONE_COVERAGE_MIN = 0.9
 const SPORT_NAME: Readonly<Record<CardioSport, string>> = {
   run: 'Run',
   walk: 'Walk',
@@ -167,13 +169,22 @@ export function sessionLines(session: CardioSession, unit: Unit): string[] {
   if (session.strain !== null) lines.push(`Strain ${session.strain.toFixed(1)}`)
   if (session.intensitySource === 'whoop')
     lines.push('Heart rate, zones and strain are from WHOOP.')
-  else if (session.intensitySource === 'health-hr')
-    lines.push(
-      session.zoneS === null
-        ? 'No zones: add your birth year or max heart rate in Goals, About you.'
-        : 'Zones are counted from heart rate in Apple Health against your max heart rate.',
-    )
-  else if (session.source === 'health') lines.push('No heart-rate data for this session.')
+  else if (session.intensitySource === 'health-hr') {
+    if (session.zoneS === null)
+      lines.push('No zones: add your birth year or max heart rate in Goals, About you.')
+    else {
+      // Counted zones can only cover the minutes that have samples.
+      const covered = session.zoneS.reduce((sum, seconds) => sum + seconds, 0)
+      const elapsed = (Date.parse(session.endedAt) - Date.parse(session.startedAt)) / 1000
+      if (covered < elapsed * ZONE_COVERAGE_MIN)
+        lines.push(
+          `Heart rate covers only ${Math.round(covered / 60)} of ${Math.round(elapsed / 60)} min, so these zone times are too low.`,
+        )
+      lines.push(
+        'Zones are counted from heart rate in Apple Health against your max heart rate (estimated from your age unless you entered one).',
+      )
+    }
+  } else if (session.source === 'health') lines.push('No heart-rate data for this session.')
   if (session.kcal !== null) {
     const settingsNow = settingsOf(session, 1)
     const reason = settingsNow === null ? null : (acsmNetKcal(settingsNow)?.reason ?? null)

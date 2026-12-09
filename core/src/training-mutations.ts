@@ -84,6 +84,34 @@ export function fieldScopes(name: string, args: unknown): TrainingWriteScope[] {
   return [...needed]
 }
 
+/**
+ * Heart-rate data on a cardio session. An agent token never receives it (the pull feed blanks
+ * it) and so may not write it either: not change it, not wipe it, not put its own numbers
+ * under the wearable's name.
+ */
+export const CARDIO_INTENSITY_FIELDS = [
+  'avgHr',
+  'maxHr',
+  'zoneS',
+  'strain',
+  'intensitySource',
+] as const
+
+/**
+ * The owner-only fields a mutation's arguments would write. A patch writes every field it
+ * names, a null included; a new session writes only the ones it gives a value.
+ */
+export function ownerOnlyFields(name: string, args: unknown): string[] {
+  const patching = name === 'updateCardioSession'
+  if (!patching && name !== 'logCardioSession') return []
+  const source = patching ? (args as { patch?: unknown } | null | undefined)?.patch : args
+  if (typeof source !== 'object' || source === null) return []
+  const given = source as Record<string, unknown>
+  return CARDIO_INTENSITY_FIELDS.filter(
+    (field) => Object.hasOwn(given, field) && (patching || (given[field] ?? null) !== null),
+  )
+}
+
 export interface TrainingTx {
   /** The transaction's clock, an ISO timestamp chosen by the store. */
   readonly now: string

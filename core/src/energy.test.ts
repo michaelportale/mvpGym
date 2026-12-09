@@ -255,6 +255,11 @@ describe('energy view', () => {
     expect(view.lowCarb).toBeNull()
   })
 
+  it('counts days trained, not sessions: a lift and a run on one day are one day', () => {
+    const doubled = [...workouts, ...workouts]
+    expect(energyView({ ...base, workouts: doubled }).tdee).toEqual(energyView(base).tdee)
+  })
+
   it('switches to the adaptive estimate once 14 days are logged', () => {
     // 0.6 kg over 17 days is 272 kcal a day.
     expect(energyView({ ...base, nutritionDays: logged(1800) }).tdee).toEqual({

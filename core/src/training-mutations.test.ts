@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   fieldScopes,
+  ownerOnlyFields,
   type TrainingRow,
   type TrainingTable,
   type TrainingTx,
@@ -566,5 +567,22 @@ describe('set inputs', () => {
       expect(fields?.parentId?.description, name).toMatch(/drop or burst.*invalid_parent/s)
       expect(fields?.kind?.description, name).toContain('parentId')
     }
+  })
+})
+
+describe('fields only the owner may write', () => {
+  it('names the heart-rate fields a cardio mutation would set', () => {
+    expect(ownerOnlyFields('updateCardioSession', { id: 'x', patch: { rpe: 5 } })).toEqual([])
+    expect(
+      ownerOnlyFields('updateCardioSession', { id: 'x', patch: { avgHr: null, strain: 3 } }),
+    ).toEqual(['avgHr', 'strain'])
+    // On a new session a null is "nothing recorded", which anyone may say.
+    expect(ownerOnlyFields('logCardioSession', { avgHr: null, zoneS: null })).toEqual([])
+    expect(ownerOnlyFields('logCardioSession', { avgHr: 150, intensitySource: 'whoop' })).toEqual([
+      'avgHr',
+      'intensitySource',
+    ])
+    expect(ownerOnlyFields('updateWorkout', { id: 'x', patch: { avgHr: 1 } })).toEqual([])
+    expect(ownerOnlyFields('updateCardioSession', null)).toEqual([])
   })
 })
