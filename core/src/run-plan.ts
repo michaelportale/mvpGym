@@ -127,7 +127,11 @@ export function leadTime(currentKm: number, targetKm: number, taperWeeks: number
 
 export type RunPhase = 'base' | 'build' | 'peak' | 'taper'
 
-/** Why a plan version was made. `finish-only` is the too-close choice that keeps the date. */
+/**
+ * Why a plan version was made. `finish-only` is the too-close choice that keeps the date.
+ * `skipped` is the same weeks again, written when the owner carries on past missed training,
+ * so the miss is on record and stops being asked about.
+ */
 export const PLAN_REASONS = [
   'created',
   'date-changed',
@@ -135,6 +139,7 @@ export const PLAN_REASONS = [
   'extended',
   'restarted',
   'finish-only',
+  'skipped',
 ] as const
 export const PLAN_FLAGS = ['runs-capped', 'under-two-runs', 'marathon-volume-low'] as const
 
@@ -434,6 +439,13 @@ function planEvent(
   )
     flags.add('marathon-volume-low')
   return { status: 'planned', weeks, flags: [...flags], lead }
+}
+
+/** Whether the planner has a rule for this goal kind: the base, or a run event with a distance. */
+export function canPlanRuns(kindId: string): boolean {
+  if (kindId === 'base') return true
+  const kind = EVENT_KINDS.find((k) => k.id === kindId)
+  return kind !== undefined && targetLongOf(kind) !== null
 }
 
 /** The plan for a base goal or a run event, from where the owner is now. */

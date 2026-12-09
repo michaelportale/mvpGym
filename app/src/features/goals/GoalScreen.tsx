@@ -4,7 +4,10 @@ import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
+import { deviceOffset } from '../../time-words.ts'
 import { Button, Card, Chip, confirm, Screen, Text, TextField, useLatest } from '../../ui/index.ts'
+import { replanForGoal } from '../running/run-plan-model.ts'
+import { useHomeCtx } from '../today/use-today.ts'
 import { newRowId } from '../train/use-train.ts'
 import {
   addableKinds,
@@ -30,6 +33,8 @@ export function GoalScreen({ goalId }: { goalId: string | null }) {
   const nav = useNav()
   const announcer = useAnnouncer()
   const haptics = useHaptics()
+  const home = useHomeCtx()
+  const runCtx = { ...home, offsetMinutes: deviceOffset() }
   const existing = goalId === null ? undefined : goalsOf(view).find((goal) => goal.id === goalId)
   // The kinds on offer are fixed when the screen opens, so saving does not reshuffle them.
   const [kinds] = useState(() =>
@@ -59,7 +64,10 @@ export function GoalScreen({ goalId }: { goalId: string | null }) {
       haptics.play('write-failed')
       return fail('Could not save on this phone. Try again.')
     }
-    announcer.success('Goal saved')
+    // A changed date or kind plans again and keeps the previous version. A date that is now too
+    // close stores nothing; the plan screen then shows the options.
+    const replanned = replanForGoal(host.engine, runCtx, result.id, { newId: newRowId })
+    announcer.success(replanned.status === 'saved' ? 'Goal saved and plan rebuilt' : 'Goal saved')
     nav.pop()
   }
 

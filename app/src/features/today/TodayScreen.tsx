@@ -10,6 +10,7 @@ import { CardioScreen } from '../cardio/CardioScreen.tsx'
 import { FriendsScreen } from '../friends/FriendsScreen.tsx'
 import { type FriendEntry, friendActivity, listFriends } from '../friends/friends-model.ts'
 import { EffortTodayCard } from '../load/EffortTodayCard.tsx'
+import { RunsTodayCard } from '../running/RunsTodayCard.tsx'
 import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from '../train/clock.ts'
 import type { StartOutcome } from '../train/session-model.ts'
@@ -130,6 +131,7 @@ export function TodayScreen() {
       <WeighInCard ctx={ctx} />
       <NutritionTodayCard today={ctx.today} />
       <GoalsTodayCard nowIso={ctx.nowIso} />
+      <RunsTodayCard />
       <ListRow
         title="Cardio"
         detail="Log a gym machine session, or see your runs, rides and swims"

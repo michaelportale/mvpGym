@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Running plan in the app (step 7d)
+
+Plan tab: a Running card per base or event goal, and a plan screen that makes the plan, lists its weeks and places this week's runs around the lifting days. Today shows the runs still to do. Too-close races get finish-only, shorter or later; missed training gets carry on, rebuild, move later or start over. A changed race date plans again and keeps the previous version. Fixed the scheduler's tie-break, which used the calendar day instead of the day's place in the week.
+
 ## 2026-12-09 — Plan versions table (step 7c)
 
 Contract v11, schema v9: `plan_versions` stores each version of a running plan as made, with `createPlanVersion` and `deletePlanVersion`. The row schema refuses any plan with a run over 110% of the longest run of the prior 30 days, or a week with no strength session. Migration v9 only creates the empty table.

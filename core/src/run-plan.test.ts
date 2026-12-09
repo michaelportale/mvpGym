@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canPlanRuns,
   growthFlag,
   leadTime,
   longRunCapKm,
@@ -274,6 +275,15 @@ describe('a race date that is too close (D41)', () => {
     expect(planRuns(event('marathon', -3))).toEqual({ status: 'past' })
     expect(planRuns(event('ironman', 30))).toEqual({ status: 'unsupported', reason: 'no-rule' })
     expect(planRuns(event('ultra', 30))).toEqual({ status: 'unsupported', reason: 'no-rule' })
+  })
+})
+
+describe('which kinds can be planned', () => {
+  it('is the base and run events with a distance, not triathlon or ultra', () => {
+    expect(['base', '5k', '10k', 'half', 'marathon'].map(canPlanRuns)).toEqual(Array(5).fill(true))
+    expect(['ultra', 'tri-sprint', 'lose', 'nothing'].map(canPlanRuns)).toEqual(
+      Array(4).fill(false),
+    )
   })
 })
 

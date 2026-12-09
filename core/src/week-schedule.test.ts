@@ -136,6 +136,15 @@ describe('placing a week of runs around fixed lifting days', () => {
     expect(result.placed).toHaveLength(3)
   })
 
+  it('breaks a tie by putting the long run late in the week, whatever day the week starts', () => {
+    for (const start of [MON, addDays(MON, -1), addDays(MON, 3)]) {
+      const result = scheduleWeek({ weekStart: start, lifts: [], sessions: [{ kind: 'long' }] })
+      expect(result.placed[0]?.day).toBe(addDays(start, 6))
+      const easy = scheduleWeek({ weekStart: start, lifts: [], sessions: [{ kind: 'easy' }] })
+      expect(easy.placed[0]?.day).toBe(start)
+    }
+  })
+
   it('is deterministic', () => {
     const input = {
       weekStart: MON,

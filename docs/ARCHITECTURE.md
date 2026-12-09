@@ -334,6 +334,19 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   `body:read`, written under `body:write`, like goals. Migration v9 only creates the empty
   table and writes nothing to the change feed. As with every new table, a build from before
   contract v11 stops pulling once it meets a plan version.
+- App (`features/running/`): `run-plan-model.ts` reads runs from `cardio_sessions`, asks the
+  planner and stores the result with `createPlanVersion`. Plan tab has a Running card per base
+  or event goal; the plan screen makes the plan (runs a week; a starting long run and weekly
+  distance only when there is no run in 30 days), lists every week, and shows this week's
+  runs placed around the lifting plan's days with the scheduler's notes. Today shows the same
+  runs. A shown run is also held to 110% of the longest run actually logged in the last 30
+  days, so the hard rule holds against real training and not only inside the plan.
+- A race that is too close shows three choices and stores nothing until one is taken:
+  finish only (`cause: 'finish-only'`), a shorter event, or a later date (the last two open
+  the goal). Saving a goal with a new date or kind plans again (`date-changed`) and keeps the
+  old version. After missed training the screen offers: carry on (`skipped`, the same weeks
+  stored again so the miss is on record), rebuild to the same date, move the race later, or
+  start over (`restarted`, slower growth). Nothing here writes to routines or the lifting plan.
 
 ## Mutations and sync
 

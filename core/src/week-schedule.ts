@@ -103,6 +103,7 @@ function cost(
   days: readonly number[],
   kinds: readonly SessionKind[],
   lifts: ReadonlyMap<number, boolean>,
+  first: number,
 ): number {
   let total = 0
   for (let i = 0; i < days.length; i++) {
@@ -122,7 +123,7 @@ function cost(
         total += isKey(kind) && isKey(kinds[j] ?? 'easy') ? COST.keyRunsAdjacent : COST.consecutive
     }
     // Ties: the long run late in the week, everything else early.
-    total += (kind === 'long' ? 6 - (day % 7) : day % 7) * 0.001
+    total += (kind === 'long' ? 6 - (day - first) : day - first) * 0.001
   }
   return total
 }
@@ -154,7 +155,7 @@ export function scheduleWeek(input: {
   const pick: number[] = []
   const search = (i: number) => {
     if (i === runs.length) {
-      const c = cost(pick, runs, lifts)
+      const c = cost(pick, runs, lifts, first)
       if (c < bestCost - 1e-9) {
         bestCost = c
         best = [...pick]
@@ -174,7 +175,7 @@ export function scheduleWeek(input: {
     let bestDay = days[0] ?? open
     let least = Number.POSITIVE_INFINITY
     for (const day of days) {
-      const c = cost([...chosen, day], [...kinds, kind], lifts)
+      const c = cost([...chosen, day], [...kinds, kind], lifts, first)
       if (c < least - 1e-9) {
         least = c
         bestDay = day
