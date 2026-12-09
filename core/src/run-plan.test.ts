@@ -370,9 +370,9 @@ describe('the 110% rule over every plan the planner can make', () => {
 describe('which kinds can be planned', () => {
   it('is the base and run events with a distance, not triathlon or ultra', () => {
     expect(['base', '5k', '10k', 'half', 'marathon'].map(canPlanRuns)).toEqual(Array(5).fill(true))
-    expect(['ultra', 'tri-sprint', 'lose', 'nothing'].map(canPlanRuns)).toEqual(
-      Array(4).fill(false),
-    )
+    expect(
+      ['ultra', 'tri-sprint', 'cycling-event', 'swim-event', 'lose', 'nothing'].map(canPlanRuns),
+    ).toEqual(Array(6).fill(false))
   })
 })
 

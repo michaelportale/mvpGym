@@ -23,6 +23,8 @@ describe('goal-kind registry', () => {
       'tri-olympic',
       'tri-703',
       'ironman',
+      'cycling-event',
+      'swim-event',
     ])
     expect(GOAL_KINDS).toHaveLength(BODY_KINDS.length + 1 + EVENT_KINDS.length)
     expect(new Set(GOAL_KINDS.map((kind) => kind.id)).size).toBe(GOAL_KINDS.length)
@@ -82,6 +84,27 @@ describe('goal-kind registry', () => {
     // Running events grow the long run by the 110% rule; a triathlon has no rule yet.
     expect(event('10k')?.leadTime).toBe('long-run-110')
     expect(event('tri-703')?.leadTime).toBeNull()
+  })
+
+  it('declares a cycling and a swim event with no invented rule (step 10c)', () => {
+    const cycling = EVENT_KINDS.find((kind) => kind.id === 'cycling-event')
+    const swim = EVENT_KINDS.find((kind) => kind.id === 'swim-event')
+    expect(cycling).toMatchObject({ family: 'event', name: 'Cycling event', sport: 'ride' })
+    expect(swim).toMatchObject({ family: 'event', name: 'Swim event', sport: 'swim' })
+    for (const kind of [cycling, swim]) {
+      // Part A names these kinds and gives no number for them: everything is unknown.
+      expect(kind).toMatchObject({
+        distanceKm: null,
+        taperDays: null,
+        minPeakLongKm: null,
+        leadTime: null,
+        requires: null,
+      })
+      // Nothing here may claim tested or observed evidence.
+      expect(kind?.citations.map((citation) => citation.tag)).toEqual(['H', 'H'])
+      expect(kind?.citations[0]?.text).toMatch(/unknown/)
+      expect(new Set(kind?.citations.map((citation) => citation.text)).size).toBe(2)
+    }
   })
 
   it('never drops strength to zero in any phase', () => {

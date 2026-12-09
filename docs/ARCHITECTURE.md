@@ -202,6 +202,12 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   one of them (the later push wins).
 - Compatibility: the pull feed is strict, so an app build from before contract v8 stops
   pulling once a goal or a profile answer exists. Ship the app with the server.
+- Contract v13 (schema unchanged, step 10c, D37) adds two event kinds to the registry: a
+  cycling event and a swim event. Part A names them and gives no number for them, so every rule
+  is null (no taper length, no long session, no lead time), their citations are tagged H, and
+  the planner answers "no plan for this kind of event yet", as it does for a triathlon. The goal
+  `kind` enum is two values wider and there is no migration. Compatibility: a build from before
+  v13 stops pulling once it meets a goal of a new kind. Ship the app with the server.
 
 ### Cardio (step 5)
 

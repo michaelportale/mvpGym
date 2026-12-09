@@ -68,9 +68,11 @@ export interface EventKind {
     | 'tri-olympic'
     | 'tri-703'
     | 'ironman'
+    | 'cycling-event'
+    | 'swim-event'
   family: 'event'
   name: string
-  sport: 'run' | 'triathlon'
+  sport: 'run' | 'triathlon' | 'ride' | 'swim'
   /** The race's running distance in km; null when it varies (ultra) or is not one run. */
   distanceKm: number | null
   /** Taper length in days; null when the evidence names none. */
@@ -247,6 +249,39 @@ function triathlon(
   }
 }
 
+/**
+ * A cycling or swim event (step 10c). Part A names the kind ("later cycling/swim") and gives no
+ * number for it, so every rule is null: no taper length, no long session, no lead time, and the
+ * planner builds nothing. The strength dose is the running one, kept as a product choice.
+ */
+function otherSport(id: EventKind['id'], name: string, sport: 'ride' | 'swim'): EventKind {
+  const what = name.toLowerCase()
+  return {
+    id,
+    family: 'event',
+    name,
+    sport,
+    distanceKm: null,
+    taperDays: null,
+    minPeakLongKm: null,
+    strength: STRENGTH_BY_PHASE,
+    leadTime: null,
+    requires: null,
+    citations: [
+      {
+        tag: 'H',
+        ref: 'none',
+        text: `No research behind this app covers a ${what}: its taper, longest session and build are unknown, so no plan is made for it.`,
+      },
+      {
+        tag: 'H',
+        ref: '03#14-18',
+        text: 'The strength sessions are the ones tested for running events, kept here as a product choice.',
+      },
+    ],
+  }
+}
+
 const SHORT = { min: 7, max: 10 }
 const MIDDLE = { min: 10, max: 14 }
 const LONG = { min: 14, max: 21 }
@@ -282,6 +317,8 @@ export const EVENT_KINDS: readonly EventKind[] = [
   ),
   triathlon('tri-703', 'Half Ironman (70.3)', LONG, taperLength('Taper 14 to 21 days for a 70.3.')),
   triathlon('ironman', 'Ironman', LONG, taperLength('Taper 14 to 21 days for an Ironman.')),
+  otherSport('cycling-event', 'Cycling event', 'ride'),
+  otherSport('swim-event', 'Swim event', 'swim'),
 ]
 
 export const GOAL_KINDS: readonly GoalKind[] = [...BODY_KINDS, BASE_KIND, ...EVENT_KINDS]
@@ -302,6 +339,8 @@ export const GOAL_KIND_IDS = [
   'tri-olympic',
   'tri-703',
   'ironman',
+  'cycling-event',
+  'swim-event',
 ] as const satisfies readonly GoalKindId[]
 
 export function goalKind(id: string): GoalKind | undefined {

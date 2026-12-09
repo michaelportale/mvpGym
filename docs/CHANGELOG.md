@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Cycling and swim event goals, as data (step 10c)
+
+Two goal kinds join the registry: "Cycling event" and "Swim event". The plan's evidence names them and gives no number for them, so they carry no taper length, no long session and no lead-time rule, and no plan is built for them; they are a dated goal with the usual strength sessions around it. Contract v13: the goal `kind` list is two values longer, with no migration. An app build from before v13 stops pulling once it meets one of these goals, so ship the app with the server.
+
 ## 2026-12-09 — Garmin Personal API client, not live (step 10b)
 
 `server/src/garmin.ts`: a client for Garmin's Personal API (official, owner-only, free since October 2026). It reads the key from `GARMIN_API_KEY` and the key's expiry date from `GARMIN_API_KEY_EXPIRES`, exchanges the key for a token and exchanges again before the 24 hours are up, warns inside 14 days of the key expiring, lists activities and summarises an activity's FIT file (own small zip reader, no new dependency). `scripts/garmin-check.ts` is the owner's first live call; it prints to the terminal and stores nothing.
