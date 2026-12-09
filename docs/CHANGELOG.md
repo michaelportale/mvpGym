@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Drafts follow the same rule (PR review)
+
+The review of the last two commits found one more way for a number to change meaning in place: a draft (a load typed and kept without logging) is shown and logged before the set's own load, and it survived both a station's convention change and a move to another station. 70 typed as a total could be logged as 70 per side. Both actions now drop the drafts of the sets they re-read; moving a block restores them on Undo.
+
+- Left: the strength trend's number carries no basis, so a per-side lift shows a plain kg figure on Progress and in the MCP trend.
+
 ## 2026-12-09 — Step 3 run in the simulator
 
 Steps 3a to 3e were driven on an iPhone 17 Pro simulator against a local server and a test account: two gyms, a station from the machine catalogue, a routine at that station, a convention edited mid-workout, a second gym with its own station, the history filter and Progress.

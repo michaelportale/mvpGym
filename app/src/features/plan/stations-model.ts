@@ -1,6 +1,7 @@
 // Your gym's stations (plan-and-exercises §7): name, maker, model, equipment kind, the exercises
 // each supports, and its load convention. A station supports exactly the exercises it lists
 // (core stationsFor); writes go through createStation, updateStation and deleteStation.
+
 import {
   currentGymId,
   type Equipment,
@@ -14,6 +15,7 @@ import {
   stationRow,
   stationsFor,
 } from '@gym-next/core'
+import type { SessionStore } from '../train/session-store.ts'
 
 export type Station = ReturnType<typeof stationRow.parse>
 export type LoadConvention = Station['loadConvention']
@@ -164,7 +166,7 @@ export function saveStation(
   engine: SyncEngine,
   form: StationForm,
   editingId: string | null,
-  deps: { newId: () => string },
+  deps: { newId: () => string; store?: Pick<SessionStore, 'clearDraft'> },
 ):
   | { status: 'saved'; id: string }
   | { status: 'invalid'; errors: ReturnType<typeof checkStation> }
@@ -190,7 +192,8 @@ export function saveStation(
     }
     const before = engine.view().read('stations', editingId)?.loadConvention
     engine.mutate('updateStation', { id: editingId, patch: fields })
-    if (before !== fields.loadConvention) restampOpenSets(engine, editingId, fields.loadConvention)
+    if (before !== fields.loadConvention)
+      restampOpenSets(engine, editingId, fields.loadConvention, deps.store)
     return { status: 'saved', id: editingId }
   } catch (error) {
     return { status: 'failed', error }
@@ -200,13 +203,15 @@ export function saveStation(
 /**
  * Step 3a: a station's convention is fixed at the machine, often mid-session. The sets still to
  * do at it in a workout in progress take the new meaning; a logged set is never rewritten. Their
- * loads are emptied with it: a number planned under the old meaning (a total) is not the same
- * number under the new one (per side), so it is entered again rather than relabelled.
+ * loads are emptied with it, and so are their drafts: a number planned or typed under the old
+ * meaning (a total) is not the same number under the new one (per side), so it is entered again
+ * rather than relabelled.
  */
 function restampOpenSets(
   engine: SyncEngine,
   stationId: string,
   loadConvention: LoadConvention,
+  store: Pick<SessionStore, 'clearDraft'> | undefined,
 ): void {
   const view = engine.view()
   const loadMeans = stationLoadMeans({ loadConvention })
@@ -216,6 +221,9 @@ function restampOpenSets(
     const workout = typeof set.workoutId === 'string' ? view.read('workouts', set.workoutId) : null
     if (workout == null || workout.endedAt != null) continue
     engine.mutate('updateSet', { id: set.id, patch: { loadMeans, load: null } })
+    // A draft holds a number typed under the old meaning and is shown and logged before the
+    // row's own load, so it goes too.
+    if (typeof set.id === 'string') store?.clearDraft(set.id)
   }
 }
 

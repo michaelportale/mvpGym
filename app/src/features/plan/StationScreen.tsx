@@ -15,7 +15,7 @@ import {
   useLatest,
 } from '../../ui/index.ts'
 import { lookupOf } from '../train/session-model.ts'
-import { newRowId } from '../train/use-train.ts'
+import { newRowId, useSessionStore } from '../train/use-train.ts'
 import { EQUIPMENT_NAMES } from './custom-exercise-model.ts'
 import { ExercisePickerSheet } from './ExercisePickerSheet.tsx'
 import { gymsOf } from './gyms-model.ts'
@@ -36,6 +36,7 @@ import {
 /** Create (stationId null) or edit a station: name, maker, model, kind, exercises, convention. */
 export function StationScreen({ stationId }: { stationId: string | null }) {
   const host = useHost()
+  const store = useSessionStore()
   const view = useView()
   const nav = useNav()
   const announcer = useAnnouncer()
@@ -64,7 +65,7 @@ export function StationScreen({ stationId }: { stationId: string | null }) {
   function save() {
     setTried(true)
     const typed = latestForm()
-    const result = saveStation(host.engine, typed, stationId, { newId: newRowId })
+    const result = saveStation(host.engine, typed, stationId, { newId: newRowId, store })
     if (result.status === 'invalid') return fail('Fix the marked fields first.')
     if (result.status === 'failed') {
       haptics.play('write-failed')

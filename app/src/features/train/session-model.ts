@@ -2649,7 +2649,7 @@ export function setStation(
     if (before.machine !== after.machine || before.loadMeans !== after.loadMeans)
       reload = { load: loadPrefill(after, loadSources(view, new Set([exercise.id]))).load }
   }
-  return guarded(engine, workoutId, opts, () =>
+  const result = guarded(engine, workoutId, opts, () =>
     transact(engine, workoutId, (w) => {
       for (const row of block)
         w.updateSet(
@@ -2660,6 +2660,15 @@ export function setStation(
         )
     }),
   )
+  // A draft is shown and logged before the row's own load: one typed for the old machine or
+  // meaning goes with the loads it was typed over, as on a swap.
+  if (result.status === 'saved' && reload !== null && opts.store)
+    clearDrafts(
+      opts.store,
+      result.undo,
+      block.map((row) => row.id),
+    )
+  return result
 }
 
 /** C2 "Also update my plan": the routine item with the exercise swapped, not yet written. */

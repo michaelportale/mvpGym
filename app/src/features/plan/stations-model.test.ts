@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { startFromRoutine, workoutOf } from '../train/session-model.ts'
+import { completeSet, keepDraft, startFromRoutine, workoutOf } from '../train/session-model.ts'
 import { BENCH, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
 import { openDraft, reduceItem, saveItem } from './item-model.ts'
 import { routineOf } from './plan-model.ts'
@@ -157,6 +157,38 @@ describe('stations model (P7)', () => {
       deps,
     )
     expect(engine.pending().length).toBe(pending + 1)
+  })
+  it('a draft typed under the old convention is dropped with it, never logged under the new one', () => {
+    const { engine, store } = onDb()
+    const deps = { newId, store }
+    const form = { ...blankStation(), name: 'Hammer row', exerciseIds: [SQUAT] }
+    const saved = saveStation(engine, form, null, deps)
+    if (saved.status !== 'saved') throw new Error('save')
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT, sets: 1, stationId: saved.id }])
+    const open = startFromRoutine(engine, routineId, {
+      now: () => '2026-12-05T18:30:00.000+01:00',
+      newId,
+    })
+    const set = workoutOf(engine.view(), open)?.sets[0]
+    if (set === undefined) throw new Error('set')
+    // 70 typed as a total and kept without logging.
+    keepDraft(
+      store,
+      { id: set.id, workoutId: open },
+      { load: { value: 70, unit: 'kg' }, reps: 8 },
+      Date.parse('2026-12-05T18:35:00+01:00'),
+    )
+    saveStation(engine, { ...form, loadConvention: 'perSide' }, saved.id, deps)
+    expect(store.draft(set.id)).toBeNull()
+    // "Done as shown" has no number left to log per side.
+    completeSet(engine, set.id, 'as_prescribed', {
+      now: '2026-12-05T18:40:00.000+01:00',
+      store,
+      confirmed: true,
+    })
+    const after = engine.view().read('sets', set.id)
+    expect(after?.loadMeans).toBe('each')
+    expect(after?.load ?? null).toBeNull()
   })
   it('picking a machine model fills maker, model, kind and convention, which stay editable', () => {
     const { engine } = onDb()

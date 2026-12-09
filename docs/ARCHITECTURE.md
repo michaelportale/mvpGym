@@ -112,7 +112,8 @@ free weights and for sets without a station. Nothing compares sets across bucket
   model). Session start, an item added mid-session and the finish summary's next-time lines all
   go through it, so the load planned and the station written always agree.
 - A number never changes meaning in place: moving a block to another machine or meaning re-reads
-  its unlogged loads, and editing a station's convention empties them.
+  its unlogged loads, and editing a station's convention empties them. Both drop the sets'
+  device-local drafts too, since a draft is shown and logged before the row's own load.
 - Records (`findPrEvents`) run one line per exercise and machine: a first set on a new machine is
   not a record and a lighter stack elsewhere is not a step back.
 - All-time bests (`exercisePRs`, used by the friend card and MCP) and strength-balance ratios

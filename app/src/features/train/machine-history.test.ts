@@ -10,6 +10,7 @@ import {
   completeSet,
   DIFFERENT_MACHINE,
   finishWorkout,
+  keepDraft,
   machineNote,
   removeExercise,
   setStation,
@@ -81,6 +82,24 @@ describe('per-machine history in the app (step 3e)', () => {
     expect(loads(s.engine, workoutId)).toEqual([kg(60), kg(60)])
     expect(machineNote(s.engine.view(), workoutId, PRESS, c)).toBe(DIFFERENT_MACHINE)
     expect(machineNote(s.engine.view(), workoutId, PRESS, s.b)).toBeNull()
+  })
+
+  it('a draft typed at one machine does not follow the block to another', () => {
+    const s = twoMachines()
+    const { routineId } = routine(s.engine, [{ exerciseId: PRESS, stationId: s.a }])
+    const workoutId = start(s.engine, routineId)
+    const [first] = setIds(s.engine, workoutId) as [string]
+    keepDraft(
+      s.store,
+      { id: first, workoutId },
+      { load: kg(105), reps: 5 },
+      Date.parse(at('18:35:00')),
+    )
+    const moved = setStation(s.engine, workoutId, first, s.b, { ...opts, store: s.store })
+    expect(moved.status).toBe('saved')
+    // The row was re-read for machine B; the number typed for machine A must not be shown over it.
+    expect(s.store.draft(first)).toBeNull()
+    expect(loads(s.engine, workoutId)).toEqual([kg(60), kg(60)])
   })
 
   it('a free weight keeps its planned loads when it moves between racks', () => {
