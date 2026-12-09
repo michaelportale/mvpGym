@@ -121,11 +121,13 @@ function hasFriends(db: DatabaseSync, userId: string): boolean {
 function buildCard(db: DatabaseSync, userId: string, nowMs: number): FriendCard {
   const backend = sqliteBackend(db, userId)
   const unconfirmed = agentWrittenSets(db, userId)
+  const lookup = exerciseLookup(backend.list('exercises'))
   const workouts = friendCardWorkouts(
     assembleWorkouts(backend.list('workouts'), backend.list('sets')),
     (setId) => unconfirmed.has(setId),
+    lookup,
   )
-  return buildFriendCard(workouts, exerciseLookup(backend.list('exercises')), {
+  return buildFriendCard(workouts, lookup, {
     now: iso(nowMs),
     mainLiftIds: FRIEND_CARD_MAIN_LIFTS,
   })

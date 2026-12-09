@@ -1427,9 +1427,19 @@ export function completeSet(
     if (partner?.completedAt != null) values.load = partner.load
     // Warm-ups never count toward plausibility (S8): a ramp step is meant to be light.
     if (!opts.confirmed && set.kind === 'working') {
+      // Step 3e: judged against this machine and load meaning only.
       const flags = checkSet(
-        { exerciseId: set.exerciseId, ...values },
-        { prescribed: { load: set.load, reps: set.reps }, workouts: workoutsOf(view) },
+        {
+          exerciseId: set.exerciseId,
+          ...values,
+          stationId: set.stationId ?? null,
+          loadMeans: set.loadMeans ?? null,
+        },
+        {
+          prescribed: { load: set.load, reps: set.reps },
+          workouts: workoutsOf(view),
+          exercise,
+        },
       )
       if (flags.length > 0) return { status: 'confirm', flags }
     }

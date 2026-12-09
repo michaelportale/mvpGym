@@ -20,6 +20,7 @@ export const FRIEND_CARD_MAIN_LIFTS: readonly string[] = [
 export function friendCardWorkouts(
   workouts: readonly Workout[],
   isUnconfirmed: (setId: string) => boolean,
+  lookup: ExerciseLookup,
 ): Workout[] {
   const kept: Workout[] = []
   for (const workout of [...workouts].filter(isFinished).sort(compareWorkouts)) {
@@ -29,7 +30,13 @@ export function friendCardWorkouts(
         !(
           set.kind === 'working' &&
           isUnconfirmed(set.id) &&
-          checkSet(set, { prescribed: null, workouts: kept }).length > 0
+          checkSet(set, {
+            prescribed: null,
+            workouts: kept,
+            exercise: lookup(set.exerciseId),
+            // Nobody confirmed it, so even its load meaning may be the mistake.
+            baseline: 'any',
+          }).length > 0
         ),
     )
     kept.push({ ...workout, sets })

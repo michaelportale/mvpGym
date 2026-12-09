@@ -171,10 +171,14 @@ export async function endFriendship(api: Api, friend: FriendEntry): Promise<Outc
  * one: the replica does not record who wrote a set, so every set counts as confirmed.
  */
 export function ownCard(view: RowReader, nowIso: string): FriendCard {
+  const lookup = exerciseLookup(view.list('exercises'))
   return buildFriendCard(
-    friendCardWorkouts(workoutsOf(view), () => false),
-    exerciseLookup(view.list('exercises')),
-    { now: nowIso, mainLiftIds: FRIEND_CARD_MAIN_LIFTS },
+    friendCardWorkouts(workoutsOf(view), () => false, lookup),
+    lookup,
+    {
+      now: nowIso,
+      mainLiftIds: FRIEND_CARD_MAIN_LIFTS,
+    },
   )
 }
 

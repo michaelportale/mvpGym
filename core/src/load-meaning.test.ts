@@ -275,7 +275,7 @@ describe('plausibility still guards a typed load', () => {
     }
     const flags = checkSet(
       { exerciseId: 'bench', load: { value: 100, unit: 'lb' }, reps: 5 },
-      { prescribed: null, workouts: [workout] },
+      { prescribed: null, workouts: [workout], exercise: { equipment: 'barbell' } },
     )
     expect(flags).toEqual(['unit_mixup'])
   })
