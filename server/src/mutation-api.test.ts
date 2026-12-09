@@ -49,6 +49,7 @@ const workout = {
   endedAt: null,
   name: 'Morning training',
   note: 'Home',
+  rpe: null,
 }
 const set = {
   id: id(7),

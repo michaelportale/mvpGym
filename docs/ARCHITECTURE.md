@@ -261,6 +261,23 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   calorie figure where no equation applies or no recent weigh-in exists. Distance and speed
   follow the account unit (km for kg, miles for lb).
 
+### Load and readiness (step 6)
+
+- Contract v10 adds `rpe` to a workout row: how hard the whole session felt on the CR-10 scale,
+  0 to 10 in half steps, null when not rated. It lives in the row's JSON body, so there is no
+  SQL migration, and a workout stored before it reads as not rated. Cardio sessions use the
+  same field. The pull feed is strict, so a build from before contract v10 stops pulling once
+  it meets a rated workout.
+- `load.ts`: session load is the rating times the minutes (moving time for cardio when the
+  device gave one, else start to finish). `weeklyLoad` totals sessions, minutes, load and
+  seconds in heart-rate zones per week. An unrated session is counted and its load left out,
+  never guessed. Zone time from two methods is added and the week names both. There is no
+  acute:chronic ratio anywhere, and nothing alerts on one.
+- Max heart rate (`hrMaxOf`): an entered maximum, else the age estimate (208 - 0.7 x age)
+  raised to the highest heart rate a session of the last year recorded. A session's highest
+  heart rate is a lower bound on the true maximum, so it never lowers the estimate and is
+  never used without one.
+
 ## Mutations and sync
 
 Every write is a named mutation defined once in `core/`. In P2, its argument schema is a

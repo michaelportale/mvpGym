@@ -5,6 +5,7 @@ import {
   healthCardioId,
   hrMaxOf,
   hrSummary,
+  observedMaxHr,
   sameActivity,
   treadmillGait,
   ZONE_FLOORS,
@@ -42,6 +43,36 @@ describe('max heart rate', () => {
       basis: 'age',
     })
     expect(hrMaxOf({ maxHr: null, birthYear: null }, '2026-12-09')).toBeNull()
+  })
+
+  it('uses the highest heart rate seen in a session when it beats the age estimate', () => {
+    const young = { maxHr: null, birthYear: 1996 }
+    // A recorded 194 proves the max is at least 194; the estimate said 187.
+    expect(hrMaxOf(young, '2026-12-09', 194)).toEqual({ bpm: 194, basis: 'observed' })
+    // A recorded 165 proves nothing about the max: easy runs never reach it.
+    expect(hrMaxOf(young, '2026-12-09', 165)).toEqual({ bpm: 187, basis: 'age' })
+    expect(hrMaxOf({ maxHr: null, birthYear: null }, '2026-12-09', 165)).toBeNull()
+    expect(hrMaxOf({ maxHr: 191, birthYear: 1996 }, '2026-12-09', 199)).toEqual({
+      bpm: 191,
+      basis: 'measured',
+    })
+  })
+
+  it('reads the highest session max of the last year, ignoring unfinished history', () => {
+    const at = (day: string, maxHr: number | null) => ({ startedAt: `${day}T07:00:00Z`, maxHr })
+    expect(
+      observedMaxHr(
+        [
+          at('2026-11-01', 182),
+          at('2026-06-01', 189),
+          at('2025-11-01', 201),
+          at('2026-12-01', null),
+        ],
+        '2026-12-09',
+      ),
+    ).toBe(189)
+    expect(observedMaxHr([at('2026-12-01', null)], '2026-12-09')).toBeNull()
+    expect(observedMaxHr([], '2026-12-09')).toBeNull()
   })
 })
 

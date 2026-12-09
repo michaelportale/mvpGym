@@ -3,6 +3,7 @@
 // machine settings. Calories never come from a machine's display or a wearable. [E 06#1-6]
 
 import { uuidv7 } from './ids.ts'
+import { dayIndex } from './local-day.ts'
 
 export const CARDIO_SPORTS = ['run', 'walk', 'ride', 'swim', 'stairs', 'other'] as const
 export type CardioSport = (typeof CARDIO_SPORTS)[number]
@@ -43,19 +44,51 @@ export function healthCardioId(healthUuid: string, startedAtMs: number): string 
 
 export interface HrMax {
   bpm: number
-  /** `measured`: a maximum the owner reached. `age`: 208 - 0.7 x age. [E Tanaka] */
-  basis: 'measured' | 'age'
+  /**
+   * `measured`: a maximum the owner entered. `observed`: the highest heart rate a session
+   * recorded. `age`: 208 - 0.7 x age. [E Tanaka]
+   */
+  basis: 'measured' | 'observed' | 'age'
 }
 
-/** The max heart rate zones are counted against, or null when neither is known. */
+/** How far back a session's max heart rate still says something about today's. [H] */
+export const OBSERVED_MAX_DAYS = 365
+
+/** The highest max heart rate any session of the last year recorded, or null. */
+export function observedMaxHr(
+  sessions: readonly { startedAt: string; maxHr: number | null }[],
+  today: string,
+): number | null {
+  const todayIndex = dayIndex(today)
+  if (todayIndex === null) throw new RangeError(`invalid day: ${today}`)
+  let best: number | null = null
+  for (const { startedAt, maxHr } of sessions) {
+    if (maxHr === null) continue
+    const index = dayIndex(startedAt.slice(0, 10))
+    if (index === null || index > todayIndex || index <= todayIndex - OBSERVED_MAX_DAYS) continue
+    if (best === null || maxHr > best) best = maxHr
+  }
+  return best
+}
+
+/**
+ * The max heart rate zones are counted against, or null when nothing is known. An entered
+ * maximum wins. A session's highest heart rate is only a lower bound on the true maximum (easy
+ * sessions never reach it), so it is used only when it is above the age estimate, and never on
+ * its own. [H: the combination is this app's; the evidence names both sources, not the order]
+ */
 export function hrMaxOf(
   profile: { maxHr: number | null; birthYear: number | null },
   today: string,
+  observedBpm: number | null = null,
 ): HrMax | null {
   if (profile.maxHr !== null) return { bpm: profile.maxHr, basis: 'measured' }
   if (profile.birthYear === null) return null
   const age = Number(today.slice(0, 4)) - profile.birthYear
-  return { bpm: Math.round(208 - 0.7 * age), basis: 'age' }
+  const estimate = Math.round(208 - 0.7 * age)
+  return observedBpm !== null && observedBpm > estimate
+    ? { bpm: observedBpm, basis: 'observed' }
+    : { bpm: estimate, basis: 'age' }
 }
 
 /**

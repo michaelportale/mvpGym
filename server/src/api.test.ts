@@ -53,6 +53,7 @@ it('takes a real password session through write, push replay, pull and revocatio
     endedAt: null,
     name: 'Bench day',
     note: null,
+    rpe: null,
   }
   const write = await post('/v1/mutations/startWorkout', { id: id(2), args }, token)
   expect(write.status).toBe(200)

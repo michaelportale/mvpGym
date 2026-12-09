@@ -6,6 +6,7 @@ import {
   routineItemRow,
   settingsRow,
   stationRow,
+  workoutRow,
 } from './training-schemas.ts'
 
 const item = {
@@ -316,5 +317,27 @@ describe('cardio sessions (step 5a)', () => {
   it('takes an effort rating from 0 to 10', () => {
     expect(ok({ ...run, rpe: 6 })).toBe(true)
     expect(ok({ ...run, rpe: 11 })).toBe(false)
+  })
+})
+
+describe('session effort on a workout (step 6a)', () => {
+  const workout = {
+    id: '018f693a-db81-7f20-b82c-0000000000a1',
+    routineId: null,
+    startedAt: '2026-12-08T18:00:00+01:00',
+    endedAt: '2026-12-08T19:00:00+01:00',
+    name: null,
+    note: null,
+  }
+
+  it('a workout from before the rating parses as not rated', () => {
+    expect(workoutRow.parse(workout).rpe).toBeNull()
+  })
+
+  it('takes a rating from 0 to 10 in half steps, and nothing else', () => {
+    expect(workoutRow.parse({ ...workout, rpe: 7.5 }).rpe).toBe(7.5)
+    expect(workoutRow.parse({ ...workout, rpe: 0 }).rpe).toBe(0)
+    for (const rpe of [-1, 10.5, 7.3, Number.NaN])
+      expect(workoutRow.safeParse({ ...workout, rpe }).success).toBe(false)
   })
 })

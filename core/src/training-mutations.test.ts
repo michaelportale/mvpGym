@@ -51,6 +51,7 @@ const workout = {
   endedAt: '2026-12-01T19:05:00+05:00',
   name: 'Morning training',
   note: 'Home',
+  rpe: null,
 }
 const set = {
   id: '018f693a-db81-7f20-b82c-000000000005',
@@ -331,6 +332,18 @@ describe('training mutations', () => {
         patch: { startedAt: '2026-12-01T08:15:00-06:00' },
       }),
     ).toThrow(z.ZodError)
+    expect(tx.read('workouts', workout.id)).toEqual(workout)
+  })
+
+  it('rates a workout after the fact and clears the rating again', () => {
+    const tx = new MemoryTrainingTx()
+    run(tx, 'startWorkout', workout)
+    run(tx, 'updateWorkout', { id: workout.id, patch: { rpe: 7.5 } })
+    expect(tx.read('workouts', workout.id)).toEqual({ ...workout, rpe: 7.5 })
+    expect(() => run(tx, 'updateWorkout', { id: workout.id, patch: { rpe: 12 } })).toThrow(
+      z.ZodError,
+    )
+    run(tx, 'updateWorkout', { id: workout.id, patch: { rpe: null } })
     expect(tx.read('workouts', workout.id)).toEqual(workout)
   })
 

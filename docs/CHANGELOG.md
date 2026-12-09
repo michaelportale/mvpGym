@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Session effort and weekly load (step 6a)
+
+Contract v10: a workout can carry an effort rating (CR-10, 0 to 10). Core adds session load (rating times minutes) and weekly totals of sessions, minutes, load and zone time, with unrated sessions counted and never guessed. Max heart rate now takes the highest heart rate a session recorded when that is above the age estimate. No acute:chronic ratio.
+
 ## 2026-12-09 — Step 5 review fixes
 
 Agent tokens can no longer write the heart-rate fields they cannot read, and heart rate counted from Apple Health is hidden from them like the wearable's. A wearable workout joins a session only when the two overlap for half of the longer one. One activity written to Health by two devices is one session. Zones are counted once a max heart rate is entered. The energy estimate counts days trained, not sessions. Counted zones are labelled as an assumption.

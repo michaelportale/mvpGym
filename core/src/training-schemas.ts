@@ -232,6 +232,19 @@ export const routineItemRow = routineItemFields
     message: 'A pyramid item is never progressed',
   }) satisfies z.ZodType<RoutineItem & { routineId: string; position: number }>
 
+/** How hard a whole session felt on the CR-10 scale: 0 is rest, 10 is maximal. [E 04#23-26] */
+const sessionRpe = z
+  .number()
+  .min(0)
+  .max(10)
+  .multipleOf(0.5)
+  .nullable()
+  .describe(
+    'Effort for the whole session on the CR-10 scale, 0 (rest) to 10 (maximal) in half ' +
+      'steps; null when not rated. Session load is this times the minutes.',
+  )
+  .default(null)
+
 export const workoutInput = z.strictObject({
   id: rowId,
   routineId: rowId.nullable(),
@@ -239,6 +252,7 @@ export const workoutInput = z.strictObject({
   endedAt: timestamp.nullable(),
   name: name.nullable(),
   note,
+  rpe: sessionRpe,
 })
 
 function inTimeOrder({ startedAt, endedAt }: Pick<Workout, 'startedAt' | 'endedAt'>): boolean {
@@ -372,8 +386,7 @@ export const cardioSessionFields = z.strictObject({
   /** Net calories from the ACSM equations; never a machine's or a wearable's figure. */
   kcal: z.number().min(0).max(20_000).nullable().default(null),
   kcalLowConfidence: z.boolean().default(false),
-  /** Effort for the whole session, 0 to 10 (CR-10). */
-  rpe: z.number().min(0).max(10).nullable().default(null),
+  rpe: sessionRpe,
   note: z.string().max(500).nullable().default(null),
 })
 

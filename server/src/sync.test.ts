@@ -23,6 +23,7 @@ const workout = {
   endedAt: null,
   name: null,
   note: null,
+  rpe: null,
 }
 const set = {
   id: id(2),
