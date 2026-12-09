@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Step 9 review fixes (parser)
+
+The voice parser now reads "-5" as minus 5 and "the 70s" as 70 each, and refuses "5 by 5" and "3 x 10" (sets and reps, not a weight): a small bare number is a weight only before "for", or with a unit or "each".
+
 ## 2026-12-09 — Rest Live Activity (step 9d)
 
 A display-only Live Activity for the rest timer: the countdown, the next set and a tap that opens Train. It flips to "Rest over" by itself at the deadline (stale date), shows the time left while paused, and goes away when the session ends. The rest notification is still the only rest-end alert. Built with `expo-widgets` and `@expo/ui`, no Swift.

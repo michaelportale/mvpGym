@@ -135,6 +135,8 @@ const HOMOPHONES: Readonly<Record<string, number>> = { ate: 8, won: 1, too: 2 }
 const MAX_LOAD = 2000
 const MAX_REPS = 100
 const MAX_RIR = 10
+/** A bare whole number up to this, before "by" or "x", is taken for a set count, not a weight. */
+const MAX_SETS_SAID = 10
 
 /** Reads a run of number words: "one eighty five" 185, "three fifteen" 315, "four oh five" 405. */
 function readNumberWords(
@@ -216,6 +218,10 @@ export function normalizeVoice(text: string): Token[] {
     .replace(/@/g, ' at ')
     .replace(/[×*]/g, ' x ')
     .replace(/\+/g, ' plus ')
+    // A recogniser writes "minus five" as "-5". A hyphen inside a word ("eighty-five") is a space.
+    .replace(/(^|\s)[-−–]\s*(?=\d)/g, '$1minus ')
+    // "the 70s", "45's": a pair of dumbbells or plates, so the number is each.
+    .replace(/(\d)s\b/g, '$1 each ')
     // "1,000" is one number. A decimal point inside a number is kept; every other mark is a space.
     .replace(/(\d),(\d{3})\b/g, '$1$2')
     .replace(/(\d)\.(\d)/g, '$1zzpointzz$2')
@@ -405,9 +411,23 @@ function grammar(tokens: readonly Token[]): VoiceParse | null {
     () => {
       const said = load()
       if (said === null) return null
-      if (tokens[i]?.t === 'w' && SEPARATORS.has((tokens[i] as { w: string }).w)) i += 1
+      const next = tokens[i]
+      const separator = next?.t === 'w' && SEPARATORS.has(next.w) ? next.w : null
+      if (separator !== null) i += 1
       else if (numberAt(i) === 4 && numberAt(i + 1) !== null && said !== 'bodyweight') i += 1
       else return null
+      // "5 by 5" and "3 x 10" are how sets and reps are said. Only "for" makes a small bare
+      // number a weight; with "by", "x" or "times" it needs a unit or "each" to be one.
+      if (
+        separator !== null &&
+        separator !== 'for' &&
+        said !== 'bodyweight' &&
+        said.unit === null &&
+        !said.each &&
+        Number.isInteger(said.value) &&
+        said.value <= MAX_SETS_SAID
+      )
+        return null
       const count = reps()
       if (count === null) return null
       const end = tail()
