@@ -11,6 +11,7 @@ import {
   withSettings,
 } from '../train/train-fixtures.ts'
 import {
+  kmFrom,
   makePlan,
   planStart,
   type RunCtx,
@@ -181,7 +182,7 @@ describe('running plan model (step 7d)', () => {
     const made = makePlan(s.engine, CTX, id, 'created', {}, deps)
     if (made.status !== 'too-close') throw new Error('expected too close')
     expect(made.lines[0]).toBe('A full plan needs 13 weeks. This race is 6 weeks away.')
-    expect(made.finishOnly).toMatch(/longest run of 21\.2 km/)
+    expect(made.finishOnly).toMatch(/longest run before the race would be 21\.2 km/)
     expect(made.shorter.map((kind) => kind.id)).toEqual(['half', '10k', '5k'])
     expect(made.later).toMatch(/15 Feb 2027/)
     expect(versions(s)).toEqual([])
@@ -190,7 +191,7 @@ describe('running plan model (step 7d)', () => {
     expect(versions(s)[0]).toMatchObject({ cause: 'finish-only', finishOnly: true })
     const shown = runPlanView(s.engine.view(), CTX, id)
     if (shown.status !== 'planned') throw new Error('expected a plan')
-    expect(shown.notes.join(' ')).toMatch(/finish/i)
+    expect(shown.notes[0]).toMatch(/longest run before the race is 21\.2 km; the race is 42\.2 km/)
   })
 
   it('does not plan a kind with no rule', () => {
@@ -283,7 +284,8 @@ describe('running plan model (step 7d)', () => {
     const shown = runPlanView(s.engine.view(), later, id)
     if (shown.status !== 'planned') throw new Error('expected a plan')
     expect(shown.missed).toEqual({
-      line: 'You missed 5 planned runs in the last two weeks, with a week of no running.',
+      // The week the plan was made in is not held against it: it was already under way.
+      line: 'You missed 3 planned runs in the last two weeks, with a week of no running.',
       options: ['skip', 'rebuild', 'extend', 'restart'],
     })
     expect(skipMissed(s.engine, later, id, deps).status).toBe('saved')
@@ -296,6 +298,113 @@ describe('running plan model (step 7d)', () => {
       'A full plan needs 13 weeks. This race is 11 weeks away.',
     )
     expect(versions(s)).toHaveLength(2)
+  })
+
+  it('shows the race on its day and keeps race day free of runs', () => {
+    const s = onDb()
+    runner(s)
+    const id = goal(s, { kind: '5k', eventDate: '2026-12-06' })
+    makePlan(s.engine, CTX, id, 'created', {}, deps)
+    const shown = runPlanView(s.engine.view(), ctxOn('2026-11-30'), id)
+    if (shown.status !== 'planned') throw new Error('expected a plan')
+    expect(shown.headline).toBe('Week 2 of 2 · Taper')
+    expect(shown.thisWeek.at(-1)?.title).toBe('Sun 6 Dec · Race 5.0 km')
+    expect(shown.thisWeek.filter((row) => row.day === '2026-12-06')).toHaveLength(1)
+    expect(shown.thisWeek).toHaveLength(4)
+    // No run is called long in race week.
+    expect(shown.thisWeek.some((row) => row.title.includes('Long run'))).toBe(false)
+    expect(shown.notes.join(' ')).toMatch(/last heavy leg session/i)
+  })
+
+  it('does not stack runs when the week has fewer days left than runs', () => {
+    const s = onDb()
+    runner(s)
+    const id = goal(s, { kind: 'marathon', eventDate: '2027-02-21' })
+    makePlan(s.engine, ctxOn('2026-11-23'), id, 'created', {}, deps)
+    const shown = runPlanView(s.engine.view(), ctxOn('2026-11-28'), id)
+    if (shown.status !== 'planned') throw new Error('expected a plan')
+    expect(shown.thisWeek.map((row) => row.day)).toEqual(['2026-11-28', '2026-11-29'])
+    expect(shown.thisWeek.map((row) => row.what).sort()).toEqual([
+      'Long run 17.6 km',
+      'Quality run 8.8 km',
+    ])
+    expect(shown.thisWeekNote).toBe('1 planned run no longer fits this week.')
+  })
+
+  it('plans again when the base ceiling drops below the plan', () => {
+    const s = onDb()
+    runner(s)
+    const id = goal(s, { kind: 'base', ceilingMiles: 35 })
+    makePlan(s.engine, CTX, id, 'created', {}, deps)
+    s.engine.mutate('updateGoal', { id, patch: { ceilingMiles: 15 } })
+    const stale = runPlanView(s.engine.view(), CTX, id)
+    expect(stale.status === 'planned' && stale.stale).toBe(true)
+    expect(replanForGoal(s.engine, CTX, id, deps).status).toBe('saved')
+    const all = versions(s)
+    expect(all.map((v) => v.cause)).toEqual(['created', 'rebuilt'])
+    expect(Math.max(...(all[1]?.weeks ?? []).map((w) => w.km))).toBeLessThanOrEqual(24.2)
+  })
+
+  it("holds a run to 110% of the longest run of the 30 days before the run's own day", () => {
+    const s = onDb()
+    // One 20 km run 29 days ago, 8 km runs since: by Sunday the 20 km is out of the window.
+    run(s, '2026-10-27', 20)
+    for (const day of ['2026-11-03', '2026-11-10', '2026-11-17']) run(s, day, 8)
+    const id = goal(s, { kind: 'base', ceilingMiles: 35 })
+    makePlan(s.engine, CTX, id, 'created', { runsPerWeek: 2 }, deps)
+    expect(versions(s)[0]?.startLongestKm).toBe(20)
+    const shown = runPlanView(s.engine.view(), CTX, id)
+    if (shown.status !== 'planned') throw new Error('expected a plan')
+    const long = shown.thisWeek.find((row) => row.day === '2026-11-29')
+    expect(long?.what).toBe('Long run 8.8 km')
+    expect(long?.notes[0]).toMatch(/held to 110%/)
+  })
+
+  it('trusts a typed start for 30 days, then shows no runs until the owner says where they are', () => {
+    const s = onDb()
+    const id = goal(s, { kind: 'base', ceilingMiles: 25 })
+    makePlan(s.engine, CTX, id, 'created', { longestKm: 5, weeklyKm: 12, runsPerWeek: 3 }, deps)
+    const first = runPlanView(s.engine.view(), CTX, id)
+    if (first.status !== 'planned') throw new Error('expected a plan')
+    expect(first.thisWeek).toHaveLength(3)
+    expect(
+      Math.max(...first.thisWeek.map((row) => Number(row.what.match(/([\d.]+) km/)?.[1]))),
+    ).toBe(5.5)
+    // Six weeks later, nothing logged: carrying on does not bring the old distances back.
+    const later = ctxOn('2027-01-06')
+    skipMissed(s.engine, later, id, deps)
+    const shown = runPlanView(s.engine.view(), later, id)
+    if (shown.status !== 'planned') throw new Error('expected a plan')
+    expect(shown.thisWeek).toEqual([])
+    expect(shown.thisWeekNote).toMatch(/No run in the last 30 days/)
+    expect(todayRuns(s.engine.view(), later)?.lines[0]).toMatch(/No run in the last 30 days/)
+  })
+
+  it('asks for a start when the only recent run is under 1 km', () => {
+    const s = onDb()
+    run(s, '2026-11-20', 0.4)
+    const id = goal(s, { kind: 'base', ceilingMiles: 25 })
+    expect(makePlan(s.engine, CTX, id, 'created', {}, deps).status).toBe('needs-start')
+  })
+
+  it('does not plan a race more than two years away', () => {
+    const s = onDb()
+    runner(s)
+    const id = goal(s, { kind: '5k', eventDate: '2030-12-01' })
+    const made = makePlan(s.engine, CTX, id, 'created', {}, deps)
+    expect(made).toEqual({
+      status: 'too-far',
+      line: 'This race is more than two years away. Plan a running base until then; a plan for the race can start in the week of 4 Dec 2028.',
+    })
+    expect(versions(s)).toEqual([])
+  })
+
+  it('takes a typed distance in the account unit, from 1 km up', () => {
+    expect(kmFrom('10', 'kg')).toBe(10)
+    expect(kmFrom('10', 'lb')).toBeCloseTo(16.09, 2)
+    expect(kmFrom('0.5', 'kg')).toBe(null)
+    expect(kmFrom('abc', 'kg')).toBe(null)
+    expect(kmFrom('', 'kg')).toBe(null)
   })
 
   it('warns when this week is more than 30% over two weeks ago', () => {

@@ -71,6 +71,17 @@ describe('placing a week of runs around fixed lifting days', () => {
     expect(checkWeek(lifts, result.placed)).toEqual([])
   })
 
+  it('keeps a key run 48 hours clear of heavy legs before it keeps key runs apart', () => {
+    // Legs Monday and Wednesday: Friday is inside 48 hours, Saturday and Sunday are clear.
+    const result = scheduleWeek({
+      weekStart: MON,
+      lifts: [lift(0, true), lift(2, true)],
+      sessions: [{ kind: 'long' }, { kind: 'quality' }],
+    })
+    expect(result.placed.map((p) => p.day)).toEqual([d(5), d(6)])
+    expect(result.placed.flatMap((p) => p.notes)).toEqual([])
+  })
+
   it('prefers a day without lifting, and says lift first when a run shares a day', () => {
     const result = scheduleWeek({ weekStart: MON, lifts, sessions: [{ kind: 'easy' }] })
     expect(result.placed).toEqual([{ kind: 'easy', day: d(5), notes: [] }])
@@ -143,6 +154,41 @@ describe('placing a week of runs around fixed lifting days', () => {
       const easy = scheduleWeek({ weekStart: start, lifts: [], sessions: [{ kind: 'easy' }] })
       expect(easy.placed[0]?.day).toBe(start)
     }
+  })
+
+  it('never puts two runs on one day: what does not fit is left unplaced, key runs first', () => {
+    const result = scheduleWeek({
+      weekStart: MON,
+      from: d(5),
+      lifts: [],
+      sessions: [{ kind: 'easy' }, { kind: 'long' }, { kind: 'quality' }, { kind: 'easy' }],
+    })
+    expect(result.placed.map((p) => p.kind).sort()).toEqual(['long', 'quality'])
+    expect(new Set(result.placed.map((p) => p.day)).size).toBe(2)
+    expect(result.unplaced).toEqual(['easy', 'easy'])
+    const none = scheduleWeek({ weekStart: MON, lifts: [], sessions: [{ kind: 'easy' }] })
+    expect(none.unplaced).toEqual([])
+  })
+
+  it('places nothing after the last open day', () => {
+    const result = scheduleWeek({
+      weekStart: MON,
+      until: d(3),
+      lifts: [],
+      sessions: [{ kind: 'long' }, { kind: 'easy' }, { kind: 'easy' }],
+    })
+    for (const p of result.placed) expect(p.day <= d(3)).toBe(true)
+    expect(result.placed).toHaveLength(3)
+  })
+
+  it('handles seven runs in a week', () => {
+    const result = scheduleWeek({
+      weekStart: MON,
+      lifts: [lift(0, true)],
+      sessions: [{ kind: 'long' }, { kind: 'quality' }, ...Array(5).fill({ kind: 'easy' })],
+    })
+    expect(new Set(result.placed.map((p) => p.day)).size).toBe(7)
+    expect(result.violations).toEqual([])
   })
 
   it('is deterministic', () => {

@@ -90,9 +90,10 @@ export function checkWeek(
 // that the rules leave open. [H]
 const COST = {
   hard: 1000,
-  sharedRunDay: 500,
+  // The 48 hours are part of the same evidence rule as the 24, so they outrank our own
+  // preference to keep key runs apart.
+  legs48h: 100,
   keyRunsAdjacent: 50,
-  legs48h: 20,
   beforeLegs: 10,
   withLegLift: 8,
   withLift: 4,
@@ -117,9 +118,7 @@ function cost(
     if (legsOn(1)) total += COST.beforeLegs
     if (lifts.has(day)) total += legsOn(0) ? COST.withLegLift : COST.withLift
     for (let j = 0; j < i; j++) {
-      const gap = Math.abs((days[j] ?? 0) - day)
-      if (gap === 0) total += COST.sharedRunDay
-      else if (gap === 1)
+      if (Math.abs((days[j] ?? 0) - day) === 1)
         total += isKey(kind) && isKey(kinds[j] ?? 'easy') ? COST.keyRunsAdjacent : COST.consecutive
     }
     // Ties: the long run late in the week, everything else early.
@@ -128,31 +127,41 @@ function cost(
   return total
 }
 
+const KEEP_ORDER: readonly SessionKind[] = ['long', 'quality', 'easy', 'cardio']
+
 /**
- * Places the week's sessions on days from `from` (default the week's first day) to its last.
- * Runs are placed together, best total first; gym cardio then takes what is left. Lifts come
- * back as given.
+ * Places the week's sessions on the open days: from `from` (default the week's first day) to
+ * `until` (default its last). One session a day: when the open days run out, what does not fit
+ * comes back in `unplaced`, easy runs before key runs, and is never stacked onto a day. Runs
+ * are placed together, best total first; gym cardio then takes the days left. Lifts come back
+ * as given.
  */
 export function scheduleWeek(input: {
   weekStart: string
   from?: string
+  until?: string
   lifts: readonly LiftDay[]
   sessions: readonly { kind: SessionKind }[]
-}): { lifts: LiftDay[]; placed: Placement[]; violations: Violation[] } {
+}): { lifts: LiftDay[]; placed: Placement[]; unplaced: SessionKind[]; violations: Violation[] } {
   const first = at(input.weekStart)
   const open = Math.max(first, at(input.from ?? input.weekStart))
-  const days = Array.from({ length: first + 7 - open }, (_, i) => open + i).filter(
-    (d) => d < first + 7,
-  )
+  const last = Math.min(first + 6, at(input.until ?? addDays(input.weekStart, 6)))
+  const days = Array.from({ length: Math.max(0, last - open + 1) }, (_, i) => open + i)
   const lifts = new Map(input.lifts.map((l) => [at(l.day), l.legs]))
-  const runs = input.sessions.filter((s) => s.kind !== 'cardio').map((s) => s.kind)
-  const cardio = input.sessions.filter((s) => s.kind === 'cardio').map((s) => s.kind)
-  if (days.length === 0) return { lifts: [...input.lifts], placed: [], violations: [] }
+  // Keep as many sessions as there are open days, key runs first.
+  const ranked = input.sessions
+    .map((session, i) => ({ kind: session.kind, i }))
+    .sort((a, b) => KEEP_ORDER.indexOf(a.kind) - KEEP_ORDER.indexOf(b.kind) || a.i - b.i)
+  const kept = ranked.slice(0, days.length).sort((a, b) => a.i - b.i)
+  const unplaced = ranked.slice(days.length).map((session) => session.kind)
+  const runs = kept.filter((s) => s.kind !== 'cardio').map((s) => s.kind)
+  const cardio = kept.filter((s) => s.kind === 'cardio').map((s) => s.kind)
 
-  // Every assignment of runs to open days; a week has few enough runs to try them all.
+  // Every assignment of runs to different open days; a week has few enough to try them all.
   let best: number[] = []
   let bestCost = Number.POSITIVE_INFINITY
   const pick: number[] = []
+  const used = new Set<number>()
   const search = (i: number) => {
     if (i === runs.length) {
       const c = cost(pick, runs, lifts, first)
@@ -163,24 +172,30 @@ export function scheduleWeek(input: {
       return
     }
     for (const day of days) {
+      if (used.has(day)) continue
+      used.add(day)
       pick[i] = day
       search(i + 1)
+      used.delete(day)
     }
+    pick.length = i
   }
   search(0)
 
   const chosen = [...best]
   const kinds: SessionKind[] = [...runs]
   for (const kind of cardio) {
-    let bestDay = days[0] ?? open
+    let bestDay: number | null = null
     let least = Number.POSITIVE_INFINITY
     for (const day of days) {
+      if (chosen.includes(day)) continue
       const c = cost([...chosen, day], [...kinds, kind], lifts, first)
       if (c < least - 1e-9) {
         least = c
         bestDay = day
       }
     }
+    if (bestDay === null) continue
     chosen.push(bestDay)
     kinds.push(kind)
   }
@@ -191,5 +206,5 @@ export function scheduleWeek(input: {
       return { ...session, notes: placementNotes(input.lifts, session) }
     })
     .sort((a, b) => a.day.localeCompare(b.day))
-  return { lifts: [...input.lifts], placed, violations: checkWeek(input.lifts, placed) }
+  return { lifts: [...input.lifts], placed, unplaced, violations: checkWeek(input.lifts, placed) }
 }

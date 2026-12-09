@@ -309,7 +309,10 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - Event goal: one engine built backward from the race week: taper (length from the goal-kind
   registry), up to two peak weeks, a build of 110% long-run steps with a cutback after every
   third, and base weeks that hold. Weekly distance scales with the long run. `leadTime` is the
-  count the plan uses: 16 km to a 32 km long run is 13 weeks with a marathon taper. A kind with
+  count the plan uses: 16 km to a 32 km long run is 13 weeks with a marathon taper. Taper weeks
+  are counted from the day the race falls on, so a race early in its week gets one more. After
+  an injury or a restart the long run steps by 5% instead of 10%, which about doubles the lead
+  time. A race more than 104 weeks away is not planned yet (`too-far`). A kind with
   no stated peak long run aims at the race distance. Triathlon and ultra are not planned: the
   registry gives them no lead-time rule or run distance.
 - A date that is too close returns options and never a compressed plan (D41): a finish-only
@@ -323,8 +326,10 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   `checkWeek`: no heavy lower-body lifting on the day of, or the day before, a long or quality
   run. Where a rule is in hours the placement carries a note instead: lift first on a shared
   day (and leave 6 hours), leave 8 hours before tomorrow's leg session, heavy legs two days
-  before a key run. All runs are tried on all open days and the cheapest week wins; the costs
-  below the hard rule only order choices the evidence leaves open.
+  before a key run. One session a day: when the open days (`from` to `until`) run out, what
+  does not fit comes back in `unplaced` and is never stacked. All runs are tried on all open
+  days and the cheapest week wins; below the hard rule, the 48 hours clear of heavy legs
+  outrank our own preference to keep key runs apart.
 - Contract v11 (schema v9) adds the `plan_versions` table: one version of a running plan,
   stored as it was made (the goal it plans, why it was made in `cause`, where the owner
   started, and every week). Versions are never edited: `createPlanVersion` writes a new one
@@ -339,14 +344,20 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   or event goal; the plan screen makes the plan (runs a week; a starting long run and weekly
   distance only when there is no run in 30 days), lists every week, and shows this week's
   runs placed around the lifting plan's days with the scheduler's notes. Today shows the same
-  runs. A shown run is also held to 110% of the longest run actually logged in the last 30
-  days, so the hard rule holds against real training and not only inside the plan.
+  runs. A shown run is also held to 110% of the longest run actually logged in the 30 days
+  before the run's own day, so the hard rule holds against real training and not only inside
+  the plan. A start the owner typed stands in for a run on the day the plan was made and ages
+  out like one; with nothing to measure against, no distance is shown and the owner is asked
+  to plan again. In race week the race takes the place of the long run and no run is placed on
+  race day.
 - A race that is too close shows three choices and stores nothing until one is taken:
   finish only (`cause: 'finish-only'`), a shorter event, or a later date (the last two open
   the goal). Saving a goal with a new date or kind plans again (`date-changed`) and keeps the
   old version. After missed training the screen offers: carry on (`skipped`, the same weeks
   stored again so the miss is on record), rebuild to the same date, move the race later, or
-  start over (`restarted`, slower growth). Nothing here writes to routines or the lifting plan.
+  start over (`restarted`, slower growth). The week a plan was made in is not counted as
+  missed. A base ceiling lowered under the plan also plans again. Nothing here writes to
+  routines or the lifting plan.
 
 ## Mutations and sync
 

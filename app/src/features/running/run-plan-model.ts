@@ -17,6 +17,7 @@ import {
   liveGoals,
   localDayOf,
   longRunCapKm,
+  MIN_START_KM,
   type MissedOption,
   missedTraining,
   type PLAN_REASONS,
@@ -60,11 +61,12 @@ const index = (day: string) => dayIndex(day) ?? 0
 export function distance(km: number, unit: Unit): string {
   return unit === 'kg' ? `${km.toFixed(1)} km` : `${(km / KM_PER_MILE).toFixed(1)} mi`
 }
-/** A distance typed in the account's unit, as km; null when it is not a positive number. */
+/** A distance typed in the account's unit, as km; null when it is not a number of 1 km or more. */
 export function kmFrom(input: string, unit: Unit): number | null {
   const value = Number(input.trim().replace(',', '.'))
-  if (input.trim() === '' || !Number.isFinite(value) || value <= 0) return null
-  return unit === 'kg' ? value : value * KM_PER_MILE
+  if (input.trim() === '' || !Number.isFinite(value)) return null
+  const km = unit === 'kg' ? value : value * KM_PER_MILE
+  return km >= MIN_START_KM ? km : null
 }
 
 /** Runs with a distance, on their local day. A row this build cannot read is left out. */
@@ -154,6 +156,7 @@ export type MakeResult =
   | { status: 'unsupported' }
   | { status: 'past' }
   | { status: 'needs-start' }
+  | { status: 'too-far'; line: string }
   | {
       status: 'too-close'
       lines: string[]
@@ -183,6 +186,9 @@ export function makePlan(
   const start = planStart(view, ctx, goalId)
   const longestKm = answers.longestKm ?? start.longestKm
   const weeklyKm = answers.weeklyKm ?? start.weeklyKm
+  // A history of runs under 1 km is nothing to plan from: ask instead.
+  if (longestKm !== null && weeklyKm !== null && Math.min(longestKm, weeklyKm) < MIN_START_KM)
+    return { status: 'needs-start' }
   const runsPerWeek = answers.runsPerWeek ?? start.runsPerWeek
   const profile = settingsOf(view)?.profile
   const conservative =
@@ -196,10 +202,7 @@ export function makePlan(
       weekStart: weekStartOf(view),
       goal:
         goal.eventDate === null
-          ? {
-              kind: 'base',
-              ceilingKm: (goal.ceilingMiles ?? BASE_KIND.ceilingMiles.default) * KM_PER_MILE,
-            }
+          ? { kind: 'base', ceilingKm: ceilingKmOf(goal) }
           : { kind: goal.kind, eventDate: goal.eventDate },
       longestKm,
       weeklyKm,
@@ -207,6 +210,11 @@ export function makePlan(
       conservative,
     })
     if (result.status === 'unsupported') return { status: 'unsupported' }
+    if (result.status === 'too-far')
+      return {
+        status: 'too-far',
+        line: `This race is more than two years away. Plan a running base until then; a plan for the race can start in the week of ${dayWords(result.planFrom)}.`,
+      }
     if (result.status === 'past' || result.status === 'needs-start')
       return { status: result.status }
     if (longestKm === null || weeklyKm === null) return { status: 'needs-start' }
@@ -216,9 +224,9 @@ export function makePlan(
         status: 'too-close',
         lines: [
           `A full plan needs ${weeks(result.weeksNeeded)}. This race is ${weeks(result.weeksAvailable)} away.`,
-          'The plan is never compressed: no run goes over 110% of your longest run of the last 30 days.',
+          'The plan is never compressed: no run goes over 110% of your longest run of the last 30 days. The week count is a rule of thumb built on that cap.',
         ],
-        finishOnly: `Finish only: the same steps cut short, to a longest run of ${distance(result.finishOnlyLongKm, unit)} before the taper.`,
+        finishOnly: `Finish only: the same steps cut short. Your longest run before the race would be ${distance(result.finishOnlyLongKm, unit)}.`,
         shorter: result.shorter.map((id) => ({ id, name: goalKind(id)?.name ?? id })),
         later: `A later race: a full plan fits a race in the week of ${dayWords(result.earliestRaceWeek)} or after.`,
       }
@@ -246,12 +254,19 @@ export function makePlan(
   }
 }
 
+const ceilingKmOf = (goal: Goal) =>
+  (goal.ceilingMiles ?? BASE_KIND.ceilingMiles.default) * KM_PER_MILE
+
+/** The goal no longer matches its plan: another kind or date, or a base ceiling under the plan. */
 const staleFor = (version: PlanVersion, goal: Goal) =>
-  version.kind !== goal.kind || version.eventDate !== goal.eventDate
+  version.kind !== goal.kind ||
+  version.eventDate !== goal.eventDate ||
+  (goal.kind === 'base' &&
+    Math.max(...version.weeks.map((week) => week.km)) > ceilingKmOf(goal) + 0.5)
 
 /**
- * After a goal is edited: when its date or kind no longer matches its plan, plans again and
- * keeps the previous version. A date that is now too close stores nothing; the plan screen
+ * After a goal is edited: when its date, kind or ceiling no longer matches its plan, plans again
+ * and keeps the previous version. A date that is now too close stores nothing; the plan screen
  * then shows the options.
  */
 export function replanForGoal(
@@ -265,7 +280,8 @@ export function replanForGoal(
   const version = planVersionsOf(view, goalId)[0]
   if (goal === undefined || version === undefined || !staleFor(version, goal))
     return { status: 'unchanged' }
-  return makePlan(engine, ctx, goalId, 'date-changed', { runsPerWeek: version.runsPerWeek }, deps)
+  const cause = version.eventDate !== goal.eventDate ? 'date-changed' : 'rebuilt'
+  return makePlan(engine, ctx, goalId, cause, { runsPerWeek: version.runsPerWeek }, deps)
 }
 
 /** Carries on with the plan as written: the same weeks again, so the miss stops being asked. */
@@ -358,10 +374,26 @@ function liftDays(view: RowReader, weekStart: string): LiftDay[] {
 }
 
 /** This week's runs still to do, placed around the lifting days from today on. */
-function weekRuns(view: RowReader, ctx: RunCtx, week: PlanWeek, unit: Unit): RunRow[] {
+function weekRuns(
+  view: RowReader,
+  ctx: RunCtx,
+  version: PlanVersion,
+  week: PlanWeek,
+  unit: Unit,
+): { rows: RunRow[]; leftOver: number; unknown: boolean } {
   const runs = runsOf(view, ctx.offsetMinutes)
+  // A plan made with no run in the 30 days before it started from the owner's own answer:
+  // that answer stands in for a run on the day the plan was made, and ages out like one.
+  const madeDay = localDayOf(version.createdAt, ctx.offsetMinutes)
+  const typedStart =
+    version.cause !== 'skipped' &&
+    !runs.some((r) => index(r.day) <= index(madeDay) && index(r.day) >= index(madeDay) - 30)
+  const capRuns = typedStart ? [...runs, { day: madeDay, km: version.startLongestKm }] : runs
   const first = index(week.start)
-  const left = [...week.runs]
+  // Race week: the race is the long run, so no other run is treated as one.
+  const left: PlannedRun[] = week.runs.map((run) =>
+    week.race && run.kind === 'long' ? { ...run, kind: 'easy' } : run,
+  )
   // A run done this week takes the planned run nearest its distance off the list.
   for (const done of runs.filter(
     (r) => index(r.day) >= first && index(r.day) <= index(ctx.today),
@@ -374,22 +406,41 @@ function weekRuns(view: RowReader, ctx: RunCtx, week: PlanWeek, unit: Unit): Run
     )[0]
     if (nearest) left.splice(left.indexOf(nearest), 1)
   }
+  const raceRow: RunRow[] =
+    week.race && index(week.race.day) >= index(ctx.today)
+      ? [
+          {
+            key: `race-${week.race.day}`,
+            day: week.race.day,
+            title: `${shortDay(week.race.day)} ${shortDate(week.race.day)} · Race ${distance(week.race.km, unit)}`,
+            what: `Race ${distance(week.race.km, unit)}`,
+            notes: [],
+          },
+        ]
+      : []
   const ranToday = runs.some((r) => r.day === ctx.today)
   const from = ranToday ? addDays(ctx.today, 1) : ctx.today
-  if (left.length === 0 || index(from) > first + 6) return []
+  // No run on race day or after it.
+  const until = week.race ? addDays(week.race.day, -1) : addDays(week.start, 6)
+  if (left.length === 0 || index(from) > index(until))
+    return { rows: raceRow, leftOver: left.length, unknown: false }
   const lifts = liftDays(view, week.start)
-  const result = scheduleWeek({ weekStart: week.start, from, lifts, sessions: left })
-  const cap = longRunCapKm(runs, ctx.today)
-  // Longest planned run on the latest key day, and so on down: placements carry kinds, not runs.
+  const result = scheduleWeek({ weekStart: week.start, from, until, lifts, sessions: left })
+  // Placements carry kinds, not runs: the longest planned run of a kind goes first.
   const byKind = (kind: PlannedRun['kind']) =>
     left.filter((r) => r.kind === kind).sort((a, b) => b.km - a.km)
   const pool = { long: byKind('long'), quality: byKind('quality'), easy: byKind('easy') }
-  return result.placed.flatMap((placed, i): RunRow[] => {
+  // The hard rule against what was really run: 110% of the longest run of the 30 days before
+  // the run's own day. With no run in them there is nothing to measure against, and no
+  // distance is shown.
+  const caps = result.placed.map((placed) => longRunCapKm(capRuns, placed.day))
+  if (caps.some((cap) => cap === null)) return { rows: raceRow, leftOver: 0, unknown: true }
+  const rows = result.placed.flatMap((placed, i): RunRow[] => {
     if (placed.kind === 'cardio') return []
     const planned = pool[placed.kind].shift()
-    if (planned === undefined) return []
-    const km =
-      cap !== null && planned.km > cap + 1e-6 ? Math.floor(cap * 10 + 1e-6) / 10 : planned.km
+    const cap = caps[i]
+    if (planned === undefined || cap === null || cap === undefined) return []
+    const km = planned.km > cap + 1e-6 ? Math.floor(cap * 10 + 1e-6) / 10 : planned.km
     const what = `${RUN[planned.kind]} ${distance(km, unit)}`
     return [
       {
@@ -413,6 +464,7 @@ function weekRuns(view: RowReader, ctx: RunCtx, week: PlanWeek, unit: Unit): Run
       },
     ]
   })
+  return { rows: [...rows, ...raceRow], leftOver: result.unplaced.length, unknown: false }
 }
 
 export type RunPlanView =
@@ -427,6 +479,8 @@ export type RunPlanView =
       stale: boolean
       weeks: WeekRow[]
       thisWeek: RunRow[]
+      /** Planned runs that no longer fit the days left this week. */
+      thisWeekNote: string | null
       notes: string[]
       confidence: string
       missed: { line: string; options: MissedOption[] } | null
@@ -504,9 +558,13 @@ export function runPlanView(view: RowReader, ctx: RunCtx, goalId: string): RunPl
     'marathon-volume-low':
       'This build averages under 30 km a week, which is low for a marathon. (Observed, not tested)',
   }
+  // Only weeks that began on or after the day this version was made count as missed: the week
+  // it was made in was already under way.
   const finished = version.weeks.filter(
-    (week) => index(week.start) + 7 > index(localDayOf(version.createdAt, ctx.offsetMinutes)),
+    (week) => index(week.start) >= index(localDayOf(version.createdAt, ctx.offsetMinutes)),
   )
+  const week = stale || current === undefined ? null : weekRuns(view, ctx, version, current, unit)
+  const raceIn = goal.eventDate === null ? null : index(goal.eventDate) - index(ctx.today)
   const missed = stale ? null : missedTraining(finished, runsOf(view, ctx.offsetMinutes), ctx.today)
   const options = (missed?.offer ?? []).filter(
     (option) => option !== 'extend' || goal.eventDate !== null,
@@ -520,15 +578,23 @@ export function runPlanView(view: RowReader, ctx: RunCtx, goalId: string): RunPl
         : `Week ${at + 1} of ${version.weeks.length} · ${PHASE[current.phase]}`,
     stale,
     weeks,
-    thisWeek: stale || current === undefined ? [] : weekRuns(view, ctx, current, unit),
+    thisWeek: week?.rows ?? [],
+    thisWeekNote: week?.unknown
+      ? 'No run in the last 30 days, so the plan no longer knows where you are. Plan again from now.'
+      : week === null || week.leftOver === 0
+        ? null
+        : `${week.leftOver} planned ${week.leftOver === 1 ? 'run no longer fits' : 'runs no longer fit'} this week.`,
     notes: [
       ...(version.finishOnly
         ? [
-            'Finish-only plan: it gets you to the start able to finish, short of a full build. The date was too close for more without breaking the 110% rule.',
+            `Finish-only plan: the date was too close for a full build. Your longest run before the race is ${distance(Math.max(...version.weeks.map((w) => w.longKm)), unit)}; the race is ${distance(version.weeks.at(-1)?.race?.km ?? 0, unit)}. Nothing here says that is enough to finish.`,
           ]
         : []),
       ...version.flags.map((flag) => flagLines[flag]),
-      'About 80% of running time easy, and at most one quality session a week. (Rule of thumb)',
+      ...(raceIn !== null && raceIn >= 0 && raceIn <= 14
+        ? ['Make your last heavy leg session about 7 to 10 days before the race. (Rule of thumb)']
+        : []),
+      'About 80% of running time easy, and at most one quality session a week. Easy means you can talk in full sentences. (Rule of thumb)',
       'Keep lifting in every phase, peak and taper included. On a shared day lift first; never lift and run in one session. (Evidence)',
       ...(liftDays(view, current?.start ?? ctx.today).length === 0
         ? [
@@ -600,7 +666,7 @@ export function todayRuns(view: RowReader, ctx: RunCtx): TodayRuns | null {
       title,
       lines:
         shown.thisWeek.length === 0
-          ? ["This week's runs are done."]
+          ? [shown.thisWeekNote ?? "This week's runs are done."]
           : shown.thisWeek.map(
               (row) => `${row.day === ctx.today ? 'Today' : shortDay(row.day)}: ${row.what}`,
             ),

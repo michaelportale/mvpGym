@@ -16,6 +16,10 @@ export const LONG_RUN_WINDOW_DAYS = 30
 /** Weekly growth: the default, and half of it after an injury or a restart. [E null; H] */
 export const WEEKLY_GROWTH = 0.1
 export const CONSERVATIVE_GROWTH = 0.05
+/** The long-run step of an event plan after an injury or a restart: half the usual one. [H] */
+export const CONSERVATIVE_LONG_RUN_STEP = 1.05
+/** An event is planned at most this many weeks ahead; further off, a base plan comes first. */
+export const MAX_PLAN_WEEKS = 104
 /** Growth over the higher of the last two weeks that is still allowed. [O 02#6-7] */
 export const GROWTH_ALLOWED = 0.2
 /** Growth over two weeks that draws a warning. [O 02#6-7] */
@@ -35,6 +39,8 @@ export const MARATHON_BUILD_KM = 30
 /** Weeks a base plan looks ahead. */
 export const BASE_WEEKS = 12
 const MIN_RUN_KM = 1
+/** The shortest starting long run and weekly distance a plan is made from. */
+export const MIN_START_KM = 1
 
 export interface RunDay {
   /** Local day, YYYY-MM-DD. */
@@ -100,11 +106,11 @@ export interface LeadTime {
 }
 
 /** The long runs from `current` up to `target`, each 110% of the last, rounded down to 0.1 km. */
-function longRunSteps(currentKm: number, targetKm: number): number[] {
+function longRunSteps(currentKm: number, targetKm: number, step: number): number[] {
   const steps: number[] = []
   let long = currentKm
   while (long < targetKm) {
-    const next = Math.min(targetKm, floor1(LONG_RUN_STEP * long))
+    const next = Math.min(targetKm, floor1(step * long))
     if (next <= long) break
     steps.push(next)
     long = next
@@ -118,9 +124,14 @@ function longRunSteps(currentKm: number, targetKm: number): number[] {
  * three-week taper. [H derived from O; 03 verify] Counted on runs rounded down to 0.1 km, which
  * can add one step to the formula.
  */
-export function leadTime(currentKm: number, targetKm: number, taperWeeks: number): LeadTime {
+export function leadTime(
+  currentKm: number,
+  targetKm: number,
+  taperWeeks: number,
+  step: number = LONG_RUN_STEP,
+): LeadTime {
   if (!(currentKm > 0)) throw new RangeError(`current long run must be positive: ${currentKm}`)
-  const longRuns = longRunSteps(currentKm, targetKm).length
+  const longRuns = longRunSteps(currentKm, targetKm, step).length
   const cutbacks = longRuns > 0 ? Math.floor((longRuns - 1) / (CUTBACK_EVERY - 1)) : 0
   return { longRuns, cutbacks, taperWeeks, weeks: longRuns + cutbacks + taperWeeks }
 }
@@ -214,6 +225,8 @@ export type PlanResult =
   /** No run in the last 30 days and no answer from the owner: nothing to grow from. */
   | { status: 'needs-start' }
   | { status: 'past' }
+  /** More than `MAX_PLAN_WEEKS` away: `planFrom` is the first week an event plan can start. */
+  | { status: 'too-far'; planFrom: string }
   /** The registry gives this kind no lead-time rule or run distance (triathlon, ultra). */
   | { status: 'unsupported'; reason: 'no-rule' }
   | {
@@ -252,22 +265,27 @@ function buildWeek(
     ...done.slice(Math.max(0, k - 4)).map((week) => week.longKm),
   ]
   const cap = floor1(LONG_RUN_STEP * Math.max(...prior))
-  const count = Math.max(1, shape.runsPerWeek)
   let long = Math.min(cap, floor1(spec.longKm ?? spec.km * shape.ratio))
+  // Fewer runs when the week is too short to give each of them `MIN_RUN_KM`.
+  let count = Math.max(1, shape.runsPerWeek)
+  while (count > 1 && (spec.km - long) / (count - 1) < MIN_RUN_KM) count -= 1
+  // One run is the whole week.
+  if (count === 1 && spec.longKm === null) long = Math.min(cap, floor1(spec.km))
   let others: number[] = []
   if (count > 1) {
-    let each = (spec.km - long) / (count - 1)
+    const each = (spec.km - long) / (count - 1)
     if (each > long) {
       // The week does not fit behind one long run: equal runs, each under the cap.
-      each = Math.min(cap, spec.km / count)
-      if (each < spec.km / count - 1e-9) flags.add('runs-capped')
-      long = floor1(each)
-      others = Array.from({ length: count - 1 }, () => floor1(each))
-    } else if (each >= MIN_RUN_KM) {
+      const equal = Math.min(cap, spec.km / count)
+      if (equal < spec.km / count - 1e-9) flags.add('runs-capped')
+      long = floor1(equal)
+      others = Array.from({ length: count - 1 }, () => long)
+    } else {
       const rest = round1(spec.km - long)
       const even = floor1(rest / (count - 1))
       others = Array.from({ length: count - 1 }, () => even)
-      others[others.length - 1] = round1(rest - even * (count - 2))
+      // The last run takes the rounding, but is never longer than the long run.
+      others[others.length - 1] = Math.min(long, round1(rest - even * (count - 2)))
     }
   }
   if (others.length === 0 && shape.runsPerWeek > 1) flags.add('under-two-runs')
@@ -312,8 +330,26 @@ function planBase(input: PlanInput, shape: Shape, ceilingKm: number, weeklyKm: n
   return { status: 'planned', weeks, flags: [...flags], lead: null }
 }
 
-const taperWeeksOf = (kind: EventKind): number =>
-  kind.taperDays === null ? 0 : Math.round(kind.taperDays.max / 7)
+/**
+ * Taper weeks, the race week included, so that the days from the first taper week to the race
+ * land nearest the range for the distance. A race early in its week has few days of that week
+ * before it, so it takes one more week than a weekend race. [lengths H]
+ */
+function taperWeeksFor(kind: EventKind, eventDate: string, raceWeek: string): number {
+  if (kind.taperDays === null) return 0
+  const own = index(eventDate) - index(raceWeek)
+  let best = 1
+  let nearest = Number.POSITIVE_INFINITY
+  for (let weeks = 1; weeks <= 6; weeks++) {
+    const days = own + 7 * (weeks - 1)
+    const off = Math.max(kind.taperDays.min - days, days - kind.taperDays.max, 0)
+    if (off < nearest) {
+      nearest = off
+      best = weeks
+    }
+  }
+  return best
+}
 const targetLongOf = (kind: EventKind): number | null => {
   const km = kind.minPeakLongKm ?? kind.distanceKm
   return km === null || kind.leadTime === null ? null : floor1(km)
@@ -327,7 +363,13 @@ const taperFactor = (i: number, count: number): number =>
 function layOut(
   shape: Shape,
   start: { longestKm: number; weeklyKm: number },
-  plan: { baseWeeks: number; buildWeeks: number; peakWeeks: number; taperWeeks: number },
+  plan: {
+    baseWeeks: number
+    buildWeeks: number
+    peakWeeks: number
+    taperWeeks: number
+    step: number
+  },
   targetKm: number,
   flags: Set<PlanFlag>,
 ): PlanWeek[] {
@@ -350,7 +392,7 @@ function layOut(
     if (rest && p < plan.buildWeeks) push('build', true, long, CUTBACK_FACTOR)
     else if (rest) push('build', false, long)
     else {
-      long = Math.min(targetKm, floor1(LONG_RUN_STEP * long))
+      long = Math.min(targetKm, floor1(plan.step * long))
       push('build', false, long)
     }
   }
@@ -373,8 +415,12 @@ function planEvent(
   if (index(eventDate) < index(input.today)) return { status: 'past' }
   const raceWeek = weekStartDay(eventDate, input.weekStart)
   const available = (index(raceWeek) - index(shape.start)) / 7 + 1
-  const taperWeeks = taperWeeksOf(kind)
-  const lead = leadTime(start.longestKm, targetKm, taperWeeks)
+  if (available > MAX_PLAN_WEEKS)
+    return { status: 'too-far', planFrom: addDays(raceWeek, -7 * (MAX_PLAN_WEEKS - 1)) }
+  // After an injury or a restart the long run steps up half as fast. [O 02#8; the size is H]
+  const step = input.conservative ? CONSERVATIVE_LONG_RUN_STEP : LONG_RUN_STEP
+  const taperWeeks = taperWeeksFor(kind, eventDate, raceWeek)
+  const lead = leadTime(start.longestKm, targetKm, taperWeeks, step)
   const flags = new Set<PlanFlag>()
   const race = { day: eventDate, km: kind.distanceKm }
   const withRace = (weeks: PlanWeek[]): PlanWeek[] =>
@@ -386,7 +432,7 @@ function planEvent(
       layOut(
         shape,
         start,
-        { baseWeeks: 0, buildWeeks: available - taper, peakWeeks: 0, taperWeeks: taper },
+        { baseWeeks: 0, buildWeeks: available - taper, peakWeeks: 0, taperWeeks: taper, step },
         targetKm,
         new Set(),
       ),
@@ -406,7 +452,8 @@ function planEvent(
           km !== null &&
           other.distanceKm !== null &&
           other.distanceKm < (kind.distanceKm ?? 0) &&
-          leadTime(start.longestKm, km, taperWeeksOf(other)).weeks <= available
+          leadTime(start.longestKm, km, taperWeeksFor(other, eventDate, raceWeek), step).weeks <=
+            available
         )
       })
         .sort((a, b) => (b.distanceKm ?? 0) - (a.distanceKm ?? 0))
@@ -426,6 +473,7 @@ function planEvent(
         buildWeeks: lead.longRuns + lead.cutbacks,
         peakWeeks,
         taperWeeks,
+        step,
       },
       targetKm,
       flags,
@@ -458,8 +506,8 @@ export function planRuns(input: PlanInput): PlanResult {
   if ('eventDate' in input.goal && index(input.goal.eventDate) < index(input.today))
     return { status: 'past' }
   if (input.longestKm === null || input.weeklyKm === null) return { status: 'needs-start' }
-  if (!(input.longestKm > 0) || !(input.weeklyKm > 0))
-    throw new RangeError('longest and weekly distance must be positive')
+  if (!(input.longestKm >= MIN_START_KM) || !(input.weeklyKm >= MIN_START_KM))
+    throw new RangeError(`longest and weekly distance must be at least ${MIN_START_KM} km`)
   // A week is never shorter than its long run.
   const weeklyKm = Math.max(input.weeklyKm, input.longestKm)
   const shape: Shape = {

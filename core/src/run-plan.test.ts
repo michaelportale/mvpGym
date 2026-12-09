@@ -4,6 +4,7 @@ import {
   growthFlag,
   leadTime,
   longRunCapKm,
+  longRunRuleBreak,
   missedTraining,
   type PlanInput,
   type PlanWeek,
@@ -247,6 +248,51 @@ describe('event plan, built backward from the race', () => {
   })
 })
 
+describe('taper length by the day the race falls on', () => {
+  const taperOf = (kind: string, eventDate: string) => {
+    const plan = planRuns({ ...event(kind, 30), goal: { kind, eventDate } })
+    if (plan.status !== 'planned') throw new Error('expected a plan')
+    return plan.weeks.filter((w) => w.phase === 'taper').length
+  }
+  it('counts taper weeks so the days before the race land nearest the range for the distance', () => {
+    // Weeks start Monday. A Sunday race has 6 days of its own week before it.
+    expect(taperOf('marathon', '2027-07-11')).toBe(3) // 20 days, range 14 to 21
+    expect(taperOf('half', '2027-07-11')).toBe(2) // 13 days, range 10 to 14
+    expect(taperOf('10k', '2027-07-11')).toBe(1) // 6 days, range 7 to 10
+    // A Monday race has none of its own week: one week would be no taper at all.
+    expect(taperOf('10k', '2027-07-05')).toBe(2) // 7 days
+    expect(taperOf('10k', '2027-07-09')).toBe(2) // Friday: 11 days is nearer 7 to 10 than 4
+    expect(taperOf('marathon', '2027-07-05')).toBe(3) // 14 days
+  })
+})
+
+describe('a conservative event plan', () => {
+  it('steps the long run by 5% after an injury or a restart, and needs longer', () => {
+    const usual = planRuns(event('marathon', 40))
+    const careful = planRuns(event('marathon', 40, { conservative: true }))
+    if (usual.status !== 'planned' || careful.status !== 'planned') throw new Error('no plan')
+    expect(usual.lead?.weeks).toBe(13)
+    expect(careful.lead?.weeks).toBeGreaterThan(20)
+    const longs = careful.weeks
+      .filter((w) => w.phase === 'build' && !w.cutback)
+      .map((w) => w.longKm)
+    expect(longs.slice(0, 3)).toEqual([16.8, 17.6, 18.4])
+    expect(obeys110(careful.weeks, 16)).toBe(true)
+    // The same date can fit the usual plan and be too close for the careful one.
+    expect(planRuns(event('marathon', 14)).status).toBe('planned')
+    expect(planRuns(event('marathon', 14, { conservative: true })).status).toBe('too-close')
+  })
+})
+
+describe('a race too far off to plan yet', () => {
+  it('plans at most two years ahead and says when planning can start', () => {
+    const far = planRuns({ ...event('5k', 1), goal: { kind: '5k', eventDate: '2030-12-01' } })
+    expect(far).toEqual({ status: 'too-far', planFrom: '2028-12-04' })
+    const near = planRuns(event('5k', 103))
+    expect(near.status === 'planned' && near.weeks).toHaveLength(104)
+  })
+})
+
 describe('a race date that is too close (D41)', () => {
   it('offers finish-only, a shorter distance and a later race, and never compresses', () => {
     const plan = planRuns(event('marathon', 9))
@@ -275,6 +321,49 @@ describe('a race date that is too close (D41)', () => {
     expect(planRuns(event('marathon', -3))).toEqual({ status: 'past' })
     expect(planRuns(event('ironman', 30))).toEqual({ status: 'unsupported', reason: 'no-rule' })
     expect(planRuns(event('ultra', 30))).toEqual({ status: 'unsupported', reason: 'no-rule' })
+  })
+})
+
+describe('the 110% rule over every plan the planner can make', () => {
+  it('holds for a sweep of starts, runs a week, kinds and dates', () => {
+    let plans = 0
+    for (const longestKm of [1, 3, 5.5, 8, 12.3, 16, 17.55, 21, 30])
+      for (const share of [1, 0.7, 0.5, 0.34, 0.2])
+        for (const runsPerWeek of [1, 2, 3, 4, 5, 6, 7])
+          for (const goal of [
+            { kind: 'base', ceilingKm: 56 } as const,
+            { kind: 'base', ceilingKm: 20 } as const,
+            { kind: '5k', eventDate: addDays(TODAY, 30) },
+            { kind: 'half', eventDate: addDays(TODAY, 120) },
+            { kind: 'marathon', eventDate: addDays(TODAY, 300) },
+            { kind: 'marathon', eventDate: addDays(TODAY, 40) },
+          ]) {
+            const input = {
+              today: TODAY,
+              weekStart: 'monday' as const,
+              goal,
+              longestKm,
+              weeklyKm: Math.round((longestKm / share) * 100) / 100,
+              runsPerWeek,
+              conservative: false,
+            }
+            const result = planRuns(input)
+            const weeks =
+              result.status === 'planned'
+                ? result.weeks
+                : result.status === 'too-close'
+                  ? result.finishOnly
+                  : null
+            if (weeks === null) throw new Error(`no plan: ${JSON.stringify(input)}`)
+            plans += 1
+            expect(longRunRuleBreak(weeks, longestKm), JSON.stringify(input)).toBe(null)
+            for (const week of weeks) {
+              expect(week.runs.length).toBeGreaterThan(0)
+              expect(week.runs.every((run) => run.km > 0)).toBe(true)
+              expect(week.longKm).toBe(Math.max(...week.runs.map((run) => run.km)))
+            }
+          }
+    expect(plans).toBe(9 * 5 * 7 * 6)
   })
 })
 

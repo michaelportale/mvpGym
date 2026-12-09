@@ -64,7 +64,7 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
     const longestKm = typed ? kmFrom(longest, unit) : null
     const weeklyKm = typed ? kmFrom(weekly, unit) : null
     if (typed && (longestKm === null || weeklyKm === null))
-      return fail('Enter your longest recent run and your weekly distance.')
+      return fail('Enter your longest recent run and your weekly distance, each 1 km or more.')
     const result = makePlan(
       host.engine,
       ctx,
@@ -90,6 +90,7 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
       setAsking(true)
       return fail('Enter your longest recent run and your weekly distance.')
     }
+    if (result.status === 'too-far') return fail(result.line)
     if (result.status === 'past') return fail('The race date has passed. Change the date first.')
     if (result.status === 'unsupported') return fail('There is no plan for this kind of event.')
     haptics.play('write-failed')
@@ -228,7 +229,8 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
             ))}
           </View>
         ))}
-        {!shown.stale && shown.thisWeek.length === 0 && (
+        {shown.thisWeekNote !== null && <Text variant="secondary">{shown.thisWeekNote}</Text>}
+        {!shown.stale && shown.thisWeek.length === 0 && shown.thisWeekNote === null && (
           <Text variant="secondary">No runs left to do this week.</Text>
         )}
         {shown.growth !== null && <Text tone="danger">{shown.growth}</Text>}
