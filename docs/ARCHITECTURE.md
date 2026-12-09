@@ -762,6 +762,28 @@ none ever will without the owner asking.
   (`appApi({ serverErrors: true })`), so they say WHOOP is not answering instead of "can't reach
   the server".
 
+## Garmin (step 10b, not live)
+
+Garmin's Personal API is the official, owner-only path to an activity's laps and pace (Part A 6,
+[F 09#5]); unofficial Garmin scrapers stay ruled out. `server/src/garmin.ts` is a client only:
+
+- **Key.** `GARMIN_API_KEY`, created by the owner in Garmin Connect (shown once; expires after 30,
+  90, 180 or 365 days). `GARMIN_API_KEY_EXPIRES` (YYYY-MM-DD) is the date Garmin Connect shows.
+  The key is sent only to the token endpoint, as `Authorization: ApiKey`.
+- **Token.** Valid 24 hours or until the key expires; there is no refresh token. The client keeps
+  it in memory, exchanges the key again an hour early, once more on a 401, and never after the
+  key's expiry date.
+- **Warning.** `garminKeyWarning` speaks inside 14 days of expiry, on expiry, and when no expiry
+  date was given.
+- **Data.** `activities` (date range, type) and `activityFile` (the original file as a zip; the
+  FIT file inside goes through `parseFit`). Downloads are size-capped; errors never carry the
+  key, the token or Garmin's text.
+
+Nothing calls the client except `scripts/garmin-check.ts`, which the owner runs by hand. Going
+live needs, in order: the owner's key (which means accepting Garmin's terms), one run of that
+script (it proves the token field names, the bearer header and the list units, which Garmin does
+not document), then a decision on where splits are stored. That last step is a contract change.
+
 ## Operations
 
 During personal testing, the Node server runs on the owner's MacBook, with the Mac mini as the

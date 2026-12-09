@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Garmin Personal API client, not live (step 10b)
+
+`server/src/garmin.ts`: a client for Garmin's Personal API (official, owner-only, free since October 2026). It reads the key from `GARMIN_API_KEY` and the key's expiry date from `GARMIN_API_KEY_EXPIRES`, exchanges the key for a token and exchanges again before the 24 hours are up, warns inside 14 days of the key expiring, lists activities and summarises an activity's FIT file (own small zip reader, no new dependency). `scripts/garmin-check.ts` is the owner's first live call; it prints to the terminal and stores nothing.
+
+Not live: no route, table, mutation or app screen uses it, and it has only talked to a fake Garmin in tests. Three things Garmin's pages do not document are assumed and marked in the code: the token answer's field names, the bearer header on API calls, and the units in the activity list.
+
 ## 2026-12-09 — FIT summary parser (step 10a)
 
 `core/src/fit.ts`: an own, small decoder of FIT activity files, summary only: the session (sport, start, distance, moving and elapsed time, heart rate, ascent) and its laps, with `lapSplits` for pace per lap. It checks the file's CRC and refuses a truncated or malformed file rather than guessing. No parser library was added. Nothing calls it yet: it is tested against synthetic files built in the tests, never a real watch file.
