@@ -243,6 +243,12 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - The Health permission sheet now also asks to read workouts and heart rate. A phone that turned
   Health on earlier reads no cardio until "Import runs, rides and swims" asks again
   (`HealthState.cardio`). The changed usage text needs a new native build.
+- App screens (`app/src/features/cardio/`): the Cardio list (from Today and Progress), a session
+  screen that says where each number came from or that there is none, an effort rating (0 to
+  10), and "Log gym cardio": machine, minutes and the settings entered. The form previews the
+  ACSM estimate with its low-confidence reason, uses the 7-day average weight, and records no
+  calorie figure where no equation applies or no recent weigh-in exists. Distance and speed
+  follow the account unit (km for kg, miles for lb).
 
 ## Mutations and sync
 

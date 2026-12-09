@@ -155,6 +155,11 @@ const GAIT_SWITCH = 120
 /** kg.m/min per watt. */
 const WORK_PER_WATT = 6.12
 
+/** Which treadmill equation a speed falls under. */
+export function treadmillGait(speedKph: number): 'walk' | 'run' {
+  return (speedKph * 1000) / 60 < GAIT_SWITCH ? 'walk' : 'run'
+}
+
 export type MachineSettings =
   | { machine: 'treadmill'; speedKph: number; gradePct: number; minutes: number; weightKg: number }
   | { machine: 'bike'; watts: number | null; minutes: number; weightKg: number }
@@ -193,7 +198,9 @@ export function acsmNetKcal(input: MachineSettings): CalorieEstimate | null {
     const speed = (speedKph * 1000) / 60
     const grade = gradePct / 100
     netVo2 =
-      speed < GAIT_SWITCH ? 0.1 * speed + 1.8 * speed * grade : 0.2 * speed + 0.9 * speed * grade
+      treadmillGait(speedKph) === 'walk'
+        ? 0.1 * speed + 1.8 * speed * grade
+        : 0.2 * speed + 0.9 * speed * grade
     if (speed > WALK_MAX && speed < RUN_MIN)
       reason = 'This speed is between walking and running; the equations cover neither well.'
     if (gradePct > MAX_VALIDATED_GRADE_PCT) reason = 'The incline term is not validated above 10%.'

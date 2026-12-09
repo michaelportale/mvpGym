@@ -6,6 +6,7 @@ import { appApi, fetchAppAgentChanges } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Chip, ListRow, Screen, Text } from '../../ui/index.ts'
 import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
+import { CardioScreen } from '../cardio/CardioScreen.tsx'
 import { FriendsScreen } from '../friends/FriendsScreen.tsx'
 import { type FriendEntry, friendActivity, listFriends } from '../friends/friends-model.ts'
 import { accountFrom } from '../settings/account.ts'
@@ -127,6 +128,11 @@ export function TodayScreen() {
       <WeighInCard ctx={ctx} />
       <NutritionTodayCard today={ctx.today} />
       <GoalsTodayCard nowIso={ctx.nowIso} />
+      <ListRow
+        title="Cardio"
+        detail="Log a gym machine session, or see your runs, rides and swims"
+        onPress={() => nav.push(<CardioScreen />)}
+      />
       <WhoopTodayCard />
       <Card>
         <Text variant="headline" accessibilityRole="header">

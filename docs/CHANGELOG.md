@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Cardio screens and gym cardio log (step 5d)
+
+Cardio list, session detail with effort rating and delete, and a gym cardio form for treadmill, bike and stair climber. Calories are the ACSM estimate from the settings entered, shown with a low-confidence reason above 10% incline; a bike without watts and a stair climber get no figure.
+
 ## 2026-12-09 — Cardio import from Apple Health (step 5c)
 
 The Health pass imports runs, rides and swims from the last 42 days, once each, and attaches intensity from the overlapping WHOOP workout, else from heart-rate samples in Health against the profile's max heart rate, else none. The Health port gained `readCardio` and `readHeartRate`; the permission sheet asks for both reads. Decision: the import never deletes; a phone already on Health must tap "Import runs, rides and swims" once.

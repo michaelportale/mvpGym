@@ -5,6 +5,7 @@ import {
   healthCardioId,
   hrMaxOf,
   hrSummary,
+  treadmillGait,
   ZONE_FLOORS,
   zoneSeconds,
 } from './cardio.ts'
@@ -168,5 +169,12 @@ describe('ACSM net calories from machine settings', () => {
     expect(() => acsmNetKcal({ machine: 'bike', watts: 100, minutes: 0, weightKg: 80 })).toThrow(
       RangeError,
     )
+  })
+})
+
+describe('treadmill gait', () => {
+  it('switches from the walking to the running equation at 7.2 km/h', () => {
+    expect(treadmillGait(7.1)).toBe('walk')
+    expect(treadmillGait(7.2)).toBe('run')
   })
 })
