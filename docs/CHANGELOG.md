@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Goal-kind registry (step 4a)
+
+`core/src/goal-kinds.ts` declares every kind of goal as data: four body-composition kinds with their weekly rates and protein, the conditioning base with its ceiling, and nine event kinds with taper, peak long session, strength by phase and lead-time rule. Each number carries the plan's evidence tag. What the evidence does not give is null: a minimum peak long run exists for the marathon only, and no taper length is given for a sprint triathlon or an ultra.
+
 ## 2026-12-09 — Machine sheet in the repo (step 3f)
 
 `npm run machines` read a sheet that was git-ignored, so it failed on any other clone. The sheet is now source data at `scripts/data/07-machines.csv` (makers, models and manufacturer pages only). The generated catalogue is byte-identical.

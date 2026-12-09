@@ -157,6 +157,13 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 | `audit_events`               | seq (AUTOINCREMENT, never reused), at, user_id, kind, detail JSON                                        |
 | `whoop_tokens`               | user_id, nonce, ciphertext, tag, key_id, expires_at, updated_at; AES-256-GCM vault (see WHOOP)           |
 
+### Goals and targets (step 4)
+
+- `goal-kinds.ts` is the goal-kind registry: body-composition kinds (lose, maintain, recomp,
+  gain), the conditioning base and event kinds, each declaring its numbers as data with the
+  plan's evidence tag (E, O, H, F). Adding a kind is a data change. A value the evidence does
+  not give is null and is shown as unknown.
+
 ## Mutations and sync
 
 Every write is a named mutation defined once in `core/`. In P2, its argument schema is a
