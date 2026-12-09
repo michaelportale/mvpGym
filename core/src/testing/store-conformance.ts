@@ -89,6 +89,7 @@ const settingsDefaults = {
     rest: { kcal: null, proteinG: null, fiberG: null },
   },
   goalWeight: null,
+  currentGymId: null,
 }
 
 /** Runs the shared training-mutation scenarios against any `TrainingTx` implementation. */
@@ -402,6 +403,42 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(codeOf('updateSet', { id: id(5), patch: { reps: 6 } })).toBe('ok')
       expect(codeOf('logSet', { ...setLog(6, 4), stationId: id(1) })).toBe('row_not_found')
       expect(codeOf('addRoutineItem', { ...item(7, 2), stationId: id(99) })).toBe('row_not_found')
+    })
+
+    it("links stations and the current gym only to live gyms, and frees a deleted gym's stations", () => {
+      const { run, codeOf, list } = setup()
+      run('createGym', { id: id(1), name: 'Downtown' })
+      expect(list('gyms')).toEqual([{ id: id(1), name: 'Downtown', note: null }])
+      run('updateGym', { id: id(1), patch: { name: 'Downtown club', note: 'Opens at 5' } })
+      expect(list('gyms')[0]).toEqual({ id: id(1), name: 'Downtown club', note: 'Opens at 5' })
+      run('createStation', { ...station(2), gymId: id(1) })
+      run('createStation', station(3))
+      const gymOf = (n: number) => list('stations').find((row) => row.id === id(n))?.gymId
+      expect([gymOf(2), gymOf(3)]).toEqual([id(1), null])
+      expect(codeOf('createStation', { ...station(4), gymId: id(99) })).toBe('row_not_found')
+      expect(codeOf('updateStation', { id: id(3), patch: { gymId: id(99) } })).toBe('row_not_found')
+      // A station keeps its gym through an unrelated edit.
+      expect(codeOf('updateStation', { id: id(2), patch: { name: 'Rack 2' } })).toBe('ok')
+      expect(gymOf(2)).toBe(id(1))
+
+      const [settings] = list('settings')
+      if (!settings) throw new Error('store has no settings row')
+      run('updateSettings', { id: settings.id, patch: { currentGymId: id(1) } })
+      expect(list('settings')[0]?.currentGymId).toBe(id(1))
+      expect(codeOf('updateSettings', { id: settings.id, patch: { currentGymId: id(99) } })).toBe(
+        'row_not_found',
+      )
+
+      run('deleteGym', { id: id(1) })
+      expect(list('gyms')).toEqual([])
+      expect([gymOf(2), gymOf(3)]).toEqual([null, null])
+      // The setting may still name the deleted gym (readers treat it as no gym); other settings
+      // still save, and it can be cleared.
+      expect(codeOf('updateSettings', { id: settings.id, patch: { restSeconds: 90 } })).toBe('ok')
+      expect(codeOf('updateSettings', { id: settings.id, patch: { currentGymId: null } })).toBe(
+        'ok',
+      )
+      expect(codeOf('deleteGym', { id: id(1) })).toBe('row_not_found')
     })
 
     it('hangs drops, bursts and right sides off a set of the same workout and exercise, or refuses with invalid_parent', () => {

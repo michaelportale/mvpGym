@@ -2,7 +2,9 @@
 // each supports, and its load convention. A station supports exactly the exercises it lists
 // (core stationsFor); writes go through createStation, updateStation and deleteStation.
 import {
+  currentGymId,
   type Equipment,
+  isAtGym,
   type RowReader,
   type SyncEngine,
   stationLoadMeans,
@@ -20,6 +22,8 @@ export interface StationForm {
   equipment: Equipment
   exerciseIds: string[]
   loadConvention: LoadConvention
+  /** The gym it is in; null counts at every gym. */
+  gymId: string | null
 }
 
 export const LOAD_CONVENTIONS: readonly { id: LoadConvention; name: string }[] = [
@@ -29,7 +33,17 @@ export const LOAD_CONVENTIONS: readonly { id: LoadConvention; name: string }[] =
   { id: 'machineSetting', name: 'Machine setting' },
 ]
 
-export function blankStation(): StationForm {
+/** The gym you are at, or null when none applies (no gyms, or several and none chosen). */
+export function currentGymOf(view: RowReader): string | null {
+  const chosen = view.list('settings')[0]?.currentGymId
+  return currentGymId(
+    { currentGymId: typeof chosen === 'string' ? chosen : null },
+    view.list('gyms'),
+  )
+}
+
+/** A new station's form; given the view, it starts at the gym you are at. */
+export function blankStation(view?: RowReader): StationForm {
   return {
     name: '',
     maker: '',
@@ -37,6 +51,7 @@ export function blankStation(): StationForm {
     equipment: 'machine',
     exerciseIds: [],
     loadConvention: 'total',
+    gymId: view === undefined ? null : currentGymOf(view),
   }
 }
 
@@ -48,6 +63,7 @@ export function stationForm(station: Station): StationForm {
     equipment: station.equipment,
     exerciseIds: [...station.exerciseIds],
     loadConvention: station.loadConvention,
+    gymId: station.gymId,
   }
 }
 
@@ -59,9 +75,32 @@ export function stationsOf(view: RowReader): Station[] {
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** The routine item's station picker: only stations that list the exercise. */
-export function stationChoices(view: RowReader, exerciseId: string): Station[] {
-  return stationsFor(exerciseId, stationsOf(view))
+/** A station you can use where you are: at the current gym, at no gym, or no gym applies. */
+export function stationsHere(view: RowReader): Station[] {
+  const gymId = currentGymOf(view)
+  return stationsOf(view).filter((station) => isAtGym(station, gymId))
+}
+
+/** A station in a picker; `gymName` is set only when it is at another gym than the current. */
+export type StationChoice = Station & { gymName: string | null }
+
+/**
+ * The station pickers (routine item, session): only stations that list the exercise, the ones
+ * you can use where you are first, then those at other gyms with the gym named.
+ */
+export function stationChoices(view: RowReader, exerciseId: string): StationChoice[] {
+  const gymId = currentGymOf(view)
+  const listed = stationsFor(exerciseId, stationsOf(view))
+  const here = listed.filter((station) => isAtGym(station, gymId))
+  const elsewhere = listed.filter((station) => !isAtGym(station, gymId))
+  const nameOf = (id: string | null) => {
+    const name = id === null ? undefined : view.read('gyms', id)?.name
+    return typeof name === 'string' ? name : 'Another gym'
+  }
+  return [
+    ...here.map((station) => ({ ...station, gymName: null })),
+    ...elsewhere.map((station) => ({ ...station, gymName: nameOf(station.gymId) })),
+  ]
 }
 
 /** A station's name for display, including an archived one (history keeps it). */
@@ -100,6 +139,7 @@ export function saveStation(
     equipment: form.equipment,
     exerciseIds: [...new Set(form.exerciseIds)],
     loadConvention: form.loadConvention,
+    gymId: form.gymId,
   }
   try {
     if (editingId === null) {

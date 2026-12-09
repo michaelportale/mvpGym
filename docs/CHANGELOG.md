@@ -2,6 +2,16 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Gyms (step 3b)
+
+- Contract v7, schema v6 (decision D37): a synced `gyms` table (name, note) with `createGym`, `updateGym` and `deleteGym` (scope `routines:write`), a station's `gymId` and the settings' `currentGymId`. A null `gymId` reads as any gym. Stations were kept and extended; the v3 plan's `gym_machines` table was dropped as a rename with no benefit.
+- Migration v6 creates the `gyms` table. Each user who already has stations gets one gym named "My gym" and their live stations point at it; archived stations and users without stations are untouched. The gym and the moved stations enter the change feed, gym first.
+- The current gym is the one chosen on Train, else the only gym, else none. Train shows a gym switcher when more than one gym exists. Plan, Stations groups stations by gym and manages gyms; a new station starts at the current gym.
+- Routines stay gym-agnostic: a routine item's station is linked at session start only at that station's gym; elsewhere the block starts without a station. Station pickers list the current gym's stations first and name the gym of the rest. Replacements no longer offer a machine found only at another gym.
+- Deleting a gym keeps its stations, at no gym. Reverting an agent's change never restores a station into a deleted gym.
+- Not compatible with older app builds: their sync parser rejects a change for the unknown `gyms` table, so they stop pulling (logging and pushing continue) until updated. The server and the app ship together. The step 3 plan's claim that old builds keep working was wrong.
+- Not done: no Google place id, and a workout does not record which gym it was at.
+
 ## 2026-12-09 — A station's load convention drives the set (step 3a)
 
 - A station's load convention was stored but never read: a set at a "per side" station for an exercise the catalogue calls total was logged as total. The app now snapshots `loadMeans` from the set's station when it has one (`stationLoadMeans` in `core/src/load-meaning.ts`: per hand and per side are `each`, total and machine setting are `total`) and from the exercise only without one. No contract or schema change.

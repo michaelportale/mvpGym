@@ -89,6 +89,16 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
       before?.stationId !== row.stationId
     )
       read('stations', row.stationId)
+    // A station's gym and the current gym must be live when newly set. A deleted gym's stations
+    // are freed by deleteGym; a setting that still names it reads as no gym.
+    if (table === 'stations' && typeof row.gymId === 'string' && before?.gymId !== row.gymId)
+      read('gyms', row.gymId)
+    if (
+      table === 'settings' &&
+      typeof row.currentGymId === 'string' &&
+      before?.currentGymId !== row.currentGymId
+    )
+      read('gyms', row.currentGymId)
     if (table === 'sets') validateParent(row, before)
     // Historical rows can retain an archived exercise or routine. New links must be active.
     if (
@@ -145,6 +155,14 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
       for (const childId of backend.liveChildIds(child, id)) {
         backend.recordChange(child, childId, 'delete')
         backend.softDelete(child, childId, now)
+      }
+    }
+    // A deleted gym's stations stay, at no gym (any gym), so nothing that names them changes.
+    if (table === 'gyms') {
+      for (const station of backend.list('stations')) {
+        if (station.gymId !== id) continue
+        backend.write('stations', { ...station, gymId: null })
+        backend.recordChange('stations', station.id, 'put')
       }
     }
     backend.softDelete(table, id, now)

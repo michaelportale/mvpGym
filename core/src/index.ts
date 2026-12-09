@@ -9,6 +9,7 @@ export * from './exercise.ts'
 export * from './exercise-history.ts'
 export * from './exercise-search.ts'
 export * from './friend-card.ts'
+export * from './gyms.ts'
 export * from './http-transport.ts'
 export * from './ids.ts'
 export * from './import/csv.ts'
@@ -59,6 +60,7 @@ export {
   daySchema,
   displayNameSchema,
   exerciseRow,
+  gymRow,
   measurementRow,
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,

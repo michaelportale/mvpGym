@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { assembleWorkouts, planRow, settingsRow } from '@gym-next/core'
+import { assembleWorkouts, gymRow, planRow, settingsRow, stationRow } from '@gym-next/core'
 import { afterEach, expect, it } from 'vitest'
 import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
 import { pullChanges, pushMutations } from './sync.ts'
@@ -338,7 +338,7 @@ it('migration v4 to v5 keeps every mutation and adds a nullable reason', () => {
 
   const db = openDatabase(file)
   try {
-    expect(schemaVersion(db)).toBe(5)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(db.prepare('SELECT count(*) AS n FROM sets WHERE owner_id=?').get(uid(1))?.n).toBe(1)
     expect(
@@ -360,16 +360,119 @@ it('migration v4 to v5 keeps every mutation and adds a nullable reason', () => {
   }
 })
 
-it('a fresh database lands on v5 with the reason column', () => {
+it('a fresh database has the reason column', () => {
   const db = openDatabase(path())
   try {
-    expect(SCHEMA_VERSION).toBe(5)
-    expect(schemaVersion(db)).toBe(5)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     const columns = db
       .prepare('PRAGMA table_info(mutations)')
       .all()
       .map((c) => ({ name: c.name, notnull: c.notnull }))
     expect(columns).toContainEqual({ name: 'reason', notnull: 0 })
+  } finally {
+    db.close()
+  }
+})
+
+/** A v5 database: user 1 has two live stations and an archived one; user 2 has none. */
+function seedV5WithStations(file: string) {
+  seedV1(file)
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA foreign_keys = ON')
+  transaction(db, () => migrate(db, 5))
+  const station = (id: string, name: string) => ({
+    id,
+    name,
+    maker: null,
+    model: null,
+    equipment: 'machine',
+    exerciseIds: [BENCH],
+    loadConvention: 'perSide',
+  })
+  const add = db.prepare('INSERT INTO stations(owner_id,id,body,deleted_at) VALUES(?,?,?,?)')
+  add.run(uid(1), uid(20), JSON.stringify(station(uid(20), 'Hammer row')), null)
+  add.run(uid(1), uid(21), JSON.stringify(station(uid(21), 'Leg press')), null)
+  add.run(uid(1), uid(22), JSON.stringify(station(uid(22), 'Sold rack')), T)
+  db.close()
+}
+
+it('migration v5 to v6 gives a user with stations one gym and points their live stations at it', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const before = new DatabaseSync(file)
+  const cursor = Number(before.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)
+  const rowsBefore = before.prepare('SELECT count(*) AS n FROM sets').get()?.n
+  before.close()
+
+  const actor = (n: number) => ({ kind: 'session' as const, userId: uid(n), sessionHash: 'test' })
+  const db = openDatabase(file)
+  try {
+    expect(SCHEMA_VERSION).toBe(6)
+    expect(schemaVersion(db)).toBe(6)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(db.prepare('SELECT count(*) AS n FROM sets').get()?.n).toBe(rowsBefore)
+
+    const gyms = db.prepare('SELECT owner_id, id, body, deleted_at FROM gyms').all()
+    expect(gyms).toHaveLength(1)
+    const gymId = String(gyms[0]?.id)
+    expect(gyms[0]).toMatchObject({ owner_id: uid(1), deleted_at: null })
+    expect(gymRow.parse(JSON.parse(String(gyms[0]?.body)))).toEqual({
+      id: gymId,
+      name: 'My gym',
+      note: null,
+    })
+
+    const stations = db
+      .prepare('SELECT id, body FROM stations ORDER BY id')
+      .all()
+      .map((row) => stationRow.parse(JSON.parse(String(row.body))))
+    // Live stations move to the gym with every other field as it was; the archived one is left.
+    expect(stations.map(({ id, name, gymId: gym }) => [id, name, gym])).toEqual([
+      [uid(20), 'Hammer row', gymId],
+      [uid(21), 'Leg press', gymId],
+      [uid(22), 'Sold rack', null],
+    ])
+    expect(stations.every((s) => s.loadConvention === 'perSide')).toBe(true)
+
+    // The owner's devices learn of it on their next pull: the gym first, then its stations.
+    const pulled = pullChanges(db, actor(1), cursor, 10).changes
+    expect(pulled.map((change) => `${change.op} ${change.table} ${change.id}`)).toEqual([
+      `put gyms ${gymId}`,
+      `put stations ${uid(20)}`,
+      `put stations ${uid(21)}`,
+    ])
+    expect(pullChanges(db, actor(2), cursor, 10).changes).toEqual([])
+    // Settings are untouched: with one gym it is the current gym without being chosen.
+    const settings = db.prepare('SELECT body FROM settings WHERE id=?').get(uid(1))
+    expect(settingsRow.parse(JSON.parse(String(settings?.body))).currentGymId).toBeNull()
+  } finally {
+    db.close()
+  }
+
+  // Reopening does not run it again.
+  const again = openDatabase(file)
+  try {
+    expect(again.prepare('SELECT count(*) AS n FROM gyms').get()?.n).toBe(1)
+  } finally {
+    again.close()
+  }
+})
+
+it('migration v5 to v6 creates no gym and no change for a database without stations', () => {
+  const file = path()
+  seedV1(file)
+  const v5 = new DatabaseSync(file)
+  v5.exec('PRAGMA foreign_keys = ON')
+  transaction(v5, () => migrate(v5, 5))
+  const cursor = Number(v5.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)
+  v5.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(6)
+    expect(db.prepare('SELECT count(*) AS n FROM gyms').get()?.n).toBe(0)
+    expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   } finally {
     db.close()
   }

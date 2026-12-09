@@ -77,6 +77,7 @@ const settingsDefaults = {
     rest: { kcal: null, proteinG: null, fiberG: null },
   },
   goalWeight: null,
+  currentGymId: null,
 }
 const planDefaults = {
   mode: 'none',
@@ -95,6 +96,7 @@ const station = {
   equipment: 'barbell',
   exerciseIds: [catalogueId],
   loadConvention: 'total',
+  gymId: null,
 }
 const day = '2026-12-01'
 const weighIn = {
@@ -317,6 +319,14 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
     { id: station.id },
     tombstone('stations', station.id, { ...station, model: 'X1' }),
   )
+  const gym = { id: id(30), name: 'Downtown', note: null }
+  await verify('createGym', gym, put('gyms', gym))
+  await verify(
+    'updateGym',
+    { id: gym.id, patch: { note: 'Opens at 5' } },
+    put('gyms', { ...gym, note: 'Opens at 5' }),
+  )
+  await verify('deleteGym', { id: gym.id }, tombstone('gyms', gym.id))
   await verify('setWeighIn', weighIn, put('weigh_ins', weighIn))
   await verify('removeWeighIn', { day }, tombstone('weigh_ins', weighIn.id), weighIn.id)
   const measurement = {

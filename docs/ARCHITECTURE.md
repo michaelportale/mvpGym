@@ -51,7 +51,7 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v5)
+## Data model (schema v6)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
@@ -67,6 +67,17 @@ or editing a station's convention during a workout, restamps only the sets not y
 set is never rewritten. The server does not derive it: an agent that writes a set at a station
 sends `loadMeans` itself, or the set reads as the exercise's meaning.
 
+Contract v7 (schema v6) adds gyms: the `gyms` table (name, note), a station's `gymId` and the
+settings' `currentGymId`, the last two inside JSON bodies. A null `gymId` reads as any gym. The
+current gym is the chosen one while it exists, else the only gym, else none (`currentGymId` in
+`core/src/gyms.ts`); with none, every station counts. Routines stay gym-agnostic: a routine item's
+station is linked at session start only when it is at the current gym, replacements count only the
+stations there, and pickers list them first. Deleting a gym frees its stations (store rules), so
+nothing that names a station changes. The v6 migration gives each user who has stations one gym,
+"My gym", and points their live stations at it. An app build from before v7 cannot read a `gyms`
+change (the change union is strict), so it stops pulling until it is updated: ship the app with
+the server.
+
 | Table                        | Key columns                                                                                              |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `users`                      | id, display_name, unit (`kg`/`lb`), preferences JSON (v2), plan_body JSON (v2), disabled_at (v3)         |
@@ -77,7 +88,8 @@ sends `loadMeans` itself, or the set reads as the exercise's meaning.
 | `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                              |
 | `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                                 |
 | `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, load meaning)  |
-| `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2)                                        |
+| `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2), gym id (v6)                           |
+| `gyms`                       | owned place to train: name, note (v6)                                                                    |
 | `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)                   |
 | `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                            |
 | `supplements`                | owned supplement names (v2)                                                                              |

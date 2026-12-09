@@ -245,7 +245,15 @@ describe('OpenAPI', () => {
     const plain = items.find(({ properties }) => 'enum' in (properties.table as object))
     if (!plain) throw new Error('no plain tombstone schema')
     expect((plain.properties.table as { enum: string[] }).enum.sort()).toEqual(
-      ['measurements', 'nutrition_days', 'routine_items', 'sets', 'weigh_ins', 'workouts'].sort(),
+      [
+        'gyms',
+        'measurements',
+        'nutrition_days',
+        'routine_items',
+        'sets',
+        'weigh_ins',
+        'workouts',
+      ].sort(),
     )
     // Rows stored before a defaulted field existed may omit it, so it is not required.
     expect(doc.components.schemas.SetRow).toMatchObject({

@@ -428,6 +428,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
           <ListRow
             key={station.id}
             title={station.name}
+            detail={station.gymName === null ? undefined : `At ${station.gymName}`}
             selected={item.stationId === station.id}
             onPress={() => act({ type: 'station', id: station.id })}
           />

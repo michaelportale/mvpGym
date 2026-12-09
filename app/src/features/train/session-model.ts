@@ -71,6 +71,7 @@ import {
   withLoadMeans,
   workoutVolumeKg,
 } from '@gym-next/core'
+import { stationsHere } from '../plan/stations-model.ts'
 import { loadText } from './format.ts'
 import { newRowId } from './ids.ts'
 import type { Draft, SessionLayout, SessionStore } from './session-store.ts'
@@ -1078,11 +1079,14 @@ export function startFromRoutine(
   const stored = routineOf(view, routineId)
   if (stored === null) throw new RangeError(`no routine ${routineId}`)
   // C1: a deleted station still labels history, but a new session never links it (the store
-  // refuses new links to an archived station), so its sets start without one.
+  // refuses new links to an archived station), so its sets start without one. Step 3b: routines
+  // are gym-agnostic, so a station at another gym than the one you are at is not linked either;
+  // the block starts without a station and "Change station" offers this gym's.
+  const here = new Set(stationsHere(view).map((station) => station.id))
   const routine = {
     ...stored,
     items: stored.items.map((item) =>
-      typeof item.stationId === 'string' && view.read('stations', item.stationId) === undefined
+      typeof item.stationId === 'string' && !here.has(item.stationId)
         ? { ...item, stationId: null }
         : item,
     ),

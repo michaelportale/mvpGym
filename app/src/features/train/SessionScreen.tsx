@@ -809,11 +809,12 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           <View style={styles.sheet}>
             {[
               ...stationChoices(view, stationFor.exerciseId),
-              { id: null as string | null, name: 'No station' },
+              { id: null as string | null, name: 'No station', gymName: null },
             ].map((station) => (
               <ListRow
                 key={station.id ?? 'none'}
                 title={station.name}
+                detail={station.gymName === null ? undefined : `At ${station.gymName}`}
                 onPress={() => {
                   const first = stationFor.sets[0]
                   if (first === undefined) return

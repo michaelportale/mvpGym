@@ -18,6 +18,7 @@ import { lookupOf } from '../train/session-model.ts'
 import { newRowId } from '../train/use-train.ts'
 import { EQUIPMENT_NAMES } from './custom-exercise-model.ts'
 import { ExercisePickerSheet } from './ExercisePickerSheet.tsx'
+import { gymsOf } from './gyms-model.ts'
 import {
   blankStation,
   checkStation,
@@ -39,13 +40,14 @@ export function StationScreen({ stationId }: { stationId: string | null }) {
   const existing = stationId === null ? undefined : stationsOf(view).find((s) => s.id === stationId)
   // Save reads the latest form: fast typing then Save loses nothing.
   const [form, setForm, latestForm] = useLatest<StationForm>(() =>
-    existing === undefined ? blankStation() : stationForm(existing),
+    existing === undefined ? blankStation(view) : stationForm(existing),
   )
   const [picking, setPicking] = useState(false)
   const [tried, setTried] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const errors = tried ? checkStation(form) : {}
   const lookup = lookupOf(view)
+  const gyms = gymsOf(view)
   const set = (patch: Partial<StationForm>) => setForm((f) => ({ ...f, ...patch }))
 
   function fail(text: string) {
@@ -112,6 +114,27 @@ export function StationScreen({ stationId }: { stationId: string | null }) {
           onChangeText={(model) => set({ model })}
         />
       </Card>
+      {gyms.length > 0 && (
+        <Card>
+          <Text variant="headline" accessibilityRole="header">
+            Gym
+          </Text>
+          {gyms.map((gym) => (
+            <ListRow
+              key={gym.id}
+              title={gym.name}
+              selected={form.gymId === gym.id}
+              onPress={() => set({ gymId: gym.id })}
+            />
+          ))}
+          <ListRow
+            title="Any gym"
+            detail="Counts wherever you train"
+            selected={form.gymId === null}
+            onPress={() => set({ gymId: null })}
+          />
+        </Card>
+      )}
       <Card>
         <Text variant="headline" accessibilityRole="header">
           Exercises it supports

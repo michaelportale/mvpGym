@@ -6,6 +6,7 @@ import {
   daySchema,
   exerciseInput,
   exerciseRow,
+  gymRow,
   MEASUREMENT_FIELDS,
   measurementRow,
   measurementValues,
@@ -32,6 +33,7 @@ export type TrainingEntityTable =
   | 'workouts'
   | 'sets'
   | 'stations'
+  | 'gyms'
   | 'weigh_ins'
   | 'measurements'
   | 'nutrition_days'
@@ -262,6 +264,9 @@ export const trainingMutations = [
     stationRow,
   ),
   deleteMutation('deleteStation', 'routines:write', 'stations'),
+  createMutation('createGym', 'routines:write', 'gyms', gymRow),
+  updateMutation('updateGym', 'routines:write', 'gyms', patchOf(gymRow.omit({ id: true })), gymRow),
+  deleteMutation('deleteGym', 'routines:write', 'gyms'),
   ...bodyMutations(),
   ...nutritionMutations(),
 ] as const

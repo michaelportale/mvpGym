@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { CATALOGUE } from '@gym-next/core'
+import { CATALOGUE, uuidv7 } from '@gym-next/core'
 import { AUTH_SCHEMA } from './auth-schema.ts'
 import { PASSKEY_SCHEMA } from './passkey-schema.ts'
 
@@ -247,7 +248,38 @@ function migrateToV5(db: DatabaseSync): void {
   `)
 }
 
-const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3, migrateToV4, migrateToV5]
+/**
+ * Contract v7 (step 3b): gyms. A station's `gymId` and the settings' `currentGymId` live in JSON
+ * bodies, so only the table is new. Each user who already has stations gets one gym, "My gym",
+ * and their live stations point at it; archived stations and users without stations are left
+ * alone. The gym and the moved stations enter the change feed, gym first, so devices pull them.
+ * Reading a null `gymId` as "any gym" keeps this reversible: dropping the gym frees its stations.
+ */
+function migrateToV6(db: DatabaseSync): void {
+  db.exec(trainingTable('gyms'))
+  const owners = db
+    .prepare('SELECT DISTINCT owner_id FROM stations WHERE deleted_at IS NULL ORDER BY owner_id')
+    .all()
+  const stationIds = db.prepare(
+    'SELECT id FROM stations WHERE owner_id=? AND deleted_at IS NULL ORDER BY id',
+  )
+  const addGym = db.prepare('INSERT INTO gyms(owner_id,id,body) VALUES(?,?,?)')
+  const moveStations = db.prepare(
+    "UPDATE stations SET body = json_set(body, '$.gymId', ?) WHERE owner_id=? AND deleted_at IS NULL",
+  )
+  const changed = db.prepare('INSERT INTO changes(user_id,table_name,row_id,op) VALUES(?,?,?,?)')
+  const now = Date.now()
+  for (const { owner_id } of owners) {
+    const owner = String(owner_id)
+    const gymId = uuidv7(now, randomBytes(10))
+    addGym.run(owner, gymId, JSON.stringify({ id: gymId, name: 'My gym', note: null }))
+    changed.run(owner, 'gyms', gymId, 'put')
+    moveStations.run(gymId, owner)
+    for (const { id } of stationIds.all(owner)) changed.run(owner, 'stations', String(id), 'put')
+  }
+}
+
+const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3, migrateToV4, migrateToV5, migrateToV6]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** Upgrade step by step to `target` (tests stop early to seed an older schema). */
