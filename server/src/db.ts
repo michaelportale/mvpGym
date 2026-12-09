@@ -304,6 +304,14 @@ function migrateToV9(db: DatabaseSync): void {
   db.exec(trainingTable('plan_versions'))
 }
 
+/**
+ * Contract v12 (step 8b, D35): coach proposals. Only the table is new. No row is written and
+ * nothing enters the change feed, so the upgrade is invisible to devices until one is proposed.
+ */
+function migrateToV10(db: DatabaseSync): void {
+  db.exec(trainingTable('proposals'))
+}
+
 const MIGRATIONS = [
   migrateToV1,
   migrateToV2,
@@ -314,6 +322,7 @@ const MIGRATIONS = [
   migrateToV7,
   migrateToV8,
   migrateToV9,
+  migrateToV10,
 ]
 export const SCHEMA_VERSION = MIGRATIONS.length
 

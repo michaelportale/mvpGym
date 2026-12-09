@@ -508,6 +508,53 @@ describe('F8 scoped agent tokens', () => {
     expect((await call('DELETE', `/v1/tokens/${agent.id}`, alice)).status).toBe(204)
   })
 
+  it('an agent can propose a change but never approve one (step 8b)', async () => {
+    const routineId = '019adc00-0000-7000-8000-00000000c001'
+    expect(
+      (await mutate(alice, 'createRoutine', { id: routineId, name: 'Legs', note: null })).status,
+    ).toBe(200)
+    const agent = await mintToken(alice, ['training:read', 'proposals:write'])
+    const reader = await mintToken(alice, ['training:read', 'routines:write'])
+    const proposal = {
+      id: '019adc00-0000-7000-8000-00000000c002',
+      title: 'Rename the leg day',
+      why: 'Two leg days need different names.',
+      citation: 'Owner preference',
+      changes: [{ name: 'updateRoutine', args: { id: routineId, patch: { name: 'Legs A' } } }],
+    }
+    // Proposing needs its own scope, and the agent needs no write scope for what it proposes.
+    expect(await mutate(reader.token, 'proposeChange', proposal)).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'proposals:write' },
+    })
+    expect((await mutate(agent.token, 'proposeChange', proposal)).status).toBe(200)
+    const rowOf = async (token: string, id: string) => {
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      const changes = res.body.changes as { id: string; row?: Record<string, unknown> }[]
+      return changes.findLast((c) => c.id === id)?.row
+    }
+    expect(await rowOf(agent.token, proposal.id)).toMatchObject({ status: 'pending', version: 1 })
+    expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs' })
+    // No token can decide, whatever it holds: that is the owner's own session only.
+    const decide = (token: string, decision: string) =>
+      mutate(token, 'decideProposal', { id: proposal.id, decision })
+    for (const decision of ['approve', 'decline'])
+      expect(await decide(agent.token, decision)).toEqual({
+        status: 403,
+        body: { error: 'forbidden', scope: 'proposals:decide' },
+      })
+    expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs' })
+    // The owner approves: the change is applied by the normal mutation, once.
+    expect((await decide(alice, 'approve')).status).toBe(200)
+    expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs A' })
+    expect(await rowOf(alice, proposal.id)).toMatchObject({ status: 'approved' })
+    expect((await decide(alice, 'decline')).status).toBe(400)
+    expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs A' })
+    expect((await mutate(alice, 'deleteRoutine', { id: routineId })).status).toBe(200)
+    for (const token of [agent, reader])
+      expect((await call('DELETE', `/v1/tokens/${token.id}`, alice)).status).toBe(204)
+  })
+
   it('updateSettings needs body:write for goalWeight and nutrition:write for targets', async () => {
     const settingsOnly = await mintToken(alice, ['settings:write'])
     const withBody = await mintToken(alice, ['settings:write', 'body:write'])

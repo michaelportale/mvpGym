@@ -417,6 +417,27 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
   }
   await verify('createPlanVersion', version, put('plan_versions', version))
   await verify('deletePlanVersion', { id: version.id }, tombstone('plan_versions', version.id))
+  const proposal = {
+    id: id(60),
+    title: 'Add a push day',
+    why: 'Chest is under its weekly aim.',
+    citation: 'Owner preference',
+    changes: [{ name: 'createRoutine', args: { id: id(61), name: 'Push', note: null } }],
+  }
+  const proposed = {
+    ...proposal,
+    supersedes: null,
+    createdAt: expect.any(String),
+    status: 'pending',
+    version: 1,
+    decidedAt: null,
+  }
+  await verify('proposeChange', proposal, put('proposals', proposed))
+  await verify(
+    'decideProposal',
+    { id: proposal.id, decision: 'decline' },
+    put('proposals', { ...proposed, status: 'declined', decidedAt: expect.any(String) }),
+  )
   await verify('setWeighIn', weighIn, put('weigh_ins', weighIn))
   await verify('removeWeighIn', { day }, tombstone('weigh_ins', weighIn.id), weighIn.id)
   const measurement = {

@@ -60,6 +60,8 @@ const THINGS: Readonly<Record<TrainingMutationName, string>> = {
   deleteCardioSession: 'Cardio session deletion',
   createPlanVersion: 'Running plan',
   deletePlanVersion: 'Running plan deletion',
+  proposeChange: 'Proposed change',
+  decideProposal: 'Decision on a proposed change',
   setWeighIn: 'Weigh-in',
   removeWeighIn: 'Weigh-in removal',
   setMeasurement: 'Measurement',

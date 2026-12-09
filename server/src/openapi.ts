@@ -169,6 +169,7 @@ export function openApi(passkeysEnabled: boolean) {
     goals: 'GoalRow',
     cardio_sessions: 'CardioSessionRow',
     plan_versions: 'PlanVersionRow',
+    proposals: 'ProposalRow',
     weigh_ins: 'WeighInRow',
     measurements: 'MeasurementRow',
     nutrition_days: 'NutritionDayRow',

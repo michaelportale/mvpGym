@@ -3,6 +3,7 @@ export * from './bodyweight-trend.ts'
 export * from './cardio.ts'
 export * from './catalogue.ts'
 export * from './coach.ts'
+export * from './coach-rows.ts'
 export * from './coverage.ts'
 export * from './custom-exercise.ts'
 export * from './e1rm.ts'
@@ -77,8 +78,11 @@ export {
   measurementRow,
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,
+  PROPOSAL_STATUSES,
   planRow,
   planVersionRow,
+  proposalInput,
+  proposalRow,
   routineItemRow,
   routineRow,
   rowId as uuidv7Schema,

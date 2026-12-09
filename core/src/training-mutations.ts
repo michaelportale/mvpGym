@@ -18,6 +18,8 @@ import {
   nutritionDayRow,
   planRow,
   planVersionRow,
+  proposalInput,
+  proposalRow,
   routineItemFields,
   routineItemRow,
   routineRow,
@@ -42,6 +44,7 @@ export type TrainingEntityTable =
   | 'goals'
   | 'cardio_sessions'
   | 'plan_versions'
+  | 'proposals'
   | 'weigh_ins'
   | 'measurements'
   | 'nutrition_days'
@@ -57,6 +60,7 @@ export type TrainingWriteScope =
   | 'settings:write'
   | 'body:write'
   | 'nutrition:write'
+  | 'proposals:write'
 
 /**
  * Patch fields whose data belongs to another area: writing one also needs that area's write
@@ -228,7 +232,7 @@ function deleteMutation<Name extends string, Scope extends TrainingWriteScope>(
   })
 }
 
-export const trainingMutations = [
+const directMutations = [
   defineMutation({
     name: 'createExercise',
     scope: 'exercises:write',
@@ -352,6 +356,80 @@ export const trainingMutations = [
   ...bodyMutations(),
   ...nutritionMutations(),
 ] as const
+
+type DirectApply = (tx: TrainingTx, args: unknown, ctx: undefined) => unknown
+
+/**
+ * A proposed change, checked against the mutation it names. Only the direct mutations can be
+ * proposed: a proposal cannot approve or make proposals. Heart-rate data never travels in one.
+ */
+function checkedChange(change: { name: string; args: unknown }) {
+  const definition = directMutations.find((d) => d.name === change.name)
+  if (!definition) throw new InvalidMutationError(`Unknown change: ${change.name}`)
+  if (ownerOnlyFields(change.name, change.args).length > 0)
+    throw new InvalidMutationError('A proposal cannot carry heart-rate data')
+  const parsed = definition.args.safeParse(change.args)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    throw new InvalidMutationError(
+      `The ${change.name} change is not valid: ${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim(),
+    )
+  }
+  return { apply: definition.apply as DirectApply, args: parsed.data as unknown }
+}
+
+/** Step 8b (D35). Proposing stores a pending row and changes nothing else. */
+const proposalMutations = [
+  defineMutation({
+    name: 'proposeChange',
+    scope: 'proposals:write',
+    args: proposalInput,
+    apply(tx: TrainingTx, input) {
+      for (const change of input.changes) checkedChange(change)
+      let version = 1
+      if (input.supersedes !== null) {
+        const old = proposalRow.parse(tx.read('proposals', input.supersedes))
+        if (old.status !== 'pending')
+          throw new InvalidMutationError('Only a pending proposal can be replaced')
+        tx.update('proposals', { ...old, status: 'superseded', decidedAt: tx.now })
+        version = old.version + 1
+      }
+      tx.create(
+        'proposals',
+        proposalRow.parse({ ...input, createdAt: tx.now, status: 'pending', version }),
+      )
+      return { id: input.id }
+    },
+  }),
+  /**
+   * The owner's decision, never an agent's (the server adds an owner-only action). Approving
+   * runs every change through its normal mutation inside this same transaction, so a change
+   * that no longer applies leaves everything as it was, the proposal still pending.
+   */
+  defineMutation({
+    name: 'decideProposal',
+    scope: 'proposals:write',
+    args: z.strictObject({ id: rowId, decision: z.enum(['approve', 'decline']) }),
+    apply(tx: TrainingTx, { id, decision }) {
+      const proposal = proposalRow.parse(tx.read('proposals', id))
+      if (proposal.status !== 'pending')
+        throw new InvalidMutationError('This proposal was already decided')
+      if (decision === 'approve')
+        for (const change of proposal.changes) {
+          const checked = checkedChange(change)
+          checked.apply(tx, checked.args, undefined)
+        }
+      tx.update('proposals', {
+        ...proposal,
+        status: decision === 'approve' ? 'approved' : 'declined',
+        decidedAt: tx.now,
+      })
+      return { id }
+    },
+  }),
+] as const
+
+export const trainingMutations = [...directMutations, ...proposalMutations] as const
 
 function bodyMutations() {
   return [

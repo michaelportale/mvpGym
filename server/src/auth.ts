@@ -38,6 +38,8 @@ export const TOKEN_SCOPES = [
   'settings:write',
   'body:write',
   'nutrition:write',
+  // Draft a change for the owner to approve or decline; it applies nothing by itself.
+  'proposals:write',
 ] as const
 export type TokenScope = (typeof TOKEN_SCOPES)[number]
 const TOKEN_SCOPE_SET: ReadonlySet<string> = new Set(TOKEN_SCOPES)
@@ -55,6 +57,8 @@ export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
   'whoop:manage',
   // Writing heart-rate data on a cardio session (core ownerOnlyFields).
   'cardio:intensity',
+  // Approving or declining a proposal: the owner's own session only, never a token.
+  'proposals:decide',
 ])
 
 /** Deleting workouts or sets also needs `workouts:delete`, which a token holds only if granted. */
@@ -71,6 +75,7 @@ export function mutationActions(name: string, scope: string, args?: unknown): st
     ...(DESTRUCTIVE_MUTATIONS.has(name) ? ['workouts:delete'] : []),
     ...fieldScopes(name, args),
     ...(ownerOnlyFields(name, args).length > 0 ? ['cardio:intensity'] : []),
+    ...(name === 'decideProposal' ? ['proposals:decide'] : []),
   ]
 }
 

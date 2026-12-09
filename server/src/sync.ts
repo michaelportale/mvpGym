@@ -188,6 +188,7 @@ const READ_SCOPE: Partial<Record<TrainingTable, string>> = {
   measurements: 'body:read',
   goals: 'body:read',
   plan_versions: 'body:read',
+  proposals: 'training:read',
   nutrition_days: 'nutrition:read',
   supplements: 'nutrition:read',
 }

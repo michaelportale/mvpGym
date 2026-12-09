@@ -252,6 +252,7 @@ describe('OpenAPI', () => {
         'measurements',
         'nutrition_days',
         'plan_versions',
+        'proposals',
         'routine_items',
         'sets',
         'weigh_ins',

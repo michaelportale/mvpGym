@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Coach on the phone (step 8b)
+
+Today shows the fired suggestions ("Worth a look") with what was done and each rule's source; the readiness card adds the readiness ones from HRV and sleep read on demand. Proposed changes screen (Today, Settings): each change in words, Approve or Decline. Token scope "Propose changes for you to approve" in Agent access.
+
+## 2026-12-09 — Proposals, contract v12, schema v10 (step 8b, D35)
+
+New `proposals` table. `proposeChange` (scope `proposals:write`) stores a pending, versioned draft of 1 to 20 normal mutations and applies nothing. `decideProposal` is owner-session only (`proposals:decide`): approve runs every change through its normal mutation in one transaction, decline writes only the status. MCP: `list_proposals`, `get_week_summary`, `proposeChange`; no approve tool. `coach-rows.ts` reads the coach's state from rows for both the phone and MCP. Migration v10 creates one empty table.
+
 ## 2026-12-09 — Coach rules in core (step 8a)
 
 `coach.ts`: a deterministic, read-only rules pass that turns state into suggestions with a reason and tagged citations. Five triggers: readiness swap, load spike, missed session, goal conflict, stalled lift. Tested on synthetic histories.

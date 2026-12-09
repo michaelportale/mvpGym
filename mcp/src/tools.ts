@@ -31,6 +31,7 @@ import {
   getTargets,
   getWorkout,
   liftStats,
+  listProposals,
   listRoutines,
   listWorkouts,
   muscleBalanceRead,
@@ -38,6 +39,7 @@ import {
   previewNextSession,
   ReadError,
   scheduleNext7,
+  weekSummary,
 } from './reads.ts'
 
 export const MCP_VERSION = '0.1.0'
@@ -49,6 +51,8 @@ type Mutation = (typeof trainingMutations)[number]
 const EXTRA_SCOPES: Readonly<Record<string, readonly string[]>> = {
   deleteWorkout: ['workouts:delete'],
   deleteSet: ['workouts:delete'],
+  // The owner's own session only: no token holds it, so an agent never gets this tool.
+  decideProposal: ['proposals:decide'],
 }
 
 /** Every scope a token must hold for the server to accept this mutation. */
@@ -193,6 +197,28 @@ function readTools(): ReadTool[] {
       run: (view) => getGoals(view),
     },
     {
+      name: 'list_proposals',
+      description:
+        'Changes proposed for the owner to approve or decline, newest first: the pending ones, ' +
+        'or all with how each was decided. A proposal applies nothing until the owner approves ' +
+        'it in the app.',
+      scopes: training,
+      input: z.strictObject({ status: z.enum(['pending', 'all']).default('pending') }),
+      run: (view, input) => listProposals(view, input.status as 'pending' | 'all'),
+    },
+    {
+      name: 'get_week_summary',
+      description:
+        'The week so far for a check-in: lifting and running against what was planned, the ' +
+        'body goal, how many proposals wait, and the suggestions the built-in rules fire, each ' +
+        'with its reason and a citation tagged E (verified), O (observational), H (heuristic) ' +
+        'or F (product fact). Distances are kilometres. It holds no heart-rate, HRV or sleep ' +
+        'data. Quote a suggestion with its tag; do not add numbers the rules did not give.',
+      scopes: [...training, 'body:read'],
+      input: z.strictObject({}),
+      run: (view, _input, clock) => weekSummary(view, clock),
+    },
+    {
       name: 'get_targets',
       description:
         "The body goal's daily targets: estimated spending with its low and high band and its " +
@@ -218,6 +244,16 @@ function fieldScopeNote(name: string): string {
 
 function describeMutation(mutation: Mutation): string {
   const scopes = requiredScopes(mutation).join(' + ')
+  if (mutation.name === 'proposeChange')
+    return (
+      `The proposeChange mutation (scope ${scopes}): drafts a change for the owner to approve ` +
+      'or decline in the app. It applies nothing, and an agent cannot approve. changes is a ' +
+      'list of { name, args }: each one of the other mutations with its normal arguments, ' +
+      'whatever write scopes this token holds; heart-rate fields are refused. Say why in why ' +
+      'and name the rule or source in citation, in words the owner can check. To revise a ' +
+      'pending proposal send a new one with supersedes set to its id. The optional reason ' +
+      'is kept in the agent log. Row ids are client-chosen UUIDv7s (get them from new_ids).'
+    )
   return (
     `The ${mutation.name} mutation (scope ${scopes}): the same validated write the app makes. ` +
     fieldScopeNote(mutation.name) +

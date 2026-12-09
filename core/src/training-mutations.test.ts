@@ -182,6 +182,8 @@ describe('training mutations', () => {
       deleteCardioSession: 'workouts:write',
       createPlanVersion: 'body:write',
       deletePlanVersion: 'body:write',
+      proposeChange: 'proposals:write',
+      decideProposal: 'proposals:write',
       setWeighIn: 'body:write',
       removeWeighIn: 'body:write',
       setMeasurement: 'body:write',

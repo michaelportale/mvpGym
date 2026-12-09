@@ -7,6 +7,10 @@ import {
   assembleWorkouts,
   bodyweightView,
   CATALOGUE,
+  coach,
+  coachStateFromRows,
+  currentRunPlan,
+  dayIndex,
   type Exercise,
   exercisePRs,
   exerciseRow,
@@ -21,12 +25,15 @@ import {
   nextSession,
   planRow,
   previewSession,
+  proposalRow,
   type RowReader,
+  runDays,
   scheduledOn,
   strengthTrend,
   targetsFromRows,
   type Workout,
   weekdayOf,
+  weekStartDay,
   weighInRow,
   workoutIdsOn,
 } from '@gym-next/core'
@@ -290,4 +297,83 @@ export function bodyWeight(view: RowReader, clock: Clock, rangeDays: number | nu
     rangeDays,
     timeZoneOffset: clock.utcOffsetMinutes,
   })
+}
+
+/** Proposed changes, newest first: the pending ones, or all of them with how each was decided. */
+export function listProposals(view: RowReader, status: 'pending' | 'all') {
+  const proposals = view
+    .list('proposals')
+    .map((row) => proposalRow.parse(row))
+    .filter((proposal) => status === 'all' || proposal.status === 'pending')
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id))
+  return { proposals }
+}
+
+const round1 = (value: number) => Math.round(value * 10) / 10
+
+/**
+ * The week so far for a check-in: lifting and running against what was planned, the body goal,
+ * what the coach's rules fire and how many proposals wait. Distances are kilometres. It holds no
+ * heart-rate, HRV or sleep data, so the readiness rules are not evaluated here.
+ */
+export function weekSummary(view: RowReader, clock: Clock) {
+  const day = today(clock)
+  const offsetMinutes = clock.utcOffsetMinutes
+  const state = coachStateFromRows(view, { today: day, nowIso: nowIso(clock), offsetMinutes })
+  const at = dayIndex(day) ?? 0
+  const settings = view.list('settings')[0]
+  const first = weekStartDay(day, settings?.weekStart === 'sunday' ? 'sunday' : 'monday')
+  const inWeek = (other: string) => {
+    const i = dayIndex(other) ?? 0
+    return i >= (dayIndex(first) ?? 0) && i <= at
+  }
+  const liftDays = new Set(
+    workouts(view)
+      .filter((workout) => workout.endedAt !== null)
+      .map((workout) => localDate(Date.parse(workout.startedAt), offsetMinutes))
+      .filter(inWeek),
+  )
+  const running = currentRunPlan(view)
+  const weekAt = running?.version.weeks.findIndex((week) => {
+    const start = dayIndex(week.start) ?? 0
+    return start <= at && at < start + 7
+  })
+  const week = weekAt === undefined || weekAt < 0 ? undefined : running?.version.weeks[weekAt]
+  return {
+    today: day,
+    weekStart: first,
+    lifting: {
+      daysTrainedThisWeek: liftDays.size,
+      plannedToday: state.liftToday,
+      lastWeek: state.liftsLastWeek,
+    },
+    running: {
+      kmThisWeek: round1(state.runKmThisWeek),
+      runsThisWeek: runDays(view, offsetMinutes).filter((run) => inWeek(run.day)).length,
+      kmLastFourWeeks: state.runKm.map(round1),
+      plan:
+        running && week && weekAt !== undefined
+          ? {
+              goalId: running.goal.id,
+              kind: running.version.kind,
+              week: weekAt + 1,
+              ofWeeks: running.version.weeks.length,
+              phase: week.phase,
+              cutback: week.cutback,
+              plannedKm: week.km,
+              plannedRuns: week.runs.length,
+              longRunKm: week.longKm,
+            }
+          : null,
+      missed: state.missedRuns,
+    },
+    bodyGoal: state.body,
+    suggestions: coach(state),
+    pendingProposals: listProposals(view, 'pending').proposals.length,
+    notes: [
+      'Distances are kilometres.',
+      'No heart-rate, HRV or sleep data is here, so the readiness rules are not evaluated.',
+      'Each suggestion cites its evidence: E verified, O observational, H heuristic, F product fact.',
+    ],
+  }
 }

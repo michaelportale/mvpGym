@@ -51,7 +51,7 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v9)
+## Data model (schema v10)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
@@ -372,6 +372,34 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   stalled lift (the register's `deload-after-misses` convention, with no number suggested).
 - Lifting is never gated on HRV. There is no acute-to-chronic ratio. "Rising mileage" (a build
   phase, or two weeks 10% over the two before) is our own heuristic.
+- `coach-rows.ts` builds that state from the owner's rows (`coachStateFromRows`), so the phone
+  and the MCP server fire the same suggestions. HRV and sleep are not rows: the phone reads
+  them from WHOOP on demand and passes them in as signals for that one render; the MCP server
+  has none, so the readiness rules never fire there. No heart-rate, HRV or sleep value reaches
+  an agent.
+- Contract v12 (schema v10) adds the `proposals` table (D35): a change drafted for the owner.
+  A row holds a title, `why`, a `citation`, 1 to 20 `changes` (each a normal mutation by name
+  with its arguments), a `status` (`pending`, `approved`, `declined`, `superseded`), a
+  `version` and the proposal it `supersedes`.
+- `proposeChange` (token scope `proposals:write`) checks every change against its own mutation
+  schema and stores the row; it applies nothing. A proposal may hold any direct mutation,
+  whatever write scopes its author holds, because the owner decides. It may not hold another
+  proposal mutation or a heart-rate field.
+- `decideProposal` needs the action `proposals:decide`, which only an owner session holds: no
+  token can approve or decline, and the MCP server offers no such tool. Approving runs every
+  change through its normal mutation's `apply` inside the same transaction and then marks the
+  row; if one change no longer applies, the whole mutation is rejected, nothing is written and
+  the proposal stays pending. Declining writes only the status. Nothing is ever applied and
+  then reverted.
+- MCP: `list_proposals`, `get_week_summary` (lifting and running against what was planned, the
+  body goal, the fired suggestions with citations, pending count) and the `proposeChange`
+  write tool.
+- App: Today shows the fired suggestions under "Worth a look" with what was done and each
+  rule's source and strength; the readiness card adds the readiness suggestions. Proposed
+  changes (Today and Settings) lists each change in words with Approve and Decline. The word
+  "AI" appears nowhere in this UI.
+- Compatibility: the pull feed is strict, so a build from before contract v12 stops pulling
+  once it meets a proposal. Ship the app with the server.
 
 ## Mutations and sync
 

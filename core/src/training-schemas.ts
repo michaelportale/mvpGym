@@ -439,6 +439,39 @@ export const planVersionRow = planVersionFields.superRefine((plan, ctx) => {
     })
 })
 
+export const PROPOSAL_STATUSES = ['pending', 'approved', 'declined', 'superseded'] as const
+
+/** One change of a proposal: a normal mutation by name with its arguments. */
+export const proposedChange = z.strictObject({
+  name: z.string().min(1).max(60),
+  args: z.record(z.string(), z.unknown()),
+})
+
+/** What a caller supplies to propose a change; the store adds time, status and version. */
+export const proposalInput = z.strictObject({
+  id: rowId,
+  title: name.max(120),
+  /** Why the change is proposed. Named `why` because `reason` belongs to the mutation envelope. */
+  why: z.string().regex(/\S/).max(1000),
+  /** The rule or source behind it, in words the owner can check. */
+  citation: z.string().regex(/\S/).max(500),
+  changes: z.array(proposedChange).min(1).max(20),
+  /** A pending proposal this one replaces. */
+  supersedes: rowId.nullable().default(null),
+})
+
+/**
+ * Step 8b: a proposed change waiting for the owner (D35). Nothing in it is applied until the
+ * owner approves; then every change runs through its normal mutation in one transaction.
+ * Declining applies nothing, and nothing is ever applied and then reverted.
+ */
+export const proposalRow = proposalInput.extend({
+  createdAt: timestamp,
+  status: z.enum(PROPOSAL_STATUSES).default('pending'),
+  version: z.int().min(1).max(10_000).default(1),
+  decidedAt: timestamp.nullable().default(null),
+})
+
 /** Step 3b: a place the owner trains. Stations belong to one, or to none (any gym). */
 const heartRate = z.int().min(20).max(250).nullable().default(null)
 const MACHINE_SETTINGS = ['speedKph', 'gradePct', 'watts', 'level'] as const
