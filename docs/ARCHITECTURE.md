@@ -367,7 +367,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   with a quality run today: run easy, do not skip; a night of 6 hours or less: keep the
   session, no max attempts), a load spike (a week over 30% above two weeks earlier; a logged
   run over 110% of the longest of the prior 30 days), missed sessions (the running plan's
-  missed-training offer; a planned lifting week with no session), a goal conflict (a deficit
+  missed-training offer; a week with no lifting for someone who lifted before it and has
+  lifting ahead, stated as what was done because the plan keeps no history), a goal conflict (a deficit
   with rising mileage, and lifting named as the third goal no trial has combined), and a
   stalled lift (the register's `deload-after-misses` convention, with no number suggested).
 - Lifting is never gated on HRV. There is no acute-to-chronic ratio. "Rising mileage" (a build
@@ -384,7 +385,9 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - `proposeChange` (token scope `proposals:write`) checks every change against its own mutation
   schema and stores the row; it applies nothing. A proposal may hold any direct mutation,
   whatever write scopes its author holds, because the owner decides. It may not hold another
-  proposal mutation or a heart-rate field.
+  proposal mutation or a heart-rate field. Reading a proposal reads the values it proposes, so
+  the pull feed shows one to a token only when the token holds the read side of every write
+  scope its changes need (a proposed weigh-in needs `body:read`); the owner sees all.
 - `decideProposal` needs the action `proposals:decide`, which only an owner session holds: no
   token can approve or decline, and the MCP server offers no such tool. Approving runs every
   change through its normal mutation's `apply` inside the same transaction and then marks the

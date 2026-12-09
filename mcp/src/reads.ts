@@ -345,7 +345,7 @@ export function weekSummary(view: RowReader, clock: Clock) {
     lifting: {
       daysTrainedThisWeek: liftDays.size,
       plannedToday: state.liftToday,
-      lastWeek: state.liftsLastWeek,
+      daysTrainedLastWeek: state.liftDaysLastWeek,
     },
     running: {
       kmThisWeek: round1(state.runKmThisWeek),

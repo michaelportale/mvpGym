@@ -14,7 +14,7 @@ import { describeMutation } from '../../sync/failure-text.ts'
 
 type Described = Parameters<typeof describeMutation>[0]
 
-import { type RunCtx, todayRuns } from '../running/run-plan-model.ts'
+import { distance, type RunCtx, todayRuns } from '../running/run-plan-model.ts'
 
 export type Proposal = z.output<typeof proposalRow>
 
@@ -43,10 +43,14 @@ export function coachCards(
   ctx: RunCtx,
   signals: CoachSignals = {},
 ): SuggestionCard[] {
-  return coachFromRows(view, ctx, {
-    ...signals,
-    runToday: todayRuns(view, ctx)?.today ?? null,
-  }).map((s) => ({
+  // Distances as the rest of the app shows them: miles on a lb account.
+  const unit = view.list('settings')[0]?.unit === 'lb' ? 'lb' : 'kg'
+  return coachFromRows(
+    view,
+    ctx,
+    { ...signals, runToday: todayRuns(view, ctx)?.today ?? null },
+    { distance: (km) => distance(km, unit) },
+  ).map((s) => ({
     id: s.id,
     title: s.title,
     reason: s.reason,

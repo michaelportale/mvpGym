@@ -201,7 +201,8 @@ function readTools(): ReadTool[] {
       description:
         'Changes proposed for the owner to approve or decline, newest first: the pending ones, ' +
         'or all with how each was decided. A proposal applies nothing until the owner approves ' +
-        'it in the app.',
+        'it in the app. One that proposes body or nutrition data is listed only for a token ' +
+        'that may read that data.',
       scopes: training,
       input: z.strictObject({ status: z.enum(['pending', 'all']).default('pending') }),
       run: (view, input) => listProposals(view, input.status as 'pending' | 'all'),

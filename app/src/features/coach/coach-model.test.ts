@@ -69,6 +69,12 @@ describe('coach on the phone (step 8)', () => {
     })
     expect(card?.reason).toContain('27.0 km')
     expect(card?.sources[0]).toMatch(/^Observed, not tested: /)
+    // A lb account reads miles, as on the running plan.
+    s.engine.mutate('updateSettings', {
+      id: String(s.engine.view().list('settings')[0]?.id),
+      patch: { unit: 'lb' },
+    })
+    expect(coachCards(s.engine.view(), CTX)[0]?.reason).toContain('16.8 mi')
     // The readiness card shows only what HRV and sleep fire, and nothing without a plan today.
     expect(readinessCards(s.engine.view(), CTX, { hrv: 'below', sleepHours: 5 })).toEqual([])
   })

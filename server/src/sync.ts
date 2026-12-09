@@ -188,17 +188,37 @@ const READ_SCOPE: Partial<Record<TrainingTable, string>> = {
   measurements: 'body:read',
   goals: 'body:read',
   plan_versions: 'body:read',
-  proposals: 'training:read',
   nutrition_days: 'nutrition:read',
   supplements: 'nutrition:read',
 }
 const DEFAULT_NUTRITION_TARGETS = settingsRow.shape.nutritionTargets.parse(undefined)
 const EMPTY_PROFILE = settingsRow.shape.profile.parse(undefined)
 
+/**
+ * A proposal carries the arguments of the changes it proposes, so reading it reads them: a
+ * proposed weigh-in holds a body weight. It is shown only to an actor holding the read side of
+ * every write scope its changes need. A change this build does not know hides it from tokens.
+ */
+function proposalVisible(actor: Actor, row: Record<string, unknown>): boolean {
+  if (actor.kind !== 'token') return true
+  const changes = Array.isArray(row.changes) ? (row.changes as unknown[]) : []
+  return changes.every((change) => {
+    const { name, args } = (change ?? {}) as { name?: unknown; args?: unknown }
+    const definition = trainingMutations.find((m) => m.name === name)
+    if (!definition) return false
+    return mutationActions(definition.name, definition.scope, args).every((action) => {
+      const read = READ_SCOPE_OF_WRITE[action]
+      return read === undefined || can(actor, read, actor.userId)
+    })
+  })
+}
+
 /** The change as this actor may see it, or null when its table is out of scope. */
 function visibleChange(actor: Actor, change: Change): Change | null {
   const scope = READ_SCOPE[change.table]
   if (scope !== undefined && !can(actor, scope, actor.userId)) return null
+  if (change.table === 'proposals' && change.op === 'put' && !proposalVisible(actor, change.row))
+    return null
   // Heart-rate data stays with the owner's own sessions, whichever way it arrived (heart rate
   // counted from Apple Health is usually the wearable's too): an agent token gets the session
   // without it until the owner opts in to sharing it with an AI (step 8).

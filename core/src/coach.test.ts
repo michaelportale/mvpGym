@@ -4,7 +4,7 @@ import { type CoachState, coach } from './coach.ts'
 // Synthetic athletes only: every history below is made up.
 const quiet: CoachState = {
   missedRuns: null,
-  liftsLastWeek: null,
+  liftDaysLastWeek: null,
   hrv: 'unknown',
   runToday: null,
   liftToday: false,
@@ -31,7 +31,7 @@ describe('coach rules (step 8a)', () => {
         body: { kind: 'lose', ratePctPerWeek: -0.5 },
         runKm: [30, 30, 30, 30],
         runKmThisWeek: 20,
-        liftsLastWeek: { planned: 3, done: 2 },
+        liftDaysLastWeek: 2,
       }),
     ).toEqual([])
   })
@@ -39,7 +39,7 @@ describe('coach rules (step 8a)', () => {
   it('every suggestion carries a reason and a tagged citation', () => {
     const all = fired({
       missedRuns: { missedRuns: 5, emptyWeek: true },
-      liftsLastWeek: { planned: 3, done: 0 },
+      liftDaysLastWeek: 0,
       hrv: 'below',
       runToday: 'quality',
       liftToday: true,
@@ -74,9 +74,13 @@ describe('coach rules (step 8a)', () => {
         'missed-session',
       ])
     })
-    it('flags a planned lifting week with no session, and nothing for one missed lift', () => {
-      expect(triggers({ liftsLastWeek: { planned: 3, done: 2 } })).toEqual([])
-      const [s] = fired({ liftsLastWeek: { planned: 3, done: 0 } })
+    it('flags a week with no lifting, says only what was done, and is quiet after one session', () => {
+      expect(triggers({ liftDaysLastWeek: 1 })).toEqual([])
+      expect(triggers({ liftDaysLastWeek: null })).toEqual([])
+      const [s] = fired({ liftDaysLastWeek: 0 })
+      // The plan keeps no history, so nothing is claimed about what was planned that week.
+      expect(s?.reason).toMatch(/^You did no lifting last week\./)
+      expect(s?.reason).not.toMatch(/planned/)
       expect(s?.trigger).toBe('missed-session')
       expect(s?.citations[0]).toMatchObject({ tag: 'E' })
     })
@@ -138,7 +142,7 @@ describe('coach rules (step 8a)', () => {
     it('warns when the week is more than 30% over two weeks ago, with the numbers', () => {
       const [s] = fired({ runKm: [20, 20, 20, 21], runKmThisWeek: 26.1 })
       expect(s?.trigger).toBe('load-spike')
-      expect(s?.reason).toMatch(/26\.1 km/)
+      expect(s?.reason).toMatch(/26\.1 km this week against 20\.0 km two to three weeks ago/)
       expect(s?.citations[0]).toMatchObject({ tag: 'O' })
       expect(triggers({ runKm: [20, 20, 20, 22], runKmThisWeek: 24 })).toEqual([])
       // Coming back from a cutback week is not a spike.
@@ -148,6 +152,12 @@ describe('coach rules (step 8a)', () => {
       const [s] = fired({ overCapRun: { day: '2026-12-01', km: 20, capKm: 17.6 } })
       expect(s?.reason).toMatch(/20\.0 km.*17\.6 km/)
       expect(s?.id).toBe('load-spike:run:2026-12-01')
+    })
+    it('words distances the way the caller shows them', () => {
+      const miles = { distance: (km: number) => `${(km / 1.609344).toFixed(1)} mi` }
+      const state = { ...quiet, runKm: [20, 20, 20, 21], runKmThisWeek: 26.1 }
+      expect(coach(state, miles)[0]?.reason).toMatch(/16\.2 mi this week against 12\.4 mi/)
+      expect(JSON.stringify(coach(state, miles))).not.toMatch(/\d km/)
     })
     it('has no acute-to-chronic ratio anywhere', () => {
       const text = JSON.stringify(

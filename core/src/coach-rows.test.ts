@@ -94,7 +94,7 @@ describe('coach state from rows (step 8a)', () => {
     expect(coachFromRows(reader({}), CTX)).toEqual([])
     expect(coachStateFromRows(reader({}), CTX)).toMatchObject({
       missedRuns: null,
-      liftsLastWeek: null,
+      liftDaysLastWeek: null,
       hrv: 'unknown',
       body: null,
       runKm: [0, 0, 0, 0],
@@ -199,7 +199,7 @@ describe('coach state from rows (step 8a)', () => {
   })
 
   describe('lifting', () => {
-    it('flags a planned week with no session only for someone already lifting', () => {
+    it('flags a week with no lifting only for someone already lifting with lifting ahead', () => {
       const week = plan({ mon: ROUTINE, thu: ROUTINE })
       const before = session(20, 12, 6)
       const lifter = reader({
@@ -209,12 +209,12 @@ describe('coach state from rows (step 8a)', () => {
         workouts: [before.workout],
         sets: before.sets,
       })
-      expect(coachStateFromRows(lifter, CTX).liftsLastWeek).toEqual({ planned: 2, done: 0 })
+      expect(coachStateFromRows(lifter, CTX).liftDaysLastWeek).toBe(0)
       expect(triggers(lifter)).toEqual(['missed-session:lifts'])
       // New this week: nothing was missed.
       expect(
         coachStateFromRows(reader({ routines, routine_items, plan: week }), CTX),
-      ).toMatchObject({ liftsLastWeek: null, liftsPlanned: true })
+      ).toMatchObject({ liftDaysLastWeek: null, liftsPlanned: true })
       // One session last week is enough.
       const last = session(21, 5, 6)
       const kept = reader({
@@ -225,6 +225,14 @@ describe('coach state from rows (step 8a)', () => {
         sets: [...before.sets, ...last.sets],
       })
       expect(triggers(kept)).toEqual([])
+      expect(coachStateFromRows(kept, CTX).liftDaysLastWeek).toBe(1)
+      // Lifted a month ago with no plan and nothing recent: nothing is planned, so nothing fires.
+      const old = session(22, 30, 6)
+      const lapsed = reader({ routines, routine_items, workouts: [old.workout], sets: old.sets })
+      expect(coachStateFromRows(lapsed, CTX)).toMatchObject({
+        liftDaysLastWeek: null,
+        liftsPlanned: false,
+      })
     })
 
     it('knows today is a lifting day, for the short-night rule', () => {
@@ -232,6 +240,16 @@ describe('coach state from rows (step 8a)', () => {
       expect(coachStateFromRows(view, CTX).liftToday).toBe(true)
       expect(triggers(view, { sleepHours: 5.5 })).toEqual(['readiness-swap:sleep'])
       expect(triggers(view, { hrv: 'below' })).toEqual([])
+      // Once today's session is done there is nothing left to hold back.
+      const done = session(40, 0, 6)
+      const after = reader({
+        routines,
+        routine_items,
+        plan: plan({ wed: ROUTINE }),
+        workouts: [done.workout],
+        sets: done.sets,
+      })
+      expect(coachStateFromRows(after, CTX).liftToday).toBe(false)
     })
 
     it('names a lift under its rep minimum two sessions running', () => {

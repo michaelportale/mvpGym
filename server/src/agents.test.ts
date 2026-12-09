@@ -535,6 +535,37 @@ describe('F8 scoped agent tokens', () => {
     }
     expect(await rowOf(agent.token, proposal.id)).toMatchObject({ status: 'pending', version: 1 })
     expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs' })
+    // A proposal shows the values it proposes, so a token reads it only with the read scope of
+    // everything in it: a proposed weigh-in is body data.
+    const weighIn = {
+      id: '019adc00-0000-7000-8000-00000000c003',
+      title: 'Log this morning',
+      why: 'You told me the number.',
+      citation: 'Owner preference',
+      changes: [
+        {
+          name: 'setWeighIn',
+          args: {
+            id: '019adc00-0000-7000-8000-00000000c004',
+            day: '2026-12-01',
+            load: { value: 81.5, unit: 'kg' },
+            measuredAt: '2026-12-01T07:00:00Z',
+            source: 'manual',
+          },
+        },
+      ],
+    }
+    expect((await mutate(agent.token, 'proposeChange', weighIn)).status).toBe(200)
+    const bodyReader = await mintToken(alice, ['training:read', 'body:read'])
+    expect(await rowOf(agent.token, weighIn.id)).toBeUndefined()
+    expect(await rowOf(reader.token, weighIn.id)).toBeUndefined()
+    expect(await rowOf(bodyReader.token, weighIn.id)).toMatchObject({ status: 'pending' })
+    expect(await rowOf(alice, weighIn.id)).toMatchObject({ status: 'pending' })
+    expect(await rowOf(reader.token, proposal.id)).toMatchObject({ status: 'pending' })
+    expect(
+      (await mutate(alice, 'decideProposal', { id: weighIn.id, decision: 'decline' })).status,
+    ).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${bodyReader.id}`, alice)).status).toBe(204)
     // No token can decide, whatever it holds: that is the owner's own session only.
     const decide = (token: string, decision: string) =>
       mutate(token, 'decideProposal', { id: proposal.id, decision })

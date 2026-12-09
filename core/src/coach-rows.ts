@@ -3,14 +3,14 @@
 // phone reads them from WHOOP on demand and passes them in as signals; without them the
 // readiness rules stay silent.
 import type { z } from 'zod'
-import { type CoachState, coach, type Suggestion } from './coach.ts'
+import { type CoachState, type CoachWords, coach, type Suggestion } from './coach.ts'
 import { BASE_KIND, goalKind } from './goal-kinds.ts'
 import { bodyGoalOf, type Goal, liveGoals } from './goal-targets.ts'
 import { dayIndex, localDayOf } from './local-day.ts'
 import type { HrvBand } from './readiness.ts'
 import type { RowReader } from './replica.ts'
 import { longRunCapKm, missedTraining, type RunDay } from './run-plan.ts'
-import { addDays, scheduledOn, weekStartDay, weekTally } from './schedule.ts'
+import { addDays, scheduledOn, weekStartDay } from './schedule.ts'
 import { recommendNextTime } from './suggestions.ts'
 import { assembleRoutine, assembleWorkouts, exerciseLookup } from './training-rows.ts'
 import { cardioSessionRow, planRow, planVersionRow, settingsRow } from './training-schemas.ts'
@@ -141,20 +141,12 @@ export function coachStateFromRows(
   const finishedDays = workouts
     .filter((workout) => workout.endedAt !== null)
     .map((workout) => index(localDayOf(workout.startedAt, ctx.offsetMinutes)))
-  // Last week counts only for someone who was already lifting before it: a plan set up this
-  // week has no missed week behind it.
-  const lastWeek =
-    plan !== null && finishedDays.some((day) => day < thisWeek - 7)
-      ? weekTally(plan, routines, workouts, {
-          today: addDays(weekStartDay(ctx.today, weekStart), -1),
-          nowIso: ctx.nowIso,
-          weekStart,
-        })
-      : null
   const plannedDay = (day: string) => plan !== null && scheduledOn(plan, day, live) !== null
   const weekDays = Array.from({ length: 7 }, (_, d) =>
     addDays(weekStartDay(ctx.today, weekStart), d),
   )
+
+  const liftsPlanned = weekDays.some(plannedDay) || finishedDays.some((day) => day > at - 14)
 
   const lookup = exerciseLookup(view.list('exercises'))
   const stalled = new Map<string, CoachState['stalled'][number]>()
@@ -173,18 +165,23 @@ export function coachStateFromRows(
 
   return {
     missedRuns: missed && { missedRuns: missed.missedRuns, emptyWeek: missed.emptyWeek },
-    liftsLastWeek:
-      lastWeek?.kind === 'week' ? { planned: lastWeek.planned, done: lastWeek.trained } : null,
+    // Only for someone who lifted before last week and has lifting ahead now: a first week has
+    // no missed week behind it. Days are the device's, like every other count here.
+    liftDaysLastWeek:
+      liftsPlanned && finishedDays.some((day) => day < thisWeek - 7)
+        ? new Set(finishedDays.filter((day) => day >= thisWeek - 7 && day < thisWeek)).size
+        : null,
     hrv: signals.hrv ?? 'unknown',
     runToday: signals.runToday ?? null,
-    liftToday: plannedDay(ctx.today),
+    // A session already finished today is no longer ahead.
+    liftToday: plannedDay(ctx.today) && !finishedDays.includes(at),
     sleepHours: signals.sleepHours ?? null,
     body: bodyGoalOf(liveGoals(view)),
     runPhase: planWeek?.phase ?? null,
     runKm: [4, 3, 2, 1].map((n) => total(thisWeek - 7 * n, thisWeek - 7 * (n - 1))),
     runKmThisWeek: total(thisWeek, at + 1),
     overCapRun: overCap,
-    liftsPlanned: weekDays.some(plannedDay) || finishedDays.some((day) => day > at - 14),
+    liftsPlanned,
     stalled: [...stalled.values()],
   }
 }
@@ -194,6 +191,7 @@ export function coachFromRows(
   view: RowReader,
   ctx: CoachCtx,
   signals: CoachSignals = {},
+  words?: CoachWords,
 ): Suggestion[] {
-  return coach(coachStateFromRows(view, ctx, signals))
+  return coach(coachStateFromRows(view, ctx, signals), words)
 }

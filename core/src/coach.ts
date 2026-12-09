@@ -24,8 +24,12 @@ export const RISING_MILEAGE = 0.1
 export interface CoachState {
   /** The running plan's missed-training read; null without a plan. */
   missedRuns: { missedRuns: number; emptyWeek: boolean } | null
-  /** Lifting sessions planned and done in the last finished week; null without dated lifting. */
-  liftsLastWeek: { planned: number; done: number } | null
+  /**
+   * Days lifted in the last finished week, for someone who lifted before it and has lifting
+   * planned now; null otherwise. What was planned that week is not known: the plan keeps no
+   * history, so the rule reads only what was done.
+   */
+  liftDaysLastWeek: number | null
   /** The 7-day HRV mean against the owner's own band; 'unknown' without the data or the opt-in. */
   hrv: HrvBand['status']
   /** The run planned for today. */
@@ -56,8 +60,13 @@ export interface Suggestion {
   citations: Citation[]
 }
 
+/** How a distance is worded: kilometres unless the caller shows miles. */
+export interface CoachWords {
+  distance(km: number): string
+}
+const KM: CoachWords = { distance: (value) => `${value.toFixed(1)} km` }
+
 const cite = (tag: Citation['tag'], ref: string, text: string): Citation => ({ tag, ref, text })
-const km = (value: number) => `${value.toFixed(1)} km`
 const mean = (values: readonly number[]) =>
   values.length === 0 ? 0 : values.reduce((sum, v) => sum + v, 0) / values.length
 
@@ -107,7 +116,8 @@ function readiness(state: CoachState): Suggestion[] {
   return out
 }
 
-function spikes(state: CoachState): Suggestion[] {
+function spikes(state: CoachState, words: CoachWords): Suggestion[] {
+  const km = words.distance
   const out: Suggestion[] = []
   if (growthFlag(state.runKm, state.runKmThisWeek) === 'warn') {
     const before = Math.max(state.runKm.at(-2) ?? 0, state.runKm.at(-3) ?? 0)
@@ -115,7 +125,7 @@ function spikes(state: CoachState): Suggestion[] {
       id: 'load-spike:week',
       trigger: 'load-spike',
       title: 'This week’s running is a big jump',
-      reason: `You are at ${km(state.runKmThisWeek)} this week against ${km(before)} two weeks ago, more than ${Math.round(GROWTH_WARN_TWO_WEEKS * 100)}% up. Keep the rest of the week easy and hold next week at or under this.`,
+      reason: `You are at ${km(state.runKmThisWeek)} this week against ${km(before)} two to three weeks ago, more than ${Math.round(GROWTH_WARN_TWO_WEEKS * 100)}% up. Keep the rest of the week easy and hold next week at or under this.`,
       citations: [
         cite(
           'O',
@@ -159,18 +169,17 @@ function missed(state: CoachState): Suggestion[] {
         ),
       ],
     })
-  const lifts = state.liftsLastWeek
-  if (lifts !== null && lifts.planned > 0 && lifts.done === 0)
+  if (state.liftDaysLastWeek === 0)
     out.push({
       id: 'missed-session:lifts',
       trigger: 'missed-session',
       title: 'No lifting last week',
-      reason: `You planned ${lifts.planned} lifting ${lifts.planned === 1 ? 'session' : 'sessions'} last week and did none. One session a week at your usual loads is enough to hold strength, so get one in this week. There is nothing to make up.`,
+      reason: `You did no lifting last week. Strength work should not drop to zero in any phase; one session at your usual loads this week keeps it from sliding. There is nothing to make up.`,
       citations: [
         cite(
           'E',
           '03#14-18',
-          'Strength holds on one session a week at kept load; it should never drop to zero, in any phase.',
+          'Strength stays in every phase: 2 to 3 sessions a week in base and build, 1 a week at kept load in peak and taper, never zero.',
         ),
       ],
     })
@@ -205,7 +214,7 @@ function conflict(state: CoachState): Suggestion[] {
         cite(
           'E',
           '01#8, 05',
-          'A deficit, rising mileage and muscle gain compete; each pair has evidence, and no trial combines all three.',
+          'A deficit, rising mileage and muscle gain pull against each other, and no trial combines all three.',
         ),
         cite(
           'H',
@@ -233,10 +242,10 @@ function stalls(state: CoachState): Suggestion[] {
 }
 
 /** Every suggestion the state fires: today first, then the week, then the block. */
-export function coach(state: CoachState): Suggestion[] {
+export function coach(state: CoachState, words: CoachWords = KM): Suggestion[] {
   return [
     ...readiness(state),
-    ...spikes(state),
+    ...spikes(state, words),
     ...missed(state),
     ...conflict(state),
     ...stalls(state),
