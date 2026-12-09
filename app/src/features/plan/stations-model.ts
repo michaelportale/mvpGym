@@ -5,8 +5,11 @@ import {
   currentGymId,
   type Equipment,
   isAtGym,
+  machineModelById,
   type RowReader,
   type SyncEngine,
+  searchMachineModels,
+  stationFieldsOf,
   stationLoadMeans,
   stationRow,
   stationsFor,
@@ -24,6 +27,8 @@ export interface StationForm {
   loadConvention: LoadConvention
   /** The gym it is in; null counts at every gym. */
   gymId: string | null
+  /** The catalogue model the fields were filled in from, if any. */
+  machineModelId: string | null
 }
 
 export const LOAD_CONVENTIONS: readonly { id: LoadConvention; name: string }[] = [
@@ -52,6 +57,7 @@ export function blankStation(view?: RowReader): StationForm {
     exerciseIds: [],
     loadConvention: 'total',
     gymId: view === undefined ? null : currentGymOf(view),
+    machineModelId: null,
   }
 }
 
@@ -64,6 +70,7 @@ export function stationForm(station: Station): StationForm {
     exerciseIds: [...station.exerciseIds],
     loadConvention: station.loadConvention,
     gymId: station.gymId,
+    machineModelId: station.machineModelId,
   }
 }
 
@@ -110,6 +117,39 @@ export function stationName(view: RowReader, id: string | null | undefined): str
   return typeof row?.name === 'string' ? row.name : null
 }
 
+/** Step 3c: catalogue models matching every word typed, as picker rows. */
+export function machineModelChoices(
+  query: string,
+): { id: string; title: string; detail: string }[] {
+  return searchMachineModels(query, 20).map((model) => ({
+    id: model.id,
+    title: `${model.brand} ${model.model}`,
+    detail: [model.line, model.code, model.family].filter((part) => part !== null).join(' · '),
+  }))
+}
+
+/** The picked model's name, for the station form; null for none or one the catalogue dropped. */
+export function machineModelName(id: string | null): string | null {
+  const model = id === null ? undefined : machineModelById(id)
+  return model === undefined ? null : `${model.brand} ${model.model}`
+}
+
+/**
+ * Picking a model fills in maker, model, kind and load convention (and a blank name); every
+ * field stays editable, because the decal on the machine decides. Null clears only the link.
+ */
+export function applyMachineModel(form: StationForm, modelId: string | null): StationForm {
+  if (modelId === null) return { ...form, machineModelId: null }
+  const model = machineModelById(modelId)
+  if (model === undefined) return form
+  return {
+    ...form,
+    ...stationFieldsOf(model),
+    name: form.name.trim() === '' ? model.model.slice(0, 80) : form.name,
+    machineModelId: model.id,
+  }
+}
+
 export function checkStation(form: StationForm): { name?: string; maker?: string; model?: string } {
   const errors: { name?: string; maker?: string; model?: string } = {}
   const name = form.name.trim()
@@ -140,6 +180,7 @@ export function saveStation(
     exerciseIds: [...new Set(form.exerciseIds)],
     loadConvention: form.loadConvention,
     gymId: form.gymId,
+    machineModelId: form.machineModelId,
   }
   try {
     if (editingId === null) {

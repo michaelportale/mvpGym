@@ -285,6 +285,16 @@ export const stationRow = z.strictObject({
   loadConvention: z.enum(['total', 'perHand', 'perSide', 'machineSetting']),
   /** Step 3b: the gym it is in; null (every station from before gyms) reads as any gym. */
   gymId: rowId.nullable().default(null),
+  /**
+   * Step 3c: the machine catalogue model it was filled in from (`maker:code`), or null. Not an
+   * enum: the catalogue is reference data that can drop an entry, and an unknown id reads as none.
+   */
+  machineModelId: z
+    .string()
+    .max(120)
+    .regex(/^[a-z0-9]+(-[a-z0-9]+)*:[a-z0-9]+(-[a-z0-9]+)*$/)
+    .nullable()
+    .default(null),
 })
 
 const routineOrRest = z.union([rowId, z.literal('rest')])

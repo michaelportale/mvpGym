@@ -14,6 +14,7 @@
   "scripts": {
     "typecheck": "tsc -p core && tsc -p server && tsc -p scripts && tsc -p mcp",
     "catalogue": "node scripts/build-catalogue.ts",
+    "machines": "node scripts/build-machines.ts",
     "stills": "node scripts/fetch-stills.ts",
     "app-art": "node scripts/build-app-art.ts",
     "lint": "biome check .",

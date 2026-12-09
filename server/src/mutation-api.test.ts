@@ -97,6 +97,7 @@ const station = {
   exerciseIds: [catalogueId],
   loadConvention: 'total',
   gymId: null,
+  machineModelId: null,
 }
 const day = '2026-12-01'
 const weighIn = {

@@ -125,6 +125,27 @@ describe('gyms (step 3b)', () => {
     expect(settingsRow.parse({ id: id(3), displayName: 'A', unit: 'kg' }).currentGymId).toBeNull()
   })
 
+  it('a station may name a machine model by catalogue id; none is the default', () => {
+    const station = {
+      id: id(1),
+      name: 'Hammer row',
+      maker: null,
+      model: null,
+      equipment: 'machine',
+      exerciseIds: [],
+      loadConvention: 'perSide',
+    }
+    expect(stationRow.parse(station).machineModelId).toBeNull()
+    const picked = { ...station, machineModelId: 'hammer-strength:il-tbr' }
+    expect(stationRow.parse(picked).machineModelId).toBe('hammer-strength:il-tbr')
+    // An id the catalogue no longer has still parses (it reads as no model); a malformed one fails.
+    expect(stationRow.safeParse({ ...station, machineModelId: 'gone:model' }).success).toBe(true)
+    expect(stationRow.safeParse({ ...station, machineModelId: 'Not An Id' }).success).toBe(false)
+    expect(
+      stationRow.safeParse({ ...station, machineModelId: `a:${'b'.repeat(200)}` }).success,
+    ).toBe(false)
+  })
+
   it('a gym needs a name of 1 to 80 characters; its note is optional and at most 500', () => {
     expect(gymRow.parse({ id: id(1), name: ' Downtown ' })).toEqual({
       id: id(1),

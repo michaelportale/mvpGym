@@ -2,6 +2,15 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Machine model catalogue (step 3c)
+
+- `npm run machines` converts the machine research sheet (kept outside git; SHA-256 pinned in the script) into the committed `core/src/machine-catalogue.json`: 447 models from Hammer Strength, Life Fitness, Matrix, Nautilus, Precor and Hoist (plus one Cybex), each with maker, line, model, code, movement family, arms, load type and label meaning. Never edited by hand, never synced (decision D45).
+- Contract v8: a station gains an optional `machineModelId` (in the JSON body, no migration). The station editor searches the catalogue; picking a model fills in maker, model, kind and load convention, and every field stays editable.
+- The suggested convention: one stack is a total, one stack per arm is per side, two stacks behind two handles are per hand, plates on a machine are per side (as the owner already logs lever machines), and a Smith bar is a total.
+- Stated limits: Rogue, Prime, Arsenal, Freemotion, EGYM and most Cybex are not listed and Precor is partial; a sample check found about a 2% error rate, so the editor says to check the decal. The link is a convenience: logging never reads it.
+- Not carried over from the sheet: pulley ratios, stack sizes, start resistance and source links.
+- Repo: Biome skips the generated JSON, like the exercise catalogue.
+
 ## 2026-12-09 — Gyms (step 3b)
 
 - Contract v7, schema v6 (decision D37): a synced `gyms` table (name, note) with `createGym`, `updateGym` and `deleteGym` (scope `routines:write`), a station's `gymId` and the settings' `currentGymId`. A null `gymId` reads as any gym. Stations were kept and extended; the v3 plan's `gym_machines` table was dropped as a rename with no benefit.

@@ -4,9 +4,11 @@ import { BENCH, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
 import { openDraft, reduceItem, saveItem } from './item-model.ts'
 import { routineOf } from './plan-model.ts'
 import {
+  applyMachineModel,
   blankStation,
   checkStation,
   deleteStation,
+  machineModelChoices,
   saveStation,
   stationChoices,
   stationName,
@@ -146,5 +148,36 @@ describe('stations model (P7)', () => {
       deps,
     )
     expect(engine.pending().length).toBe(pending + 1)
+  })
+  it('picking a machine model fills maker, model, kind and convention, which stay editable', () => {
+    const { engine } = onDb()
+    const [choice] = machineModelChoices('hammer il-tbr')
+    expect(choice).toEqual({
+      id: 'hammer-strength:il-tbr',
+      title: 'Hammer Strength Plate-Loaded Iso-Lateral T-Bar Row',
+      detail: 'Plate Loaded · IL-TBR · row (t-bar)',
+    })
+    const picked = applyMachineModel({ ...blankStation(), name: 'T-bar' }, 'hammer-strength:il-tbr')
+    expect(picked).toMatchObject({
+      name: 'T-bar',
+      maker: 'Hammer Strength',
+      model: 'Plate-Loaded Iso-Lateral T-Bar Row (IL-TBR)',
+      equipment: 'machine',
+      loadConvention: 'perSide',
+      machineModelId: 'hammer-strength:il-tbr',
+    })
+    // A blank name takes the model's; the decal decides the convention, so it can be changed.
+    expect(applyMachineModel(blankStation(), 'hammer-strength:il-tbr').name).toBe(
+      'Plate-Loaded Iso-Lateral T-Bar Row',
+    )
+    const saved = saveStation(engine, { ...picked, loadConvention: 'total' }, null, deps)
+    if (saved.status !== 'saved') throw new Error('station')
+    expect(stationsOf(engine.view())[0]).toMatchObject({
+      machineModelId: 'hammer-strength:il-tbr',
+      loadConvention: 'total',
+    })
+    // Clearing the model keeps what it filled in; an unknown id changes nothing.
+    expect(applyMachineModel(picked, null)).toEqual({ ...picked, machineModelId: null })
+    expect(applyMachineModel(picked, 'rogue:rack')).toEqual(picked)
   })
 })

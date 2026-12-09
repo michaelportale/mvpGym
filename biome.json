@@ -14,6 +14,7 @@
       "!.superpowers",
       "!.work",
       "!core/src/catalogue.json",
+      "!core/src/machine-catalogue.json",
       "!app/ios",
       "!app/android",
       "!app/.expo",
