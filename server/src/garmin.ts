@@ -40,7 +40,10 @@ export type GarminTransport = (url: string, init: RequestInit) => Promise<Respon
 
 export interface GarminConfig {
   apiKey: string
-  /** When the key stops working (start of that day, UTC); null when the owner did not say. */
+  /**
+   * The key's expiry date as the owner typed it (start of that day, UTC); null when not given.
+   * It drives the warning and names a refusal; Garmin, not this date, decides whether the key works.
+   */
   keyExpiresMs: number | null
 }
 
@@ -86,7 +89,7 @@ export function garminKeyWarning(config: GarminConfig, nowMs: number): GarminKey
 
 export function garminKeyWarningText(warning: GarminKeyWarning): string {
   if (warning.kind === 'expired')
-    return 'The Garmin key has expired. Create a new one in Garmin Connect and set GARMIN_API_KEY and GARMIN_API_KEY_EXPIRES.'
+    return 'The Garmin key expired on the date in GARMIN_API_KEY_EXPIRES. Create a new one in Garmin Connect, then set GARMIN_API_KEY and the new GARMIN_API_KEY_EXPIRES.'
   if (warning.kind === 'no-expiry-date')
     return 'GARMIN_API_KEY_EXPIRES is not set, so there will be no warning before the Garmin key expires.'
   const days =
@@ -246,7 +249,7 @@ export function createGarminClient(options: GarminClientOptions) {
   let cached: { value: string; untilMs: number } | null = null
   let exchanging: Promise<string> | null = null
 
-  const keyExpired = () => config.keyExpiresMs !== null && now() >= config.keyExpiresMs
+  const pastExpiryDate = () => config.keyExpiresMs !== null && now() >= config.keyExpiresMs
 
   async function send(url: string, init: RequestInit): Promise<Response> {
     try {
@@ -265,7 +268,9 @@ export function createGarminClient(options: GarminClientOptions) {
     if (!res.ok) {
       await res.body?.cancel()
       if (res.status === 401 || res.status === 403)
-        throw new GarminError('unauthorized', 'Garmin did not accept the key')
+        throw pastExpiryDate()
+          ? new GarminError('key_expired', 'Garmin did not accept the key: it has expired')
+          : new GarminError('unauthorized', 'Garmin did not accept the key')
       throw new GarminError('upstream', `Garmin token endpoint answered ${res.status}`)
     }
     let body: unknown
@@ -287,6 +292,7 @@ export function createGarminClient(options: GarminClientOptions) {
     const said = finite(fields.expires_in)
     const life = Math.min(TOKEN_MAX_MS, said !== null && said > 0 ? said * 1000 : TOKEN_MAX_MS)
     let untilMs = startedMs + life - Math.min(EXCHANGE_EARLY_MS, life / 2)
+    // A token ends with its key. Past that date it is not kept at all: every call asks again.
     if (config.keyExpiresMs !== null) untilMs = Math.min(untilMs, config.keyExpiresMs)
     cached = { value, untilMs }
     return value
@@ -294,10 +300,6 @@ export function createGarminClient(options: GarminClientOptions) {
 
   /** A token that is still good, exchanging the key for a new one when it is not. */
   async function token(): Promise<string> {
-    if (keyExpired()) {
-      cached = null
-      throw new GarminError('key_expired', 'The Garmin key has expired')
-    }
     if (cached !== null && now() < cached.untilMs) return cached.value
     exchanging ??= exchange().finally(() => {
       exchanging = null
@@ -317,6 +319,7 @@ export function createGarminClient(options: GarminClientOptions) {
         // The token may have been revoked early: exchange once more, then give up.
         if (cached?.value === bearer) cached = null
         if (attempt === 0) continue
+        // On a first live run this is where an unproven `Bearer` header would show.
         throw new GarminError('unauthorized', 'Garmin did not accept the token')
       }
       if (!res.ok) {

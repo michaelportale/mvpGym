@@ -204,7 +204,7 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   pulling once a goal or a profile answer exists. Ship the app with the server.
 - Contract v13 (schema unchanged, step 10c, D37) adds two event kinds to the registry: a
   cycling event and a swim event. Part A names them and gives no number for them, so every rule
-  is null (no taper length, no long session, no lead time), their citations are tagged H, and
+  is null (no taper length, no long session, no lead time), their citations are tagged F and H, and
   the planner answers "no plan for this kind of event yet", as it does for a triathlon. The goal
   `kind` enum is two values wider and there is no migration. Compatibility: a build from before
   v13 stops pulling once it meets a goal of a new kind. Ship the app with the server.
@@ -464,7 +464,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 
 `core/src/fit.ts` decodes a FIT activity file to a summary: `parseFit(bytes)` gives the first
 session (sport, start time, distance, timer and elapsed time, average and maximum heart rate,
-ascent), its laps and the session count; `lapSplits` turns the laps into pace per lap. It reads the
+ascent), its laps and the session count; `lapSplits` turns the laps into pace per lap. In a
+multisport file the laps are the ones the first session points at, or none when it does not say. It reads the
 file header, verifies the CRC, follows definition and data records (both byte orders, compressed
 timestamp headers, developer fields stepped over) and reads only the `session` and `lap` messages.
 A file that is not FIT, is cut short, fails its CRC or has no session is refused with a reason.
@@ -777,8 +778,9 @@ Garmin's Personal API is the official, owner-only path to an activity's laps and
   90, 180 or 365 days). `GARMIN_API_KEY_EXPIRES` (YYYY-MM-DD) is the date Garmin Connect shows.
   The key is sent only to the token endpoint, as `Authorization: ApiKey`.
 - **Token.** Valid 24 hours or until the key expires; there is no refresh token. The client keeps
-  it in memory, exchanges the key again an hour early, once more on a 401, and never after the
-  key's expiry date.
+  it in memory, exchanges the key again an hour early and once more on a 401, and does not keep
+  a token past the key's expiry date. That date is typed by hand, so it warns and names a
+  refusal but never blocks a call: Garmin decides whether the key still works.
 - **Warning.** `garminKeyWarning` speaks inside 14 days of expiry, on expiry, and when no expiry
   date was given.
 - **Data.** `activities` (date range, type) and `activityFile` (the original file as a zip; the

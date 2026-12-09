@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Step 10 review fixes
+
+- FIT: a multisport file gave its first session every lap in the file, the other sports' included. It now gives the laps the session points at, and none when the file does not say.
+- Garmin: the client refused every call once the hand-typed expiry date had passed, even with a renewed key. The date now only warns and names a refusal; Garmin decides.
+- Goal kinds: the cycling and swim events' "no research covers this" line is tagged a product fact, and the strength line no longer reads as tested for those sports.
+
 ## 2026-12-09 — Cycling and swim event goals, as data (step 10c)
 
 Two goal kinds join the registry: "Cycling event" and "Swim event". The plan's evidence names them and gives no number for them, so they carry no taper length, no long session and no lead-time rule, and no plan is built for them; they are a dated goal with the usual strength sessions around it. Contract v13: the goal `kind` list is two values longer, with no migration. An app build from before v13 stops pulling once it meets one of these goals, so ship the app with the server.

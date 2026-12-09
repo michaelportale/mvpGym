@@ -266,18 +266,26 @@ describe('Garmin token (step 10b)', () => {
     expect(tokenCalls(always.calls)).toHaveLength(2)
   })
 
-  it('does not call Garmin at all once the key has expired', async () => {
+  it('still asks Garmin after the expiry date: the date is typed by hand and may be stale', async () => {
     const { client, calls } = clientWith(routes, T0 - 1)
-    await expect(client.activities(query)).rejects.toMatchObject({ code: 'key_expired' })
-    expect(calls).toHaveLength(0)
+    await expect(client.activities(query)).resolves.toEqual([])
+    expect(tokenCalls(calls)).toHaveLength(1)
   })
 
-  it('drops a cached token when the key expires before the token does', async () => {
+  it('names expiry when Garmin refuses the key after its expiry date', async () => {
+    const refuse = { ...routes, [TOKEN_PATH]: () => json({ error: 'no' }, 401) }
+    const past = clientWith(refuse, T0 - 1)
+    await expect(past.client.activities(query)).rejects.toMatchObject({ code: 'key_expired' })
+    const future = clientWith(refuse, T0 + 30 * DAY)
+    await expect(future.client.activities(query)).rejects.toMatchObject({ code: 'unauthorized' })
+  })
+
+  it("does not keep a token past the key's expiry date", async () => {
     const { client, clock, calls } = clientWith(routes, T0 + 2 * HOUR)
     await client.activities(query)
     clock.now = T0 + 3 * HOUR
-    await expect(client.activities(query)).rejects.toMatchObject({ code: 'key_expired' })
-    expect(calls).toHaveLength(2)
+    await client.activities(query)
+    expect(tokenCalls(calls)).toHaveLength(2)
   })
 
   it('reports a rejected key, and an answer without a token by its field names only', async () => {
