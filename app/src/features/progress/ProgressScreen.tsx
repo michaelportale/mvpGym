@@ -14,6 +14,7 @@ import { CardioScreen } from '../cardio/CardioScreen.tsx'
 import { TrendChart } from '../charts/TrendChart.tsx'
 import { ExerciseDetailScreen } from '../exercises/ExerciseDetailScreen.tsx'
 import { chartValueText } from '../exercises/exercise-detail-model.ts'
+import { LoadScreen } from '../load/LoadScreen.tsx'
 import { useHomeCtx } from '../today/use-today.ts'
 import { WeighInCard } from '../today/WeighInCard.tsx'
 import { HistoryScreen } from './HistoryScreen.tsx'
@@ -143,6 +144,7 @@ function BodyLinksCard() {
     <Card>
       <Header title="Body" />
       <ListRow title="Cardio" onPress={() => nav.push(<CardioScreen />)} />
+      <ListRow title="Training load" onPress={() => nav.push(<LoadScreen />)} />
       <ListRow title="Weigh-ins" onPress={() => nav.push(<WeighInsScreen />)} />
       <ListRow title="Nutrition" onPress={() => nav.push(<NutritionScreen />)} />
       <ListRow title="Measurements" onPress={() => nav.push(<MeasurementsScreen />)} />

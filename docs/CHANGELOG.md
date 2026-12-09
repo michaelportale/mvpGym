@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Effort prompt, Training load and Readiness on the phone (step 6c)
+
+One-tap effort rating on the finish summary and on Today for any unrated session of the last two days. Progress gains Training load (weekly sessions, minutes, load, zone minutes). Today shows readiness for a hard run from 31 days of WHOOP nights read on demand and not stored. The Health import counts zones against a session's highest recorded heart rate when it is above the age estimate.
+
 ## 2026-12-09 — HRV band and short-night rule (step 6b)
 
 Core `readiness.ts`: the 7-day mean of ln(RMSSD) against the 28-day mean plus or minus 0.5 SD, with an unknown answer when history is too short. Outside the band the advice is to swap a hard run for an easy one; lifting is never gated.

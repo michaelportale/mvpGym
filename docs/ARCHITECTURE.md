@@ -284,6 +284,14 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   `runAdvice` says to swap a hard run for an easy one; it never skips a session and says
   nothing about lifting, which is not gated by HRV or a recovery score. `shortNight` (6 hours
   or less) keeps the session and drops max attempts.
+- App (`app/src/features/load/`, `readiness/`): the finish summary and a Today card ask how
+  hard a session felt, one tap on 0 to 10, for any finished session of today or yesterday
+  without a rating (lifting and cardio alike). Progress has "Training load": eight weeks of
+  sessions, minutes, load and zone minutes, saying how many sessions are not rated and when
+  zone time mixes two methods. Today's WHOOP card now reads 31 days in one request (the
+  existing `/v1/whoop/days`), keeps them only in the card's state, and adds "Readiness for a
+  hard run" from `hrvBand`, with what is missing when the range is not ready. WHOOP's own
+  recovery and strain stay on screen as context; no rule uses them.
 
 ## Mutations and sync
 

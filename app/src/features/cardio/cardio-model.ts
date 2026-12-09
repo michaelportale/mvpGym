@@ -181,7 +181,7 @@ export function sessionLines(session: CardioSession, unit: Unit): string[] {
           `Heart rate covers only ${Math.round(covered / 60)} of ${Math.round(elapsed / 60)} min, so these zone times are too low.`,
         )
       lines.push(
-        'Zones are counted from heart rate in Apple Health against your max heart rate (estimated from your age unless you entered one).',
+        'Zones are counted from heart rate in Apple Health against your max heart rate: the one you entered, else an estimate from your age or the highest a session has recorded.',
       )
     }
   } else if (session.source === 'health') lines.push('No heart-rate data for this session.')

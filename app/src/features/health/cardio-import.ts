@@ -13,6 +13,7 @@ import {
   InvalidMutationError,
   isoAtOffset,
   localDate,
+  observedMaxHr,
   type RowReader,
   sameActivity,
   settingsRow,
@@ -250,7 +251,17 @@ export function createCardioImporter(deps: CardioImportDeps): CardioImporter {
   async function countFromHeartRate(live: () => boolean): Promise<void> {
     const settings = settingsRow.safeParse(sync.view().list('settings')[0])
     const today = localDate(deps.nowMs(), deps.offsetMinutes())
-    const hrMax = settings.success ? hrMaxOf(settings.data.profile, today) : null
+    const observed = observedMaxHr(
+      sync
+        .view()
+        .list('cardio_sessions')
+        .flatMap((raw) => {
+          const parsed = cardioSessionRow.safeParse(raw)
+          return parsed.success ? [parsed.data] : []
+        }),
+      today,
+    )
+    const hrMax = settings.success ? hrMaxOf(settings.data.profile, today, observed) : null
     // A wearable can write its samples to Health hours after the session: a recent session
     // with none yet is read again on every pass, an older one once per launch.
     const waiting = deps.nowMs() - WHOOP_WAIT_DAYS * DAY_MS

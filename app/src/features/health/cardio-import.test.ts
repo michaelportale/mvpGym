@@ -296,6 +296,28 @@ describe('cardio import from Apple Health (step 5c)', () => {
     expect(port.heartRateReads).toHaveLength(reads)
   })
 
+  it('counts zones against a heart rate a session has reached when it beats the age estimate', async () => {
+    // Born 1990: the estimate is 208 - 0.7 x 36 = 183. A session has recorded 200.
+    const { session, port, rows, pass } = setup({ maxHr: null, birthYear: 1990 })
+    session.engine.mutate('logCardioSession', {
+      id: newId(),
+      source: 'manual',
+      sport: 'run',
+      startedAt: '2026-11-01T07:00:00.000Z',
+      endedAt: '2026-11-01T07:30:00.000Z',
+      durationS: 1800,
+      distanceM: null,
+      avgHr: 170,
+      maxHr: 200,
+      intensitySource: 'whoop',
+    })
+    port.cardio.push(run(1))
+    // 165 bpm is 90% of 183 (zone 5) but 82.5% of 200 (zone 4).
+    port.heartRates.push(...beats(165, 40))
+    await pass()
+    expect(rows()[1]?.zoneS).toEqual([0, 0, 0, 0, 2400, 0])
+  })
+
   it('asks WHOOP for at most 31 days, whatever the sessions span', async () => {
     const { port, whoop, pass } = setup()
     // Started the UTC day before the 30-day line and ended after it.

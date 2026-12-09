@@ -8,6 +8,7 @@ import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Empty, ListRow, Screen, Text } from '../../ui/index.ts'
 import { ExportCard } from '../diagnostics/DiagnosticsScreen.tsx'
+import { SessionEffort } from '../load/EffortChips.tsx'
 import { deviceNow } from './clock.ts'
 import { clockText, loadText, prSetText, spokenLoad, wallTime } from './format.ts'
 import { nextTimeLines, nextTimeReason } from './next-time.ts'
@@ -112,6 +113,14 @@ export function FinishSummaryScreen({ workoutId, undo }: { workoutId: string; un
               valueLabel={prSetText(pr, unit).label}
             />
           ))}
+        </Card>
+      )}
+      {summary.endedAt !== null && (
+        <Card>
+          <Text variant="headline" accessibilityRole="header">
+            How hard was it?
+          </Text>
+          <SessionEffort target={{ table: 'workouts', id: workoutId }} />
         </Card>
       )}
       <NextTime workoutId={workoutId} unit={unit} onWhy={setWhy} />

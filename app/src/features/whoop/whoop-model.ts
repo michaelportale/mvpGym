@@ -4,6 +4,7 @@
 import { isoAtOffset } from '@gym-next/core'
 import type { Api, ApiResult } from '../../api/api-client.ts'
 import { failureWords, type Outcome } from '../../api/api-words.ts'
+import { type ReadinessView, readinessFrom, readinessView } from '../readiness/readiness-model.ts'
 
 /** Server codes the WHOOP routes answer, in plain words (F1: no raw codes on screen). */
 const WHOOP_WORDS: Readonly<Record<string, string>> = {
@@ -256,7 +257,9 @@ export function whoopTodayLines(
 
 export type WhoopToday =
   /** WHOOP is off on the server, not connected, or the status could not be read. */
-  { kind: 'hidden' } | { kind: 'ok'; lines: WhoopTodayLines } | { kind: 'failed'; message: string }
+  | { kind: 'hidden' }
+  | { kind: 'ok'; lines: WhoopTodayLines; readiness: ReadinessView }
+  | { kind: 'failed'; message: string }
 
 export async function loadWhoopToday(
   api: Api,
@@ -265,7 +268,8 @@ export async function loadWhoopToday(
   const status = await whoopStatus(api)
   if (status.kind !== 'ok' || !status.configured || !status.allowed || !status.connected)
     return { kind: 'hidden' }
-  const result = await api.get(`/v1/whoop/days?from=${days.yesterday}&to=${days.today}`)
+  // One read serves today's numbers and the weeks the HRV range needs. Nothing is stored.
+  const result = await api.get(`/v1/whoop/days?from=${readinessFrom(days.today)}&to=${days.today}`)
   if (result.kind === 'refused' && result.code === 'whoop_not_connected') return { kind: 'hidden' }
   if (result.kind !== 'ok')
     return {
@@ -275,5 +279,10 @@ export async function loadWhoopToday(
           ? "WHOOP didn't load. It will try again next time you open the app."
           : whoopFailure(result),
     }
-  return { kind: 'ok', lines: whoopTodayLines(parseDays(result.body), days.today, days.yesterday) }
+  const read = parseDays(result.body)
+  return {
+    kind: 'ok',
+    lines: whoopTodayLines(read, days.today, days.yesterday),
+    readiness: readinessView(read, days.today),
+  }
 }

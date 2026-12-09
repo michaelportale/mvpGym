@@ -9,6 +9,7 @@ import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
 import { CardioScreen } from '../cardio/CardioScreen.tsx'
 import { FriendsScreen } from '../friends/FriendsScreen.tsx'
 import { type FriendEntry, friendActivity, listFriends } from '../friends/friends-model.ts'
+import { EffortTodayCard } from '../load/EffortTodayCard.tsx'
 import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from '../train/clock.ts'
 import type { StartOutcome } from '../train/session-model.ts'
@@ -125,6 +126,7 @@ export function TodayScreen() {
           onPress={() => nav.push(<AdjustScreen />)}
         />
       )}
+      <EffortTodayCard today={ctx.today} />
       <WeighInCard ctx={ctx} />
       <NutritionTodayCard today={ctx.today} />
       <GoalsTodayCard nowIso={ctx.nowIso} />

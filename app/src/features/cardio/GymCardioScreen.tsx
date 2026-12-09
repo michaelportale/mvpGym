@@ -6,10 +6,10 @@ import { spacing } from '../../theme/tokens.ts'
 import { deviceOffset } from '../../time-words.ts'
 import { Button, Card, Chip, Screen, Text, TextField, useLatest } from '../../ui/index.ts'
 import { targetsAt } from '../goals/goals-model.ts'
+import { EffortChips } from '../load/EffortChips.tsx'
 import { accountFrom } from '../settings/account.ts'
 import { useHomeCtx } from '../today/use-today.ts'
 import { newRowId } from '../train/use-train.ts'
-import { EFFORTS } from './CardioSessionScreen.tsx'
 import {
   blankGymCardio,
   checkGymCardio,
@@ -139,17 +139,7 @@ export function GymCardioScreen() {
         <Text variant="headline" accessibilityRole="header">
           Effort (optional)
         </Text>
-        <View style={styles.chips}>
-          {EFFORTS.map((rpe) => (
-            <Chip
-              key={rpe}
-              label={String(rpe)}
-              accessibilityLabel={`Effort ${rpe} of 10`}
-              selected={form.rpe === rpe}
-              onPress={() => set({ rpe: form.rpe === rpe ? null : rpe })}
-            />
-          ))}
-        </View>
+        <EffortChips value={form.rpe} onChange={(rpe) => set({ rpe })} />
       </Card>
       <Card>
         <Text variant="headline" accessibilityRole="header">
