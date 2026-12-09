@@ -150,6 +150,38 @@ describe('FIT summary parser (step 10a)', () => {
     expect(summary).toMatchObject({ sport: 'swimming', distanceM: 1500, sessions: 3 })
   })
 
+  it("gives a multisport file only the first session's laps, or none when it cannot tell", () => {
+    const lap = (distanceM: number) => ({
+      kind: 'message' as const,
+      global: 19,
+      local: 1,
+      fields: [{ num: 9, size: 4 as const, value: distanceM * 100 }],
+    })
+    const session = (sport: number, lapFields: { num: number; size: 2; value: number }[]) => ({
+      kind: 'message' as const,
+      global: 18,
+      local: 2,
+      fields: [{ num: 5, size: 1 as const, value: sport }, ...lapFields],
+    })
+    const index = (first: number, count: number) => [
+      { num: 25, size: 2 as const, value: first },
+      { num: 26, size: 2 as const, value: count },
+    ]
+    // A swim of two laps, then a ride of one: the swim must not be given the ride's lap.
+    const told = summaryOf(
+      encodeFit([lap(750), lap(750), session(5, index(0, 2)), lap(20000), session(2, index(2, 1))]),
+    )
+    expect(told.sport).toBe('swimming')
+    expect(told.laps.map((l) => l.distanceM)).toEqual([750, 750])
+    // The same file without lap indexes: whose laps these are is unknown, so none are given.
+    const untold = summaryOf(
+      encodeFit([lap(750), lap(750), session(5, []), lap(20000), session(2, [])]),
+    )
+    expect(untold).toMatchObject({ sessions: 2, laps: [] })
+    // One session without indexes keeps every lap.
+    expect(summaryOf(encodeFit([lap(750), lap(750), session(5, [])])).laps).toHaveLength(2)
+  })
+
   it('refuses what is not a whole, intact FIT file', () => {
     const good = runFixture(RUN)
     expect(parseFit(new Uint8Array())).toEqual({ ok: false, reason: 'not-fit' })

@@ -31,6 +31,10 @@ export interface FitSummary {
   avgHr: number | null
   maxHr: number | null
   ascentM: number | null
+  /**
+   * The first session's laps. In a multisport file they are the laps the session points at; when
+   * it does not say which are its own, none are given.
+   */
   laps: FitLap[]
   /** More than one means a multisport file: the summary is its first session only. */
   sessions: number
@@ -156,6 +160,15 @@ export function parseFit(bytes: Uint8Array): FitResult {
   const session = sessions[0]
   if (session === undefined) return reject('no-session')
   const get = (values: Map<number, number>, num: number) => values.get(num) ?? null
+  // first_lap_index (25) and num_laps (26) say which laps are this session's.
+  const firstLap = get(session, 25)
+  const lapCount = get(session, 26)
+  const own =
+    firstLap !== null && lapCount !== null
+      ? laps.slice(firstLap, firstLap + lapCount)
+      : sessions.length > 1
+        ? []
+        : laps
   return {
     ok: true,
     summary: {
@@ -167,7 +180,7 @@ export function parseFit(bytes: Uint8Array): FitResult {
       avgHr: get(session, 16),
       maxHr: get(session, 17),
       ascentM: get(session, 22),
-      laps: laps.map((lap) => ({
+      laps: own.map((lap) => ({
         startTime: isoTime(get(lap, 2)),
         distanceM: scaled(get(lap, 9), 100),
         timerS: scaled(get(lap, 8), 1000),

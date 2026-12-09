@@ -101,8 +101,10 @@ describe('goal-kind registry', () => {
         requires: null,
       })
       // Nothing here may claim tested or observed evidence.
-      expect(kind?.citations.map((citation) => citation.tag)).toEqual(['H', 'H'])
+      expect(kind?.citations.map((citation) => citation.tag)).toEqual(['F', 'H'])
       expect(kind?.citations[0]?.text).toMatch(/unknown/)
+      // The strength dose is carried over, not claimed as tested for this sport.
+      expect(kind?.citations[1]?.text).not.toMatch(/tested|proven|shown/)
       expect(new Set(kind?.citations.map((citation) => citation.text)).size).toBe(2)
     }
   })

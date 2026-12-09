@@ -252,7 +252,8 @@ function triathlon(
 /**
  * A cycling or swim event (step 10c). Part A names the kind ("later cycling/swim") and gives no
  * number for it, so every rule is null: no taper length, no long session, no lead time, and the
- * planner builds nothing. The strength dose is the running one, kept as a product choice.
+ * planner builds nothing. The strength dose is the running one, kept as a product choice [H]: the
+ * evidence for it [E 03#14-18] is not claimed for these sports.
  */
 function otherSport(id: EventKind['id'], name: string, sport: 'ride' | 'swim'): EventKind {
   const what = name.toLowerCase()
@@ -269,14 +270,14 @@ function otherSport(id: EventKind['id'], name: string, sport: 'ride' | 'swim'): 
     requires: null,
     citations: [
       {
-        tag: 'H',
+        tag: 'F',
         ref: 'none',
         text: `No research behind this app covers a ${what}: its taper, longest session and build are unknown, so no plan is made for it.`,
       },
       {
         tag: 'H',
         ref: '03#14-18',
-        text: 'The strength sessions are the ones tested for running events, kept here as a product choice.',
+        text: 'The strength sessions are the ones this app uses for running events, kept here as a product choice.',
       },
     ],
   }
