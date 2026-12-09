@@ -703,6 +703,16 @@ export function openApi(passkeysEnabled: boolean) {
     anyOf: [{ type: 'number' }, { type: 'null' }],
     description: `${description}; null when WHOOP has none, never 0 for missing`,
   })
+  const dayParameters = ['from', 'to'].map((name) => ({
+    name,
+    in: 'query' as const,
+    required: true,
+    schema: {
+      ...string,
+      format: 'date',
+      description: `YYYY-MM-DD; at most ${MAX_DAYS} days from \`from\` to \`to\``,
+    },
+  }))
   paths['/v1/whoop/days'] = {
     get: {
       ...operation(
@@ -728,16 +738,43 @@ export function openApi(passkeysEnabled: boolean) {
         { errors: [400, ...whoopErrors, 409, 502] },
       ),
       description: whoopOnly,
-      parameters: ['from', 'to'].map((name) => ({
-        name,
-        in: 'query' as const,
-        required: true,
-        schema: {
-          ...string,
-          format: 'date',
-          description: `YYYY-MM-DD; at most ${MAX_DAYS} days from \`from\` to \`to\``,
-        },
-      })),
+      parameters: dayParameters,
+    },
+  }
+
+  paths['/v1/whoop/workouts'] = {
+    get: {
+      ...operation(
+        'listWhoopWorkouts',
+        response(
+          'Scored workouts from the day before `from` to the day after `to`, oldest first. ' +
+            'Fetched from WHOOP on each call and not stored',
+          object({
+            workouts: {
+              type: 'array',
+              items: object({
+                sport: { ...string, description: "WHOOP's sport name, as reported" },
+                start: { ...string, format: 'date-time' },
+                end: { ...string, format: 'date-time' },
+                strain: metric('Workout strain, 0 to 21'),
+                avgHr: metric('Average heart rate, beats per minute'),
+                maxHr: metric('Max heart rate, beats per minute'),
+                zoneS: {
+                  anyOf: [
+                    { type: 'array', items: { type: 'integer' }, minItems: 6, maxItems: 6 },
+                    { type: 'null' },
+                  ],
+                  description: 'Seconds in zones 0 to 5; null unless WHOOP reported all six',
+                },
+              }),
+            },
+          }),
+        ),
+        // 409 whoop_not_connected; 502 whoop_unavailable.
+        { errors: [400, ...whoopErrors, 409, 502] },
+      ),
+      description: whoopOnly,
+      parameters: dayParameters,
     },
   }
 

@@ -226,6 +226,10 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - An agent token receives a session without the numbers that came from the wearable (heart
   rates, zones, strain) until the owner opts in to sharing them with an AI (step 8).
 - Cardio sessions count as sessions in the activity factor of the energy estimate.
+- `GET /v1/whoop/workouts?from&to` (owner session only, like every WHOOP route) fetches the
+  scored workouts around a date range on demand and returns only the sport name, start, end,
+  strain, average and max heart rate and seconds per zone. Nothing of it is stored on the
+  server; an unscored workout reports nothing, and zones are null unless all six are present.
 
 ## Mutations and sync
 

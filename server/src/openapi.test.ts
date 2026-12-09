@@ -357,6 +357,7 @@ describe('OpenAPI', () => {
         '/v1/whoop/complete',
         '/v1/whoop/disconnect',
         '/v1/whoop/days',
+        '/v1/whoop/workouts',
       ].sort(),
     )
   })
@@ -375,6 +376,7 @@ describe('OpenAPI', () => {
       ['/v1/whoop/complete', 'post'],
       ['/v1/whoop/disconnect', 'post'],
       ['/v1/whoop/days', 'get'],
+      ['/v1/whoop/workouts', 'get'],
     ] as const) {
       const op = paths[path]?.[method]
       expect(op?.security, path).toEqual(secure)

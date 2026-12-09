@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — WHOOP workouts on demand (step 5b)
+
+`GET /v1/whoop/workouts` returns scored WHOOP workouts for a date range: sport name, times, strain, heart rates and zone seconds. Owner session only; fetched per call and never stored server-side.
+
 ## 2026-12-09 — Cardio sessions table and rules (step 5a)
 
 Contract v9, schema v8: a synced `cardio_sessions` table with `logCardioSession`, `updateCardioSession` and `deleteCardioSession`. A Health import has a row id derived from the Health workout, so it is created once across devices and stays deleted when deleted. Core rules for heart-rate zones, joining a session to the wearable workout that overlaps it most, max heart rate, and ACSM net calories from machine settings with low-confidence flags. Agent tokens do not receive wearable-derived numbers. Decision: a device's own calorie figure is not stored at all.

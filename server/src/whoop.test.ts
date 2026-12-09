@@ -64,6 +64,7 @@ function fakeWhoop() {
       cycle: [] as unknown[],
       recovery: [] as unknown[],
       'activity/sleep': [] as unknown[],
+      'activity/workout': [] as unknown[],
     },
     /** Overrides for the token endpoint and data endpoints; null uses the default. */
     onToken: null as Handler | null,
@@ -961,6 +962,103 @@ describe('WHOOP refresh and days', () => {
     expect(first.get('start')).toBe('2026-12-03T00:00:00.000Z')
     expect(first.get('end')).toBe('2026-12-09T00:00:00.000Z')
     expect(new URL(recoveryPages[1]?.url ?? '').searchParams.get('nextToken')).toBe('1')
+  })
+
+  it('lists scored workouts with only what a cardio session needs', async () => {
+    const WORKOUTS = '/v1/whoop/workouts?from=2026-12-06&to=2026-12-07'
+    expect((await call('GET', WORKOUTS, alice)).body).toEqual({ error: 'whoop_not_connected' })
+    await connect()
+    expect((await call('GET', '/v1/whoop/workouts?from=2026-12-07', alice)).status).toBe(400)
+    const minute = 60_000
+    const scored = {
+      id: '11111111-2222-4333-8444-555555555555',
+      user_id: 9012,
+      start: '2026-12-06T12:00:00.000Z',
+      end: '2026-12-06T12:42:10.000Z',
+      timezone_offset: '-05:00',
+      sport_name: 'running',
+      score_state: 'SCORED',
+      score: {
+        strain: 11.4321,
+        average_heart_rate: 151,
+        max_heart_rate: 176,
+        kilojoule: 2100.5,
+        distance_meter: 8000.2,
+        zone_durations: {
+          zone_zero_milli: 0,
+          zone_one_milli: 5 * minute,
+          zone_two_milli: 15 * minute + 400,
+          zone_three_milli: 15 * minute,
+          zone_four_milli: 6 * minute,
+          zone_five_milli: minute,
+        },
+      },
+    }
+    whoop.state.records['activity/workout'] = [
+      scored,
+      // Not scored yet: nothing of it is reported, not even as zeros.
+      {
+        ...scored,
+        id: 'pending',
+        start: '2026-12-07T12:00:00.000Z',
+        end: '2026-12-07T13:00:00.000Z',
+        score_state: 'PENDING_SCORE',
+        score: undefined,
+      },
+      // Scored, but a zone is missing: no zones rather than a guessed total.
+      {
+        ...scored,
+        id: 'partial',
+        sport_name: 'cycling',
+        start: '2026-12-07T15:00:00.000Z',
+        end: '2026-12-07T16:00:00.000Z',
+        score: { strain: 6, average_heart_rate: 120, zone_durations: { zone_one_milli: 60_000 } },
+      },
+      // No usable times: dropped.
+      { ...scored, id: 'broken', start: 'yesterday' },
+    ]
+    const res = await call('GET', WORKOUTS, alice)
+    expect(res.status).toBe(200)
+    expect(res.body.workouts).toEqual([
+      {
+        sport: 'running',
+        start: '2026-12-06T12:00:00.000Z',
+        end: '2026-12-06T12:42:10.000Z',
+        strain: 11.43,
+        avgHr: 151,
+        maxHr: 176,
+        zoneS: [0, 300, 900, 900, 360, 60],
+      },
+      {
+        sport: 'cycling',
+        start: '2026-12-07T15:00:00.000Z',
+        end: '2026-12-07T16:00:00.000Z',
+        strain: 6,
+        avgHr: 120,
+        maxHr: null,
+        zoneS: null,
+      },
+    ])
+    const page = whoop.state.calls.find((c) => c.url.includes('/activity/workout?'))
+    const query = new URL(page?.url ?? '').searchParams
+    // A workout is matched by overlap, so the window is a day wider on each side.
+    expect(query.get('start')).toBe('2026-12-05T00:00:00.000Z')
+    expect(query.get('end')).toBe('2026-12-09T00:00:00.000Z')
+    // Nothing fetched is kept on the server.
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%whoop%'")
+      .all()
+      .map((row) => String(row.name))
+    for (const table of tables) {
+      const text = JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all())
+      expect(text).not.toContain('running')
+    }
+    // An agent token cannot reach it.
+    const agent = await call('POST', '/v1/tokens', alice, {
+      name: 'reader',
+      scopes: ['training:read'],
+    })
+    expect((await call('GET', WORKOUTS, String(agent.body.token))).status).toBe(403)
   })
 
   it('gives every upstream call a timeout signal and refuses redirects', async () => {
