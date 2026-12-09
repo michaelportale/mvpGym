@@ -78,6 +78,14 @@ const settingsDefaults = {
   },
   goalWeight: null,
   currentGymId: null,
+  profile: {
+    sex: null,
+    birthYear: null,
+    heightCm: null,
+    maxHr: null,
+    injuryLast12Months: null,
+    restartingRunning: null,
+  },
 }
 const planDefaults = {
   mode: 'none',
@@ -328,6 +336,23 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
     put('gyms', { ...gym, note: 'Opens at 5' }),
   )
   await verify('deleteGym', { id: gym.id }, tombstone('gyms', gym.id))
+  const goal = {
+    id: id(31),
+    kind: 'lose',
+    primary: false,
+    ratePctPerWeek: -0.5,
+    ceilingMiles: null,
+    eventDate: null,
+    name: null,
+    note: null,
+  }
+  await verify('createGoal', goal, put('goals', goal))
+  await verify(
+    'updateGoal',
+    { id: goal.id, patch: { ratePctPerWeek: -0.75 } },
+    put('goals', { ...goal, ratePctPerWeek: -0.75 }),
+  )
+  await verify('deleteGoal', { id: goal.id }, tombstone('goals', goal.id))
   await verify('setWeighIn', weighIn, put('weigh_ins', weighIn))
   await verify('removeWeighIn', { day }, tombstone('weigh_ins', weighIn.id), weighIn.id)
   const measurement = {

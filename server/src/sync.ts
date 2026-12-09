@@ -186,10 +186,12 @@ function currentChange(db: DatabaseSync, userId: string, table: TrainingTable, i
 const READ_SCOPE: Partial<Record<TrainingTable, string>> = {
   weigh_ins: 'body:read',
   measurements: 'body:read',
+  goals: 'body:read',
   nutrition_days: 'nutrition:read',
   supplements: 'nutrition:read',
 }
 const DEFAULT_NUTRITION_TARGETS = settingsRow.shape.nutritionTargets.parse(undefined)
+const EMPTY_PROFILE = settingsRow.shape.profile.parse(undefined)
 
 /** The change as this actor may see it, or null when its table is out of scope. */
 function visibleChange(actor: Actor, change: Change): Change | null {
@@ -199,7 +201,10 @@ function visibleChange(actor: Actor, change: Change): Change | null {
   // Settings fields that belong to a read scope read as their defaults without it.
   const row = { ...change.row }
   if (!can(actor, 'nutrition:read', actor.userId)) row.nutritionTargets = DEFAULT_NUTRITION_TARGETS
-  if (!can(actor, 'body:read', actor.userId)) row.goalWeight = null
+  if (!can(actor, 'body:read', actor.userId)) {
+    row.goalWeight = null
+    row.profile = EMPTY_PROFILE
+  }
   return { ...change, row }
 }
 

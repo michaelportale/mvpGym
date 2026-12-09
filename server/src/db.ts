@@ -279,7 +279,24 @@ function migrateToV6(db: DatabaseSync): void {
   }
 }
 
-const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3, migrateToV4, migrateToV5, migrateToV6]
+/**
+ * Contract v8 (step 4b): goals. Only the table is new; the settings' `profile` lives in the JSON
+ * body and reads as unanswered where absent. No row is written and nothing enters the change
+ * feed, so the upgrade is invisible to devices until a goal is made.
+ */
+function migrateToV7(db: DatabaseSync): void {
+  db.exec(trainingTable('goals'))
+}
+
+const MIGRATIONS = [
+  migrateToV1,
+  migrateToV2,
+  migrateToV3,
+  migrateToV4,
+  migrateToV5,
+  migrateToV6,
+  migrateToV7,
+]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** Upgrade step by step to `target` (tests stop early to seed an older schema). */

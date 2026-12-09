@@ -373,6 +373,60 @@ describe('F8 scoped agent tokens', () => {
     })
   })
 
+  it('the profile and the goals reach only body:read tokens and the owner (step 4b)', async () => {
+    const profile = {
+      sex: 'female',
+      birthYear: 1990,
+      heightCm: 168,
+      maxHr: null,
+      injuryLast12Months: false,
+      restartingRunning: true,
+    }
+    const goalId = '019adc00-0000-7000-8000-00000000a001'
+    expect(
+      (await mutate(alice, 'updateSettings', { id: aliceId, patch: { profile } })).status,
+    ).toBe(200)
+    expect(
+      (await mutate(alice, 'createGoal', { id: goalId, kind: 'lose', ratePctPerWeek: -0.5 }))
+        .status,
+    ).toBe(200)
+    const pulled = async (token: string) => {
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      expect(res.status).toBe(200)
+      const changes = res.body.changes as { table: string; row?: Record<string, unknown> }[]
+      return {
+        profile: changes.findLast((c) => c.table === 'settings')?.row?.profile,
+        goals: changes.filter((c) => c.table === 'goals').length,
+      }
+    }
+    const empty = {
+      sex: null,
+      birthYear: null,
+      heightCm: null,
+      maxHr: null,
+      injuryLast12Months: null,
+      restartingRunning: null,
+    }
+    const plain = await mintToken(alice, ['training:read'])
+    expect(await pulled(plain.token)).toEqual({ profile: empty, goals: 0 })
+    const body = await mintToken(alice, ['training:read', 'body:read'])
+    expect(await pulled(body.token)).toEqual({ profile, goals: 1 })
+    expect(await pulled(alice)).toEqual({ profile, goals: 1 })
+
+    // Writing either needs body:write.
+    const settingsOnly = await mintToken(alice, ['settings:write'])
+    expect(
+      await mutate(settingsOnly.token, 'updateSettings', { id: aliceId, patch: { profile } }),
+    ).toEqual({ status: 403, body: { error: 'forbidden', scope: 'body:write' } })
+    expect(
+      (await mutate(settingsOnly.token, 'updateGoal', { id: goalId, patch: { primary: true } }))
+        .status,
+    ).toBe(403)
+    expect((await mutate(alice, 'deleteGoal', { id: goalId })).status).toBe(200)
+    for (const { id } of [plain, body, settingsOnly])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('updateSettings needs body:write for goalWeight and nutrition:write for targets', async () => {
     const settingsOnly = await mintToken(alice, ['settings:write'])
     const withBody = await mintToken(alice, ['settings:write', 'body:write'])
@@ -676,6 +730,28 @@ describe('F10 agent review and revert', () => {
       body: { error: 'revert_conflict', table: 'supplements', rowId: again },
     })
     expect(bodyOf('supplements', supplementId)?.deletedAt).not.toBeNull()
+  })
+
+  it('revert refuses to restore a body goal when another was made since, and restores it once free', async () => {
+    const coach = await mintToken(alice, ['body:write'])
+    const goalId = newId()
+    await mutate(coach.token, 'createGoal', { id: goalId, kind: 'lose', ratePctPerWeek: -0.5 })
+    const removal = newId()
+    await mutate(coach.token, 'deleteGoal', { id: goalId }, removal)
+    const again = newId()
+    expect(
+      (await mutate(alice, 'createGoal', { id: again, kind: 'gain', ratePctPerWeek: 0.25 })).status,
+    ).toBe(200)
+    expect(await call('POST', `/v1/agent-mutations/${removal}/revert`, alice)).toEqual({
+      status: 409,
+      body: { error: 'revert_conflict', table: 'goals', rowId: again },
+    })
+    expect(bodyOf('goals', goalId)?.deletedAt).not.toBeNull()
+    expect((await mutate(alice, 'deleteGoal', { id: again })).status).toBe(200)
+    expect((await call('POST', `/v1/agent-mutations/${removal}/revert`, alice)).status).toBe(200)
+    expect(bodyOf('goals', goalId)?.deletedAt).toBeNull()
+    expect((await mutate(alice, 'deleteGoal', { id: goalId })).status).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${coach.id}`, alice)).status).toBe(204)
   })
 
   it('reverts an agent create by archiving the row, and an agent delete by restoring it', async () => {

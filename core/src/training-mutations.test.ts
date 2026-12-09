@@ -172,6 +172,9 @@ describe('training mutations', () => {
       createGym: 'routines:write',
       updateGym: 'routines:write',
       deleteGym: 'routines:write',
+      createGoal: 'body:write',
+      updateGoal: 'body:write',
+      deleteGoal: 'body:write',
       setWeighIn: 'body:write',
       removeWeighIn: 'body:write',
       setMeasurement: 'body:write',
@@ -272,6 +275,14 @@ describe('training mutations', () => {
       },
       goalWeight: null,
       currentGymId: null,
+      profile: {
+        sex: null,
+        birthYear: null,
+        heightCm: null,
+        maxHr: null,
+        injuryLast12Months: null,
+        restartingRunning: null,
+      },
     })
   })
 

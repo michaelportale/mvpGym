@@ -246,6 +246,7 @@ describe('OpenAPI', () => {
     if (!plain) throw new Error('no plain tombstone schema')
     expect((plain.properties.table as { enum: string[] }).enum.sort()).toEqual(
       [
+        'goals',
         'gyms',
         'measurements',
         'nutrition_days',
@@ -522,7 +523,8 @@ describe('OpenAPI', () => {
     expect(about('deleteSet')).toBe('Agent tokens need `workouts:write` and `workouts:delete`.')
     expect(about('updateSettings')).toBe(
       'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
-        '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`.',
+        '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`. ' +
+        'A patch that changes `profile` also needs `body:write`.',
     )
   })
 

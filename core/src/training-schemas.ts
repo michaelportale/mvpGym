@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { CATALOGUE } from './catalogue.ts'
 import { EQUIPMENT, type Exercise, MOVEMENT_ROLES, MUSCLES } from './exercise.ts'
+import { BASE_KIND, GOAL_KIND_IDS, goalKind } from './goal-kinds.ts'
 import { MAX_ITEM_SETS, type Routine, type RoutineItem } from './routine.ts'
 import { ruleValue } from './science.ts'
 import type { SetLog, Workout } from './workout.ts'
@@ -88,6 +89,28 @@ export const settingsRow = z.strictObject({
    * chosen: with exactly one gym that gym counts as current (`currentGymId` in gyms.ts).
    */
   currentGymId: rowId.nullable().default(null),
+  /**
+   * Step 4b: what onboarding asks, each null until answered. Sex, birth year and height seed the
+   * energy estimate; a measured max heart rate replaces the age formula; an injury in the last 12
+   * months or a restart of running makes progression more conservative.
+   */
+  profile: z
+    .strictObject({
+      sex: z.enum(['female', 'male']).nullable(),
+      birthYear: z.int().min(1900).max(2100).nullable(),
+      heightCm: z.number().min(100).max(250).nullable(),
+      maxHr: z.int().min(100).max(230).nullable(),
+      injuryLast12Months: z.boolean().nullable(),
+      restartingRunning: z.boolean().nullable(),
+    })
+    .default({
+      sex: null,
+      birthYear: null,
+      heightCm: null,
+      maxHr: null,
+      injuryLast12Months: null,
+      restartingRunning: null,
+    }),
 })
 
 export const exerciseInput = z.strictObject({
@@ -267,6 +290,54 @@ export const setRow = z.strictObject({
     )
     .default(null),
 }) satisfies z.ZodType<SetLog & { workoutId: string; position: number }>
+
+/** The goal fields without cross-field rules, for building patch schemas. */
+export const goalFields = z.strictObject({
+  id: rowId,
+  /** A kind from the goal-kind registry (goal-kinds.ts). */
+  kind: z.enum(GOAL_KIND_IDS),
+  /** The one goal the plan is built around; the store keeps at most one live primary goal. */
+  primary: z.boolean().default(false),
+  /** Body kinds: the aimed change in % of body weight per week; negative loses. */
+  ratePctPerWeek: z.number().min(-1).max(1).nullable().default(null),
+  /** Base: the weekly running ceiling in miles, a preference and not a safety limit (D42). */
+  ceilingMiles: z.number().positive().max(BASE_KIND.ceilingMiles.max).nullable().default(null),
+  /** Events: the local day of the race. */
+  eventDate: daySchema.nullable().default(null),
+  name: optionalLabel(80),
+  note: z.string().max(500).nullable().default(null),
+})
+
+/**
+ * Step 4b: a goal. Which fields it carries follows its kind's family: a body goal a rate inside
+ * its kind's range, the base a ceiling, an event a date. A field of another family stays null,
+ * so a number can never be read under the wrong kind.
+ */
+export const goalRow = goalFields.superRefine((goal, ctx) => {
+  const kind = goalKind(goal.kind)
+  if (!kind) return
+  const need = (field: 'ratePctPerWeek' | 'ceilingMiles' | 'eventDate', wanted: boolean) => {
+    if ((goal[field] !== null) === wanted) return
+    ctx.addIssue({
+      code: 'custom',
+      path: [field],
+      message: wanted ? `Required for a ${kind.family} goal` : `Not used by a ${kind.family} goal`,
+    })
+  }
+  need('ratePctPerWeek', kind.family === 'body')
+  need('ceilingMiles', kind.family === 'base')
+  need('eventDate', kind.family === 'event')
+  if (
+    kind.family === 'body' &&
+    goal.ratePctPerWeek !== null &&
+    (goal.ratePctPerWeek < kind.rate.min || goal.ratePctPerWeek > kind.rate.max)
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ratePctPerWeek'],
+      message: `Must be between ${kind.rate.min} and ${kind.rate.max}`,
+    })
+})
 
 /** Step 3b: a place the owner trains. Stations belong to one, or to none (any gym). */
 export const gymRow = z.strictObject({

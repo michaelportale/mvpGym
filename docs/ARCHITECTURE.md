@@ -51,7 +51,7 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v6)
+## Data model (schema v7)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
@@ -163,6 +163,16 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   gain), the conditioning base and event kinds, each declaring its numbers as data with the
   plan's evidence tag (E, O, H, F). Adding a kind is a data change. A value the evidence does
   not give is null and is shown as unknown.
+- Contract v8 (schema v7) adds the `goals` table. A goal row names a kind and carries only its
+  family's field: a body goal a weekly rate in % of body weight (inside its kind's range), the
+  base a weekly ceiling in miles (at most 35), an event a date. The store keeps one live body
+  goal and one live base goal (`goal_exists`, 409, on a second; edit the first instead) and at
+  most one primary goal: making a goal primary demotes the other in the same transaction.
+  Events are not limited. Goal mutations need `body:write`; goals pull only with `body:read`.
+- The settings row gains `profile` (sex, birth year, height, measured max heart rate, injury in
+  the last 12 months, restarting running), every field null until answered. Writing it needs
+  `body:write`; without `body:read` it reads as unanswered. It lives in the settings JSON, so
+  migration v7 only creates the empty `goals` table and writes nothing to the change feed.
 
 ## Mutations and sync
 

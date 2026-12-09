@@ -286,6 +286,24 @@ export const EVENT_KINDS: readonly EventKind[] = [
 
 export const GOAL_KINDS: readonly GoalKind[] = [...BODY_KINDS, BASE_KIND, ...EVENT_KINDS]
 
+/** Every kind's id, in registry order, as a literal list a wire schema can use. */
+export const GOAL_KIND_IDS = [
+  'lose',
+  'maintain',
+  'recomp',
+  'gain',
+  'base',
+  '5k',
+  '10k',
+  'half',
+  'marathon',
+  'ultra',
+  'tri-sprint',
+  'tri-olympic',
+  'tri-703',
+  'ironman',
+] as const satisfies readonly GoalKindId[]
+
 export function goalKind(id: string): GoalKind | undefined {
   return GOAL_KINDS.find((kind) => kind.id === id)
 }

@@ -1,4 +1,5 @@
 import { ZodError } from 'zod'
+import { goalKind } from './goal-kinds.ts'
 import {
   InvalidMutationError,
   type TrainingEntityTable,
@@ -33,6 +34,7 @@ export type TrainingStoreErrorCode =
   | 'id_taken'
   | 'in_use'
   | 'duplicate_name'
+  | 'goal_exists'
   | 'invalid_parent'
 
 export class TrainingStoreError extends Error {
@@ -62,6 +64,11 @@ export function supplementNameKey(name: unknown): string {
   return String(name).normalize('NFC').trim().toLowerCase()
 }
 
+/** The family of a goal row's kind; a kind this build does not know counts as an event. */
+export function goalFamily(row: Record<string, unknown>): 'body' | 'base' | 'event' {
+  return goalKind(String(row.kind))?.family ?? 'event'
+}
+
 export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
   function read(table: TrainingTable, id: string): TrainingRow {
     const state = backend.get(table, id)
@@ -69,8 +76,28 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
     return state.row
   }
 
+  /** At most one live goal is primary: the goal newly made primary takes it from the other. */
+  function demoteOtherPrimary(table: TrainingTable, row: TrainingRow, before?: TrainingRow) {
+    if (table !== 'goals' || row.primary !== true || before?.primary === true) return
+    for (const other of backend.list('goals')) {
+      if (other.id === row.id || other.primary !== true) continue
+      backend.write('goals', { ...other, primary: false })
+      backend.recordChange('goals', other.id, 'put')
+    }
+  }
+
   /** A supplement's name is unique among the user's live supplements, ignoring case and spaces. */
   function validateUnique(table: TrainingTable, row: TrainingRow) {
+    // One live body-composition goal and one live base goal; events are not limited.
+    if (table === 'goals') {
+      const family = goalFamily(row)
+      if (
+        family !== 'event' &&
+        backend.list(table).some((other) => other.id !== row.id && goalFamily(other) === family)
+      )
+        throw new TrainingStoreError('goal_exists')
+      return
+    }
     if (table !== 'supplements') return
     const key = supplementNameKey(row.name)
     if (
@@ -177,6 +204,7 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
       if (backend.get(table, row.id)) throw new TrainingStoreError('id_taken')
       validateLinks(table, row)
       validateUnique(table, row)
+      demoteOtherPrimary(table, row)
       backend.insert(table, row)
       backend.recordChange(table, row.id, 'put')
     },
@@ -184,6 +212,7 @@ export function createTrainingTx(backend: RowBackend, now: string): TrainingTx {
       const before = read(table, row.id)
       validateLinks(table, row, before)
       validateUnique(table, row)
+      demoteOtherPrimary(table, row, before)
       backend.write(table, row)
       backend.recordChange(table, row.id, 'put')
     },

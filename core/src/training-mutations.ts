@@ -6,6 +6,8 @@ import {
   daySchema,
   exerciseInput,
   exerciseRow,
+  goalFields,
+  goalRow,
   gymRow,
   MEASUREMENT_FIELDS,
   measurementRow,
@@ -34,6 +36,7 @@ export type TrainingEntityTable =
   | 'sets'
   | 'stations'
   | 'gyms'
+  | 'goals'
   | 'weigh_ins'
   | 'measurements'
   | 'nutrition_days'
@@ -52,12 +55,17 @@ export type TrainingWriteScope =
 
 /**
  * Patch fields whose data belongs to another area: writing one also needs that area's write
- * scope, so a `settings:write` token cannot change the goal weight or the nutrition targets.
+ * scope, so a `settings:write` token cannot change the goal weight, the profile or the
+ * nutrition targets.
  */
 export const FIELD_SCOPES: Readonly<
   Partial<Record<string, Readonly<Record<string, TrainingWriteScope>>>>
 > = {
-  updateSettings: { goalWeight: 'body:write', nutritionTargets: 'nutrition:write' },
+  updateSettings: {
+    goalWeight: 'body:write',
+    nutritionTargets: 'nutrition:write',
+    profile: 'body:write',
+  },
 }
 
 /** The extra write scopes the fields in a mutation's `patch` need, in field order. */
@@ -267,6 +275,15 @@ export const trainingMutations = [
   createMutation('createGym', 'routines:write', 'gyms', gymRow),
   updateMutation('updateGym', 'routines:write', 'gyms', patchOf(gymRow.omit({ id: true })), gymRow),
   deleteMutation('deleteGym', 'routines:write', 'gyms'),
+  createMutation('createGoal', 'body:write', 'goals', goalRow),
+  updateMutation(
+    'updateGoal',
+    'body:write',
+    'goals',
+    patchOf(goalFields.omit({ id: true })),
+    goalRow,
+  ),
+  deleteMutation('deleteGoal', 'body:write', 'goals'),
   ...bodyMutations(),
   ...nutritionMutations(),
 ] as const

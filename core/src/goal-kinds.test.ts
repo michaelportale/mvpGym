@@ -4,6 +4,7 @@ import {
   BODY_KINDS,
   EVENT_KINDS,
   EVIDENCE_TAGS,
+  GOAL_KIND_IDS,
   GOAL_KINDS,
   goalKind,
   STRENGTH_BY_PHASE,
@@ -25,6 +26,7 @@ describe('goal-kind registry', () => {
     ])
     expect(GOAL_KINDS).toHaveLength(BODY_KINDS.length + 1 + EVENT_KINDS.length)
     expect(new Set(GOAL_KINDS.map((kind) => kind.id)).size).toBe(GOAL_KINDS.length)
+    expect(GOAL_KINDS.map((kind) => kind.id)).toEqual([...GOAL_KIND_IDS])
     for (const kind of GOAL_KINDS) {
       expect(kind.name.length, kind.id).toBeGreaterThan(0)
       expect(kind.citations.length, kind.id).toBeGreaterThan(0)

@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Goals table and profile (step 4b)
+
+Contract v8, schema v7. New synced `goals` table with `createGoal`, `updateGoal` and `deleteGoal` (`body:write`; read with `body:read`). One live body-composition goal and one live base goal are allowed, a second is refused with `goal_exists`; any number of events; at most one primary goal, kept by demoting the previous one. Settings gain `profile` (onboarding answers), null until answered. Migration v7 creates the empty table only; tested from a populated and an empty v6 database. Decision: goal mutations reuse `body:write` rather than adding a scope.
+
 ## 2026-12-09 — Goal-kind registry (step 4a)
 
 `core/src/goal-kinds.ts` declares every kind of goal as data: four body-composition kinds with their weekly rates and protein, the conditioning base with its ceiling, and nine event kinds with taper, peak long session, strength by phase and lead-time rule. Each number carries the plan's evidence tag. What the evidence does not give is null: a minimum peak long run exists for the marathon only, and no taper length is given for a sprint triathlon or an ultra.

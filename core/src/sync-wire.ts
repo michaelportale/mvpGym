@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { TrainingTable, trainingMutations } from './training-mutations.ts'
 import {
   exerciseRow,
+  goalRow,
   gymRow,
   measurementRow,
   nutritionDayRow,
@@ -32,6 +33,7 @@ const plainDeleteTable = z.enum([
   'settings',
   'plan',
   'gyms',
+  'goals',
   'weigh_ins',
   'measurements',
   'nutrition_days',
@@ -47,6 +49,7 @@ export const SYNCED_TABLES = [
   'plan',
   'stations',
   'gyms',
+  'goals',
   'weigh_ins',
   'measurements',
   'nutrition_days',
@@ -68,6 +71,7 @@ export const TABLE_ROWS = {
   plan: planRow,
   stations: stationRow,
   gyms: gymRow,
+  goals: goalRow,
   weigh_ins: weighInRow,
   measurements: measurementRow,
   nutrition_days: nutritionDayRow,

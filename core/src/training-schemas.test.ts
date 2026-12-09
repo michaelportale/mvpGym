@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gymRow, routineItemRow, settingsRow, stationRow } from './training-schemas.ts'
+import { goalRow, gymRow, routineItemRow, settingsRow, stationRow } from './training-schemas.ts'
 
 const item = {
   id: '018f693a-db81-7f20-b82c-000000000003',
@@ -155,5 +155,70 @@ describe('gyms (step 3b)', () => {
     expect(gymRow.safeParse({ id: id(1), name: ' ' }).success).toBe(false)
     expect(gymRow.safeParse({ id: id(1), name: 'x'.repeat(81) }).success).toBe(false)
     expect(gymRow.safeParse({ id: id(1), name: 'A', note: 'x'.repeat(501) }).success).toBe(false)
+  })
+})
+
+describe('goals (step 4b)', () => {
+  const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
+  const ok = (goal: Record<string, unknown>) => goalRow.safeParse({ id: id(1), ...goal }).success
+
+  it('a body goal needs a weekly rate inside its own range, and no ceiling or date', () => {
+    expect(goalRow.parse({ id: id(1), kind: 'lose', ratePctPerWeek: -0.5 })).toEqual({
+      id: id(1),
+      kind: 'lose',
+      primary: false,
+      ratePctPerWeek: -0.5,
+      ceilingMiles: null,
+      eventDate: null,
+      name: null,
+      note: null,
+    })
+    expect(ok({ kind: 'lose' })).toBe(false)
+    expect(ok({ kind: 'lose', ratePctPerWeek: -1 })).toBe(true)
+    expect(ok({ kind: 'lose', ratePctPerWeek: -1.1 })).toBe(false)
+    // A loss goal cannot carry a gain, nor a gain a loss.
+    expect(ok({ kind: 'lose', ratePctPerWeek: 0.25 })).toBe(false)
+    expect(ok({ kind: 'gain', ratePctPerWeek: 0.5 })).toBe(true)
+    expect(ok({ kind: 'gain', ratePctPerWeek: 0.6 })).toBe(false)
+    expect(ok({ kind: 'gain', ratePctPerWeek: -0.25 })).toBe(false)
+    expect(ok({ kind: 'recomp', ratePctPerWeek: 0 })).toBe(true)
+    expect(ok({ kind: 'maintain', ratePctPerWeek: 0.3 })).toBe(false)
+    expect(ok({ kind: 'lose', ratePctPerWeek: -0.5, ceilingMiles: 25 })).toBe(false)
+    expect(ok({ kind: 'lose', ratePctPerWeek: -0.5, eventDate: '2027-04-18' })).toBe(false)
+  })
+
+  it('a base goal needs a weekly ceiling of at most 35 miles, and no rate or date', () => {
+    expect(ok({ kind: 'base', ceilingMiles: 25 })).toBe(true)
+    expect(ok({ kind: 'base', ceilingMiles: 35 })).toBe(true)
+    expect(ok({ kind: 'base', ceilingMiles: 36 })).toBe(false)
+    expect(ok({ kind: 'base', ceilingMiles: 0 })).toBe(false)
+    expect(ok({ kind: 'base' })).toBe(false)
+    expect(ok({ kind: 'base', ceilingMiles: 25, ratePctPerWeek: 0 })).toBe(false)
+  })
+
+  it('an event needs a date, and no rate or ceiling', () => {
+    expect(ok({ kind: 'marathon', eventDate: '2027-04-18', name: ' Spring marathon ' })).toBe(true)
+    expect(ok({ kind: 'marathon' })).toBe(false)
+    expect(ok({ kind: 'marathon', eventDate: 'April' })).toBe(false)
+    expect(ok({ kind: 'marathon', eventDate: '2027-04-18', ceilingMiles: 30 })).toBe(false)
+    expect(ok({ kind: 'marathon', eventDate: '2027-04-18', ratePctPerWeek: 0 })).toBe(false)
+    expect(ok({ kind: 'couch-to-moon', eventDate: '2027-04-18' })).toBe(false)
+  })
+
+  it('settings from before the profile parse with nothing answered', () => {
+    const settings = settingsRow.parse({ id: id(3), displayName: 'A', unit: 'kg' })
+    expect(settings.profile).toEqual({
+      sex: null,
+      birthYear: null,
+      heightCm: null,
+      maxHr: null,
+      injuryLast12Months: null,
+      restartingRunning: null,
+    })
+    const profile = { ...settings.profile, sex: 'female', birthYear: 1990, heightCm: 168 }
+    expect(settingsRow.parse({ ...settings, profile }).profile).toEqual(profile)
+    expect(
+      settingsRow.safeParse({ ...settings, profile: { ...profile, maxHr: 300 } }).success,
+    ).toBe(false)
   })
 })

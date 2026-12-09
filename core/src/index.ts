@@ -64,6 +64,7 @@ export {
   daySchema,
   displayNameSchema,
   exerciseRow,
+  goalRow,
   gymRow,
   measurementRow,
   NUTRITION_TARGET_FIELDS,
