@@ -184,6 +184,13 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   fat-free mass is not computed because fat-free mass is not stored. `energyView` is the one
   entry point for the app and MCP. The activity factor and 7700 kcal/kg are conventions (H),
   not verified evidence; the code says so beside each constant.
+- App: `app/src/features/goals/` holds the Goals screen (list, "Add goal", daily targets with
+  their band and caveats, "Use as my nutrition targets"), the goal editor (kind, then the one
+  field its family needs, the main-goal flag and the kind's citations with their tags in plain
+  words) and "About you" (the profile). Today shows one Goals row. All text and numbers come
+  from `goals-model.ts` over core; the screens hold no arithmetic. Copying targets writes the
+  calorie and protein targets for both day types and leaves fibre alone; nothing is copied
+  until the owner taps it.
 
 ## Mutations and sync
 

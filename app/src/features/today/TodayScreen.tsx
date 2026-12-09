@@ -16,6 +16,7 @@ import { WhoopTodayCard } from '../whoop/WhoopTodayCard.tsx'
 import { AdjustScreen } from './AdjustScreen.tsx'
 import { type AgentChange, agentBanner } from './agent-model.ts'
 import { CoverageScreen } from './CoverageScreen.tsx'
+import { GoalsTodayCard } from './GoalsTodayCard.tsx'
 import { homeView, tapChip } from './home-model.ts'
 import { NutritionTodayCard } from './NutritionTodayCard.tsx'
 import { useHomeCtx } from './use-today.ts'
@@ -125,6 +126,7 @@ export function TodayScreen() {
       )}
       <WeighInCard ctx={ctx} />
       <NutritionTodayCard today={ctx.today} />
+      <GoalsTodayCard nowIso={ctx.nowIso} />
       <WhoopTodayCard />
       <Card>
         <Text variant="headline" accessibilityRole="header">

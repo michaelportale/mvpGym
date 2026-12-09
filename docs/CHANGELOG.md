@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Goals in the app (step 4d)
+
+Goals screen with "Add goal", a body-composition picker with its pace, the base ceiling, events by date, a main-goal flag, the profile questions, and daily targets shown with their band. Today gains a Goals row. Targets become the nutrition targets only when the owner taps "Use as my nutrition targets". Height is entered in centimetres only. Not yet run on a phone or simulator.
+
 ## 2026-12-09 — Goal and target reads for agents (step 4d)
 
 `core/src/goal-targets.ts` reads goals and targets from replica rows for the app and MCP alike; `energyNotes` writes each estimate's band and caveats as plain sentences. MCP gains `get_goals` (`body:read`) and `get_targets` (`body:read` and `nutrition:read`).
