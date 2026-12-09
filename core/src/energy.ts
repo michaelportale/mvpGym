@@ -303,3 +303,57 @@ export function energyView(input: EnergyInput): EnergyView {
           ),
   }
 }
+
+const MISSING_LABEL: Readonly<Record<EnergyMissing, string>> = {
+  sex: 'your sex',
+  birthYear: 'birth year',
+  heightCm: 'height',
+  weight: 'a weigh-in',
+}
+
+function listOf(parts: readonly string[]): string {
+  if (parts.length <= 1) return parts.join('')
+  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+}
+
+/**
+ * The view in plain sentences for the app and the MCP tools: each number with its band and the
+ * limit of what it means, so neither states it with more confidence than its evidence allows.
+ */
+export function energyNotes(view: EnergyView): string[] {
+  const notes: string[] = []
+  const { tdee, targets, lowCarb } = view
+  if (tdee === null) {
+    notes.push(`An estimate needs ${listOf(view.missing.map((item) => MISSING_LABEL[item]))}.`)
+  } else if (tdee.basis === 'seed') {
+    notes.push(
+      'Spending is a starting estimate from the Mifflin-St Jeor formula and a conventional ' +
+        `activity factor: about ${tdee.kcal} kcal a day, likely between ${tdee.low} and ` +
+        `${tdee.high}. It switches to your own logs after ${ADAPTIVE_MIN_LOGGED_DAYS} logged days.`,
+    )
+  } else {
+    notes.push(
+      'Spending is read from your logged intake and weight trend over the last 3 weeks: about ' +
+        `${tdee.kcal} kcal a day (${tdee.low} to ${tdee.high}). The method is checked for ` +
+        'changes in intake, not for the absolute number.',
+    )
+  }
+  if (targets?.capped === 'deficit')
+    notes.push(
+      `The goal's rate needs a deficit above ${DEFICIT_CAP_KCAL} kcal a day. The target stops ` +
+        `at ${DEFICIT_CAP_KCAL}, about ${targets.effectiveRatePct}% of body weight a week; a ` +
+        'larger deficit risks muscle.',
+    )
+  if (targets?.capped === 'surplus')
+    notes.push(
+      `The goal's rate needs a surplus above ${SURPLUS_CAP_SHARE * 100}% of spending. The ` +
+        `target stops there, about ${targets.effectiveRatePct}% of body weight a week.`,
+    )
+  if (lowCarb)
+    notes.push(
+      `Logged training days averaged ${lowCarb.meanGPerKg} g/kg of carbohydrate over the last ` +
+        `week, under ${LOW_CARB_G_PER_KG} g/kg. That can be a sign of eating too little for the ` +
+        'training. It is not a diagnosis.',
+    )
+  return notes
+}

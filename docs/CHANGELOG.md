@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Goal and target reads for agents (step 4d)
+
+`core/src/goal-targets.ts` reads goals and targets from replica rows for the app and MCP alike; `energyNotes` writes each estimate's band and caveats as plain sentences. MCP gains `get_goals` (`body:read`) and `get_targets` (`body:read` and `nutrition:read`).
+
 ## 2026-12-09 — Energy estimate and targets (step 4c)
 
 `core/src/energy.ts`: seed and adaptive daily spending, the observed weekly rate from the smoothed weight, targets from the body goal (calories, protein, carbohydrate range) with the 500 kcal deficit cap and 20% surplus cap, and a low-carbohydrate flag. Not built: energy availability per kg of fat-free mass and the Cunningham formula (no fat-free mass is stored); carbohydrate bands above 5-7 g/kg (no training-load measure before step 6). Two constants are conventions the evidence review does not cover: the activity factor and 7700 kcal/kg.

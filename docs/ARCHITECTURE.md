@@ -353,7 +353,7 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
   `list_workouts` (newest first, duration, volume, PRs), `get_workout` (by id, or every id on a
   local date; agents are told to write timestamps with the local offset, since a workout's day is
   the date written in `startedAt`), `get_lift_stats` (PR table and e1RM trend), `get_muscle_balance` (working sets
-  only) and `get_schedule` (next 7 days). `get_body_weight` also needs `body:read`. `new_ids`
+  only) and `get_schedule` (next 7 days). `get_body_weight` and `get_goals` also need `body:read`; `get_targets` needs `body:read` and `nutrition:read`. Both goal tools read through `core/src/goal-targets.ts`, the same code the app uses, and return each estimate with its band and plain-language caveats. `new_ids`
   returns UUIDv7s for row ids. Reads pull into an in-memory replica (`createSyncEngine`) before
   answering and use the same `core/` functions as the app; loads keep the entered unit plus kg.
 - **Write tools** are generated from `trainingMutations`: name, the `inputSchema()` JSON Schema

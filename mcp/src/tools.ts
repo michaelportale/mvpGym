@@ -26,7 +26,9 @@ import { z } from 'zod'
 import {
   bodyWeight,
   type Clock,
+  getGoals,
   getRoutine,
+  getTargets,
   getWorkout,
   liftStats,
   listRoutines,
@@ -178,6 +180,28 @@ function readTools(): ReadTool[] {
         rangeDays: z.int().min(1).max(3650).nullable().default(90),
       }),
       run: (view, input, clock) => bodyWeight(view, clock, input.rangeDays as number | null),
+    },
+    {
+      name: 'get_goals',
+      description:
+        'The live goals (body composition, conditioning base, events), the primary one first, ' +
+        'each with what its kind declares: rates, taper, peak long session, strength by phase ' +
+        'and citations tagged E (verified), O (observational), H (heuristic) or F (product ' +
+        'fact). A null value means the evidence gives none; do not fill it in.',
+      scopes: [...training, 'body:read'],
+      input: z.strictObject({}),
+      run: (view) => getGoals(view),
+    },
+    {
+      name: 'get_targets',
+      description:
+        "The body goal's daily targets: estimated spending with its low and high band and its " +
+        'basis (seed formula or the logs), calories, protein and a carbohydrate range by day ' +
+        'type, the observed weekly weight change, and notes that state each caveat. Quote the ' +
+        'band with the estimate. Nothing here is a diagnosis.',
+      scopes: [...training, 'body:read', 'nutrition:read'],
+      input: z.strictObject({}),
+      run: (view, _input, clock) => getTargets(view, clock),
     },
   ]
 }

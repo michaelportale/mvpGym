@@ -10,9 +10,11 @@ import {
   type Exercise,
   exercisePRs,
   exerciseRow,
+  goalKind,
   isDone,
   type Load,
   listWorkoutSummaries,
+  liveGoals,
   loadKg,
   localDate,
   muscleBalance,
@@ -22,6 +24,7 @@ import {
   type RowReader,
   scheduledOn,
   strengthTrend,
+  targetsFromRows,
   type Workout,
   weekdayOf,
   weighInRow,
@@ -266,6 +269,18 @@ export function scheduleNext7(view: RowReader, clock: Clock) {
     days,
     next: next ? { ...next, routineName: names.get(next.routineId) ?? null } : null,
   }
+}
+
+/** The live goals, each with what its kind declares in the goal-kind registry. */
+export function getGoals(view: RowReader) {
+  return {
+    goals: liveGoals(view).map((goal) => ({ ...goal, declares: goalKind(goal.kind) ?? null })),
+  }
+}
+
+/** The body goal's daily targets with the spending estimate, its band and the caveats. */
+export function getTargets(view: RowReader, clock: Clock) {
+  return targetsFromRows(view, clock.now, clock.utcOffsetMinutes)
 }
 
 export function bodyWeight(view: RowReader, clock: Clock, rangeDays: number | null) {
