@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — HRV band and short-night rule (step 6b)
+
+Core `readiness.ts`: the 7-day mean of ln(RMSSD) against the 28-day mean plus or minus 0.5 SD, with an unknown answer when history is too short. Outside the band the advice is to swap a hard run for an easy one; lifting is never gated.
+
 ## 2026-12-09 — Session effort and weekly load (step 6a)
 
 Contract v10: a workout can carry an effort rating (CR-10, 0 to 10). Core adds session load (rating times minutes) and weekly totals of sessions, minutes, load and zone time, with unrated sessions counted and never guessed. Max heart rate now takes the highest heart rate a session recorded when that is above the age estimate. No acute:chronic ratio.

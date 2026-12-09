@@ -277,6 +277,13 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   raised to the highest heart rate a session of the last year recorded. A session's highest
   heart rate is a lower bound on the true maximum, so it never lowers the estimate and is
   never used without one.
+- `readiness.ts`: `hrvBand` compares the 7-day mean of nightly ln(RMSSD) with the owner's own
+  28-day mean plus or minus 0.5 SD. It answers unknown, never a guess, without a night at
+  least 28 days old, 3 valid nights of the last 7, and 14 valid nights in the baseline (that
+  last number is this app's; the evidence gives none). Outside the band either way,
+  `runAdvice` says to swap a hard run for an easy one; it never skips a session and says
+  nothing about lifting, which is not gated by HRV or a recovery score. `shortNight` (6 hours
+  or less) keeps the session and drops max attempts.
 
 ## Mutations and sync
 
