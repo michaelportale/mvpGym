@@ -365,6 +365,7 @@ describe('friendCardWorkouts', () => {
     const kept = friendCardWorkouts(
       [...history, mkWorkout('w3', day(16), [warm, mkSet('work', 'bench', kg(100), 5, day(16))])],
       () => false,
+      lookup,
     )
     expect(kept.find((w) => w.id === 'w3')?.sets.map((s) => s.id)).toEqual(['work'])
   })
@@ -372,15 +373,16 @@ describe('friendCardWorkouts', () => {
   it('drops an implausible set that nobody confirmed, judged against earlier kept history', () => {
     const typo = mkSet('typo', 'bench', kg(1000), 5, day(16))
     const workouts = [...history, mkWorkout('w3', day(16), [typo])]
-    const unconfirmed = friendCardWorkouts(workouts, (id) => id === 'typo')
+    const unconfirmed = friendCardWorkouts(workouts, (id) => id === 'typo', lookup)
     expect(unconfirmed.find((w) => w.id === 'w3')?.sets).toEqual([])
     // The same set confirmed by the person (logged through the app) stays.
-    const confirmed = friendCardWorkouts(workouts, () => false)
+    const confirmed = friendCardWorkouts(workouts, () => false, lookup)
     expect(confirmed.find((w) => w.id === 'w3')?.sets.map((s) => s.id)).toEqual(['typo'])
     // A plausible unconfirmed set stays.
     const fine = friendCardWorkouts(
       [...history, mkWorkout('w3', day(16), [mkSet('ok', 'bench', kg(102.5), 5, day(16))])],
       () => true,
+      lookup,
     )
     expect(fine.find((w) => w.id === 'w3')?.sets.map((s) => s.id)).toEqual(['ok'])
   })
@@ -391,10 +393,36 @@ describe('friendCardWorkouts', () => {
       mkWorkout('w3', day(16), [mkSet('typo', 'bench', kg(1000), 5, day(16))]),
       mkWorkout('w4', day(23), [mkSet('next', 'bench', kg(1000), 5, day(23))]),
     ]
-    const kept = friendCardWorkouts(workouts, () => true)
+    const kept = friendCardWorkouts(workouts, () => true, lookup)
     expect(kept.flatMap((w) => w.sets.map((s) => s.id))).toEqual(['a1', 'a2'])
     const card = buildFriendCard(kept, lookup, { now: day(28), mainLiftIds: ['bench'] })
     expect(card.mainLifts[0]?.e1rmKg).toBeLessThan(200)
+  })
+
+  it('does not drop an unconfirmed set for being heavier than another machine or meaning', () => {
+    const press: Exercise = { ...mkExercise('press', 'Chest Press'), equipment: 'machine' }
+    const find = (id: string) => (id === press.id ? press : lookup(id))
+    const at = (
+      id: string,
+      value: number,
+      n: number,
+      stationId: string,
+      loadMeans: 'total' | 'each',
+    ) => ({
+      ...mkSet(id, 'press', kg(value), 5, day(n)),
+      stationId,
+      loadMeans,
+    })
+    const workouts = [
+      mkWorkout('w1', day(2), [at('side', 45, 2, 'a', 'each')]),
+      // A total at the same station, and a heavier stack on another machine: neither is a typo.
+      mkWorkout('w2', day(9), [at('total', 90, 9, 'a', 'total')]),
+      mkWorkout('w3', day(16), [at('other', 150, 16, 'b', 'total')]),
+      // On its own machine and meaning a real outlier still goes.
+      mkWorkout('w4', day(23), [at('typo', 900, 23, 'b', 'total')]),
+    ]
+    const kept = friendCardWorkouts(workouts, () => true, find)
+    expect(kept.flatMap((w) => w.sets.map((s) => s.id))).toEqual(['side', 'total', 'other'])
   })
 
   it('names the four main barbell lifts from the catalogue', () => {

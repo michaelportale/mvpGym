@@ -1,13 +1,44 @@
+import type { Exercise, LoadMeans } from './exercise.ts'
+import { setLoadMeans } from './load-meaning.ts'
+import { machineOf } from './machine-history.ts'
 import { REGISTER, type Register, ruleValue } from './science.ts'
 import { toKg } from './units.ts'
 import { compareWorkouts, isDone, isFinished, type Load, loadKg, type Workout } from './workout.ts'
 
 export type PlausibilityFlag = 'load_jump' | 'reps_jump' | 'unit_mixup'
 
+/** What the check needs of the exercise: whether it has machines, and what its loads mean. */
+export type PlausibilityExercise = Pick<Exercise, 'equipment'> & { loadMeans?: LoadMeans }
+
+export interface PlausibilityEntry {
+  exerciseId: string
+  load: Load | null
+  reps: number | null
+  stationId?: string | null
+  loadMeans?: LoadMeans | null
+}
+
+/**
+ * Step 3e: a load is judged only against loads it can be compared with: the same load meaning,
+ * and for a set at a station that machine alone. A set without a station reads every machine,
+ * as planning does, so a load planning offered is never then questioned.
+ */
+function comparable(
+  entry: PlausibilityEntry,
+  exercise: PlausibilityExercise | undefined,
+): (set: Workout['sets'][number]) => boolean {
+  const means = setLoadMeans(entry, exercise)
+  const machine = exercise === undefined ? null : machineOf(entry, exercise)
+  return (set) =>
+    setLoadMeans(set, exercise) === means &&
+    (machine === null || exercise === undefined || machineOf(set, exercise) === machine)
+}
+
 function recentBestKg(
   exerciseId: string,
   workouts: readonly Workout[],
   recentWorkouts: number,
+  counts: (set: Workout['sets'][number]) => boolean,
 ): number | null {
   const bests: { workout: Workout; best: number }[] = []
   for (const workout of workouts) {
@@ -15,6 +46,7 @@ function recentBestKg(
     let best: number | null = null
     for (const set of workout.sets) {
       if (set.exerciseId !== exerciseId || set.kind !== 'working' || !isDone(set)) continue
+      if (!counts(set)) continue
       const kg = loadKg(set.load)
       if (kg !== null && (best === null || kg > best)) best = kg
     }
@@ -26,10 +58,12 @@ function recentBestKg(
 }
 
 export function checkSet(
-  entry: { exerciseId: string; load: Load | null; reps: number | null },
+  entry: PlausibilityEntry,
   context: {
     prescribed: { load: Load | null; reps: number | null } | null
     workouts: readonly Workout[]
+    /** The entry's exercise; undefined (not in the library) compares by load meaning alone. */
+    exercise: PlausibilityExercise | undefined
   },
   register: Register = REGISTER,
 ): PlausibilityFlag[] {
@@ -42,7 +76,12 @@ export function checkSet(
   const best =
     entry.load === null
       ? null
-      : recentBestKg(entry.exerciseId, context.workouts, value('recentWorkouts'))
+      : recentBestKg(
+          entry.exerciseId,
+          context.workouts,
+          value('recentWorkouts'),
+          comparable(entry, context.exercise),
+        )
   if (entry.load !== null && best !== null && best > 0) {
     const asEntered = toKg(entry.load.value, entry.load.unit)
     const swapped = toKg(entry.load.value, entry.load.unit === 'kg' ? 'lb' : 'kg')

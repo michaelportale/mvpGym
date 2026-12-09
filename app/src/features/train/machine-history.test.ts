@@ -213,8 +213,8 @@ describe('per-machine history in the app (step 3e)', () => {
   it('a next-time line plans for the station the next session will use here', () => {
     const s = atAnotherGym()
     const workoutId = start(s.engine, s.routineId)
-    // Confirmed: the plausibility check still compares with gym A's per-side number.
-    const now = { now: at('18:40:00'), confirmed: true }
+    // Not confirmed: 80 as a total is not a jump from gym A's 45 per side.
+    const now = { now: at('18:40:00'), confirmed: false }
     for (const set of pressSets(s.engine, workoutId))
       expect(completeSet(s.engine, set.id, { load: kg(80), reps: 5, rir: 3 }, now).status).toBe(
         'logged',

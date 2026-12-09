@@ -121,6 +121,10 @@ free weights and for sets without a station. Nothing compares sets across bucket
   exercise logged only on machines shows the newest machine's best with its station id.
 - `exerciseHistory` reads one machine at a time and lists the others; the exercise detail screen
   offers them as a station filter.
+- The plausibility check (`checkSet`) judges a load only against loads under the same meaning,
+  and for a set at a station against that machine alone; a machine never used has no baseline,
+  so nothing is flagged. Without a station it reads every machine, as planning does. The friend
+  card's filter for unconfirmed sets uses the same check.
 - `strengthTrend` compares an e1RM only with estimates from the same machine under the same load
   meaning, read from where the lift was trained last. A move to another machine has no trend
   until that machine has two sessions.

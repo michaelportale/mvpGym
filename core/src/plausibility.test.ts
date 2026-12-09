@@ -25,9 +25,80 @@ function workout(id: string, day: number, sets: Partial<SetLog>[], ended = true)
 }
 
 const history = [workout('w1', 1, [{}])]
-const none = { prescribed: null }
+const bench = { equipment: 'barbell' as const }
+const none = { prescribed: null, exercise: bench }
+// A machine whose catalogue default is a total.
+const press = { equipment: 'machine' as const }
+const kg = (value: number) => ({ value, unit: 'kg' as const })
+const pressed = (
+  id: string,
+  day: number,
+  value: number,
+  stationId: string | null,
+  loadMeans: 'total' | 'each',
+) => workout(id, day, [{ exerciseId: 'press', load: kg(value), stationId, loadMeans }])
+const onPress = (
+  value: number,
+  stationId: string | null,
+  loadMeans: 'total' | 'each',
+  workouts: Workout[],
+) =>
+  checkSet(
+    { exerciseId: 'press', load: kg(value), reps: 5, stationId, loadMeans },
+    { prescribed: null, exercise: press, workouts },
+  )
 
 describe('checkSet', () => {
+  it('never judges a load against one logged under another meaning', () => {
+    // 45 per side at gym A; 80 as a total elsewhere is a lighter set, not a jump.
+    const perSide = [pressed('w1', 1, 45, 'a', 'each')]
+    expect(onPress(80, null, 'total', perSide)).toEqual([])
+    // The same station after its convention was corrected to a total.
+    expect(onPress(90, 'a', 'total', perSide)).toEqual([])
+    // Under its own meaning the history still counts.
+    expect(onPress(80, 'a', 'each', perSide)).toEqual(['load_jump'])
+    // A unit mix-up is not read out of another meaning either: 99 lb is 45 kg.
+    expect(
+      checkSet(
+        { exerciseId: 'press', load: { value: 99, unit: 'kg' }, reps: 5, loadMeans: 'total' },
+        { prescribed: null, exercise: press, workouts: perSide },
+      ),
+    ).toEqual([])
+  })
+
+  it('judges a set at a station against that machine only', () => {
+    const history = [pressed('w1', 1, 40, 'a', 'total'), pressed('w2', 2, 90, 'b', 'total')]
+    // 90 is normal on machine B and a jump on machine A.
+    expect(onPress(100, 'b', 'total', history)).toEqual([])
+    expect(onPress(100, 'a', 'total', history)).toEqual(['load_jump'])
+    // A machine never used has nothing to be judged against.
+    expect(onPress(200, 'c', 'total', history)).toEqual([])
+    // Without a station every machine is read, as planning does: the best there is 90.
+    expect(onPress(100, null, 'total', history)).toEqual([])
+    expect(onPress(140, null, 'total', history)).toEqual(['load_jump'])
+  })
+
+  it('does not split a free weight by the rack it was logged at', () => {
+    const racks = [workout('w1', 1, [{ stationId: 'rack-1' }])]
+    expect(
+      checkSet(
+        { exerciseId: 'bench', load: kg(160), reps: 5, stationId: 'rack-2' },
+        { ...none, workouts: racks },
+      ),
+    ).toEqual(['load_jump'])
+  })
+
+  it('reads an old set without a snapshot as the exercise meaning', () => {
+    const each = { equipment: 'dumbbell' as const, loadMeans: 'each' as const }
+    const old = [workout('w1', 1, [{ exerciseId: 'curl', load: kg(20) }])]
+    expect(
+      checkSet(
+        { exerciseId: 'curl', load: kg(60), reps: 5, loadMeans: 'each' },
+        { prescribed: null, exercise: each, workouts: old },
+      ),
+    ).toEqual(['load_jump'])
+  })
+
   it('flags unit_mixup, not load_jump, when a kg entry matches the lb reading of the best', () => {
     // 225 typed as kg; read as lb it is ~102 kg, within 10% of the 100 kg best
     const flags = checkSet(
@@ -67,15 +138,17 @@ describe('checkSet', () => {
   it('flags reps_jump when reps exceed 3x the prescription', () => {
     const flags = checkSet(
       { exerciseId: 'bench', load: null, reps: 50 },
-      { prescribed: { load: null, reps: 5 }, workouts: [] },
+      { prescribed: { load: null, reps: 5 }, workouts: [], exercise: bench },
     )
     expect(flags).toEqual(['reps_jump'])
   })
 
   it('skips reps_jump when prescription or reps are null', () => {
     const entry = { exerciseId: 'bench', load: null, reps: 50 }
-    expect(checkSet(entry, { prescribed: null, workouts: [] })).toEqual([])
-    expect(checkSet(entry, { prescribed: { load: null, reps: null }, workouts: [] })).toEqual([])
+    expect(checkSet(entry, { ...none, workouts: [] })).toEqual([])
+    expect(
+      checkSet(entry, { prescribed: { load: null, reps: null }, workouts: [], exercise: bench }),
+    ).toEqual([])
   })
 
   it('flags unit_mixup for lb entry that is really kg-scale small', () => {

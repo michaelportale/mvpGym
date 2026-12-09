@@ -161,8 +161,8 @@ describe('sessionVolumeKg', () => {
       recommendProgression(item, squat, [plain]),
     )
     const entry = { exerciseId: 'squat', load: kg(140), reps: 5 }
-    expect(checkSet(entry, { prescribed: null, workouts: [withWarmup] })).toEqual(
-      checkSet(entry, { prescribed: null, workouts: [plain] }),
+    expect(checkSet(entry, { prescribed: null, workouts: [withWarmup], exercise: squat })).toEqual(
+      checkSet(entry, { prescribed: null, workouts: [plain], exercise: squat }),
     )
     expect(sessionVolumeKg(withWarmup, () => squat)).toBe(sessionVolumeKg(plain, () => squat))
   })

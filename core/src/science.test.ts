@@ -219,7 +219,11 @@ describe('warmupRamp, defaultStep, rest default, effort gate, plausibility and e
       },
     ]
     const entry = { exerciseId: 'bench', load: { value: 140, unit: 'kg' as const }, reps: 5 }
-    const context = { prescribed: null, workouts: history }
+    const context = {
+      prescribed: null,
+      workouts: history,
+      exercise: { equipment: 'barbell' as const },
+    }
     expect(checkSet(entry, context)).toEqual([])
     const register = stubRegister('plausibility-thresholds', 'loadJumpRatio', 1.2)
     expect(checkSet(entry, context, register)).toEqual(['load_jump'])

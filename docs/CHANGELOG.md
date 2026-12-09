@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Plausibility check per machine and meaning
+
+The "load jump" and "unit mix-up" checks compared a set with the exercise's best anywhere: 80 kg as a total after 45 kg per side at another gym asked for a confirm, and so did a heavier stack on a different machine. The check now reads only loads under the same meaning, and for a set at a station only that machine. A machine never used has no baseline, so its first session is not checked for load. The friend card drops unconfirmed outliers by the same rule, so a first set on a heavier machine is no longer dropped from a card.
+
 ## 2026-12-09 — Drafts follow the same rule (PR review)
 
 The review of the last two commits found one more way for a number to change meaning in place: a draft (a load typed and kept without logging) is shown and logged before the set's own load, and it survived both a station's convention change and a move to another station. 70 typed as a total could be logged as 70 per side. Both actions now drop the drafts of the sets they re-read; moving a block restores them on Undo.
