@@ -1,12 +1,48 @@
 import { describe, expect, it } from 'vitest'
 import type { Exercise } from './exercise.ts'
-import { completeBlocker, isComparableLoad, type LoadSource, loadPrefill } from './load-meaning.ts'
+import {
+  completeBlocker,
+  isComparableLoad,
+  type LoadSource,
+  loadPrefill,
+  setLoadMeans,
+  withLoadMeans,
+} from './load-meaning.ts'
 import { checkSet } from './plausibility.ts'
 import { exercisePRs } from './prs.ts'
 import { toKg } from './units.ts'
 import type { Workout } from './workout.ts'
 
 const lb = (value: number) => ({ value, unit: 'lb' as const })
+
+describe('setLoadMeans', () => {
+  it("prefers the set's snapshot over the exercise's current meaning", () => {
+    expect(setLoadMeans({ loadMeans: 'total' }, { loadMeans: 'each' })).toBe('total')
+    expect(setLoadMeans({ loadMeans: 'each' }, { loadMeans: 'total' })).toBe('each')
+  })
+
+  it("reads an earlier row (null or absent) as the exercise's meaning, else total", () => {
+    expect(setLoadMeans({ loadMeans: null }, { loadMeans: 'each' })).toBe('each')
+    expect(setLoadMeans({}, {})).toBe('total')
+    expect(setLoadMeans({}, undefined)).toBe('total')
+  })
+})
+
+describe('withLoadMeans', () => {
+  it("snapshots the exercise's meaning when the writer did not say", () => {
+    const row: { id: string; loadMeans?: 'total' | 'each' | null } = { id: 's' }
+    expect(withLoadMeans(row, { loadMeans: 'each' })).toEqual({ id: 's', loadMeans: 'each' })
+    expect(withLoadMeans(row, {})).toEqual({ id: 's', loadMeans: 'total' })
+    expect(withLoadMeans(row, undefined)).toEqual({ id: 's', loadMeans: null })
+  })
+
+  it('keeps an explicit value, null included', () => {
+    expect(withLoadMeans({ loadMeans: 'total' as const }, { loadMeans: 'each' }).loadMeans).toBe(
+      'total',
+    )
+    expect(withLoadMeans({ loadMeans: null }, { loadMeans: 'each' }).loadMeans).toBeNull()
+  })
+})
 
 describe('isComparableLoad', () => {
   it('history under a different load meaning is not comparable', () => {

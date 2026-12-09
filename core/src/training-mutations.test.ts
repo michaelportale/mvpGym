@@ -65,6 +65,7 @@ const set = {
   side: null,
   group: null,
   stationId: null,
+  loadMeans: null,
 }
 
 class MemoryTrainingTx implements TrainingTx {

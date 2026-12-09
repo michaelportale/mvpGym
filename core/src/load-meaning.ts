@@ -1,4 +1,4 @@
-import type { LoadKind, LoadMeans } from './exercise.ts'
+import { type LoadKind, type LoadMeans, loadMeansOf } from './exercise.ts'
 import type { Load } from './workout.ts'
 
 export type LoggedSetKind = 'warmup' | 'working' | 'drop' | 'burst'
@@ -21,6 +21,29 @@ export interface LoadPrefill {
 }
 
 export type CompleteBlocker = 'load' | 'reps'
+
+/**
+ * The load meaning a set was recorded under: its own snapshot, else (rows before contract v6, or a
+ * writer that omitted it) the exercise's meaning, else `total`.
+ */
+export function setLoadMeans(
+  set: { loadMeans?: LoadMeans | null },
+  exercise?: { loadMeans?: LoadMeans } | null,
+): LoadMeans {
+  return set.loadMeans ?? (exercise ? loadMeansOf(exercise) : 'total')
+}
+
+/**
+ * A set write with its load meaning snapshotted from the exercise when the writer did not say.
+ * An explicit value, null included (an earlier row put back as it was), is kept.
+ */
+export function withLoadMeans<Row extends { loadMeans?: LoadMeans | null }>(
+  row: Row,
+  exercise?: { loadMeans?: LoadMeans } | null,
+): Row & { loadMeans: LoadMeans | null } {
+  if (row.loadMeans !== undefined) return row as Row & { loadMeans: LoadMeans | null }
+  return { ...row, loadMeans: exercise ? loadMeansOf(exercise) : null }
+}
 
 /** Loads compare only for the same exercise under the same known load meaning. */
 export function isComparableLoad(a: LoadContext, b: LoadContext): boolean {

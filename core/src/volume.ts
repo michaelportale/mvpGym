@@ -11,6 +11,8 @@ export interface VolumeSet {
   load: Load | null
   reps: number | null
   completedAt: string | null
+  /** The set's own load meaning (contract v6); null or absent falls back to the exercise's. */
+  loadMeans?: 'total' | 'each' | null
 }
 
 export interface VolumeExercise {
@@ -33,7 +35,8 @@ export function volumeLoadKg(set: VolumeSet, exercise?: VolumeExercise): number 
   if (exercise?.loadKind === 'assisted') return null
   const kg = loadKg(set.load)
   if (kg === null) return null
-  return exercise?.loadMeans === 'each' && !exercise.perSide ? kg * 2 : kg
+  const means = set.loadMeans ?? exercise?.loadMeans ?? 'total'
+  return means === 'each' && !exercise?.perSide ? kg * 2 : kg
 }
 
 /**

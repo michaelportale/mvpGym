@@ -28,6 +28,7 @@ import {
   roundToIncrement,
   type SetLog,
   STRENGTH_TREND_WEEKS,
+  setLoadMeans,
   settingsRow,
   strengthTrend,
   structuralBalance,
@@ -611,7 +612,7 @@ function setLine(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
   const load =
     set.load === null
       ? plural(reps, 'rep')
-      : `${loadText(set.load, unit, exercise?.loadMeans)}${exercise?.loadKind === 'assisted' ? ' assist' : ''} × ${reps}`
+      : `${loadText(set.load, unit, setLoadMeans(set, exercise))}${exercise?.loadKind === 'assisted' ? ' assist' : ''} × ${reps}`
   const kind =
     set.kind === 'warmup'
       ? 'Warm-up: '
@@ -632,7 +633,7 @@ function setSpoken(set: SetLog, lookup: ExerciseLookup, unit: Unit): string {
   if (set.load === null) parts.push(repsWords(set.reps ?? 0))
   else
     parts.push(
-      `${loadWords(displayLoad(set.load, unit), exercise?.loadMeans ?? null)}${exercise?.loadKind === 'assisted' ? ' assist' : ''}`,
+      `${loadWords(displayLoad(set.load, unit), setLoadMeans(set, exercise))}${exercise?.loadKind === 'assisted' ? ' assist' : ''}`,
       repsWords(set.reps ?? 0),
     )
   if (set.completedAt === null) parts.push('not done')

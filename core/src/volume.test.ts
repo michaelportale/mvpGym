@@ -84,6 +84,17 @@ describe('sessionVolumeKg', () => {
     expect(sessionVolumeKg({ sets }, () => vex())).toBe(200)
   })
 
+  it("a set's own load meaning wins over the exercise's", () => {
+    const each = vex('external', { loadMeans: 'each' })
+    expect(sessionVolumeKg({ sets: [vset(kg(20), 10, { loadMeans: 'total' })] }, () => each)).toBe(
+      200,
+    )
+    expect(sessionVolumeKg({ sets: [vset(kg(20), 10, { loadMeans: 'each' })] }, () => vex())).toBe(
+      400,
+    )
+    expect(sessionVolumeKg({ sets: [vset(kg(20), 10, { loadMeans: null })] }, () => each)).toBe(400)
+  })
+
   it('drops and bursts add to volume', () => {
     const sets = [
       vset(kg(100), 5),

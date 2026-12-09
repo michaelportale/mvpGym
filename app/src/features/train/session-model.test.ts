@@ -203,6 +203,21 @@ describe('session model: start and log (app Task 4)', () => {
     expect(v.currentSetId).toBe(v.groups[0]?.sets[0]?.id)
   })
 
+  it('every planned set records how its load counts (contract v6)', () => {
+    const { engine, routineId } = setup([
+      { exerciseId: 'Leverage_High_Row' },
+      { exerciseId: BENCH },
+    ])
+    const workoutId = start(engine, routineId)
+    const means = engine
+      .view()
+      .list('sets')
+      .filter((row) => row.workoutId === workoutId)
+      .map((row) => `${row.exerciseId}:${row.loadMeans}`)
+    expect(means.length).toBeGreaterThan(2)
+    expect(new Set(means)).toEqual(new Set(['Leverage_High_Row:each', `${BENCH}:total`]))
+  })
+
   it('refuses to start a second session while one is open', () => {
     const { engine, routineId } = setup()
     start(engine, routineId)

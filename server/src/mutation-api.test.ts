@@ -64,6 +64,7 @@ const set = {
   side: null,
   group: null,
   stationId: null,
+  loadMeans: null,
 }
 const settingsDefaults = {
   weekStart: 'monday',

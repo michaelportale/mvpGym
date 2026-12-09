@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Sets record how their load counts
+
+- Contract v6: each set carries `loadMeans` (`total`, or `each` for per hand or per side), snapshotted from its exercise when the app logs the set or swaps its exercise. Volume, history lines and load prefill read the set's own value; a null reads as the exercise's meaning, so sets logged before v6 read exactly as before. No schema migration (the field lives in the row's JSON body); agents and imports that omit it get null.
+- The Dec 8 lever-machine change was right for existing history: the owner logged those sets per side, so they now read as `each`, and their volume, previously undercounted by half, is correct.
+- A catalogue test pins the 100 `each` entries by hash; changing them fails until the old meanings are frozen for earlier sets.
+- Not done here: richer load types (plates, stack, bar plus plates), machine profiles and display labels come with the machine catalogue (v3 plan step 3). PR "best" lines still use the exercise's meaning.
+
 ## 2026-12-08 — Lever machines record weight per side
 
 - The eight plate-loaded `Leverage_*` catalogue machines (high row, iso row, chest, incline, decline and shoulder press, shrug, deadlift) now record `loadMeans: each`, so a high row logged as 70 lb reads "70 lb each" and counts 140 lb toward volume, matching how they are loaded. Dumbbell pairs already worked this way; other machines still record the stack total.

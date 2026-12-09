@@ -58,6 +58,8 @@ describe('explained replacements in a workout (§10)', () => {
     expect(result.status).toBe('saved')
     const after = rows(s)
     expect(after.map((row) => row.exerciseId)).toEqual([BENCH, DB_BENCH, DB_BENCH])
+    // Contract v6: swapped sets take the new exercise's load meaning (a dumbbell pair is each).
+    expect(after.map((row) => row.loadMeans)).toEqual(['total', 'each', 'each'])
     expect(after[0]?.load).toEqual({ value: 80, unit: 'kg' })
     // S20: no comparable history for the new exercise, so its loads open empty.
     expect(after.slice(1).map((row) => row.load)).toEqual([null, null])

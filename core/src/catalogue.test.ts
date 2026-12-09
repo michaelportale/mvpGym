@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CATALOGUE, exerciseById } from './catalogue.ts'
 import { EQUIPMENT, MUSCLES } from './exercise.ts'
+import { sha256Hex } from './sha256.ts'
 
 describe('catalogue', () => {
   it('has the expected number of entries', () => {
@@ -89,5 +90,19 @@ describe('catalogue', () => {
       loadKind: 'external',
     })
     expect(exerciseById('nope')).toBeUndefined()
+  })
+
+  it('keeps every load meaning sets logged before contract v6 were read under', () => {
+    // Sets logged before contract v6 carry no load meaning of their own and read as their
+    // exercise's (setLoadMeans). Changing which catalogue entries are `each` would silently
+    // double or halve that history. If this fails on purpose, freeze the old meanings for
+    // those sets first, then update the hash.
+    const each = CATALOGUE.filter((e) => e.loadMeans === 'each')
+      .map((e) => e.id)
+      .sort()
+    expect(each).toHaveLength(100)
+    expect(sha256Hex(each.join('\n'))).toBe(
+      'f2607071c3e6c015eb1fa588a9182734cc2dfb40b59293d28f94a8db4a05f9c4',
+    )
   })
 })

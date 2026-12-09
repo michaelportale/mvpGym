@@ -12,6 +12,7 @@ import {
   roundToIncrement,
   type SeriesPoint,
   type SetLog,
+  setLoadMeans,
   type Unit,
 } from '@gym-next/core'
 import { EQUIPMENT_NAMES, words } from '../plan/custom-exercise-model.ts'
@@ -77,7 +78,7 @@ export function sessionDate(startedAt: string): string {
 function setText(set: SetLog, exercise: Exercise, unit: Unit): string {
   const reps = set.reps ?? 0
   if (set.load === null) return `${reps} reps`
-  const load = loadText(set.load, unit, exercise.loadMeans)
+  const load = loadText(set.load, unit, setLoadMeans(set, exercise))
   return `${exercise.loadKind === 'assisted' ? `${load} assist` : load} × ${reps}`
 }
 

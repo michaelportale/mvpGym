@@ -252,6 +252,15 @@ export const setRow = z.strictObject({
   side: z.enum(['left', 'right']).nullable().default(null),
   group,
   stationId,
+  loadMeans: z
+    .enum(['total', 'each'])
+    .nullable()
+    .describe(
+      'How the load was recorded: total, or each (per hand or per side). Null reads as the ' +
+        "exercise's own load meaning; the app always sends it so later catalogue changes never " +
+        'reinterpret a logged set.',
+    )
+    .default(null),
 }) satisfies z.ZodType<SetLog & { workoutId: string; position: number }>
 
 export const stationRow = z.strictObject({

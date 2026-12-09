@@ -57,6 +57,10 @@ All ids are client-generated (UUIDv7) so the phone can create rows offline. The 
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
 agent, audit and vault tables below to the v2 training, body and nutrition tables, v4 the
 three friends tables (contract v3 content), and v5 the nullable `mutations.reason`.
+Contract v6 adds a set's `loadMeans` (`total` or `each`) inside the JSON body, so it needs no
+migration: the app snapshots it from the exercise whenever it writes a set, and a null (every set
+logged before v6, or a writer that omits it) reads as the exercise's meaning (`setLoadMeans`). A
+catalogue test pins which entries are `each`, so older sets can never be silently reinterpreted.
 
 | Table                        | Key columns                                                                                              |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -67,7 +71,7 @@ three friends tables (contract v3 content), and v5 the nullable `mutations.reaso
 | `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at                       |
 | `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                              |
 | `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                                 |
-| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, etc.)          |
+| `workouts` / `sets`          | workout (routine_id, started/ended); ordered sets (workout_id, position, load, reps, rir, load meaning)  |
 | `stations`                   | owned machine/rack: equipment, exercise ids, load convention (v2)                                        |
 | `weigh_ins` / `measurements` | one live row per owner and day (partial unique index on a generated `day` column) (v2)                   |
 | `nutrition_days`             | one live row per owner and day: totals, day type, note, supplement ticks (v2)                            |

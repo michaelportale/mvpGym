@@ -24,6 +24,7 @@ import {
   isFinished,
   isOver,
   type Load,
+  type LoadMeans,
   type LoadSource,
   lastActivityMs,
   loadMeansOf,
@@ -55,6 +56,7 @@ import {
   type SetKind,
   type SetLog,
   type SyncEngine,
+  setLoadMeans,
   setRow,
   sortRoutines,
   startRest,
@@ -65,6 +67,7 @@ import {
   type WarmupSet,
   type Workout,
   warmupPromptFor,
+  withLoadMeans,
   workoutVolumeKg,
 } from '@gym-next/core'
 import { loadText } from './format.ts'
@@ -740,10 +743,28 @@ interface Writer {
 
 /** Writes straight to the engine, recording nothing (rollback only). */
 function rawWriter(engine: SyncEngine): Writer {
+  // Contract v6: every set the app writes records how its load counts, taken from its exercise
+  // at that moment, so a later catalogue or exercise edit never reinterprets it.
+  const exerciseOf = (exerciseId: unknown) =>
+    typeof exerciseId === 'string' ? lookupOf(engine.view())(exerciseId) : undefined
   return {
     startWorkout: (args) => void engine.mutate('startWorkout', args),
-    updateSet: (id, patch) => void engine.mutate('updateSet', { id, patch }),
-    logSet: (row) => void engine.mutate('logSet', row),
+    updateSet: (id, patch) =>
+      void engine.mutate('updateSet', {
+        id,
+        patch:
+          'exerciseId' in patch && !('loadMeans' in patch)
+            ? withLoadMeans(patch, exerciseOf(patch.exerciseId))
+            : patch,
+      }),
+    logSet: (row) =>
+      void engine.mutate(
+        'logSet',
+        withLoadMeans(
+          row as { exerciseId?: unknown; loadMeans?: LoadMeans | null },
+          exerciseOf((row as { exerciseId?: unknown }).exerciseId),
+        ),
+      ),
     deleteSet: (id) => void engine.mutate('deleteSet', { id }),
     updateWorkout: (id, patch) => void engine.mutate('updateWorkout', { id, patch }),
     updateItem: (id, patch) => void engine.mutate('updateRoutineItem', { id, patch }),
@@ -2316,7 +2337,7 @@ function loadSources(view: RowReader, exerciseIds: ReadonlySet<string>): LoadSou
     return [
       {
         exerciseId: set.exerciseId,
-        loadMeans: exercise === undefined ? null : loadMeansOf(exercise),
+        loadMeans: set.loadMeans ?? (exercise === undefined ? null : loadMeansOf(exercise)),
         kind: set.kind,
         load: set.load,
         completedAt: set.completedAt,
@@ -2432,7 +2453,7 @@ export function loadHint(
   const from = swapSourceOf(store)(setId)
   const ids = new Set([set.exerciseId, ...(from === null ? [] : [from])])
   const { load, hint } = loadPrefill(
-    { exerciseId: set.exerciseId, loadMeans: loadMeansOf(exercise) },
+    { exerciseId: set.exerciseId, loadMeans: setLoadMeans(set, exercise) },
     loadSources(view, ids),
   )
   if (load !== null || hint === null || hint.load === null) return null
