@@ -168,7 +168,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   base a weekly ceiling in miles (at most 35), an event a date. The store keeps one live body
   goal and one live base goal (`goal_exists`, 409, on a second; edit the first instead) and at
   most one primary goal: making a goal primary demotes the other in the same transaction.
-  Events are not limited. Goal mutations need `body:write`; goals pull only with `body:read`.
+  Events are not limited. Goal mutations need `body:write`, and `deleteGoal` also `body:delete`; goals pull only with
+  `body:read`.
 - The settings row gains `profile` (sex, birth year, height, measured max heart rate, injury in
   the last 12 months, restarting running), every field null until answered. Writing it needs
   `body:write`; without `body:read` it reads as unanswered. It lives in the settings JSON, so
@@ -343,7 +344,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   and the newest per goal is the plan, so a changed date keeps the previous version.
   `planVersionRow` checks the 110% rule and that every week keeps at least one strength
   session, so no writer, agent or app, can store a compressed progression. Read under
-  `body:read`, written under `body:write`, like goals. Migration v9 only creates the empty
+  `body:read`, written under `body:write`, like goals; `deletePlanVersion` also needs
+  `body:delete`. Migration v9 only creates the empty
   table and writes nothing to the change feed. As with every new table, a build from before
   contract v11 stops pulling once it meets a plan version.
 - App (`features/running/`): `run-plan-model.ts` reads runs from `cardio_sessions`, asks the
@@ -596,8 +598,11 @@ app, the API and the agents cannot drift apart.
   defaults; a `body:write` or `nutrition:write` receipt then answers `result.id: null`, so a
   day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
-  `settings:write`, `body:write`, `nutrition:write`. `deleteWorkout`, `deleteSet` and
-  `deleteCardioSession` need `workouts:write` and `workouts:delete`; grant the delete scope deliberately. An
+  `settings:write`, `body:write`, `body:delete`, `nutrition:write`. `deleteWorkout`, `deleteSet`
+  and `deleteCardioSession` need `workouts:write` and `workouts:delete`; `deleteGoal` and
+  `deletePlanVersion` need `body:write` and `body:delete` (`DELETE_SCOPES` in
+  `server/src/auth.ts`). Grant a delete scope deliberately; the app leaves both unticked.
+  `removeWeighIn` and `removeMeasurement` still need only `body:write`. An
   `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes
   `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES` in `core/`, checked by
   `mutationActions`; stated in each OpenAPI operation and MCP tool description). A coach preset

@@ -526,6 +526,8 @@ describe('OpenAPI', () => {
       (doc.paths[`/v1/mutations/${name}`] as { post: { description: string } }).post.description
     expect(about('logSet')).toBe('Agent tokens need `workouts:write`.')
     expect(about('deleteSet')).toBe('Agent tokens need `workouts:write` and `workouts:delete`.')
+    expect(about('deleteGoal')).toBe('Agent tokens need `body:write` and `body:delete`.')
+    expect(about('deletePlanVersion')).toBe('Agent tokens need `body:write` and `body:delete`.')
     expect(about('updateSettings')).toBe(
       'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
         '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`. ' +

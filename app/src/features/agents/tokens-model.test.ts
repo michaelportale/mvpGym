@@ -49,6 +49,7 @@ describe('agent tokens', () => {
     expect([...COACH_PRESET]).toEqual(['training:read', 'routines:write'])
     expect(DEFAULT_EXPIRY_DAYS).toBe(90)
     expect(SCOPE_CHOICES.find((s) => s.scope === 'workouts:delete')?.off).toBe(true)
+    expect(SCOPE_CHOICES.find((s) => s.scope === 'body:delete')?.off).toBe(true)
   })
 
   it('a token needs a name, a scope and an expiry of 1 to 365 days', () => {
