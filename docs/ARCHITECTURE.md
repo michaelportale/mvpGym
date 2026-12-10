@@ -596,7 +596,9 @@ app, the API and the agents cannot drift apart.
   and the sync pull of training rows), `body:read` (weigh-ins, measurements), `nutrition:read`
   (nutrition days, supplements and the nutrition targets in settings; without it they pull as
   defaults; a `body:write` or `nutrition:write` receipt then answers `result.id: null`, so a
-  day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
+  day-keyed upsert cannot reveal which days hold rows; a token that does not hold all three
+  read scopes gets `appliedSeq: null` in every receipt, because that counter moves only when
+  a write changes a row. The pull cursor comes from the same counter and is not hidden), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
   `settings:write`, `body:write`, `body:delete`, `nutrition:write`. `deleteWorkout`, `deleteSet`
   and `deleteCardioSession` need `workouts:write` and `workouts:delete`; `deleteGoal`,

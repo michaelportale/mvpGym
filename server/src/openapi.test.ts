@@ -146,7 +146,7 @@ describe('OpenAPI', () => {
       required: ['id', 'appliedSeq', 'result'],
       properties: {
         id: idProperty,
-        appliedSeq: { type: 'integer', minimum: 1 },
+        appliedSeq: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
         result: { required: ['id'], properties: { id: { anyOf: [idProperty, { type: 'null' }] } } },
       },
     })

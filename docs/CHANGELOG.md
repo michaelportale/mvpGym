@@ -2,6 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-10 — Receipts hide the sequence number from tokens that cannot read every area
+
+- Agents: a mutation receipt's `appliedSeq` is null unless the token holds `training:read`, `body:read` and `nutrition:read`. The number is one counter for every area and moves only when a write changes a row, so it told a write-only token whether a Health weigh-in was kept out by a manual one, or whether a clear or a removal found a row. The owner's session is unchanged. The MCP server passes the null through. No migration.
+- Not closed: the sync pull returns a cursor from the same counter, so a token that holds `training:read` but not `body:read` or `nutrition:read` can still see whether its write moved it. `createGoal` also answers `goal_exists` to a `body:write` token that cannot read goals.
+
 ## 2026-12-10 — Measurement days no longer leak to a write-only token
 
 - Agents: a `setMeasurement` change that sets no value (empty, or only clearing) now also needs `body:read`. Before, a `body:write` token without `body:read` got 400 on an empty day and 200 on a day with a row, so it could map which days hold measurements. A change that sets a value is written as before, and so are the owner's session and tokens that hold `body:read`. No migration.

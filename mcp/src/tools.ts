@@ -473,7 +473,7 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
       return failure(detail)
     }
     const receipt = z
-      .looseObject({ id: z.string(), appliedSeq: z.number(), result: z.unknown() })
+      .looseObject({ id: z.string(), appliedSeq: z.number().nullable(), result: z.unknown() })
       .safeParse(body)
     if (!receipt.success) return failure({ ...UNAVAILABLE, mutationId })
     if (canRead) {

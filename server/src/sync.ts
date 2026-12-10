@@ -20,9 +20,21 @@ import { maxPage, pushBody } from './wire.ts'
 
 interface Receipt {
   id: string
-  appliedSeq: number
+  /** Null for an actor that cannot read every area (`seesSeq`). */
+  appliedSeq: number | null
   result: { id: string | null }
 }
+
+/**
+ * The change sequence is one counter for every area and moves only when a write changes a row.
+ * An actor that cannot read every area could tell from it whether a write to rows it may not see
+ * changed anything (a Health weigh-in kept out by a manual one, a clear that found a row), so
+ * its receipts carry no sequence number. The pull cursor is not covered: an actor with
+ * `training:read` still learns how far the sequence has moved.
+ */
+const READ_SCOPES = ['training:read', 'body:read', 'nutrition:read'] as const
+const seesSeq = (actor: Actor): boolean =>
+  READ_SCOPES.every((scope) => can(actor, scope, actor.userId))
 
 /** Writes whose results can name rows only the matching read scope may see. */
 const READ_SCOPE_OF_WRITE: Partial<Record<string, string>> = {
@@ -89,6 +101,7 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
       VALUES(?,?,?,?,?,?,?)
     `)
     const startSeq = highSeq(db, actor.userId)
+    const seq = seesSeq(actor) ? (value: number) => value : () => null
     const receipts = mutations.map(({ id, name, args, reason }) => {
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
@@ -114,7 +127,7 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
         // keeps the first reason.
         return {
           id,
-          appliedSeq: Number(previous.applied_seq),
+          appliedSeq: seq(Number(previous.applied_seq)),
           result: shown(JSON.parse(String(previous.result))),
         }
       }
@@ -153,7 +166,7 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
           effect.before,
           effect.deletedAt,
         )
-      return { id, appliedSeq, result: shown(result) }
+      return { id, appliedSeq: seq(appliedSeq), result: shown(result) }
     })
     // F13: the friend card follows every write that touches workouts, sets or exercises.
     refreshFriendCardAfter(db, actor.userId, startSeq, Date.parse(now))

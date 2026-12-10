@@ -311,6 +311,46 @@ describe('F8 scoped agent tokens', () => {
       expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
+  it('a token that cannot read every area gets no sequence number in its receipts', async () => {
+    // The number moves only when a write changes a row, so it would tell a write-only token
+    // whether its Health weigh-in was kept out by a manual one, or whether a clear found a row.
+    const weighIn = (day: string, source: 'manual' | 'health') => ({
+      id: newId(),
+      day,
+      load: { value: 81, unit: 'kg' },
+      measuredAt: `${day}T07:00:00.000Z`,
+      source,
+      healthSampleId: source === 'health' ? `sample-${day}` : null,
+    })
+    const [held, empty] = ['2026-03-02', '2026-03-03']
+    const owned = await mutate(alice, 'setWeighIn', weighIn(held, 'manual'))
+    expect(owned.body.appliedSeq).toEqual(expect.any(Number))
+    const blind = await mintToken(alice, ['body:write', 'workouts:write'])
+    for (const day of [held, empty]) {
+      const probe = newId()
+      const args = weighIn(day, 'health')
+      const first = await mutate(blind.token, 'setWeighIn', args, probe)
+      expect(first).toMatchObject({ status: 200, body: { appliedSeq: null, result: { id: null } } })
+      // A replay answers the same.
+      expect((await mutate(blind.token, 'setWeighIn', args, probe)).body.appliedSeq).toBeNull()
+    }
+    // Nor from a write it may see the result of: the number is one counter for every area.
+    const workout = await mutate(blind.token, 'startWorkout', workoutArgs(newId()))
+    expect(workout).toMatchObject({ status: 200, body: { appliedSeq: null } })
+    expect(workout.body.result.id).toEqual(expect.any(String))
+    // A token that may read every area sees it, as the owner does.
+    const reader = await mintToken(alice, [
+      'training:read',
+      'body:read',
+      'nutrition:read',
+      'body:write',
+    ])
+    const seen = await mutate(reader.token, 'setWeighIn', weighIn('2026-03-04', 'manual'))
+    expect(seen.body.appliedSeq).toEqual(expect.any(Number))
+    for (const { id } of [blind, reader])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('a write-only body or nutrition token cannot learn which days already hold rows', async () => {
     const day = '2026-11-20'
     const weighIn = (id: string, source: 'manual' | 'health') => ({

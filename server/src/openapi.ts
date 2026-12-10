@@ -278,7 +278,11 @@ export function openApi(passkeysEnabled: boolean) {
   schemas.Session = object({ token: string, expiresAt: dateTime, userId: id })
   schemas.MutationReceipt = object({
     id,
-    appliedSeq: { ...cursor, minimum: 1 },
+    appliedSeq: {
+      anyOf: [{ ...cursor, minimum: 1 }, { type: 'null' }],
+      description:
+        'Null for a token that does not hold `training:read`, `body:read` and `nutrition:read`',
+    },
     result: object({
       id: {
         anyOf: [id, { type: 'null' }],

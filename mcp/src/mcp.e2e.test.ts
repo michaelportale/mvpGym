@@ -228,6 +228,8 @@ describe('write tools', () => {
       arguments: { id: ownerId, patch: { unit: 'kg' } },
     })
     expect(allowed.isError, JSON.stringify(allowed)).toBeFalsy()
+    // A token that cannot read every area gets its receipt without a sequence number.
+    expect(payload(allowed)).toMatchObject({ appliedSeq: null })
   })
 
   it('read-only token exposes no write tools', async () => {
