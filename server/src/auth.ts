@@ -393,13 +393,14 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
   ): Promise<Session> {
     const name = canonicalLogin(login)
     const sessionDevice = label(device, 128)
+    // Before anything is looked up or counted: the answer depends on the request alone, so it
+    // says nothing of the login or the code, spends no code and takes no place in the limiter.
+    if (!isPasswordInput(password) || [...password].length < MIN_PASSWORD_CODE_POINTS) {
+      throw new HttpError(400, 'invalid_input')
+    }
     if (name === null) throw new HttpError(401, 'invalid_credentials')
     reserveLogin(name, clientKey)
     try {
-      // Before the code is looked at: a refused password spends no code and says nothing of it.
-      if (!isPasswordInput(password) || [...password].length < MIN_PASSWORD_CODE_POINTS) {
-        throw new HttpError(400, 'invalid_input')
-      }
       const canonical = typeof code === 'string' ? normalizeOneTimeCode(code) : null
       const offered = canonical === null ? null : Buffer.from(tokenHash(canonical), 'hex')
       /** The account, and whether the offered code is its live, unused one. */
@@ -419,8 +420,14 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
         return { userId, ready }
       }
       const found = check()
-      if (!found.ready) return loginFailed(found.userId, { reason: 'setup' })
-      // The slow step, only for a good code; the code is checked again once it is done.
+      if (!found.ready) {
+        // The password work a failed login does. Every counted attempt then holds one of the
+        // two password jobs for that long, which is what keeps refusals from filling the
+        // limiter and shutting everyone's sign-in out; it also takes as long as a success.
+        await verifyPassword(password, DUMMY_PASSWORD_HASH)
+        return loginFailed(found.userId, { reason: 'setup' })
+      }
+      // The code is checked again once the hash is done: another request may have used it.
       const passwordHash = await hashPassword(password)
       const session = transaction(db, () => {
         const { userId, ready } = check()

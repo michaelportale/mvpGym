@@ -481,6 +481,7 @@ describe('invite and setup code', () => {
       db.prepare('SELECT count(*) AS n FROM setup_codes WHERE used_at IS NOT NULL').get()?.n,
     ]
     const before = spent()
+    const users = db.prepare('SELECT count(*) AS n FROM users').get()?.n
     const outcomes = [
       await failure(setUp(pending, other.code)), // a real code, of another account
       await failure(setUp(pending, 'ZZZZZ-ZZZZZ')),
@@ -493,6 +494,8 @@ describe('invite and setup code', () => {
     time = NOW + WEEK // the instant it expires
     outcomes.push(await failure(setUp(expired, expiredInvite.code)))
     for (const outcome of outcomes) expect(outcome).toEqual({ ...invalid, detail: {} })
+    // No refusal made an account: only the operator's invite does.
+    expect(db.prepare('SELECT count(*) AS n FROM users').get()?.n).toBe(users)
     // None of them set a password or spent the code they named.
     expect(spent()).toEqual(before)
     for (const id of [userId, other.userId, disabledInvite.userId, expiredInvite.userId]) {
@@ -609,6 +612,36 @@ describe('invite and setup code', () => {
     expect(codeRow(userId)).toMatchObject({ used_at: null })
     time += 60_000
     await expect(setUp(login, code, newPassword, 'shared')).resolves.toMatchObject({ userId })
+  })
+
+  it('a refused setup costs the password work a failed login costs, so refusals cannot flood the limiter', async () => {
+    // Two password jobs may run at once. A refusal holds one for as long as a login does, so a
+    // third request arriving meanwhile is turned away before it can take a place in the limiter.
+    const outcomes = await Promise.allSettled([
+      setUp('nobody-one', 'ZZZZZ-ZZZZZ'),
+      setUp('nobody-two', 'ZZZZZ-ZZZZZ'),
+      setUp('nobody-three', 'ZZZZZ-ZZZZZ'),
+      signIn('alice', password),
+    ])
+    expect(outcomes).toMatchObject([
+      { status: 'rejected', reason: invalid },
+      { status: 'rejected', reason: invalid },
+      { status: 'rejected', reason: { status: 429, code: 'too_many_attempts' } },
+      { status: 'rejected', reason: { status: 429, code: 'too_many_attempts' } },
+    ])
+    await expect(signIn('alice', password)).resolves.toMatchObject({ userId: aliceId })
+  })
+
+  it('an unusable password is refused without counting as an attempt', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    // More than the five attempts a minute allows, and more than two at once: none is counted.
+    const refused = await Promise.allSettled(
+      Array.from({ length: 12 }, () => setUp(login, code, 'short')),
+    )
+    for (const outcome of refused)
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { status: 400 } })
+    await expect(setUp(login, code)).resolves.toMatchObject({ userId })
   })
 
   it('releases its password job after a success and after each kind of failure', async () => {
