@@ -40,6 +40,8 @@ export interface Workout {
   endedAt: string | null
   name: string | null
   note: string | null
+  /** Session effort, CR-10 (0 to 10); null or absent when not rated. */
+  rpe?: number | null
   sets: SetLog[]
 }
 

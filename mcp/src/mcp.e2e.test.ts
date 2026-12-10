@@ -157,7 +157,10 @@ describe('write tools', () => {
     const { client } = await connect(TOKEN_SCOPES)
     const { tools } = await client.listTools()
     expect(trainingMutations.length).toBeGreaterThan(20)
-    for (const mutation of trainingMutations) {
+    // decideProposal is the owner's own session only: it is the one mutation with no tool.
+    const offered = trainingMutations.filter((m) => m.name !== 'decideProposal')
+    expect(tools.map((t) => t.name)).not.toContain('decideProposal')
+    for (const mutation of offered) {
       const tool = tools.find((t) => t.name === mutation.name)
       const schema = mutation.inputSchema()
       expect(tool?.inputSchema, mutation.name).toEqual({
@@ -525,6 +528,160 @@ describe('read tools', () => {
     expect(body.last7).toEqual([
       { day: '2026-11-24', kg: expect.closeTo(81.647, 3), source: 'manual' },
     ])
+  })
+
+  it('offers goals with body:read and targets with nutrition:read too, bands and notes included', async () => {
+    // A synthetic athlete. The weigh-in above (180 lb) is the only weight.
+    await ownerMutate('updateSettings', {
+      id: ownerId,
+      patch: {
+        profile: {
+          sex: 'male',
+          birthYear: 1996,
+          heightCm: 180,
+          maxHr: null,
+          injuryLast12Months: false,
+          restartingRunning: false,
+        },
+      },
+    })
+    const eventId = newId()
+    await ownerMutate('createGoal', { id: newId(), kind: 'lose', ratePctPerWeek: -0.5 })
+    await ownerMutate('createGoal', {
+      id: eventId,
+      kind: 'marathon',
+      eventDate: '2027-04-18',
+      name: 'Spring marathon',
+      primary: true,
+    })
+
+    const plain = await connect(['training:read'])
+    const plainTools = (await plain.client.listTools()).tools.map((t) => t.name)
+    expect(plainTools).not.toContain('get_goals')
+    expect(plainTools).not.toContain('get_targets')
+    // The server caps live tokens, so each is revoked once used.
+    const revoke = async (tokenId: string) =>
+      expect((await call('DELETE', `/v1/tokens/${tokenId}`, owner)).status).toBe(204)
+    await revoke(plain.tokenId)
+    const bodyOnly = await connect(['training:read', 'body:read'])
+    const bodyTools = (await bodyOnly.client.listTools()).tools.map((t) => t.name)
+    expect(bodyTools).toContain('get_goals')
+    expect(bodyTools).not.toContain('get_targets')
+
+    const { goals } = payload(await bodyOnly.client.callTool({ name: 'get_goals', arguments: {} }))
+    const listed = goals as { id: string; kind: string; declares: Record<string, unknown> }[]
+    expect(listed.map((goal) => goal.kind)).toEqual(['marathon', 'lose'])
+    expect(listed[0]).toMatchObject({
+      id: eventId,
+      primary: true,
+      declares: { family: 'event', taperDays: { min: 14, max: 21 }, minPeakLongKm: 32 },
+    })
+    expect(JSON.stringify(listed[0]?.declares.citations)).toContain('"tag":"O"')
+    await revoke(bodyOnly.tokenId)
+
+    const full = await connect(['training:read', 'body:read', 'nutrition:read'])
+    const targets = payload(await full.client.callTool({ name: 'get_targets', arguments: {} }))
+    expect(targets.goal).toMatchObject({ kind: 'lose', ratePctPerWeek: -0.5 })
+    const energy = targets.energy as {
+      weightKg: number
+      tdee: { kcal: number; low: number; high: number; basis: string }
+      targets: { kcal: number; deltaKcal: number; proteinGPerKg: number }
+    }
+    expect(energy.weightKg).toBeCloseTo(81.6, 1)
+    expect(energy.tdee.basis).toBe('seed')
+    expect(energy.tdee.low).toBeLessThan(energy.tdee.kcal)
+    expect(energy.tdee.high).toBeGreaterThan(energy.tdee.kcal)
+    expect(energy.targets.kcal).toBe(
+      energy.tdee.kcal + Math.round(energy.targets.deltaKcal / 10) * 10,
+    )
+    expect(energy.targets.proteinGPerKg).toBe(1.9)
+    expect((targets.notes as string[])[0]).toContain('starting estimate')
+    await revoke(full.tokenId)
+  })
+
+  it('an agent drafts a proposal and reads it back, and has no tool to approve it (step 8b)', async () => {
+    const revoke = async (tokenId: string) =>
+      expect((await call('DELETE', `/v1/tokens/${tokenId}`, owner)).status).toBe(204)
+    // Even a token with every scope gets no decide tool.
+    const all = await connect(TOKEN_SCOPES)
+    const allTools = (await all.client.listTools()).tools.map((t) => t.name)
+    expect(allTools).toEqual(expect.arrayContaining(['proposeChange', 'list_proposals']))
+    expect(allTools).not.toContain('decideProposal')
+    await revoke(all.tokenId)
+
+    const agent = await connect(['training:read', 'body:read', 'proposals:write'])
+    const tools = (await agent.client.listTools()).tools
+    expect(tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['list_proposals', 'get_week_summary', 'proposeChange']),
+    )
+    // It holds no routine write scope, and still may propose a routine change.
+    expect(tools.map((t) => t.name)).not.toContain('createRoutine')
+    expect(tools.find((t) => t.name === 'proposeChange')?.description).toContain(
+      'It applies nothing',
+    )
+    const routineId = newId()
+    const proposalId = newId()
+    const drafted = await agent.client.callTool({
+      name: 'proposeChange',
+      arguments: {
+        id: proposalId,
+        title: 'Add an easy pull day',
+        why: 'Back work is under its weekly aim.',
+        citation: 'Coverage aims',
+        changes: [{ name: 'createRoutine', args: { id: routineId, name: 'Pull', note: null } }],
+      },
+    })
+    expect(drafted.isError, JSON.stringify(drafted)).toBeFalsy()
+    const bad = await agent.client.callTool({
+      name: 'proposeChange',
+      arguments: {
+        id: newId(),
+        title: 'Broken',
+        why: 'x',
+        citation: 'x',
+        changes: [{ name: 'decideProposal', args: { id: proposalId, decision: 'approve' } }],
+      },
+    })
+    expect(bad.isError).toBe(true)
+
+    const listed = payload(await agent.client.callTool({ name: 'list_proposals', arguments: {} }))
+    expect(listed.proposals).toMatchObject([
+      { id: proposalId, status: 'pending', version: 1, title: 'Add an easy pull day' },
+    ])
+    const routinesBefore = payload(
+      await agent.client.callTool({ name: 'list_routines', arguments: {} }),
+    ).routines as { id: string }[]
+    expect(routinesBefore.map((r) => r.id)).not.toContain(routineId)
+
+    const summary = payload(
+      await agent.client.callTool({ name: 'get_week_summary', arguments: {} }),
+    )
+    expect(summary).toMatchObject({ pendingProposals: 1, today: expect.any(String) })
+    expect(Array.isArray(summary.suggestions)).toBe(true)
+    expect(JSON.stringify(summary)).not.toMatch(/avgHr|maxHr|zoneS|hrvMs/)
+
+    // The owner approves in their own session; the agent then sees the routine.
+    const decided = await call('POST', '/v1/mutations/decideProposal', owner, {
+      id: newId(),
+      args: { id: proposalId, decision: 'approve' },
+    })
+    expect(decided.status).toBe(200)
+    const routinesAfter = payload(
+      await agent.client.callTool({ name: 'list_routines', arguments: {} }),
+    ).routines as { id: string }[]
+    expect(routinesAfter.map((r) => r.id)).toContain(routineId)
+    expect(
+      payload(await agent.client.callTool({ name: 'list_proposals', arguments: {} })).proposals,
+    ).toEqual([])
+    expect(
+      (
+        await call('POST', '/v1/mutations/deleteRoutine', owner, {
+          id: newId(),
+          args: { id: routineId },
+        })
+      ).status,
+    ).toBe(200)
+    await revoke(agent.tokenId)
   })
 
   it('refuses to start with a token the server rejects', async () => {

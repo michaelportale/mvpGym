@@ -90,6 +90,7 @@ describe('health engine', () => {
       weighIns: 0,
       waiting: 0,
       skipped: 0,
+      cardio: false,
       error: null,
     })
   })

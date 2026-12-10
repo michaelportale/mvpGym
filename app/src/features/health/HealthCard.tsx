@@ -77,7 +77,7 @@ export function HealthCard() {
         title="Sync with Apple Health"
         selected={status?.on ?? false}
         onPress={() => void toggle()}
-        accessibilityHint="Saves finished workouts and typed weigh-ins, and reads body weight from other apps"
+        accessibilityHint="Saves finished workouts and typed weigh-ins, and reads body weight, runs, rides and swims from other apps"
       />
       {status !== null &&
         statusLines(status).map((line) => (
@@ -85,6 +85,15 @@ export function HealthCard() {
             {line}
           </Text>
         ))}
+      {status?.on === true && !status.cardio && (
+        <Button
+          variant="secondary"
+          title="Import runs, rides and swims"
+          accessibilityHint="Asks Apple Health for your workouts and heart rate, then imports the last 6 weeks"
+          disabled={busy}
+          onPress={() => void act(() => health.enable())}
+        />
+      )}
       {status?.on === true && (
         <Button
           variant="secondary"

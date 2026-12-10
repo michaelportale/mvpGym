@@ -32,6 +32,7 @@ import {
 } from '../../ui/index.ts'
 import { ExerciseDetailScreen } from '../exercises/ExerciseDetailScreen.tsx'
 import { stationChoices, stationName } from '../plan/stations-model.ts'
+import { voiceContext } from '../voice/voice-model.ts'
 import { AddExerciseSheet } from './AddExerciseSheet.tsx'
 import { deviceNow } from './clock.ts'
 import { FinishSummaryScreen } from './FinishSummaryScreen.tsx'
@@ -429,6 +430,20 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         exercise={group.exercise}
         unit={unit}
         steppers={prefs.showSteppers}
+        voice={
+          prefs.voice && !set.done
+            ? {
+                context: voiceContext(set, group, unit),
+                onOutcome: (outcome) => {
+                  try {
+                    store.countVoice(outcome)
+                  } catch {
+                    // The count is a test aid: a set is never held up for it.
+                  }
+                },
+              }
+            : undefined
+        }
         large={focus !== undefined}
         message={focus ? null : error}
         plates={(load) => plateText(plateLineFor(view, workoutId, set.id, load), unit)}
@@ -717,6 +732,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         visible={editingSet !== null && layout === 'list'}
         title={editingSet ? `${editingSet.group.name}, ${setName(editingSet.set)}` : 'Set'}
         onClose={closeEditor}
+        // The editor's own Done logs the set; this one only closes the sheet.
+        closeLabel="Close"
       >
         {editingSet !== null && editorFor(editingSet)}
       </Sheet>
@@ -887,7 +904,7 @@ function readPrefs(store: ReturnType<typeof useSessionStore>) {
   try {
     return store.prefs()
   } catch {
-    return { showSteppers: true, sessionView: 'list' as const }
+    return { showSteppers: true, sessionView: 'list' as const, voice: false }
   }
 }
 

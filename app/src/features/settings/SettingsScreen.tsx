@@ -17,6 +17,7 @@ import {
 } from '../../ui/index.ts'
 import { AgentAccessScreen } from '../agents/AgentAccessScreen.tsx'
 import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
+import { ProposalsScreen } from '../coach/ProposalsScreen.tsx'
 import { DiagnosticsScreen } from '../diagnostics/DiagnosticsScreen.tsx'
 import { checkServer } from '../diagnostics/diagnostics-model.ts'
 import { FriendsScreen } from '../friends/FriendsScreen.tsx'
@@ -80,6 +81,11 @@ export function SettingsScreen() {
           title="Agent changes"
           detail="Review and undo what agents changed"
           onPress={() => nav.push(<AgentChangesScreen />)}
+        />
+        <ListRow
+          title="Proposed changes"
+          detail="Approve or decline changes drafted for you"
+          onPress={() => nav.push(<ProposalsScreen />)}
         />
       </Card>
       <ListRow

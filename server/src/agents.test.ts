@@ -373,6 +373,219 @@ describe('F8 scoped agent tokens', () => {
     })
   })
 
+  it('the profile and the goals reach only body:read tokens and the owner (step 4b)', async () => {
+    const profile = {
+      sex: 'female',
+      birthYear: 1990,
+      heightCm: 168,
+      maxHr: null,
+      injuryLast12Months: false,
+      restartingRunning: true,
+    }
+    const goalId = '019adc00-0000-7000-8000-00000000a001'
+    expect(
+      (await mutate(alice, 'updateSettings', { id: aliceId, patch: { profile } })).status,
+    ).toBe(200)
+    expect(
+      (await mutate(alice, 'createGoal', { id: goalId, kind: 'lose', ratePctPerWeek: -0.5 }))
+        .status,
+    ).toBe(200)
+    const pulled = async (token: string) => {
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      expect(res.status).toBe(200)
+      const changes = res.body.changes as { table: string; row?: Record<string, unknown> }[]
+      return {
+        profile: changes.findLast((c) => c.table === 'settings')?.row?.profile,
+        goals: changes.filter((c) => c.table === 'goals').length,
+      }
+    }
+    const empty = {
+      sex: null,
+      birthYear: null,
+      heightCm: null,
+      maxHr: null,
+      injuryLast12Months: null,
+      restartingRunning: null,
+    }
+    const plain = await mintToken(alice, ['training:read'])
+    expect(await pulled(plain.token)).toEqual({ profile: empty, goals: 0 })
+    const body = await mintToken(alice, ['training:read', 'body:read'])
+    expect(await pulled(body.token)).toEqual({ profile, goals: 1 })
+    expect(await pulled(alice)).toEqual({ profile, goals: 1 })
+
+    // Writing either needs body:write.
+    const settingsOnly = await mintToken(alice, ['settings:write'])
+    expect(
+      await mutate(settingsOnly.token, 'updateSettings', { id: aliceId, patch: { profile } }),
+    ).toEqual({ status: 403, body: { error: 'forbidden', scope: 'body:write' } })
+    expect(
+      (await mutate(settingsOnly.token, 'updateGoal', { id: goalId, patch: { primary: true } }))
+        .status,
+    ).toBe(403)
+    expect((await mutate(alice, 'deleteGoal', { id: goalId })).status).toBe(200)
+    for (const { id } of [plain, body, settingsOnly])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
+  it('an agent gets a cardio session without the numbers that came from the wearable (step 5a)', async () => {
+    const session = (n: number, extra: object) => ({
+      id: `019adc00-0000-7000-8000-00000000b00${n}`,
+      source: 'manual',
+      sport: 'run',
+      startedAt: `2026-11-2${n}T07:00:00Z`,
+      endedAt: `2026-11-2${n}T07:40:00Z`,
+      durationS: 2400,
+      distanceM: 8000,
+      avgHr: 150,
+      maxHr: 176,
+      zoneS: [0, 300, 900, 900, 300, 0],
+      ...extra,
+    })
+    const worn = session(1, { intensitySource: 'whoop', strain: 11.4 })
+    const own = session(2, { intensitySource: 'health-hr' })
+    for (const row of [worn, own])
+      expect((await mutate(alice, 'logCardioSession', row)).status).toBe(200)
+    const pulled = async (token: string) => {
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      expect(res.status).toBe(200)
+      const changes = res.body.changes as { table: string; id: string; row?: object }[]
+      return [worn.id, own.id].map((id) => changes.findLast((c) => c.id === id)?.row)
+    }
+    expect(await pulled(alice)).toMatchObject([worn, own])
+    const agent = await mintToken(alice, ['training:read', 'workouts:write'])
+    const [hidden, shown] = await pulled(agent.token)
+    expect(hidden).toMatchObject({
+      distanceM: 8000,
+      durationS: 2400,
+      avgHr: null,
+      maxHr: null,
+      zoneS: null,
+      strain: null,
+      intensitySource: null,
+    })
+    // Heart rate counted from Apple Health is usually the wearable's too: hidden alike.
+    expect(shown).toMatchObject({
+      distanceM: 8000,
+      avgHr: null,
+      zoneS: null,
+      intensitySource: null,
+    })
+    // An agent's edit of the session it sees does not wipe what it could not see.
+    expect(
+      (await mutate(agent.token, 'updateCardioSession', { id: worn.id, patch: { rpe: 6 } })).status,
+    ).toBe(200)
+    expect((await pulled(alice))[0]).toMatchObject({ ...worn, rpe: 6 })
+    // What it cannot read it cannot write: not change, not wipe, not invent on a new session.
+    const refused = { status: 403, body: { error: 'forbidden', scope: 'cardio:intensity' } }
+    for (const patch of [{ avgHr: 120 }, { strain: 3 }, { intensitySource: null, zoneS: null }])
+      expect(await mutate(agent.token, 'updateCardioSession', { id: worn.id, patch })).toEqual(
+        refused,
+      )
+    const plain = {
+      id: '019adc00-0000-7000-8000-00000000b003',
+      source: 'manual',
+      sport: 'run',
+      startedAt: '2026-11-23T07:00:00Z',
+      endedAt: '2026-11-23T07:40:00Z',
+      durationS: 2400,
+    }
+    expect(
+      await mutate(agent.token, 'logCardioSession', {
+        ...plain,
+        avgHr: 150,
+        intensitySource: 'whoop',
+      }),
+    ).toEqual(refused)
+    // Nulls are what the form sends for "nothing": allowed.
+    expect(
+      (await mutate(agent.token, 'logCardioSession', { ...plain, avgHr: null, zoneS: null }))
+        .status,
+    ).toBe(200)
+    expect((await mutate(alice, 'deleteCardioSession', { id: plain.id })).status).toBe(200)
+    expect((await pulled(alice))[0]).toMatchObject({ ...worn, rpe: 6 })
+    for (const { id } of [worn, own])
+      expect((await mutate(alice, 'deleteCardioSession', { id })).status).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${agent.id}`, alice)).status).toBe(204)
+  })
+
+  it('an agent can propose a change but never approve one (step 8b)', async () => {
+    const routineId = '019adc00-0000-7000-8000-00000000c001'
+    expect(
+      (await mutate(alice, 'createRoutine', { id: routineId, name: 'Legs', note: null })).status,
+    ).toBe(200)
+    const agent = await mintToken(alice, ['training:read', 'proposals:write'])
+    const reader = await mintToken(alice, ['training:read', 'routines:write'])
+    const proposal = {
+      id: '019adc00-0000-7000-8000-00000000c002',
+      title: 'Rename the leg day',
+      why: 'Two leg days need different names.',
+      citation: 'Owner preference',
+      changes: [{ name: 'updateRoutine', args: { id: routineId, patch: { name: 'Legs A' } } }],
+    }
+    // Proposing needs its own scope, and the agent needs no write scope for what it proposes.
+    expect(await mutate(reader.token, 'proposeChange', proposal)).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'proposals:write' },
+    })
+    expect((await mutate(agent.token, 'proposeChange', proposal)).status).toBe(200)
+    const rowOf = async (token: string, id: string) => {
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      const changes = res.body.changes as { id: string; row?: Record<string, unknown> }[]
+      return changes.findLast((c) => c.id === id)?.row
+    }
+    expect(await rowOf(agent.token, proposal.id)).toMatchObject({ status: 'pending', version: 1 })
+    expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs' })
+    // A proposal shows the values it proposes, so a token reads it only with the read scope of
+    // everything in it: a proposed weigh-in is body data.
+    const weighIn = {
+      id: '019adc00-0000-7000-8000-00000000c003',
+      title: 'Log this morning',
+      why: 'You told me the number.',
+      citation: 'Owner preference',
+      changes: [
+        {
+          name: 'setWeighIn',
+          args: {
+            id: '019adc00-0000-7000-8000-00000000c004',
+            day: '2026-12-01',
+            load: { value: 81.5, unit: 'kg' },
+            measuredAt: '2026-12-01T07:00:00Z',
+            source: 'manual',
+          },
+        },
+      ],
+    }
+    expect((await mutate(agent.token, 'proposeChange', weighIn)).status).toBe(200)
+    const bodyReader = await mintToken(alice, ['training:read', 'body:read'])
+    expect(await rowOf(agent.token, weighIn.id)).toBeUndefined()
+    expect(await rowOf(reader.token, weighIn.id)).toBeUndefined()
+    expect(await rowOf(bodyReader.token, weighIn.id)).toMatchObject({ status: 'pending' })
+    expect(await rowOf(alice, weighIn.id)).toMatchObject({ status: 'pending' })
+    expect(await rowOf(reader.token, proposal.id)).toMatchObject({ status: 'pending' })
+    expect(
+      (await mutate(alice, 'decideProposal', { id: weighIn.id, decision: 'decline' })).status,
+    ).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${bodyReader.id}`, alice)).status).toBe(204)
+    // No token can decide, whatever it holds: that is the owner's own session only.
+    const decide = (token: string, decision: string) =>
+      mutate(token, 'decideProposal', { id: proposal.id, decision })
+    for (const decision of ['approve', 'decline'])
+      expect(await decide(agent.token, decision)).toEqual({
+        status: 403,
+        body: { error: 'forbidden', scope: 'proposals:decide' },
+      })
+    expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs' })
+    // The owner approves: the change is applied by the normal mutation, once.
+    expect((await decide(alice, 'approve')).status).toBe(200)
+    expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs A' })
+    expect(await rowOf(alice, proposal.id)).toMatchObject({ status: 'approved' })
+    expect((await decide(alice, 'decline')).status).toBe(400)
+    expect(await rowOf(alice, routineId)).toMatchObject({ name: 'Legs A' })
+    expect((await mutate(alice, 'deleteRoutine', { id: routineId })).status).toBe(200)
+    for (const token of [agent, reader])
+      expect((await call('DELETE', `/v1/tokens/${token.id}`, alice)).status).toBe(204)
+  })
+
   it('updateSettings needs body:write for goalWeight and nutrition:write for targets', async () => {
     const settingsOnly = await mintToken(alice, ['settings:write'])
     const withBody = await mintToken(alice, ['settings:write', 'body:write'])
@@ -427,6 +640,31 @@ describe('F8 scoped agent tokens', () => {
     // Other archive mutations keep their area's write scope; the owner keeps full rights.
     expect((await mutate(deleter.token, 'deleteSet', { id: setId })).status).toBe(200)
     expect((await mutate(alice, 'deleteWorkout', { id: workoutId })).status).toBe(200)
+  })
+
+  it('deleteCardioSession requires workouts:delete', async () => {
+    const writer = await mintToken(alice, ['workouts:write'])
+    const deleter = await mintToken(alice, ['workouts:write', 'workouts:delete'])
+    const run = (id: string) => ({
+      id,
+      source: 'manual',
+      sport: 'run',
+      startedAt: '2026-11-23T07:00:00Z',
+      endedAt: '2026-11-23T07:40:00Z',
+      durationS: 2400,
+    })
+    const [first, second] = [newId(), newId()]
+    for (const id of [first, second])
+      expect((await mutate(writer.token, 'logCardioSession', run(id))).status).toBe(200)
+    // A session is training history, and may hold heart rate a token could never put back.
+    expect(await mutate(writer.token, 'deleteCardioSession', { id: first })).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'workouts:delete' },
+    })
+    expect((await mutate(deleter.token, 'deleteCardioSession', { id: first })).status).toBe(200)
+    expect((await mutate(alice, 'deleteCardioSession', { id: second })).status).toBe(200)
+    for (const { id } of [writer, deleter])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
   it('coach preset token cannot write workouts', async () => {
@@ -676,6 +914,61 @@ describe('F10 agent review and revert', () => {
       body: { error: 'revert_conflict', table: 'supplements', rowId: again },
     })
     expect(bodyOf('supplements', supplementId)?.deletedAt).not.toBeNull()
+  })
+
+  it('revert refuses to restore a body goal when another was made since, and restores it once free', async () => {
+    const coach = await mintToken(alice, ['body:write'])
+    const goalId = newId()
+    await mutate(coach.token, 'createGoal', { id: goalId, kind: 'lose', ratePctPerWeek: -0.5 })
+    const removal = newId()
+    await mutate(coach.token, 'deleteGoal', { id: goalId }, removal)
+    const again = newId()
+    expect(
+      (await mutate(alice, 'createGoal', { id: again, kind: 'gain', ratePctPerWeek: 0.25 })).status,
+    ).toBe(200)
+    expect(await call('POST', `/v1/agent-mutations/${removal}/revert`, alice)).toEqual({
+      status: 409,
+      body: { error: 'revert_conflict', table: 'goals', rowId: again },
+    })
+    expect(bodyOf('goals', goalId)?.deletedAt).not.toBeNull()
+    expect((await mutate(alice, 'deleteGoal', { id: again })).status).toBe(200)
+    expect((await call('POST', `/v1/agent-mutations/${removal}/revert`, alice)).status).toBe(200)
+    expect(bodyOf('goals', goalId)?.deletedAt).toBeNull()
+    expect((await mutate(alice, 'deleteGoal', { id: goalId })).status).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${coach.id}`, alice)).status).toBe(204)
+  })
+
+  it('reverting an agent making a goal the main one gives the flag back to the goal that had it', async () => {
+    const coach = await mintToken(alice, ['body:write'])
+    const first = newId()
+    const second = newId()
+    const event = (id: string, eventDate: string, primary: boolean) =>
+      mutate(alice, 'createGoal', { id, kind: '10k', eventDate, primary })
+    expect((await event(first, '2027-02-07', true)).status).toBe(200)
+    expect((await event(second, '2027-03-07', false)).status).toBe(200)
+    const change = newId()
+    await mutate(coach.token, 'updateGoal', { id: second, patch: { primary: true } }, change)
+    const primary = (id: string) => bodyOf('goals', id)?.primary as boolean
+    expect([primary(first), primary(second)]).toEqual([false, true])
+    expect((await call('POST', `/v1/agent-mutations/${change}/revert`, alice)).status).toBe(200)
+    expect([primary(first), primary(second)]).toEqual([true, false])
+
+    // The same when the agent created the new main goal.
+    const third = newId()
+    const creation = newId()
+    await mutate(
+      coach.token,
+      'createGoal',
+      { id: third, kind: 'half', eventDate: '2027-04-04', primary: true },
+      creation,
+    )
+    expect([primary(first), primary(third)]).toEqual([false, true])
+    expect((await call('POST', `/v1/agent-mutations/${creation}/revert`, alice)).status).toBe(200)
+    expect(primary(first)).toBe(true)
+    expect(bodyOf('goals', third)?.deletedAt).not.toBeNull()
+    for (const id of [first, second])
+      expect((await mutate(alice, 'deleteGoal', { id })).status).toBe(200)
+    expect((await call('DELETE', `/v1/tokens/${coach.id}`, alice)).status).toBe(204)
   })
 
   it('reverts an agent create by archiving the row, and an agent delete by restoring it', async () => {

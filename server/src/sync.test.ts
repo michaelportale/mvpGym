@@ -23,6 +23,7 @@ const workout = {
   endedAt: null,
   name: null,
   note: null,
+  rpe: null,
 }
 const set = {
   id: id(2),
@@ -58,6 +59,14 @@ const updatedSettings = (userId: string, displayName: string, unit = 'kg') => {
       },
       goalWeight: null,
       currentGymId: null,
+      profile: {
+        sex: null,
+        birthYear: null,
+        heightCm: null,
+        maxHr: null,
+        injuryLast12Months: null,
+        restartingRunning: null,
+      },
     },
   }
 }

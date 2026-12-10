@@ -2,10 +2,14 @@ import { z } from 'zod'
 import { defineMutation } from './mutation.ts'
 import {
   bodyFatPercent,
+  cardioSessionFields,
+  cardioSessionRow,
   DAY_TYPES,
   daySchema,
   exerciseInput,
   exerciseRow,
+  goalFields,
+  goalRow,
   gymRow,
   MEASUREMENT_FIELDS,
   measurementRow,
@@ -13,6 +17,9 @@ import {
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,
   planRow,
+  planVersionRow,
+  proposalInput,
+  proposalRow,
   routineItemFields,
   routineItemRow,
   routineRow,
@@ -34,6 +41,10 @@ export type TrainingEntityTable =
   | 'sets'
   | 'stations'
   | 'gyms'
+  | 'goals'
+  | 'cardio_sessions'
+  | 'plan_versions'
+  | 'proposals'
   | 'weigh_ins'
   | 'measurements'
   | 'nutrition_days'
@@ -49,15 +60,21 @@ export type TrainingWriteScope =
   | 'settings:write'
   | 'body:write'
   | 'nutrition:write'
+  | 'proposals:write'
 
 /**
  * Patch fields whose data belongs to another area: writing one also needs that area's write
- * scope, so a `settings:write` token cannot change the goal weight or the nutrition targets.
+ * scope, so a `settings:write` token cannot change the goal weight, the profile or the
+ * nutrition targets.
  */
 export const FIELD_SCOPES: Readonly<
   Partial<Record<string, Readonly<Record<string, TrainingWriteScope>>>>
 > = {
-  updateSettings: { goalWeight: 'body:write', nutritionTargets: 'nutrition:write' },
+  updateSettings: {
+    goalWeight: 'body:write',
+    nutritionTargets: 'nutrition:write',
+    profile: 'body:write',
+  },
 }
 
 /** The extra write scopes the fields in a mutation's `patch` need, in field order. */
@@ -71,6 +88,34 @@ export function fieldScopes(name: string, args: unknown): TrainingWriteScope[] {
     if (scope !== undefined) needed.add(scope)
   }
   return [...needed]
+}
+
+/**
+ * Heart-rate data on a cardio session. An agent token never receives it (the pull feed blanks
+ * it) and so may not write it either: not change it, not wipe it, not put its own numbers
+ * under the wearable's name.
+ */
+export const CARDIO_INTENSITY_FIELDS = [
+  'avgHr',
+  'maxHr',
+  'zoneS',
+  'strain',
+  'intensitySource',
+] as const
+
+/**
+ * The owner-only fields a mutation's arguments would write. A patch writes every field it
+ * names, a null included; a new session writes only the ones it gives a value.
+ */
+export function ownerOnlyFields(name: string, args: unknown): string[] {
+  const patching = name === 'updateCardioSession'
+  if (!patching && name !== 'logCardioSession') return []
+  const source = patching ? (args as { patch?: unknown } | null | undefined)?.patch : args
+  if (typeof source !== 'object' || source === null) return []
+  const given = source as Record<string, unknown>
+  return CARDIO_INTENSITY_FIELDS.filter(
+    (field) => Object.hasOwn(given, field) && (patching || (given[field] ?? null) !== null),
+  )
 }
 
 export interface TrainingTx {
@@ -187,7 +232,7 @@ function deleteMutation<Name extends string, Scope extends TrainingWriteScope>(
   })
 }
 
-export const trainingMutations = [
+const directMutations = [
   defineMutation({
     name: 'createExercise',
     scope: 'exercises:write',
@@ -267,9 +312,124 @@ export const trainingMutations = [
   createMutation('createGym', 'routines:write', 'gyms', gymRow),
   updateMutation('updateGym', 'routines:write', 'gyms', patchOf(gymRow.omit({ id: true })), gymRow),
   deleteMutation('deleteGym', 'routines:write', 'gyms'),
+  createMutation('createGoal', 'body:write', 'goals', goalRow),
+  updateMutation(
+    'updateGoal',
+    'body:write',
+    'goals',
+    patchOf(goalFields.omit({ id: true })),
+    goalRow,
+  ),
+  deleteMutation('deleteGoal', 'body:write', 'goals'),
+  defineMutation({
+    name: 'logCardioSession',
+    scope: 'workouts:write',
+    args: cardioSessionRow,
+    /**
+     * A Health import is idempotent: its id is derived from the Health workout (cardio.ts
+     * healthCardioId), so the same workout from another device, or one deleted here, is not
+     * created again. Any other session with a taken id is refused like every create.
+     */
+    apply(tx: TrainingTx, input) {
+      if (Date.parse(input.startedAt) > Date.parse(tx.now) + 86_400_000)
+        throw new InvalidMutationError('Session is in the future')
+      try {
+        tx.create('cardio_sessions', input)
+      } catch (error) {
+        const taken = (error as { code?: unknown }).code === 'id_taken'
+        if (!taken || input.source !== 'health') throw error
+      }
+      return { id: input.id }
+    },
+  }),
+  updateMutation(
+    'updateCardioSession',
+    'workouts:write',
+    'cardio_sessions',
+    // A session's identity (where it came from) is not editable.
+    patchOf(cardioSessionFields.omit({ id: true, source: true, externalId: true })),
+    cardioSessionRow,
+  ),
+  deleteMutation('deleteCardioSession', 'workouts:write', 'cardio_sessions'),
+  createMutation('createPlanVersion', 'body:write', 'plan_versions', planVersionRow),
+  deleteMutation('deletePlanVersion', 'body:write', 'plan_versions'),
   ...bodyMutations(),
   ...nutritionMutations(),
 ] as const
+
+type DirectApply = (tx: TrainingTx, args: unknown, ctx: undefined) => unknown
+
+/**
+ * A proposed change, checked against the mutation it names. Only the direct mutations can be
+ * proposed: a proposal cannot approve or make proposals. Heart-rate data never travels in one.
+ */
+function checkedChange(change: { name: string; args: unknown }) {
+  const definition = directMutations.find((d) => d.name === change.name)
+  if (!definition) throw new InvalidMutationError(`Unknown change: ${change.name}`)
+  if (ownerOnlyFields(change.name, change.args).length > 0)
+    throw new InvalidMutationError('A proposal cannot carry heart-rate data')
+  const parsed = definition.args.safeParse(change.args)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    throw new InvalidMutationError(
+      `The ${change.name} change is not valid: ${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim(),
+    )
+  }
+  return { apply: definition.apply as DirectApply, args: parsed.data as unknown }
+}
+
+/** Step 8b (D35). Proposing stores a pending row and changes nothing else. */
+const proposalMutations = [
+  defineMutation({
+    name: 'proposeChange',
+    scope: 'proposals:write',
+    args: proposalInput,
+    apply(tx: TrainingTx, input) {
+      for (const change of input.changes) checkedChange(change)
+      let version = 1
+      if (input.supersedes !== null) {
+        const old = proposalRow.parse(tx.read('proposals', input.supersedes))
+        if (old.status !== 'pending')
+          throw new InvalidMutationError('Only a pending proposal can be replaced')
+        tx.update('proposals', { ...old, status: 'superseded', decidedAt: tx.now })
+        version = old.version + 1
+      }
+      tx.create(
+        'proposals',
+        proposalRow.parse({ ...input, createdAt: tx.now, status: 'pending', version }),
+      )
+      return { id: input.id }
+    },
+  }),
+  /**
+   * The owner's decision, never an agent's (the server adds an owner-only action). Approving
+   * runs every change through its normal mutation inside this same transaction, so a change
+   * that no longer applies leaves everything as it was, the proposal still pending.
+   */
+  defineMutation({
+    name: 'decideProposal',
+    scope: 'proposals:write',
+    args: z.strictObject({ id: rowId, decision: z.enum(['approve', 'decline']) }),
+    apply(tx: TrainingTx, { id, decision }) {
+      const proposal = proposalRow.parse(tx.read('proposals', id))
+      if (proposal.status !== 'pending')
+        throw new InvalidMutationError('This proposal was already decided')
+      if (decision === 'approve')
+        for (const change of proposal.changes) {
+          const checked = checkedChange(change)
+          checked.apply(tx, checked.args, undefined)
+        }
+      tx.update('proposals', {
+        ...proposal,
+        status: decision === 'approve' ? 'approved' : 'declined',
+        decidedAt: tx.now,
+      })
+      return { id }
+    },
+  }),
+] as const
+
+export const trainingMutations = [...directMutations, ...proposalMutations] as const
 
 function bodyMutations() {
   return [

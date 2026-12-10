@@ -293,6 +293,53 @@ export function joinDays(
   return days
 }
 
+// ---- Workouts (pure) -------------------------------------------------------------------------
+
+/** What a cardio session needs from a WHOOP workout, and nothing else of the record. */
+export interface WhoopWorkout {
+  /** WHOOP's `sport_name`, as reported. */
+  sport: string
+  start: string
+  end: string
+  strain: number | null
+  avgHr: number | null
+  maxHr: number | null
+  /** Seconds in zones 0 to 5, or null unless WHOOP reported all six. */
+  zoneS: number[] | null
+}
+
+const ZONE_KEYS = ['zero', 'one', 'two', 'three', 'four', 'five'].map(
+  (zone) => `zone_${zone}_milli`,
+)
+
+/** Scored workouts with usable times, oldest first. An unscored workout reports nothing. */
+export function workoutsOf(records: Rec[]): WhoopWorkout[] {
+  return records
+    .flatMap((record) => {
+      const score = scoreOf(record)
+      const start = Date.parse(String(record.start))
+      const end = Date.parse(String(record.end))
+      if (!score || typeof record.sport_name !== 'string' || !(end > start)) return []
+      const zones = obj(score.zone_durations)
+      const millis = ZONE_KEYS.map((key) => num(zones?.[key]))
+      const strain = num(score.strain)
+      return [
+        {
+          sport: record.sport_name.slice(0, 64),
+          start: new Date(start).toISOString(),
+          end: new Date(end).toISOString(),
+          strain: strain === null ? null : round(strain, 2),
+          avgHr: num(score.average_heart_rate),
+          maxHr: num(score.max_heart_rate),
+          zoneS: millis.every((ms) => ms !== null && ms >= 0)
+            ? millis.map((ms) => Math.round((ms ?? 0) / 1000))
+            : null,
+        },
+      ]
+    })
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+}
+
 /** `from`/`to` as YYYY-MM-DD, at most `MAX_DAYS` days inclusive; anything else is 400. */
 export function dayRange(params: URLSearchParams): { from: string; to: string } {
   if ([...params.keys()].some((k) => k !== 'from' && k !== 'to'))
@@ -817,6 +864,18 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
       const recoveries = await collection(userId, 'recovery', start, end)
       const sleeps = await collection(userId, 'activity/sleep', start, end)
       return joinDays({ cycles, recoveries, sleeps }, from, to)
+    },
+
+    /**
+     * Scored workouts around [from, to], fetched now and not stored. The window is a day wider
+     * each side because the caller matches them to its own sessions by time overlap.
+     */
+    async workouts(userId: string, from: string, to: string): Promise<WhoopWorkout[]> {
+      requireAllowed(userId)
+      if (load(userId) === null) throw notConnected()
+      const start = iso(Date.parse(`${from}T00:00:00Z`) - DAY_MS)
+      const end = iso(Date.parse(`${to}T00:00:00Z`) + 2 * DAY_MS)
+      return workoutsOf(await collection(userId, 'activity/workout', start, end))
     },
   }
 }

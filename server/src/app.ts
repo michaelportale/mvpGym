@@ -235,6 +235,12 @@ export function createApp({
         const { from, to } = dayRange(searchParams)
         return sendJson(res, 200, { days: await whoop.days(actor.userId, from, to) })
       }
+      case 'GET /v1/whoop/workouts': {
+        const actor = actorFor(req, 'whoop:manage')
+        if (!whoop.configured) throw new HttpError(503, 'whoop_not_configured')
+        const { from, to } = dayRange(searchParams)
+        return sendJson(res, 200, { workouts: await whoop.workouts(actor.userId, from, to) })
+      }
     }
     if (req.method === 'DELETE' && pathname.startsWith('/v1/tokens/')) {
       const actor = actorFor(req, 'tokens:manage')

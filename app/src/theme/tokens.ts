@@ -41,6 +41,9 @@ export const sizes = {
   iconSmall: 20,
   border: 1,
   syncBadgeMaxWidth: 220,
+  /** Step 9d: the fixed width of the Live Activity's countdown, compact and expanded. */
+  activityTimer: 44,
+  activityTimerWide: 52,
   /** Line charts (Exercises history, Progress). */
   chartHeight: 160,
   /** Exercise stills are 3:2 photos. */

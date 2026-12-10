@@ -246,9 +246,13 @@ describe('OpenAPI', () => {
     if (!plain) throw new Error('no plain tombstone schema')
     expect((plain.properties.table as { enum: string[] }).enum.sort()).toEqual(
       [
+        'cardio_sessions',
+        'goals',
         'gyms',
         'measurements',
         'nutrition_days',
+        'plan_versions',
+        'proposals',
         'routine_items',
         'sets',
         'weigh_ins',
@@ -355,6 +359,7 @@ describe('OpenAPI', () => {
         '/v1/whoop/complete',
         '/v1/whoop/disconnect',
         '/v1/whoop/days',
+        '/v1/whoop/workouts',
       ].sort(),
     )
   })
@@ -373,6 +378,7 @@ describe('OpenAPI', () => {
       ['/v1/whoop/complete', 'post'],
       ['/v1/whoop/disconnect', 'post'],
       ['/v1/whoop/days', 'get'],
+      ['/v1/whoop/workouts', 'get'],
     ] as const) {
       const op = paths[path]?.[method]
       expect(op?.security, path).toEqual(secure)
@@ -522,7 +528,8 @@ describe('OpenAPI', () => {
     expect(about('deleteSet')).toBe('Agent tokens need `workouts:write` and `workouts:delete`.')
     expect(about('updateSettings')).toBe(
       'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
-        '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`.',
+        '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`. ' +
+        'A patch that changes `profile` also needs `body:write`.',
     )
   })
 

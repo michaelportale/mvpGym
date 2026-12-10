@@ -44,6 +44,7 @@ describe('health store', () => {
       anchor: 'a-1',
       lastError: null,
       removeError: null,
+      cardio: false,
     })
     expect(reopened.links()).toEqual([link({ key: 'w1', version: 42 })])
     expect(reopened.readings()).toMatchObject([{ sampleId: 's1', imported: true }])
@@ -57,6 +58,7 @@ describe('health status', () => {
     anchor: null,
     lastError: null,
     removeError: null,
+    cardio: false,
   }
 
   const unknown = { workouts: 'unknown', bodyMass: 'unknown' } as const
@@ -84,6 +86,7 @@ describe('health status', () => {
       weighIns: 1,
       waiting: 1,
       skipped: 1,
+      cardio: false,
       error: 'Health save failed',
     })
     expect(statusLines(status)).toEqual([
@@ -91,6 +94,7 @@ describe('health status', () => {
       'Workouts: saving on',
       'Body weight: saving off',
       'Body weight: reading not shown (Apple keeps it private)',
+      'Runs, rides and swims: not reading yet',
       HEALTH_ACCESS_HINT,
       '2 workouts in Health',
       '1 weigh-in in Health',

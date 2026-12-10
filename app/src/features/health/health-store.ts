@@ -30,6 +30,11 @@ export interface HealthState {
   lastError: string | null
   /** "Also remove everything" failed; shown while off, cleared by turning on again. */
   removeError: string | null
+  /**
+   * Runs, rides and swims are read from Health. False on a phone that turned Health on before
+   * this existed: the reads were never asked for there, so turning on again asks.
+   */
+  cardio: boolean
 }
 
 export interface HealthReading {
@@ -61,6 +66,7 @@ const OFF: HealthState = {
   anchor: null,
   lastError: null,
   removeError: null,
+  cardio: false,
 }
 
 type StateRecord = { body: string }

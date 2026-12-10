@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   fieldScopes,
+  ownerOnlyFields,
   type TrainingRow,
   type TrainingTable,
   type TrainingTx,
@@ -50,6 +51,7 @@ const workout = {
   endedAt: '2026-12-01T19:05:00+05:00',
   name: 'Morning training',
   note: 'Home',
+  rpe: null,
 }
 const set = {
   id: '018f693a-db81-7f20-b82c-000000000005',
@@ -172,6 +174,16 @@ describe('training mutations', () => {
       createGym: 'routines:write',
       updateGym: 'routines:write',
       deleteGym: 'routines:write',
+      createGoal: 'body:write',
+      updateGoal: 'body:write',
+      deleteGoal: 'body:write',
+      logCardioSession: 'workouts:write',
+      updateCardioSession: 'workouts:write',
+      deleteCardioSession: 'workouts:write',
+      createPlanVersion: 'body:write',
+      deletePlanVersion: 'body:write',
+      proposeChange: 'proposals:write',
+      decideProposal: 'proposals:write',
       setWeighIn: 'body:write',
       removeWeighIn: 'body:write',
       setMeasurement: 'body:write',
@@ -272,6 +284,14 @@ describe('training mutations', () => {
       },
       goalWeight: null,
       currentGymId: null,
+      profile: {
+        sex: null,
+        birthYear: null,
+        heightCm: null,
+        maxHr: null,
+        injuryLast12Months: null,
+        restartingRunning: null,
+      },
     })
   })
 
@@ -316,6 +336,18 @@ describe('training mutations', () => {
         patch: { startedAt: '2026-12-01T08:15:00-06:00' },
       }),
     ).toThrow(z.ZodError)
+    expect(tx.read('workouts', workout.id)).toEqual(workout)
+  })
+
+  it('rates a workout after the fact and clears the rating again', () => {
+    const tx = new MemoryTrainingTx()
+    run(tx, 'startWorkout', workout)
+    run(tx, 'updateWorkout', { id: workout.id, patch: { rpe: 7.5 } })
+    expect(tx.read('workouts', workout.id)).toEqual({ ...workout, rpe: 7.5 })
+    expect(() => run(tx, 'updateWorkout', { id: workout.id, patch: { rpe: 12 } })).toThrow(
+      z.ZodError,
+    )
+    run(tx, 'updateWorkout', { id: workout.id, patch: { rpe: null } })
     expect(tx.read('workouts', workout.id)).toEqual(workout)
   })
 
@@ -552,5 +584,22 @@ describe('set inputs', () => {
       expect(fields?.parentId?.description, name).toMatch(/drop or burst.*invalid_parent/s)
       expect(fields?.kind?.description, name).toContain('parentId')
     }
+  })
+})
+
+describe('fields only the owner may write', () => {
+  it('names the heart-rate fields a cardio mutation would set', () => {
+    expect(ownerOnlyFields('updateCardioSession', { id: 'x', patch: { rpe: 5 } })).toEqual([])
+    expect(
+      ownerOnlyFields('updateCardioSession', { id: 'x', patch: { avgHr: null, strain: 3 } }),
+    ).toEqual(['avgHr', 'strain'])
+    // On a new session a null is "nothing recorded", which anyone may say.
+    expect(ownerOnlyFields('logCardioSession', { avgHr: null, zoneS: null })).toEqual([])
+    expect(ownerOnlyFields('logCardioSession', { avgHr: 150, intensitySource: 'whoop' })).toEqual([
+      'avgHr',
+      'intensitySource',
+    ])
+    expect(ownerOnlyFields('updateWorkout', { id: 'x', patch: { avgHr: 1 } })).toEqual([])
+    expect(ownerOnlyFields('updateCardioSession', null)).toEqual([])
   })
 })

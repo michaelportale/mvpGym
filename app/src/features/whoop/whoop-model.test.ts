@@ -175,7 +175,7 @@ describe('WHOOP on Today', () => {
     }
     const gone = fakeApi({
       'GET /v1/whoop/status': status(true),
-      'GET /v1/whoop/days?from=2026-12-06&to=2026-12-07': {
+      'GET /v1/whoop/days?from=2026-11-07&to=2026-12-07': {
         kind: 'refused',
         status: 409,
         code: 'whoop_not_connected',
@@ -187,7 +187,7 @@ describe('WHOOP on Today', () => {
   it('loads the two days and drops malformed values', async () => {
     const api = fakeApi({
       'GET /v1/whoop/status': status(true),
-      'GET /v1/whoop/days?from=2026-12-06&to=2026-12-07': {
+      'GET /v1/whoop/days?from=2026-11-07&to=2026-12-07': {
         kind: 'ok',
         status: 200,
         body: {
@@ -199,10 +199,18 @@ describe('WHOOP on Today', () => {
         },
       },
     })
+    // One request covers today's numbers and the 31 days the HRV range needs; nothing is stored.
     expect(await loadWhoopToday(api, { today: '2026-12-07', yesterday: '2026-12-06' })).toEqual({
       kind: 'ok',
       lines: { recovery: '—', sleep: '6.5 h', strain: '11.0' },
+      readiness: expect.objectContaining({ headline: 'HRV range is not ready yet' }),
+      // What the coach's readiness rule reads: the band is unknown, last night was 6.5 hours.
+      signals: { hrv: 'unknown', sleepHours: 6.5 },
     })
+    expect(api.calls.map((call) => call.path)).toEqual([
+      '/v1/whoop/status',
+      '/v1/whoop/days?from=2026-11-07&to=2026-12-07',
+    ])
     const down = fakeApi({ 'GET /v1/whoop/status': status(true) })
     expect(
       await loadWhoopToday(down, { today: '2026-12-07', yesterday: '2026-12-06' }),
@@ -329,7 +337,7 @@ describe('WHOOP errors', () => {
     )
     const api = fakeApi({
       'GET /v1/whoop/status': status(true),
-      'GET /v1/whoop/days?from=2026-12-06&to=2026-12-07': refused('whoop_unavailable', 502),
+      'GET /v1/whoop/days?from=2026-11-07&to=2026-12-07': refused('whoop_unavailable', 502),
     })
     expect(await loadWhoopToday(api, { today: '2026-12-07', yesterday: '2026-12-06' })).toEqual({
       kind: 'failed',

@@ -20,12 +20,13 @@ export const SCOPE_CHOICES = [
   { scope: 'routines:write', title: 'Change routines and the schedule', off: false },
   { scope: 'exercises:write', title: 'Change your exercises', off: false },
   { scope: 'workouts:write', title: 'Log workouts and sets', off: false },
-  { scope: 'workouts:delete', title: 'Delete workouts and sets', off: true },
+  { scope: 'workouts:delete', title: 'Delete workouts, sets and cardio', off: true },
   { scope: 'settings:write', title: 'Change settings', off: false },
   { scope: 'body:read', title: 'Read body weight and measurements', off: false },
   { scope: 'body:write', title: 'Change body weight and measurements', off: false },
   { scope: 'nutrition:read', title: 'Read nutrition', off: false },
   { scope: 'nutrition:write', title: 'Change nutrition', off: false },
+  { scope: 'proposals:write', title: 'Propose changes for you to approve', off: false },
 ] as const
 
 /** F10: a coach reads training and changes routines only; it never writes workouts. */

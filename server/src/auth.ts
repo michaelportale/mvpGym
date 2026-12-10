@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { displayNameSchema, fieldScopes, type Unit, uuidv7 } from '@gym-next/core'
+import { displayNameSchema, fieldScopes, ownerOnlyFields, type Unit, uuidv7 } from '@gym-next/core'
 import { recordAudit } from './audit.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
@@ -38,6 +38,8 @@ export const TOKEN_SCOPES = [
   'settings:write',
   'body:write',
   'nutrition:write',
+  // Draft a change for the owner to approve or decline; it applies nothing by itself.
+  'proposals:write',
 ] as const
 export type TokenScope = (typeof TOKEN_SCOPES)[number]
 const TOKEN_SCOPE_SET: ReadonlySet<string> = new Set(TOKEN_SCOPES)
@@ -53,20 +55,34 @@ export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
   'friends:manage',
   'friend_card:read',
   'whoop:manage',
+  // Writing heart-rate data on a cardio session (core ownerOnlyFields).
+  'cardio:intensity',
+  // Approving or declining a proposal: the owner's own session only, never a token.
+  'proposals:decide',
 ])
 
-/** Deleting workouts or sets also needs `workouts:delete`, which a token holds only if granted. */
-const DESTRUCTIVE_MUTATIONS: ReadonlySet<string> = new Set(['deleteWorkout', 'deleteSet'])
+/**
+ * Deleting training history (workouts, sets, cardio sessions) also needs `workouts:delete`, which
+ * a token holds only if granted. A cardio session may hold heart rate no token could put back.
+ */
+const DESTRUCTIVE_MUTATIONS: ReadonlySet<string> = new Set([
+  'deleteWorkout',
+  'deleteSet',
+  'deleteCardioSession',
+])
 
 /**
  * Actions a mutation needs, in the order they are checked: its scope, `workouts:delete` for a
- * destructive one, then the scope of each patched field another area owns (`fieldScopes`).
+ * destructive one, then the scope of each patched field another area owns (`fieldScopes`), then
+ * the owner-only action when it would write a field no token may write.
  */
 export function mutationActions(name: string, scope: string, args?: unknown): string[] {
   return [
     scope,
     ...(DESTRUCTIVE_MUTATIONS.has(name) ? ['workouts:delete'] : []),
     ...fieldScopes(name, args),
+    ...(ownerOnlyFields(name, args).length > 0 ? ['cardio:intensity'] : []),
+    ...(name === 'decideProposal' ? ['proposals:decide'] : []),
   ]
 }
 

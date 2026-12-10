@@ -9,6 +9,7 @@ import { createPhotoStore, type PhotoStore } from './features/body/photo-store.t
 import { checkServer, type ServerCheck } from './features/diagnostics/diagnostics-model.ts'
 import { type StorageCheck, storageCheck } from './features/diagnostics/storage-check.ts'
 import { createStills, type Stills } from './features/exercises/stills-model.ts'
+import { createCardioImporter, parseWhoopWorkouts } from './features/health/cardio-import.ts'
 import { createHealthEngine, type HealthEngine } from './features/health/health-engine.ts'
 import { createHealthStore } from './features/health/health-store.ts'
 import { createReminderStore, type ReminderStore } from './features/reminders/reminders-model.ts'
@@ -228,6 +229,18 @@ export function appHealth(host: EngineHost): HealthEngine | null {
               unit: () => accountFrom(host.engine.view().list('settings'))?.unit ?? 'kg',
               newId: () => uuidv7(Date.now(), randomBytes(10)),
               replicaComplete: host.replicaComplete,
+              cardio: createCardioImporter({
+                port,
+                sync: host.engine,
+                // Not connected, switched off or unreachable all mean "no wearable data now".
+                async whoopWorkouts(from, to) {
+                  const result = await appApi().get(`/v1/whoop/workouts?from=${from}&to=${to}`)
+                  return result.kind === 'ok' ? parseWhoopWorkouts(result.body) : null
+                },
+                nowMs: () => Date.now(),
+                offsetMinutes: () => -new Date().getTimezoneOffset(),
+                replicaComplete: host.replicaComplete,
+              }),
             }),
     }
   }

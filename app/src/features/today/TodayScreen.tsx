@@ -6,8 +6,12 @@ import { appApi, fetchAppAgentChanges } from '../../platform.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Chip, ListRow, Screen, Text } from '../../ui/index.ts'
 import { AgentChangesScreen } from '../agents/AgentChangesScreen.tsx'
+import { CardioScreen } from '../cardio/CardioScreen.tsx'
+import { CoachTodayCard } from '../coach/CoachTodayCard.tsx'
 import { FriendsScreen } from '../friends/FriendsScreen.tsx'
 import { type FriendEntry, friendActivity, listFriends } from '../friends/friends-model.ts'
+import { EffortTodayCard } from '../load/EffortTodayCard.tsx'
+import { RunsTodayCard } from '../running/RunsTodayCard.tsx'
 import { accountFrom } from '../settings/account.ts'
 import { deviceNow } from '../train/clock.ts'
 import type { StartOutcome } from '../train/session-model.ts'
@@ -16,6 +20,7 @@ import { WhoopTodayCard } from '../whoop/WhoopTodayCard.tsx'
 import { AdjustScreen } from './AdjustScreen.tsx'
 import { type AgentChange, agentBanner } from './agent-model.ts'
 import { CoverageScreen } from './CoverageScreen.tsx'
+import { GoalsTodayCard } from './GoalsTodayCard.tsx'
 import { homeView, tapChip } from './home-model.ts'
 import { NutritionTodayCard } from './NutritionTodayCard.tsx'
 import { useHomeCtx } from './use-today.ts'
@@ -123,8 +128,17 @@ export function TodayScreen() {
           onPress={() => nav.push(<AdjustScreen />)}
         />
       )}
+      <EffortTodayCard today={ctx.today} />
       <WeighInCard ctx={ctx} />
       <NutritionTodayCard today={ctx.today} />
+      <GoalsTodayCard nowIso={ctx.nowIso} />
+      <RunsTodayCard />
+      <CoachTodayCard />
+      <ListRow
+        title="Cardio"
+        detail="Log a gym machine session, or see your runs, rides and swims"
+        onPress={() => nav.push(<CardioScreen />)}
+      />
       <WhoopTodayCard />
       <Card>
         <Text variant="headline" accessibilityRole="header">

@@ -49,6 +49,7 @@ const workout = {
   endedAt: null,
   name: 'Morning training',
   note: 'Home',
+  rpe: null,
 }
 const set = {
   id: id(7),
@@ -78,6 +79,14 @@ const settingsDefaults = {
   },
   goalWeight: null,
   currentGymId: null,
+  profile: {
+    sex: null,
+    birthYear: null,
+    heightCm: null,
+    maxHr: null,
+    injuryLast12Months: null,
+    restartingRunning: null,
+  },
 }
 const planDefaults = {
   mode: 'none',
@@ -328,6 +337,107 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
     put('gyms', { ...gym, note: 'Opens at 5' }),
   )
   await verify('deleteGym', { id: gym.id }, tombstone('gyms', gym.id))
+  const goal = {
+    id: id(31),
+    kind: 'lose',
+    primary: false,
+    ratePctPerWeek: -0.5,
+    ceilingMiles: null,
+    eventDate: null,
+    name: null,
+    note: null,
+  }
+  await verify('createGoal', goal, put('goals', goal))
+  await verify(
+    'updateGoal',
+    { id: goal.id, patch: { ratePctPerWeek: -0.75 } },
+    put('goals', { ...goal, ratePctPerWeek: -0.75 }),
+  )
+  await verify('deleteGoal', { id: goal.id }, tombstone('goals', goal.id))
+  const cardio = {
+    id: id(32),
+    source: 'gym',
+    externalId: null,
+    sport: 'walk',
+    startedAt: '2026-11-20T18:00:00Z',
+    endedAt: '2026-11-20T18:30:00Z',
+    durationS: 1800,
+    distanceM: null,
+    avgHr: null,
+    maxHr: null,
+    zoneS: null,
+    intensitySource: null,
+    strain: null,
+    machine: 'treadmill',
+    speedKph: 4.8,
+    gradePct: 12,
+    watts: null,
+    level: null,
+    kcal: 303,
+    kcalLowConfidence: true,
+    rpe: null,
+    note: null,
+  }
+  await verify('logCardioSession', cardio, put('cardio_sessions', cardio))
+  await verify(
+    'updateCardioSession',
+    { id: cardio.id, patch: { rpe: 5 } },
+    put('cardio_sessions', { ...cardio, rpe: 5 }),
+  )
+  await verify('deleteCardioSession', { id: cardio.id }, tombstone('cardio_sessions', cardio.id))
+  const week = (index: number, start: string, longKm: number) => ({
+    index,
+    start,
+    phase: 'base',
+    cutback: false,
+    km: longKm * 2,
+    longKm,
+    runs: [
+      { kind: 'long', km: longKm },
+      { kind: 'easy', km: longKm },
+    ],
+    quality: 0,
+    easyShare: 0.8,
+    strength: { min: 2, max: 3 },
+  })
+  const version = {
+    id: id(33),
+    goalId: goal.id,
+    createdAt: '2026-12-01T10:00:00Z',
+    cause: 'created',
+    kind: 'base',
+    eventDate: null,
+    startLongestKm: 10,
+    startWeeklyKm: 20,
+    runsPerWeek: 2,
+    conservative: false,
+    finishOnly: false,
+    flags: [],
+    weeks: [week(0, '2026-11-30', 11), week(1, '2026-12-07', 12.1)],
+  }
+  await verify('createPlanVersion', version, put('plan_versions', version))
+  await verify('deletePlanVersion', { id: version.id }, tombstone('plan_versions', version.id))
+  const proposal = {
+    id: id(60),
+    title: 'Add a push day',
+    why: 'Chest is under its weekly aim.',
+    citation: 'Owner preference',
+    changes: [{ name: 'createRoutine', args: { id: id(61), name: 'Push', note: null } }],
+  }
+  const proposed = {
+    ...proposal,
+    supersedes: null,
+    createdAt: expect.any(String),
+    status: 'pending',
+    version: 1,
+    decidedAt: null,
+  }
+  await verify('proposeChange', proposal, put('proposals', proposed))
+  await verify(
+    'decideProposal',
+    { id: proposal.id, decision: 'decline' },
+    put('proposals', { ...proposed, status: 'declined', decidedAt: expect.any(String) }),
+  )
   await verify('setWeighIn', weighIn, put('weigh_ins', weighIn))
   await verify('removeWeighIn', { day }, tombstone('weigh_ins', weighIn.id), weighIn.id)
   const measurement = {

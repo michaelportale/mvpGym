@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import { CARDIO_MACHINES, CARDIO_SOURCES, CARDIO_SPORTS, INTENSITY_SOURCES } from './cardio.ts'
 import { CATALOGUE } from './catalogue.ts'
 import { EQUIPMENT, type Exercise, MOVEMENT_ROLES, MUSCLES } from './exercise.ts'
+import { BASE_KIND, GOAL_KIND_IDS, goalKind } from './goal-kinds.ts'
 import { MAX_ITEM_SETS, type Routine, type RoutineItem } from './routine.ts'
+import { longRunRuleBreak, PLAN_FLAGS, PLAN_REASONS } from './run-plan.ts'
 import { ruleValue } from './science.ts'
 import type { SetLog, Workout } from './workout.ts'
 
@@ -88,6 +91,28 @@ export const settingsRow = z.strictObject({
    * chosen: with exactly one gym that gym counts as current (`currentGymId` in gyms.ts).
    */
   currentGymId: rowId.nullable().default(null),
+  /**
+   * Step 4b: what onboarding asks, each null until answered. Sex, birth year and height seed the
+   * energy estimate; a measured max heart rate replaces the age formula; an injury in the last 12
+   * months or a restart of running makes progression more conservative.
+   */
+  profile: z
+    .strictObject({
+      sex: z.enum(['female', 'male']).nullable(),
+      birthYear: z.int().min(1900).max(2100).nullable(),
+      heightCm: z.number().min(100).max(250).nullable(),
+      maxHr: z.int().min(100).max(230).nullable(),
+      injuryLast12Months: z.boolean().nullable(),
+      restartingRunning: z.boolean().nullable(),
+    })
+    .default({
+      sex: null,
+      birthYear: null,
+      heightCm: null,
+      maxHr: null,
+      injuryLast12Months: null,
+      restartingRunning: null,
+    }),
 })
 
 export const exerciseInput = z.strictObject({
@@ -208,6 +233,19 @@ export const routineItemRow = routineItemFields
     message: 'A pyramid item is never progressed',
   }) satisfies z.ZodType<RoutineItem & { routineId: string; position: number }>
 
+/** How hard a whole session felt on the CR-10 scale: 0 is rest, 10 is maximal. [E 04#23-26] */
+const sessionRpe = z
+  .number()
+  .min(0)
+  .max(10)
+  .multipleOf(0.5)
+  .nullable()
+  .describe(
+    'Effort for the whole session on the CR-10 scale, 0 (rest) to 10 (maximal) in half ' +
+      'steps; null when not rated. Session load is this times the minutes.',
+  )
+  .default(null)
+
 export const workoutInput = z.strictObject({
   id: rowId,
   routineId: rowId.nullable(),
@@ -215,6 +253,7 @@ export const workoutInput = z.strictObject({
   endedAt: timestamp.nullable(),
   name: name.nullable(),
   note,
+  rpe: sessionRpe,
 })
 
 function inTimeOrder({ startedAt, endedAt }: Pick<Workout, 'startedAt' | 'endedAt'>): boolean {
@@ -268,7 +307,237 @@ export const setRow = z.strictObject({
     .default(null),
 }) satisfies z.ZodType<SetLog & { workoutId: string; position: number }>
 
+/** The goal fields without cross-field rules, for building patch schemas. */
+export const goalFields = z.strictObject({
+  id: rowId,
+  /** A kind from the goal-kind registry (goal-kinds.ts). */
+  kind: z.enum(GOAL_KIND_IDS),
+  /** The one goal the plan is built around; the store keeps at most one live primary goal. */
+  primary: z.boolean().default(false),
+  /** Body kinds: the aimed change in % of body weight per week; negative loses. */
+  ratePctPerWeek: z.number().min(-1).max(1).nullable().default(null),
+  /** Base: the weekly running ceiling in miles, a preference and not a safety limit (D42). */
+  ceilingMiles: z.number().positive().max(BASE_KIND.ceilingMiles.max).nullable().default(null),
+  /** Events: the local day of the race. */
+  eventDate: daySchema.nullable().default(null),
+  name: optionalLabel(80),
+  note: z.string().max(500).nullable().default(null),
+})
+
+/**
+ * Step 4b: a goal. Which fields it carries follows its kind's family: a body goal a rate inside
+ * its kind's range, the base a ceiling, an event a date. A field of another family stays null,
+ * so a number can never be read under the wrong kind.
+ */
+export const goalRow = goalFields.superRefine((goal, ctx) => {
+  const kind = goalKind(goal.kind)
+  if (!kind) return
+  const need = (field: 'ratePctPerWeek' | 'ceilingMiles' | 'eventDate', wanted: boolean) => {
+    if ((goal[field] !== null) === wanted) return
+    ctx.addIssue({
+      code: 'custom',
+      path: [field],
+      message: wanted ? `Required for a ${kind.family} goal` : `Not used by a ${kind.family} goal`,
+    })
+  }
+  need('ratePctPerWeek', kind.family === 'body')
+  need('ceilingMiles', kind.family === 'base')
+  need('eventDate', kind.family === 'event')
+  if (
+    kind.family === 'body' &&
+    goal.ratePctPerWeek !== null &&
+    (goal.ratePctPerWeek < kind.rate.min || goal.ratePctPerWeek > kind.rate.max)
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ratePctPerWeek'],
+      message: `Must be between ${kind.rate.min} and ${kind.rate.max}`,
+    })
+})
+
+const plannedRun = z.strictObject({
+  kind: z.enum(['long', 'easy', 'quality']),
+  km: z.number().positive().max(500),
+})
+const planWeek = z.strictObject({
+  index: nonnegativeInteger.max(200),
+  start: daySchema,
+  phase: z.enum(['base', 'build', 'peak', 'taper']),
+  cutback: z.boolean(),
+  km: z.number().min(0).max(2000),
+  longKm: z.number().positive().max(500),
+  runs: z.array(plannedRun).min(1).max(7),
+  quality: z.union([z.literal(0), z.literal(1)]),
+  easyShare: z.number().min(0).max(1),
+  /** Strength sessions a week; the minimum is never zero, in any phase. [E 03#14-18] */
+  strength: z.strictObject({ min: z.int().min(1).max(7), max: z.int().min(1).max(7) }),
+  race: z.strictObject({ day: daySchema, km: z.number().positive().max(500) }).optional(),
+})
+
+export const planVersionFields = z.strictObject({
+  id: rowId,
+  /** The base or event goal this plans. Not a foreign key: a deleted goal leaves its history. */
+  goalId: rowId,
+  createdAt: timestamp,
+  /** Why this version was made. Named `cause` because `reason` belongs to the mutation envelope. */
+  cause: z.enum(PLAN_REASONS),
+  kind: z.enum(GOAL_KIND_IDS),
+  eventDate: daySchema.nullable().default(null),
+  /** Where the owner was when the plan was made: longest run of 30 days and weekly distance, km. */
+  startLongestKm: z.number().positive().max(500),
+  startWeeklyKm: z.number().positive().max(2000),
+  runsPerWeek: z.int().min(1).max(7),
+  conservative: z.boolean(),
+  /** The too-close choice: the same steps cut short, arriving short of the peak long run. */
+  finishOnly: z.boolean().default(false),
+  flags: z.array(z.enum(PLAN_FLAGS)).max(PLAN_FLAGS.length).default([]),
+  weeks: z.array(planWeek).min(1).max(160),
+})
+
+/**
+ * Step 7c: one version of a running plan, stored as it was made. Versions are never edited:
+ * a new date or a rebuild writes a new one, and the newest per goal is the plan. The 110%
+ * long-run rule is checked here too, so no writer can store a compressed progression.
+ */
+export const planVersionRow = planVersionFields.superRefine((plan, ctx) => {
+  const kind = goalKind(plan.kind)
+  if (kind?.family === 'body')
+    ctx.addIssue({ code: 'custom', path: ['kind'], message: 'Not a running goal' })
+  if ((kind?.family === 'event') !== (plan.eventDate !== null))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['eventDate'],
+      message: 'Required for an event, and only for an event',
+    })
+  plan.weeks.forEach((week, i) => {
+    const before = plan.weeks[i - 1]
+    if (week.index !== i)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['weeks', i, 'index'],
+        message: 'Weeks must be in order',
+      })
+    if (before && Date.parse(week.start) - Date.parse(before.start) !== 7 * 86_400_000)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['weeks', i, 'start'],
+        message: 'Weeks must follow each other',
+      })
+    if (week.strength.min > week.strength.max)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['weeks', i, 'strength'],
+        message: 'Minimum above maximum',
+      })
+  })
+  const broken = longRunRuleBreak(plan.weeks, plan.startLongestKm)
+  if (broken)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['weeks', broken.week, 'runs'],
+      message: `A ${broken.km} km run is over 110% of the longest run of the prior 30 days`,
+    })
+})
+
+export const PROPOSAL_STATUSES = ['pending', 'approved', 'declined', 'superseded'] as const
+
+/** One change of a proposal: a normal mutation by name with its arguments. */
+export const proposedChange = z.strictObject({
+  name: z.string().min(1).max(60),
+  args: z.record(z.string(), z.unknown()),
+})
+
+/** What a caller supplies to propose a change; the store adds time, status and version. */
+export const proposalInput = z.strictObject({
+  id: rowId,
+  title: name.max(120),
+  /** Why the change is proposed. Named `why` because `reason` belongs to the mutation envelope. */
+  why: z.string().regex(/\S/).max(1000),
+  /** The rule or source behind it, in words the owner can check. */
+  citation: z.string().regex(/\S/).max(500),
+  changes: z.array(proposedChange).min(1).max(20),
+  /** A pending proposal this one replaces. */
+  supersedes: rowId.nullable().default(null),
+})
+
+/**
+ * Step 8b: a proposed change waiting for the owner (D35). Nothing in it is applied until the
+ * owner approves; then every change runs through its normal mutation in one transaction.
+ * Declining applies nothing, and nothing is ever applied and then reverted.
+ */
+export const proposalRow = proposalInput.extend({
+  createdAt: timestamp,
+  status: z.enum(PROPOSAL_STATUSES).default('pending'),
+  version: z.int().min(1).max(10_000).default(1),
+  decidedAt: timestamp.nullable().default(null),
+})
+
 /** Step 3b: a place the owner trains. Stations belong to one, or to none (any gym). */
+const heartRate = z.int().min(20).max(250).nullable().default(null)
+const MACHINE_SETTINGS = ['speedKph', 'gradePct', 'watts', 'level'] as const
+
+export const cardioSessionFields = z.strictObject({
+  id: rowId,
+  source: z.enum(CARDIO_SOURCES),
+  /** Health: the workout's UUID in Apple Health. With `source` it is the dedupe key. */
+  externalId: z.string().min(1).max(64).nullable().default(null),
+  sport: z.enum(CARDIO_SPORTS),
+  startedAt: timestamp,
+  endedAt: timestamp,
+  /** Moving time in seconds; never more than start to end. */
+  durationS: positiveInteger.max(172_800),
+  distanceM: z.number().positive().max(1_000_000).nullable().default(null),
+  avgHr: heartRate,
+  maxHr: heartRate,
+  /** Seconds in zones 0 to 5 (cardio.ts ZONE_FLOORS, shares of max heart rate). */
+  zoneS: z.array(nonnegativeInteger.max(172_800)).length(6).nullable().default(null),
+  /** Where avgHr, maxHr, zoneS and strain came from; null means no intensity data. */
+  intensitySource: z.enum(INTENSITY_SOURCES).nullable().default(null),
+  /** The wearable's own 0 to 21 strain score, kept as reported. */
+  strain: z.number().min(0).max(21).nullable().default(null),
+  /** Gym cardio: the machine and the settings entered on it. */
+  machine: z.enum(CARDIO_MACHINES).nullable().default(null),
+  speedKph: z.number().positive().max(40).nullable().default(null),
+  gradePct: z.number().min(0).max(40).nullable().default(null),
+  watts: z.number().min(0).max(2000).nullable().default(null),
+  level: z.number().min(0).max(100).nullable().default(null),
+  /** Net calories from the ACSM equations; never a machine's or a wearable's figure. */
+  kcal: z.number().min(0).max(20_000).nullable().default(null),
+  kcalLowConfidence: z.boolean().default(false),
+  rpe: sessionRpe,
+  note: z.string().max(500).nullable().default(null),
+})
+
+/** Milliseconds a session's moving time may exceed start-to-end (clock rounding). */
+const DURATION_SLACK_MS = 1000
+
+/**
+ * Step 5a: one cardio session. A field means one thing whatever the source: the Health id only
+ * on a Health import, machine settings only on a gym session, strain only from the wearable.
+ */
+export const cardioSessionRow = cardioSessionFields.superRefine((session, ctx) => {
+  const issue = (path: string, message: string) =>
+    ctx.addIssue({ code: 'custom', path: [path], message })
+  const elapsed = Date.parse(session.endedAt) - Date.parse(session.startedAt)
+  if (!(elapsed > 0)) issue('endedAt', 'Must be after startedAt')
+  else if (session.durationS * 1000 > elapsed + DURATION_SLACK_MS)
+    issue('durationS', 'Must not exceed the time from start to end')
+  if ((session.externalId !== null) !== (session.source === 'health'))
+    issue('externalId', 'Required for a Health session and for nothing else')
+  if ((session.machine !== null) !== (session.source === 'gym'))
+    issue('machine', 'Required for a gym session and for nothing else')
+  if (session.machine === null)
+    for (const field of MACHINE_SETTINGS)
+      if (session[field] !== null) issue(field, 'Only a machine session has settings')
+  if (
+    session.intensitySource === null &&
+    (session.zoneS !== null || session.avgHr !== null || session.maxHr !== null)
+  )
+    issue('intensitySource', 'Heart-rate data needs its source')
+  if (session.strain !== null && session.intensitySource !== 'whoop')
+    issue('strain', 'Strain comes only from the wearable')
+})
+
 export const gymRow = z.strictObject({
   id: rowId,
   name: label(80),

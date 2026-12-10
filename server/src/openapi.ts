@@ -1,5 +1,6 @@
 import {
   ARCHIVE_TABLES,
+  CARDIO_INTENSITY_FIELDS,
   FIELD_SCOPES,
   MAX_REASON_LENGTH,
   SYNCED_TABLES,
@@ -60,9 +61,10 @@ type ErrorStatus = keyof typeof errorDescriptions
 const ERROR_CODES =
   'A stable code. A mutation can be refused with 400 invalid_input, invalid_json, ' +
   'unknown_mutation or invalid_parent (a drop or burst set without a live parent set of the ' +
-  'same workout and exercise); 404 row_not_found; 409 id_taken, in_use, mutation_conflict or ' +
+  'same workout and exercise); 404 row_not_found; 409 id_taken, in_use, mutation_conflict, ' +
   'duplicate_name (a live supplement already has that name, ignoring case and surrounding ' +
-  'spaces); or 413 payload_too_large'
+  'spaces) or goal_exists (a live body-composition or base goal already exists; edit it ' +
+  'instead); or 413 payload_too_large'
 const jsonErrors = [400, 413, 415] as const
 const writeErrors = [...jsonErrors, 401, 403, 404, 409] as const
 const noStore = { 'Cache-Control': { schema: { type: 'string', const: 'no-store' } } } as const
@@ -136,7 +138,11 @@ function mutationDescription(name: string, scope: string): string {
   const fields = Object.entries(FIELD_SCOPES[name] ?? {}).map(
     ([field, fieldScope]) => ` A patch that changes \`${field}\` also needs \`${fieldScope}\`.`,
   )
-  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}`
+  const ownerOnly =
+    name === 'logCardioSession' || name === 'updateCardioSession'
+      ? ` The heart-rate fields (${CARDIO_INTENSITY_FIELDS.join(', ')}) can be written only from the owner's own session; an agent token reads them as null.`
+      : ''
+  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}${ownerOnly}`
 }
 
 function stringLiteral(name: string): Schema {
@@ -160,6 +166,10 @@ export function openApi(passkeysEnabled: boolean) {
     plan: 'PlanRow',
     stations: 'StationRow',
     gyms: 'GymRow',
+    goals: 'GoalRow',
+    cardio_sessions: 'CardioSessionRow',
+    plan_versions: 'PlanVersionRow',
+    proposals: 'ProposalRow',
     weigh_ins: 'WeighInRow',
     measurements: 'MeasurementRow',
     nutrition_days: 'NutritionDayRow',
@@ -700,6 +710,16 @@ export function openApi(passkeysEnabled: boolean) {
     anyOf: [{ type: 'number' }, { type: 'null' }],
     description: `${description}; null when WHOOP has none, never 0 for missing`,
   })
+  const dayParameters = ['from', 'to'].map((name) => ({
+    name,
+    in: 'query' as const,
+    required: true,
+    schema: {
+      ...string,
+      format: 'date',
+      description: `YYYY-MM-DD; at most ${MAX_DAYS} days from \`from\` to \`to\``,
+    },
+  }))
   paths['/v1/whoop/days'] = {
     get: {
       ...operation(
@@ -725,16 +745,43 @@ export function openApi(passkeysEnabled: boolean) {
         { errors: [400, ...whoopErrors, 409, 502] },
       ),
       description: whoopOnly,
-      parameters: ['from', 'to'].map((name) => ({
-        name,
-        in: 'query' as const,
-        required: true,
-        schema: {
-          ...string,
-          format: 'date',
-          description: `YYYY-MM-DD; at most ${MAX_DAYS} days from \`from\` to \`to\``,
-        },
-      })),
+      parameters: dayParameters,
+    },
+  }
+
+  paths['/v1/whoop/workouts'] = {
+    get: {
+      ...operation(
+        'listWhoopWorkouts',
+        response(
+          'Scored workouts from the day before `from` to the day after `to`, oldest first. ' +
+            'Fetched from WHOOP on each call and not stored',
+          object({
+            workouts: {
+              type: 'array',
+              items: object({
+                sport: { ...string, description: "WHOOP's sport name, as reported" },
+                start: { ...string, format: 'date-time' },
+                end: { ...string, format: 'date-time' },
+                strain: metric('Workout strain, 0 to 21'),
+                avgHr: metric('Average heart rate, beats per minute'),
+                maxHr: metric('Max heart rate, beats per minute'),
+                zoneS: {
+                  anyOf: [
+                    { type: 'array', items: { type: 'integer' }, minItems: 6, maxItems: 6 },
+                    { type: 'null' },
+                  ],
+                  description: 'Seconds in zones 0 to 5; null unless WHOOP reported all six',
+                },
+              }),
+            },
+          }),
+        ),
+        // 409 whoop_not_connected; 502 whoop_unavailable.
+        { errors: [400, ...whoopErrors, 409, 502] },
+      ),
+      description: whoopOnly,
+      parameters: dayParameters,
     },
   }
 

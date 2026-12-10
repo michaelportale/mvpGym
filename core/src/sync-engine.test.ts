@@ -21,6 +21,7 @@ const workoutArgs = {
   endedAt: null,
   name: null,
   note: null,
+  rpe: null,
 }
 const setArgs = (n: number, position = n) => ({
   id: id(n),

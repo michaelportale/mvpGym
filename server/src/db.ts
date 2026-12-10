@@ -279,7 +279,51 @@ function migrateToV6(db: DatabaseSync): void {
   }
 }
 
-const MIGRATIONS = [migrateToV1, migrateToV2, migrateToV3, migrateToV4, migrateToV5, migrateToV6]
+/**
+ * Contract v8 (step 4b): goals. Only the table is new; the settings' `profile` lives in the JSON
+ * body and reads as unanswered where absent. No row is written and nothing enters the change
+ * feed, so the upgrade is invisible to devices until a goal is made.
+ */
+function migrateToV7(db: DatabaseSync): void {
+  db.exec(trainingTable('goals'))
+}
+
+/**
+ * Contract v9 (step 5a): cardio sessions. Only the table is new. No row is written and nothing
+ * enters the change feed, so the upgrade is invisible to devices until a session is logged.
+ */
+function migrateToV8(db: DatabaseSync): void {
+  db.exec(trainingTable('cardio_sessions'))
+}
+
+/**
+ * Contract v11 (step 7c): plan versions. Only the table is new. No row is written and nothing
+ * enters the change feed, so the upgrade is invisible to devices until a plan is made.
+ */
+function migrateToV9(db: DatabaseSync): void {
+  db.exec(trainingTable('plan_versions'))
+}
+
+/**
+ * Contract v12 (step 8b, D35): coach proposals. Only the table is new. No row is written and
+ * nothing enters the change feed, so the upgrade is invisible to devices until one is proposed.
+ */
+function migrateToV10(db: DatabaseSync): void {
+  db.exec(trainingTable('proposals'))
+}
+
+const MIGRATIONS = [
+  migrateToV1,
+  migrateToV2,
+  migrateToV3,
+  migrateToV4,
+  migrateToV5,
+  migrateToV6,
+  migrateToV7,
+  migrateToV8,
+  migrateToV9,
+  migrateToV10,
+]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** Upgrade step by step to `target` (tests stop early to seed an older schema). */

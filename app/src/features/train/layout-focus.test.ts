@@ -52,9 +52,30 @@ const ids = (s: Session & { workoutId: string }, exerciseId: string) =>
 describe('device training settings (S16, S19)', () => {
   it('steppers show by default and can be hidden on this phone', () => {
     const store = createSessionStore(nodeSqlDb(':memory:'))
-    expect(store.prefs()).toEqual({ showSteppers: true, sessionView: 'list' })
+    expect(store.prefs()).toEqual({ showSteppers: true, sessionView: 'list', voice: false })
     store.setPrefs({ showSteppers: false })
-    expect(store.prefs()).toEqual({ showSteppers: false, sessionView: 'list' })
+    expect(store.prefs()).toEqual({ showSteppers: false, sessionView: 'list', voice: false })
+  })
+
+  it('voice is off until turned on, and only how each use ended is counted (step 9c)', () => {
+    const db = nodeSqlDb(':memory:')
+    const store = createSessionStore(db)
+    expect(store.voiceCounts()).toEqual({ exact: 0, 'one-fix': 0, 'many-fixes': 0, rejected: 0 })
+    store.setPrefs({ voice: true })
+    expect(store.prefs().voice).toBe(true)
+    store.countVoice('exact')
+    store.countVoice('exact')
+    store.countVoice('rejected')
+    // The counts survive a restart: they live in the phone's own database.
+    expect(createSessionStore(db).voiceCounts()).toEqual({
+      exact: 2,
+      'one-fix': 0,
+      'many-fixes': 0,
+      rejected: 1,
+    })
+    store.resetVoiceCounts()
+    expect(store.voiceCounts()).toEqual({ exact: 0, 'one-fix': 0, 'many-fixes': 0, rejected: 0 })
+    expect(store.prefs().voice).toBe(true)
   })
 
   it("the session's view choice does not change the saved default", () => {

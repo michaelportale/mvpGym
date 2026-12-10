@@ -15,6 +15,9 @@ import {
   TextField,
   useLatest,
 } from '../../ui/index.ts'
+import { GoalsScreen } from '../goals/GoalsScreen.tsx'
+import { RunPlanScreen, useRunCtx } from '../running/RunPlanScreen.tsx'
+import { runningRows } from '../running/run-plan-model.ts'
 import { newRowId, useStartSession } from '../train/use-train.ts'
 import { CustomExercisesScreen } from './CustomExercisesScreen.tsx'
 import {
@@ -43,6 +46,7 @@ export function PlanScreen() {
   const routines = planRoutines(view)
   const schedule = scheduleView(view, scheduleCtx())
   const held = heldPlanEdits(host.engine)
+  const running = runningRows(view, useRunCtx())
 
   function create() {
     const typed = latestName()
@@ -106,6 +110,27 @@ export function PlanScreen() {
           accessibilityHint="Opens the schedule"
           onPress={() => nav.push(<ScheduleScreen />)}
         />
+      </Card>
+      <Card>
+        <Text variant="headline" accessibilityRole="header">
+          Running
+        </Text>
+        {running.length === 0 && (
+          <ListRow
+            title="Plan your running"
+            detail="Add a running base or an event goal first"
+            onPress={() => nav.push(<GoalsScreen />)}
+          />
+        )}
+        {running.map((row) => (
+          <ListRow
+            key={row.goalId}
+            title={row.title}
+            detail={row.detail}
+            accessibilityHint="Opens the running plan"
+            onPress={() => nav.push(<RunPlanScreen goalId={row.goalId} />)}
+          />
+        ))}
       </Card>
       <Card>
         <Text variant="headline" accessibilityRole="header">

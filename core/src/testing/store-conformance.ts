@@ -90,6 +90,14 @@ const settingsDefaults = {
   },
   goalWeight: null,
   currentGymId: null,
+  profile: {
+    sex: null,
+    birthYear: null,
+    heightCm: null,
+    maxHr: null,
+    injuryLast12Months: null,
+    restartingRunning: null,
+  },
 }
 
 /** Runs the shared training-mutation scenarios against any `TrainingTx` implementation. */
@@ -403,6 +411,108 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(codeOf('updateSet', { id: id(5), patch: { reps: 6 } })).toBe('ok')
       expect(codeOf('logSet', { ...setLog(6, 4), stationId: id(1) })).toBe('row_not_found')
       expect(codeOf('addRoutineItem', { ...item(7, 2), stationId: id(99) })).toBe('row_not_found')
+    })
+
+    it('imports a Health cardio session once, even after it was deleted here', () => {
+      const { run, codeOf, list } = setup()
+      const session = (n: number, extra: Record<string, unknown> = {}) => ({
+        id: id(n),
+        source: 'health',
+        externalId: `health-${n}`,
+        sport: 'run',
+        startedAt: '2026-11-29T07:00:00Z',
+        endedAt: '2026-11-29T07:40:00Z',
+        durationS: 2400,
+        distanceM: 8000,
+        ...extra,
+      })
+      run('logCardioSession', session(1))
+      expect(list('cardio_sessions')).toHaveLength(1)
+      // The same workout from a second device, or a second import, is the same row.
+      expect(codeOf('logCardioSession', session(1, { distanceM: 9000 }))).toBe('ok')
+      expect(list('cardio_sessions')[0]?.distanceM).toBe(8000)
+      run('updateCardioSession', { id: id(1), patch: { rpe: 4, note: 'Easy' } })
+      expect(list('cardio_sessions')[0]).toMatchObject({ rpe: 4, note: 'Easy', distanceM: 8000 })
+      // The identity of a session cannot be patched.
+      expect(() => run('updateCardioSession', { id: id(1), patch: { source: 'manual' } })).toThrow(
+        ZodError,
+      )
+      // A patch must leave a valid row.
+      expect(() => run('updateCardioSession', { id: id(1), patch: { durationS: 9999 } })).toThrow(
+        ZodError,
+      )
+      // Deleted here, it stays deleted: the next import does not bring it back.
+      run('deleteCardioSession', { id: id(1) })
+      expect(codeOf('logCardioSession', session(1))).toBe('ok')
+      expect(list('cardio_sessions')).toEqual([])
+      // A session typed in or logged on a machine is an ordinary create.
+      const manual = { ...session(2), source: 'manual', externalId: null }
+      run('logCardioSession', manual)
+      expect(codeOf('logCardioSession', manual)).toBe('id_taken')
+      expect(
+        codeOf(
+          'logCardioSession',
+          session(3, { startedAt: '2999-01-01T00:00:00Z', endedAt: '2999-01-01T00:40:00Z' }),
+        ),
+      ).toBe('invalid_input')
+    })
+
+    it('keeps one body goal, one base goal and one primary goal; events are free', () => {
+      const { run, codeOf, list } = setup()
+      const goal = (n: number, kind: string, extra: Record<string, unknown> = {}) => ({
+        id: id(n),
+        kind,
+        ...extra,
+      })
+      run('createGoal', goal(1, 'lose', { ratePctPerWeek: -0.5 }))
+      expect(list('goals')).toEqual([
+        {
+          id: id(1),
+          kind: 'lose',
+          primary: false,
+          ratePctPerWeek: -0.5,
+          ceilingMiles: null,
+          eventDate: null,
+          name: null,
+          note: null,
+        },
+      ])
+      // A second body goal of any kind is refused; the first is edited instead.
+      expect(codeOf('createGoal', goal(2, 'gain', { ratePctPerWeek: 0.25 }))).toBe('goal_exists')
+      run('updateGoal', { id: id(1), patch: { kind: 'gain', ratePctPerWeek: 0.25 } })
+      expect(list('goals')[0]?.kind).toBe('gain')
+      run('createGoal', goal(3, 'base', { ceilingMiles: 25 }))
+      expect(codeOf('createGoal', goal(4, 'base', { ceilingMiles: 30 }))).toBe('goal_exists')
+      run(
+        'createGoal',
+        goal(5, 'marathon', { eventDate: '2027-04-18', name: 'Spring marathon', primary: true }),
+      )
+      run('createGoal', goal(6, '10k', { eventDate: '2027-02-07' }))
+      const primary = () =>
+        list('goals')
+          .filter((row) => row.primary === true)
+          .map((row) => row.id)
+      expect(primary()).toEqual([id(5)])
+      // Making another goal primary demotes the one that was.
+      run('updateGoal', { id: id(1), patch: { primary: true } })
+      expect(primary()).toEqual([id(1)])
+      run('createGoal', goal(7, 'half', { eventDate: '2027-03-01', primary: true }))
+      expect(primary()).toEqual([id(7)])
+      // An edit that leaves the primary flag alone demotes nothing.
+      run('updateGoal', { id: id(6), patch: { name: 'Winter 10K' } })
+      expect(primary()).toEqual([id(7)])
+      // An event cannot become a second body goal by an edit.
+      expect(
+        codeOf('updateGoal', {
+          id: id(6),
+          patch: { kind: 'lose', eventDate: null, ratePctPerWeek: -0.5 },
+        }),
+      ).toBe('goal_exists')
+      // A deleted body goal frees the slot.
+      run('deleteGoal', { id: id(1) })
+      expect(codeOf('createGoal', goal(8, 'maintain', { ratePctPerWeek: 0 }))).toBe('ok')
+      // Goals 3, 5, 6, 7 and 8 remain.
+      expect(list('goals')).toHaveLength(5)
     })
 
     it("links stations and the current gym only to live gyms, and frees a deleted gym's stations", () => {

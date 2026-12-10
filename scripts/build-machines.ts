@@ -1,7 +1,8 @@
 // Converts the machine research sheet into core/src/machine-catalogue.json (`npm run machines`).
-// The sheet is working research kept outside git (.work/); the JSON is the committed result and
-// is never edited by hand. Pulley ratios, stack sizes, start resistance and source links stay in
-// the sheet: nothing in the app reads them yet.
+// The sheet (scripts/data/07-machines.csv) is committed source data: makers, models and the
+// manufacturers' own pages, nothing personal. The JSON is the generated result and is never
+// edited by hand. Pulley ratios, stack sizes, start resistance and source links stay in the
+// sheet: nothing in the app reads them yet.
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { parseCsvRows } from '../core/src/import/csv.ts'
@@ -12,7 +13,7 @@ import type {
   MachineModel,
 } from '../core/src/machine-catalogue.ts'
 
-const SOURCE = new URL('../.work/research/07-machines.csv', import.meta.url)
+const SOURCE = new URL('./data/07-machines.csv', import.meta.url)
 const SOURCE_SHA256 = '821e6a75bab462809a893db2d8586c9ff0b6577017ad4b0a7c1f50837a0ed3f8'
 const EXPECTED_COUNT = 447
 const OUTPUT = new URL('../core/src/machine-catalogue.json', import.meta.url)

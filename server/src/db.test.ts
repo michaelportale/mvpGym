@@ -2,7 +2,18 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { assembleWorkouts, gymRow, planRow, settingsRow, stationRow } from '@gym-next/core'
+import {
+  assembleWorkouts,
+  cardioSessionRow,
+  goalRow,
+  gymRow,
+  planRow,
+  planRuns,
+  planVersionRow,
+  proposalRow,
+  settingsRow,
+  stationRow,
+} from '@gym-next/core'
 import { afterEach, expect, it } from 'vitest'
 import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
 import { pullChanges, pushMutations } from './sync.ts'
@@ -411,8 +422,7 @@ it('migration v5 to v6 gives a user with stations one gym and points their live 
   const actor = (n: number) => ({ kind: 'session' as const, userId: uid(n), sessionHash: 'test' })
   const db = openDatabase(file)
   try {
-    expect(SCHEMA_VERSION).toBe(6)
-    expect(schemaVersion(db)).toBe(6)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(db.prepare('SELECT count(*) AS n FROM sets').get()?.n).toBe(rowsBefore)
 
@@ -474,9 +484,305 @@ it('migration v5 to v6 creates no gym and no change for a database without stati
 
   const db = openDatabase(file)
   try {
-    expect(schemaVersion(db)).toBe(6)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('SELECT count(*) AS n FROM gyms').get()?.n).toBe(0)
     expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+const TABLE_COUNTS = ['users', 'workouts', 'sets', 'stations', 'gyms', 'changes', 'mutations']
+const counts = (db: DatabaseSync) =>
+  TABLE_COUNTS.map((table) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n)
+
+it('migration v6 to v7 adds an empty goals table and touches nothing else on a populated database', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const v6 = new DatabaseSync(file)
+  v6.exec('PRAGMA foreign_keys = ON')
+  transaction(v6, () => migrate(v6, 6))
+  expect(schemaVersion(v6)).toBe(6)
+  const before = counts(v6)
+  const bodies = v6.prepare('SELECT body FROM stations ORDER BY id').all()
+  v6.close()
+
+  const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
+    expect(db.prepare('SELECT count(*) AS n FROM goals').get()?.n).toBe(0)
+    // No row and no change-feed entry is added or altered, so no device re-pulls anything.
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('SELECT body FROM stations ORDER BY id').all()).toEqual(bodies)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    // The new table takes a goal, owner-scoped like every other.
+    const goal = { id: uid(40), kind: 'base', ceilingMiles: 25 }
+    pushMutations(db, actor, [{ id: uid(41), name: 'createGoal', args: goal }])
+    const stored = db.prepare('SELECT owner_id, body, deleted_at FROM goals').all()
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toMatchObject({ owner_id: uid(1), deleted_at: null })
+    expect(goalRow.parse(JSON.parse(String(stored[0]?.body)))).toMatchObject(goal)
+    const other = { kind: 'session' as const, userId: uid(2), sessionHash: 'test' }
+    expect(pullChanges(db, other, 0, 250).changes.filter((c) => c.table === 'goals')).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v6 to v7 adds an empty goals table to a database with no training data', () => {
+  const file = path()
+  seedV1(file)
+  const v6 = new DatabaseSync(file)
+  v6.exec('PRAGMA foreign_keys = ON')
+  transaction(v6, () => migrate(v6, 6))
+  const before = counts(v6)
+  v6.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
+    expect(db.prepare('SELECT count(*) AS n FROM goals').get()?.n).toBe(0)
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v7 to v8 adds an empty cardio table and touches nothing else on a populated database', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+  const v7 = new DatabaseSync(file)
+  v7.exec('PRAGMA foreign_keys = ON')
+  transaction(v7, () => migrate(v7, 7))
+  expect(schemaVersion(v7)).toBe(7)
+  // A goal made at v7 must come through untouched.
+  const goal = { id: uid(40), kind: 'base', ceilingMiles: 25 }
+  pushMutations(v7, actor, [{ id: uid(41), name: 'createGoal', args: goal }])
+  const before = counts(v7)
+  const goals = v7.prepare('SELECT body FROM goals ORDER BY id').all()
+  const cursor = Number(v7.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)
+  v7.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
+    expect(db.prepare('SELECT count(*) AS n FROM cardio_sessions').get()?.n).toBe(0)
+    // No row and no change-feed entry is added or altered, so no device re-pulls anything.
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('SELECT body FROM goals ORDER BY id').all()).toEqual(goals)
+    expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    // The new table takes a session, owner-scoped like every other.
+    const session = {
+      id: uid(42),
+      source: 'manual',
+      sport: 'run',
+      startedAt: '2026-12-01T07:00:00Z',
+      endedAt: '2026-12-01T07:40:00Z',
+      durationS: 2400,
+      distanceM: 8000,
+    }
+    pushMutations(db, actor, [{ id: uid(43), name: 'logCardioSession', args: session }])
+    const stored = db.prepare('SELECT owner_id, body, deleted_at FROM cardio_sessions').all()
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toMatchObject({ owner_id: uid(1), deleted_at: null })
+    expect(cardioSessionRow.parse(JSON.parse(String(stored[0]?.body)))).toMatchObject(session)
+    const other = { kind: 'session' as const, userId: uid(2), sessionHash: 'test' }
+    expect(
+      pullChanges(db, other, 0, 250).changes.filter((c) => c.table === 'cardio_sessions'),
+    ).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v7 to v8 adds an empty cardio table to a database with no training data', () => {
+  const file = path()
+  seedV1(file)
+  const v7 = new DatabaseSync(file)
+  v7.exec('PRAGMA foreign_keys = ON')
+  transaction(v7, () => migrate(v7, 7))
+  const before = counts(v7)
+  v7.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
+    expect(db.prepare('SELECT count(*) AS n FROM cardio_sessions').get()?.n).toBe(0)
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v8 to v9 adds an empty plan versions table and touches nothing else on a populated database', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+  const v8 = new DatabaseSync(file)
+  v8.exec('PRAGMA foreign_keys = ON')
+  transaction(v8, () => migrate(v8, 8))
+  expect(schemaVersion(v8)).toBe(8)
+  // A goal made at v8 must come through untouched.
+  const goal = { id: uid(40), kind: 'base', ceilingMiles: 25 }
+  pushMutations(v8, actor, [{ id: uid(41), name: 'createGoal', args: goal }])
+  const before = counts(v8)
+  const goals = v8.prepare('SELECT body FROM goals ORDER BY id').all()
+  const cursor = Number(v8.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)
+  v8.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
+    expect(db.prepare('SELECT count(*) AS n FROM plan_versions').get()?.n).toBe(0)
+    // No row and no change-feed entry is added or altered, so no device re-pulls anything.
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('SELECT body FROM goals ORDER BY id').all()).toEqual(goals)
+    expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    // The new table takes a plan version, owner-scoped like every other.
+    const planned = planRuns({
+      today: '2026-12-09',
+      weekStart: 'monday',
+      goal: { kind: 'base', ceilingKm: 40 },
+      longestKm: 10,
+      weeklyKm: 20,
+      runsPerWeek: 3,
+      conservative: false,
+    })
+    if (planned.status !== 'planned') throw new Error('expected a plan')
+    const version = {
+      id: uid(42),
+      goalId: goal.id,
+      createdAt: '2026-12-09T10:00:00Z',
+      cause: 'created',
+      kind: 'base',
+      startLongestKm: 10,
+      startWeeklyKm: 20,
+      runsPerWeek: 3,
+      conservative: false,
+      flags: planned.flags,
+      weeks: planned.weeks,
+    }
+    pushMutations(db, actor, [{ id: uid(43), name: 'createPlanVersion', args: version }])
+    const stored = db.prepare('SELECT owner_id, body, deleted_at FROM plan_versions').all()
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toMatchObject({ owner_id: uid(1), deleted_at: null })
+    expect(planVersionRow.parse(JSON.parse(String(stored[0]?.body)))).toMatchObject(version)
+    const other = { kind: 'session' as const, userId: uid(2), sessionHash: 'test' }
+    expect(
+      pullChanges(db, other, 0, 250).changes.filter((c) => c.table === 'plan_versions'),
+    ).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v8 to v9 adds an empty plan versions table to a database with no training data', () => {
+  const file = path()
+  seedV1(file)
+  const v8 = new DatabaseSync(file)
+  v8.exec('PRAGMA foreign_keys = ON')
+  transaction(v8, () => migrate(v8, 8))
+  const before = counts(v8)
+  v8.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
+    expect(db.prepare('SELECT count(*) AS n FROM plan_versions').get()?.n).toBe(0)
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v9 to v10 adds an empty proposals table and touches nothing else on a populated database', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+  const v9 = new DatabaseSync(file)
+  v9.exec('PRAGMA foreign_keys = ON')
+  transaction(v9, () => migrate(v9, 9))
+  expect(schemaVersion(v9)).toBe(9)
+  // A goal made at v9 must come through untouched.
+  const goal = { id: uid(40), kind: 'base', ceilingMiles: 25 }
+  pushMutations(v9, actor, [{ id: uid(41), name: 'createGoal', args: goal }])
+  const before = counts(v9)
+  const goals = v9.prepare('SELECT body FROM goals ORDER BY id').all()
+  const cursor = Number(v9.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)
+  v9.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(SCHEMA_VERSION).toBe(10)
+    expect(schemaVersion(db)).toBe(10)
+    expect(db.prepare('SELECT count(*) AS n FROM proposals').get()?.n).toBe(0)
+    // No row and no change-feed entry is added or altered, so no device re-pulls anything.
+    expect(counts(db)).toEqual(before)
+    expect(db.prepare('SELECT body FROM goals ORDER BY id').all()).toEqual(goals)
+    expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+    // The new table takes a proposal, owner-scoped like every other; approving applies it.
+    const change = { name: 'updateGoal', args: { id: goal.id, patch: { ceilingMiles: 20 } } }
+    const proposed = {
+      id: uid(42),
+      title: 'Lower the ceiling',
+      why: 'Two heavy weeks in a row.',
+      citation: 'Owner preference',
+      changes: [change],
+    }
+    pushMutations(db, actor, [{ id: uid(43), name: 'proposeChange', args: proposed }])
+    const stored = db.prepare('SELECT owner_id, body, deleted_at FROM proposals').all()
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toMatchObject({ owner_id: uid(1), deleted_at: null })
+    expect(proposalRow.parse(JSON.parse(String(stored[0]?.body)))).toMatchObject({
+      ...proposed,
+      status: 'pending',
+      version: 1,
+    })
+    expect(JSON.parse(String(db.prepare('SELECT body FROM goals').get()?.body)).ceilingMiles).toBe(
+      25,
+    )
+    pushMutations(db, actor, [
+      { id: uid(44), name: 'decideProposal', args: { id: uid(42), decision: 'approve' } },
+    ])
+    expect(JSON.parse(String(db.prepare('SELECT body FROM goals').get()?.body)).ceilingMiles).toBe(
+      20,
+    )
+    const other = { kind: 'session' as const, userId: uid(2), sessionHash: 'test' }
+    expect(pullChanges(db, other, 0, 250).changes.filter((c) => c.table === 'proposals')).toEqual(
+      [],
+    )
+  } finally {
+    db.close()
+  }
+})
+
+it('migration v9 to v10 adds an empty proposals table to a database with no training data', () => {
+  const file = path()
+  seedV1(file)
+  const v9 = new DatabaseSync(file)
+  v9.exec('PRAGMA foreign_keys = ON')
+  transaction(v9, () => migrate(v9, 9))
+  const before = counts(v9)
+  v9.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(10)
+    expect(db.prepare('SELECT count(*) AS n FROM proposals').get()?.n).toBe(0)
+    expect(counts(db)).toEqual(before)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   } finally {
     db.close()

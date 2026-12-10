@@ -52,4 +52,18 @@ describe('app config (D30)', () => {
   it('refuses an app.json without a bundle ID', () => {
     expect(() => variantConfig({ name: 'x', slug: 'x' }, 'production')).toThrow(/bundleIdentifier/)
   })
+
+  it('keeps the microphone text that voice needs (step 9b)', () => {
+    const plugins = (appJson.expo.plugins ?? []) as unknown[]
+    const options = (name: string) =>
+      (
+        plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === name) as
+          | [string, Record<string, unknown>]
+          | undefined
+      )?.[1]
+    expect(options('expo-speech-recognition')?.microphonePermission).toMatch(/stays on this phone/)
+    // The image picker deletes the text when its own option is `false`, after every other
+    // plugin has set it; iOS then ends the app the moment the microphone is asked for.
+    expect(options('expo-image-picker')?.microphonePermission).not.toBe(false)
+  })
 })

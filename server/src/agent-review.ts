@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import {
   createTrainingTx,
+  goalFamily,
   type RowBackend,
   rejectionOf,
   SYNCED_TABLES,
@@ -87,7 +88,8 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
   /**
    * A row coming back live must not point at a row deleted since: a routine item needs a live
    * exercise and station, a drop or burst a live parent set (history keeps archived links), a
-   * station a live gym, and a supplement a name no live supplement has taken since.
+   * station a live gym, a supplement a name no live supplement has taken since, and a goal a
+   * family slot (body, base) and a primary flag no live goal has taken since.
    */
   function assertLinksLive(
     backend: RowBackend,
@@ -106,6 +108,19 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
     }
     if (table === 'sets') live('sets', row.parentId)
     if (table === 'stations') live('gyms', row.gymId)
+    // A goal coming back must not double a body or base goal made since, nor the primary flag.
+    if (table === 'goals') {
+      const family = goalFamily(row)
+      const clash = backend
+        .list('goals')
+        .find(
+          (other) =>
+            other.id !== row.id &&
+            ((family !== 'event' && goalFamily(other) === family) ||
+              (row.primary === true && other.primary === true)),
+        )
+      if (clash) throw conflict('goals', clash.id)
+    }
     // A supplement coming back must not share its name with one added since.
     if (table === 'supplements') {
       const key = supplementNameKey(row.name)

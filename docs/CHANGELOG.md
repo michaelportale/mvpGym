@@ -2,6 +2,169 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Pre-merge review fixes
+
+An outside reviewer read the parts of the branch that had only had the author's review (steps 6, 9 and 10, the simulator fixes) and the v7 to v10 migrations as one chain.
+
+- Agents: `deleteCardioSession` needed only `workouts:write`, so a token without `workouts:delete` could delete cardio sessions, heart rate included. It now needs `workouts:delete`, like `deleteWorkout` and `deleteSet`; the MCP tool list and the app's permission label follow.
+- Voice: a fill that was heard and then dropped (editor closed, set skipped or kept as a draft, without Done) was not counted, so the field test read better than it was. It now counts as rejected.
+- Left as they are, noted for later: one heart-rate spike can set the zone maximum for a year; "Rest over" stays on the Lock Screen until the next set; "12 x 60" is read as 12 for 60 reps; a weight said in the other unit is saved converted.
+
+## 2026-12-09 — Simulator pass
+
+- A pass in the iOS Simulator against a local server (schema v6 copy migrated to v10) walked goals and targets, gym cardio, effort and training load, the 10K plan, coach suggestions, agent proposals, voice with the microphone declined, the rest Live Activity on the Lock Screen and the station catalogue.
+- Fixed: forms printed each field error twice, once from the text field and once from the screen (gym cardio, goals, about you, gyms, stations, routine items, custom exercises). The text field's own line stays.
+- Fixed: the set editor's sheet had two "Done" buttons, and the header one only closed the sheet without logging the set. The header button now reads "Close" there; other sheets keep "Done".
+- Fixed: with a running plan on screen and no run logged in 30 days, "Plan again" (after a goal change, from now, or rebuilding after missed runs) only said to enter the longest run and weekly distance and showed no fields for them. It now shows the fields and keeps the request.
+- A second pass walked bike and stair-climber saves, a too-close race (finish-only, a shorter race, a later date), a race-date change (new plan, old version kept), the typo guard and a half-finished left/right pair across an app restart.
+- Not provable in a simulator: speech recognition, haptics, Health with real data, WHOOP, and the Dynamic Island on hardware.
+
+## 2026-12-09 — Step 10 review fixes
+
+- FIT: a multisport file gave its first session every lap in the file, the other sports' included. It now gives the laps the session points at, and none when the file does not say.
+- Garmin: the client refused every call once the hand-typed expiry date had passed, even with a renewed key. The date now only warns and names a refusal; Garmin decides.
+- Goal kinds: the cycling and swim events' "no research covers this" line is tagged a product fact, and the strength line no longer reads as tested for those sports.
+
+## 2026-12-09 — Cycling and swim event goals, as data (step 10c)
+
+Two goal kinds join the registry: "Cycling event" and "Swim event". The plan's evidence names them and gives no number for them, so they carry no taper length, no long session and no lead-time rule, and no plan is built for them; they are a dated goal with the usual strength sessions around it. Contract v13: the goal `kind` list is two values longer, with no migration. An app build from before v13 stops pulling once it meets one of these goals, so ship the app with the server.
+
+## 2026-12-09 — Garmin Personal API client, not live (step 10b)
+
+`server/src/garmin.ts`: a client for Garmin's Personal API (official, owner-only, free since October 2026). It reads the key from `GARMIN_API_KEY` and the key's expiry date from `GARMIN_API_KEY_EXPIRES`, exchanges the key for a token and exchanges again before the 24 hours are up, warns inside 14 days of the key expiring, lists activities and summarises an activity's FIT file (own small zip reader, no new dependency). `scripts/garmin-check.ts` is the owner's first live call; it prints to the terminal and stores nothing.
+
+Not live: no route, table, mutation or app screen uses it, and it has only talked to a fake Garmin in tests. Three things Garmin's pages do not document are assumed and marked in the code: the token answer's field names, the bearer header on API calls, and the units in the activity list.
+
+## 2026-12-09 — FIT summary parser (step 10a)
+
+`core/src/fit.ts`: an own, small decoder of FIT activity files, summary only: the session (sport, start, distance, moving and elapsed time, heart rate, ascent) and its laps, with `lapSplits` for pace per lap. It checks the file's CRC and refuses a truncated or malformed file rather than guessing. No parser library was added. Nothing calls it yet: it is tested against synthetic files built in the tests, never a real watch file.
+
+## 2026-12-09 — Step 9 review fixes (speech port)
+
+The listening flow moved from the native adapter into the tested port (`createSpeech`): it never starts where on-device recognition is unavailable, lets go of its listeners when a start throws, and tells a quiet microphone from a recogniser that failed. A recogniser failure is shown as such and no longer counted against voice in the kill criterion. Verified: a simulator build of the dev variant compiles with both native modules and the widget extension target.
+
+## 2026-12-09 — Step 9 review fixes (parser)
+
+The voice parser now reads "-5" as minus 5 and "the 70s" as 70 each, and refuses "5 by 5" and "3 x 10" (sets and reps, not a weight): a small bare number is a weight only before "for", or with a unit or "each".
+
+## 2026-12-09 — Rest Live Activity (step 9d)
+
+A display-only Live Activity for the rest timer: the countdown, the next set and a tap that opens Train. It flips to "Rest over" by itself at the deadline (stale date), shows the time left while paused, and goes away when the session ends. The rest notification is still the only rest-end alert. Built with `expo-widgets` and `@expo/ui`, no Swift.
+
+Native change: the `expo-widgets` plugin adds a widget extension target (`<bundle id>.ExpoWidgetsTarget`) and an App Group (`group.<bundle id>`). A new development build is required, and both identifiers must be signed for the dev and the TestFlight bundle ids.
+
+## 2026-12-09 — Voice on the phone and its field-test count (step 9b, 9c)
+
+New dependencies (pre-approved D43, D44, exact versions): `expo-speech-recognition@58.1.0`, `expo-widgets@58.0.30`, `@expo/ui@58.0.30`. Needs a new development build.
+
+"Say the set" in the set editor, off until turned on in Settings. It listens on the phone only (on-device recognition is required, never optional), fills the editor with what it heard and shows what needs a look; nothing is saved until Done. Each use is counted as saved as heard, one fix, more than one fix or not understood, and Settings shows the rates against the kill criterion. The words are never stored. One tap starts listening and it ends on its own; it is not press-and-hold.
+
+Decision: the image picker's `microphonePermission` is no longer `false`, because that deleted the microphone text the speech plugin sets and iOS would end the app on the first tap.
+
+## 2026-12-09 — Voice parser in core (step 9a)
+
+`voice.ts`: normalize, grammar, resolve, with table tests over 250+ distinct phrasings and 31 that must be rejected. Handles "185 for 8", "70 each for 10", "8 at 185", "same again", "plus 5", units, bodyweight and RIR. `voiceTally` computes the kill criterion (90% exact of at least 100, at most 5% needing more than one fix). No app wiring yet.
+
+## 2026-12-09 — Step 8 review fixes
+
+From my own pass and one outside review. A proposal is now shown to a token only with the read scope of every change in it (a `training:read` token could read proposed body and nutrition values). "No lifting last week" states only what was done: it no longer claims sessions were planned in a week the plan may not have covered. Coach distances read miles on lb accounts. A session finished today no longer counts as still ahead. Two citations reworded to match the plan's evidence; the load-spike line says "two to three weeks ago".
+
+## 2026-12-09 — Coach on the phone (step 8b)
+
+Today shows the fired suggestions ("Worth a look") with what was done and each rule's source; the readiness card adds the readiness ones from HRV and sleep read on demand. Proposed changes screen (Today, Settings): each change in words, Approve or Decline. Token scope "Propose changes for you to approve" in Agent access.
+
+## 2026-12-09 — Proposals, contract v12, schema v10 (step 8b, D35)
+
+New `proposals` table. `proposeChange` (scope `proposals:write`) stores a pending, versioned draft of 1 to 20 normal mutations and applies nothing. `decideProposal` is owner-session only (`proposals:decide`): approve runs every change through its normal mutation in one transaction, decline writes only the status. MCP: `list_proposals`, `get_week_summary`, `proposeChange`; no approve tool. `coach-rows.ts` reads the coach's state from rows for both the phone and MCP. Migration v10 creates one empty table.
+
+## 2026-12-09 — Coach rules in core (step 8a)
+
+`coach.ts`: a deterministic, read-only rules pass that turns state into suggestions with a reason and tagged citations. Five triggers: readiness swap, load spike, missed session, goal conflict, stalled lift. Tested on synthetic histories.
+
+## 2026-12-09 — Step 7 review fixes
+
+From my own pass and one outside review. Planner: a rounding path could put a run 0.1 km over the cap and a one-run week could shrink to nothing (both now covered by a sweep over 1,890 plans); taper weeks follow the day the race falls on; an injury or restart now slows event plans too (5% long-run steps); races over two years away are not planned; starts under 1 km are refused. Scheduler: one session a day, with what does not fit returned as unplaced; an `until` day; 48 hours clear of heavy legs outranks keeping key runs apart. App: shown runs are held to 110% of the 30 days before the run's own day; a typed start ages out after 30 days; no run on race day; the week a plan was made in is not counted as missed; finish-only wording no longer promises a finish.
+
+## 2026-12-09 — Running plan in the app (step 7d)
+
+Plan tab: a Running card per base or event goal, and a plan screen that makes the plan, lists its weeks and places this week's runs around the lifting days. Today shows the runs still to do. Too-close races get finish-only, shorter or later; missed training gets carry on, rebuild, move later or start over. A changed race date plans again and keeps the previous version. Fixed the scheduler's tie-break, which used the calendar day instead of the day's place in the week.
+
+## 2026-12-09 — Plan versions table (step 7c)
+
+Contract v11, schema v9: `plan_versions` stores each version of a running plan as made, with `createPlanVersion` and `deletePlanVersion`. The row schema refuses any plan with a run over 110% of the longest run of the prior 30 days, or a week with no strength session. Migration v9 only creates the empty table.
+
+## 2026-12-09 — Weekly scheduler in core (step 7b)
+
+`week-schedule.ts` places runs and gym cardio around fixed lifting days: no heavy legs on the day of or before a long or quality run, lift first on a shared day, and notes where a rule is in hours. Lifting days are never moved or removed.
+
+## 2026-12-09 — Run planner in core (step 7a)
+
+`run-plan.ts`: the no-event base plan and the backward event planner, with the 110% long-run rule as an invariant, lead time (16 km to 32 km is 13 weeks), options instead of compression when a race is too close, a growth check and a missed-training check. Triathlon and ultra are not planned.
+
+## 2026-12-09 — Step 6 review fixes
+
+Readiness wording: the missing-history line says what is needed (nights going back 28 days), and a short night is stated as hours asleep, which is what WHOOP reports.
+
+## 2026-12-09 — Effort prompt, Training load and Readiness on the phone (step 6c)
+
+One-tap effort rating on the finish summary and on Today for any unrated session of the last two days. Progress gains Training load (weekly sessions, minutes, load, zone minutes). Today shows readiness for a hard run from 31 days of WHOOP nights read on demand and not stored. The Health import counts zones against a session's highest recorded heart rate when it is above the age estimate.
+
+## 2026-12-09 — HRV band and short-night rule (step 6b)
+
+Core `readiness.ts`: the 7-day mean of ln(RMSSD) against the 28-day mean plus or minus 0.5 SD, with an unknown answer when history is too short. Outside the band the advice is to swap a hard run for an easy one; lifting is never gated.
+
+## 2026-12-09 — Session effort and weekly load (step 6a)
+
+Contract v10: a workout can carry an effort rating (CR-10, 0 to 10). Core adds session load (rating times minutes) and weekly totals of sessions, minutes, load and zone time, with unrated sessions counted and never guessed. Max heart rate now takes the highest heart rate a session recorded when that is above the age estimate. No acute:chronic ratio.
+
+## 2026-12-09 — Step 5 review fixes
+
+Agent tokens can no longer write the heart-rate fields they cannot read, and heart rate counted from Apple Health is hidden from them like the wearable's. A wearable workout joins a session only when the two overlap for half of the longer one. One activity written to Health by two devices is one session. Zones are counted once a max heart rate is entered. The energy estimate counts days trained, not sessions. Counted zones are labelled as an assumption.
+
+## 2026-12-09 — Cardio screens and gym cardio log (step 5d)
+
+Cardio list, session detail with effort rating and delete, and a gym cardio form for treadmill, bike and stair climber. Calories are the ACSM estimate from the settings entered, shown with a low-confidence reason above 10% incline; a bike without watts and a stair climber get no figure.
+
+## 2026-12-09 — Cardio import from Apple Health (step 5c)
+
+The Health pass imports runs, rides and swims from the last 42 days, once each, and attaches intensity from the overlapping WHOOP workout, else from heart-rate samples in Health against the profile's max heart rate, else none. The Health port gained `readCardio` and `readHeartRate`; the permission sheet asks for both reads. Decision: the import never deletes; a phone already on Health must tap "Import runs, rides and swims" once.
+
+## 2026-12-09 — WHOOP workouts on demand (step 5b)
+
+`GET /v1/whoop/workouts` returns scored WHOOP workouts for a date range: sport name, times, strain, heart rates and zone seconds. Owner session only; fetched per call and never stored server-side.
+
+## 2026-12-09 — Cardio sessions table and rules (step 5a)
+
+Contract v9, schema v8: a synced `cardio_sessions` table with `logCardioSession`, `updateCardioSession` and `deleteCardioSession`. A Health import has a row id derived from the Health workout, so it is created once across devices and stays deleted when deleted. Core rules for heart-rate zones, joining a session to the wearable workout that overlaps it most, max heart rate, and ACSM net calories from machine settings with low-confidence flags. Agent tokens do not receive wearable-derived numbers. Decision: a device's own calorie figure is not stored at all.
+
+## 2026-12-09 — Step 4 review fixes
+
+Found by review, one outside reviewer included. Weight change is now read between two weekly averages (two weigh-ins each), so one low reading no longer moves the adaptive estimate or the weekly rate. A weight over 60 days old seeds nothing. An adaptive estimate below resting energy is discarded as partly logged days. The carbohydrate range is cut to a floor of 3 g/kg on training days, because the load-based bands could exceed the calorie target in a deficit. With no body goal chosen the goal is to hold weight. A day with no type counts as training when a workout ended on it. Goal edits send only changed fields; a profile save keeps answers stored since the screen opened.
+
+## 2026-12-09 — Goals in the app (step 4d)
+
+Goals screen with "Add goal", a body-composition picker with its pace, the base ceiling, events by date, a main-goal flag, the profile questions, and daily targets shown with their band. Today gains a Goals row. Targets become the nutrition targets only when the owner taps "Use as my nutrition targets". Height is entered in centimetres only. Not yet run on a phone or simulator.
+
+## 2026-12-09 — Goal and target reads for agents (step 4d)
+
+`core/src/goal-targets.ts` reads goals and targets from replica rows for the app and MCP alike; `energyNotes` writes each estimate's band and caveats as plain sentences. MCP gains `get_goals` (`body:read`) and `get_targets` (`body:read` and `nutrition:read`).
+
+## 2026-12-09 — Energy estimate and targets (step 4c)
+
+`core/src/energy.ts`: seed and adaptive daily spending, the observed weekly rate from the smoothed weight, targets from the body goal (calories, protein, carbohydrate range) with the 500 kcal deficit cap and 20% surplus cap, and a low-carbohydrate flag. Not built: energy availability per kg of fat-free mass and the Cunningham formula (no fat-free mass is stored); carbohydrate bands above 5-7 g/kg (no training-load measure before step 6). Two constants are conventions the evidence review does not cover: the activity factor and 7700 kcal/kg.
+
+## 2026-12-09 — Goals table and profile (step 4b)
+
+Contract v8, schema v7. New synced `goals` table with `createGoal`, `updateGoal` and `deleteGoal` (`body:write`; read with `body:read`). One live body-composition goal and one live base goal are allowed, a second is refused with `goal_exists`; any number of events; at most one primary goal, kept by demoting the previous one. Settings gain `profile` (onboarding answers), null until answered. Migration v7 creates the empty table only; tested from a populated and an empty v6 database. Decision: goal mutations reuse `body:write` rather than adding a scope.
+
+## 2026-12-09 — Goal-kind registry (step 4a)
+
+`core/src/goal-kinds.ts` declares every kind of goal as data: four body-composition kinds with their weekly rates and protein, the conditioning base with its ceiling, and nine event kinds with taper, peak long session, strength by phase and lead-time rule. Each number carries the plan's evidence tag. What the evidence does not give is null: a minimum peak long run exists for the marathon only, and no taper length is given for a sprint triathlon or an ultra.
+
+## 2026-12-09 — Machine sheet in the repo (step 3f)
+
+`npm run machines` read a sheet that was git-ignored, so it failed on any other clone. The sheet is now source data at `scripts/data/07-machines.csv` (makers, models and manufacturer pages only). The generated catalogue is byte-identical.
+
 ## 2026-12-09 — Plausibility check per machine and meaning
 
 The "load jump" and "unit mix-up" checks compared a set with the exercise's best anywhere: 80 kg as a total after 45 kg per side at another gym asked for a confirm, and a typo on a light machine passed because a heavier machine held the best.

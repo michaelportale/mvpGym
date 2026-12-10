@@ -31,17 +31,25 @@
         {
           "photosPermission": "mvpGym opens your photo library so you can add progress photos to a workout. Photos stay on this phone.",
           "cameraPermission": false,
-          "microphonePermission": false
+          "microphonePermission": "mvpGym listens when you tap the microphone, so you can say a set instead of typing it. The audio stays on this phone."
         }
       ],
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "mvpGym reads your body weight from Apple Health to show your weigh-in trend.",
+          "NSHealthShareUsageDescription": "mvpGym reads your body weight, your runs, rides and swims, and the heart rate recorded during them from Apple Health.",
           "NSHealthUpdateUsageDescription": "mvpGym saves your finished workouts and the weigh-ins you type to Apple Health.",
           "background": false
         }
-      ]
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "mvpGym listens when you tap the microphone, so you can say a set instead of typing it. The audio stays on this phone.",
+          "speechRecognitionPermission": "mvpGym turns what you say into a set on this phone. Nothing is sent to a server."
+        }
+      ],
+      "expo-widgets"
     ],
     "extra": {
       "serverUrl": "http://localhost:3000"
