@@ -38,6 +38,15 @@ describe('rest Live Activity content (step 9d)', () => {
     )
   })
 
+  it('drops "over" two minutes after the deadline, so it does not sit there all session', () => {
+    expect(restActivityContent(rest(NOW - 119_000), session, NOW)).toMatchObject({ status: 'over' })
+    expect(restActivityContent(rest(NOW - 120_000), session, NOW)).toBeNull()
+    // A paused rest has no deadline and stays.
+    expect(restActivityContent(rest(null, 30_000), session, NOW)).toMatchObject({
+      status: 'paused',
+    })
+  })
+
   it('shows nothing without a rest, without an open session, or for another session', () => {
     expect(restActivityContent(null, session, NOW)).toBeNull()
     expect(restActivityContent(rest(NOW + 90_000), null, NOW)).toBeNull()
