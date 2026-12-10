@@ -100,13 +100,16 @@ export function voiceFill(heard: string, ctx: VoiceContext, unit: 'kg' | 'lb'): 
   const resolved = resolveVoice(parsed.parse, ctx)
   if (!resolved.ok) return { status: 'rejected', message: REJECTED[resolved.reason] }
   const { load, reps, rir } = resolved.entry
-  const other = load !== null && load.unit !== unit
+  const converted = load !== null && load.unit !== unit
+  // Only a unit that was spoken is kept: a load that comes from the set was not said.
+  const spoke = parsed.parse.kind === 'set' ? parsed.parse.load : null
+  const other = converted && spoke !== null && spoke !== 'bodyweight' && spoke.unit !== null
   const saidIn = load?.unit === 'kg' ? 'kilograms' : 'pounds'
   return {
     status: 'filled',
     // The editor holds every weight in the account's unit. One said in the other unit is shown
     // converted, like any stored load in that unit, and saved as said (`saidLoad`).
-    load: load === null ? null : other ? shownIn(load, unit) : round2(load.value),
+    load: load === null ? null : converted ? shownIn(load, unit) : round2(load.value),
     ...(other ? { said: load } : {}),
     reps,
     ...(rir === undefined ? {} : { rir }),

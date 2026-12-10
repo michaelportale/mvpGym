@@ -80,6 +80,19 @@ describe('voice on the phone (step 9b)', () => {
     expect(fitFill(fill, { ...open, lockedLoad: true }).said).toBeUndefined()
     // Said in the account's own unit: nothing to keep.
     expect(voiceFill('185 pounds for 5', ctx, 'lb')).not.toHaveProperty('said')
+    // A load that only comes from the set was not said in any unit, whatever unit it is in.
+    const kilos = { ...ctx, last: { load: { value: 100, unit: 'kg' as const }, reps: 5 } }
+    for (const phrase of ['same again', 'plus 5']) {
+      const from = voiceFill(phrase, kilos, 'lb')
+      expect(from).not.toHaveProperty('said')
+      expect(from).toMatchObject({
+        status: 'filled',
+        notes: expect.not.arrayContaining([
+          'Said in kilograms: shown in your unit, saved in kilograms.',
+        ]),
+      })
+    }
+    expect(voiceFill('same again', kilos, 'lb')).toMatchObject({ load: 220.5 })
   })
 
   it('saves the weight as said while the number on screen is still that weight', () => {

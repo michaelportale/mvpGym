@@ -107,8 +107,10 @@ export function SetEditor({
     text: string
     notes: string[]
     values: FilledValues
-    said?: Load
   } | null>(null)
+  // A weight said in the other unit. It outlives `heard`: a Done that did not log (a cancelled
+  // "Log this set?", a refused write) leaves the editor open and must still save it as said.
+  const [said, setSaid] = useState<Load | undefined>(undefined)
   const shownValues = () => ({
     load: state.load,
     reps: state.reps,
@@ -124,8 +126,8 @@ export function SetEditor({
   const entry = (): EditorEntry => {
     const typed = editorEntry(state, set, unit)
     // A weight said in the other unit is saved as said while it is still the one shown.
-    const said = saidLoad(heard?.said, state.load, unit)
-    return said === null ? typed : { ...typed, load: said }
+    const kept = saidLoad(said, state.load, unit)
+    return kept === null ? typed : { ...typed, load: kept }
   }
   const blocker = editorBlocker(state, exercise?.loadKind ?? 'external')
   const shownLoad = state.load === null ? null : { value: state.load, unit }
@@ -302,7 +304,8 @@ export function SetEditor({
                 // Saying it again is a fix to the fill before it.
                 fills.filled(fit.values, shownValues())
                 dispatch({ type: 'fill', ...fit.values })
-                setHeard({ text, notes: fit.notes, values: fit.values, said: fit.said })
+                setHeard({ text, notes: fit.notes, values: fit.values })
+                setSaid(fit.said)
               }}
             />
           )}
