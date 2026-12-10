@@ -642,7 +642,7 @@ describe('F8 scoped agent tokens', () => {
     expect((await mutate(alice, 'deleteWorkout', { id: workoutId })).status).toBe(200)
   })
 
-  it('deleteGoal and deletePlanVersion require body:delete', async () => {
+  it('removing a goal, plan version, weigh-in or measurement requires body:delete', async () => {
     const writer = await mintToken(alice, ['body:write'])
     const deleter = await mintToken(alice, ['body:write', 'body:delete'])
     const [first, second] = [newId(), newId()]
@@ -656,6 +656,11 @@ describe('F8 scoped agent tokens', () => {
     expect(await mutate(writer.token, 'deletePlanVersion', { id: newId() })).toEqual(forbidden)
     expect((await mutate(deleter.token, 'deletePlanVersion', { id: newId() })).status).not.toBe(403)
     expect((await mutate(deleter.token, 'deleteGoal', { id: first })).status).toBe(200)
+    // Body history too: a day's weigh-in or measurement, there or not.
+    for (const name of ['removeWeighIn', 'removeMeasurement'] as const) {
+      expect(await mutate(writer.token, name, { day: '2026-01-05' })).toEqual(forbidden)
+      expect((await mutate(deleter.token, name, { day: '2026-01-05' })).status).toBe(200)
+    }
     // The delete scope alone writes nothing; the owner keeps full rights.
     const onlyDelete = await mintToken(alice, ['body:delete'])
     expect(

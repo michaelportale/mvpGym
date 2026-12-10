@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Delete permission covers weigh-ins and measurements
+
+- Agents: `removeWeighIn` and `removeMeasurement` now also need `body:delete`, so the scope covers every removal in the body area. A `body:write` token can still set or overwrite a day's entry. The app's label reads "Delete weigh-ins, measurements, goals and plans". No migration.
+
 ## 2026-12-09 — Delete permission for goals and plans
 
 - Agents: new token scope `body:delete`. `deleteGoal` and `deletePlanVersion` now need it as well as `body:write`, so a token that may write goals can no longer remove one. Existing tokens do not hold it; the app offers it unticked as "Delete goals and plans". No migration.

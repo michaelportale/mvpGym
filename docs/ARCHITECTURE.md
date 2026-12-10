@@ -599,10 +599,10 @@ app, the API and the agents cannot drift apart.
   day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
   `settings:write`, `body:write`, `body:delete`, `nutrition:write`. `deleteWorkout`, `deleteSet`
-  and `deleteCardioSession` need `workouts:write` and `workouts:delete`; `deleteGoal` and
-  `deletePlanVersion` need `body:write` and `body:delete` (`DELETE_SCOPES` in
-  `server/src/auth.ts`). Grant a delete scope deliberately; the app leaves both unticked.
-  `removeWeighIn` and `removeMeasurement` still need only `body:write`. An
+  and `deleteCardioSession` need `workouts:write` and `workouts:delete`; `deleteGoal`,
+  `deletePlanVersion`, `removeWeighIn` and `removeMeasurement` need `body:write` and
+  `body:delete` (`DELETE_SCOPES` in `server/src/auth.ts`). Grant a delete scope deliberately;
+  the app leaves both unticked. An
   `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes
   `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES` in `core/`, checked by
   `mutationActions`; stated in each OpenAPI operation and MCP tool description). A coach preset
