@@ -602,7 +602,11 @@ app, the API and the agents cannot drift apart.
   and `deleteCardioSession` need `workouts:write` and `workouts:delete`; `deleteGoal`,
   `deletePlanVersion`, `removeWeighIn` and `removeMeasurement` need `body:write` and
   `body:delete` (`DELETE_SCOPES` in `server/src/auth.ts`). Grant a delete scope deliberately;
-  the app leaves both unticked. An
+  the app leaves both unticked. A `setMeasurement` change that sets no value (it only clears)
+  also needs `body:read` (`readScopes` in `core/`): it is refused on an empty day and taken on
+  a day that keeps another value, so without the read scope it would tell which days hold a
+  row. Its lengths are checked against both units before any row is read (`lengthFitsAnyRow`),
+  so a value is never taken in one row unit and refused in the other. An
   `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes
   `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES` in `core/`, checked by
   `mutationActions`; stated in each OpenAPI operation and MCP tool description). A coach preset

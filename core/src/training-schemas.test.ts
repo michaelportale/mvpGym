@@ -4,12 +4,40 @@ import {
   cardioSessionRow,
   goalRow,
   gymRow,
+  lengthFitsAnyRow,
   planVersionRow,
   routineItemRow,
   settingsRow,
   stationRow,
+  storedLength,
   workoutRow,
 } from './training-schemas.ts'
+
+describe('measurement lengths', () => {
+  it('stores a length in the row unit, rounded to 0.1', () => {
+    expect(storedLength(32, 'in', 'in')).toBe(32)
+    expect(storedLength(32, 'in', 'cm')).toBe(81.3)
+    expect(storedLength(81.3, 'cm', 'in')).toBe(32)
+    expect(storedLength(0.04, 'in', 'in')).toBe(0)
+  })
+
+  it('takes only a length that fits a row in either unit', () => {
+    for (const [value, unit] of [
+      [120, 'in'],
+      [304.8, 'cm'],
+      [0.2, 'cm'],
+      [0.05, 'in'],
+    ] as const)
+      expect(lengthFitsAnyRow(value, unit)).toBe(true)
+    for (const [value, unit] of [
+      [0.04, 'in'], // 0 in an inch row, 0.1 in a centimetre row
+      [120.04, 'in'], // 120 in an inch row, 304.9 in a centimetre row
+      [0.1, 'cm'], // 0.1 in a centimetre row, 0 in an inch row
+      [121, 'in'],
+    ] as const)
+      expect(lengthFitsAnyRow(value, unit)).toBe(false)
+  })
+})
 
 const item = {
   id: '018f693a-db81-7f20-b82c-000000000003',

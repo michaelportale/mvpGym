@@ -676,6 +676,70 @@ describe('F8 scoped agent tokens', () => {
       expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
+  it('a measurement change that sets no value needs body:read, so it cannot probe for days', async () => {
+    const blind = await mintToken(alice, ['body:write'])
+    const reader = await mintToken(alice, ['body:write', 'body:read'])
+    const [held, empty] = ['2026-02-02', '2026-02-03']
+    const change = (day: string, extra: object) => ({ id: newId(), day, unit: 'cm', ...extra })
+    expect(
+      (await mutate(alice, 'setMeasurement', change(held, { values: { waist: 80, hips: 95 } })))
+        .status,
+    ).toBe(200)
+    const needsRead = { status: 403, body: { error: 'forbidden', scope: 'body:read' } }
+    // Before: 200 on the day with a row, 400 on the empty one.
+    for (const probe of [
+      { values: {} },
+      { values: { waist: null } },
+      { values: {}, bodyFatPercent: null },
+    ])
+      for (const day of [held, empty])
+        expect(await mutate(blind.token, 'setMeasurement', change(day, probe))).toEqual(needsRead)
+    // A length a row in one unit would take and a row in the other would not: refused on every
+    // day, whatever unit the day's row is in. Before, each of these told a stored day apart.
+    const inches = '2026-02-04'
+    expect(
+      (
+        await mutate(alice, 'setMeasurement', {
+          ...change(inches, { values: { waist: 32 } }),
+          unit: 'in',
+        })
+      ).status,
+    ).toBe(200)
+    for (const probe of [
+      { unit: 'in', values: { hips: 0.04 } },
+      { unit: 'in', values: { neck: 120.04 } },
+      { unit: 'cm', values: { neck: 0.1 } },
+    ])
+      for (const day of [held, inches, empty])
+        expect(
+          (await mutate(blind.token, 'setMeasurement', { ...change(day, {}), ...probe })).status,
+        ).toBe(400)
+    // The limits themselves are taken on every day.
+    for (const probe of [
+      { unit: 'in', values: { neck: 120 } },
+      { unit: 'cm', values: { neck: 304.8 } },
+      { unit: 'cm', values: { neck: 0.2 } },
+    ])
+      for (const day of [held, inches, empty])
+        expect(
+          (await mutate(blind.token, 'setMeasurement', { ...change(day, {}), ...probe })).status,
+        ).toBe(200)
+    // A real value is written either way, and the answer does not say which day had a row.
+    for (const day of [held, empty])
+      expect(
+        await mutate(blind.token, 'setMeasurement', change(day, { values: { chest: 100 } })),
+      ).toMatchObject({ status: 200, body: { result: { id: null } } })
+    // A token that may read the days, and the owner, can still clear one value.
+    for (const who of [reader.token, alice])
+      expect(
+        (await mutate(who, 'setMeasurement', change(held, { values: { hips: null } }))).status,
+      ).toBe(200)
+    for (const day of [held, inches, empty])
+      expect((await mutate(alice, 'removeMeasurement', { day })).status).toBe(200)
+    for (const { id } of [blind, reader])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('deleteCardioSession requires workouts:delete', async () => {
     const writer = await mintToken(alice, ['workouts:write'])
     const deleter = await mintToken(alice, ['workouts:write', 'workouts:delete'])

@@ -3,6 +3,7 @@
 // file or session secret.
 
 import {
+  CLEAR_ONLY_READ_SCOPES,
   createHttpTransport,
   createMemoryReplicaStorage,
   createSyncEngine,
@@ -248,6 +249,12 @@ function fieldScopeNote(name: string): string {
     : `${fields.map(([field, scope]) => `Changing ${field} also needs ${scope}`).join('; ')}. `
 }
 
+/** "A change that sets no value also needs body:read. " where that applies. */
+function clearOnlyNote(name: string): string {
+  const scope = CLEAR_ONLY_READ_SCOPES[name]
+  return scope === undefined ? '' : `A change that sets no value also needs ${scope}. `
+}
+
 function describeMutation(mutation: Mutation): string {
   const scopes = requiredScopes(mutation).join(' + ')
   if (mutation.name === 'proposeChange')
@@ -263,6 +270,7 @@ function describeMutation(mutation: Mutation): string {
   return (
     `The ${mutation.name} mutation (scope ${scopes}): the same validated write the app makes. ` +
     fieldScopeNote(mutation.name) +
+    clearOnlyNote(mutation.name) +
     'It applies at once, attributed to this agent; the owner can review and revert it. ' +
     'Say why in reason; the owner sees it beside the change. ' +
     'Row ids are client-chosen UUIDv7s (get them from new_ids). Set _meta.mutationId to a ' +

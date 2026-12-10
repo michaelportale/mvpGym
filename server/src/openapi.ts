@@ -1,6 +1,7 @@
 import {
   ARCHIVE_TABLES,
   CARDIO_INTENSITY_FIELDS,
+  CLEAR_ONLY_READ_SCOPES,
   FIELD_SCOPES,
   MAX_REASON_LENGTH,
   SYNCED_TABLES,
@@ -142,7 +143,12 @@ function mutationDescription(name: string, scope: string): string {
     name === 'logCardioSession' || name === 'updateCardioSession'
       ? ` The heart-rate fields (${CARDIO_INTENSITY_FIELDS.join(', ')}) can be written only from the owner's own session; an agent token reads them as null.`
       : ''
-  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}${ownerOnly}`
+  const readScope = CLEAR_ONLY_READ_SCOPES[name]
+  const clearOnly =
+    readScope === undefined
+      ? ''
+      : ` A change that sets no value (it only clears) also needs \`${readScope}\`.`
+  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}${clearOnly}${ownerOnly}`
 }
 
 function stringLiteral(name: string): Schema {

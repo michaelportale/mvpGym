@@ -530,6 +530,10 @@ describe('OpenAPI', () => {
     expect(about('deletePlanVersion')).toBe('Agent tokens need `body:write` and `body:delete`.')
     expect(about('removeWeighIn')).toBe('Agent tokens need `body:write` and `body:delete`.')
     expect(about('removeMeasurement')).toBe('Agent tokens need `body:write` and `body:delete`.')
+    expect(about('setMeasurement')).toBe(
+      'Agent tokens need `body:write`. A change that sets no value (it only clears) also needs ' +
+        '`body:read`.',
+    )
     expect(about('updateSettings')).toBe(
       'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
         '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`. ' +

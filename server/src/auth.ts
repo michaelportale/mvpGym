@@ -1,6 +1,13 @@
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { displayNameSchema, fieldScopes, ownerOnlyFields, type Unit, uuidv7 } from '@gym-next/core'
+import {
+  displayNameSchema,
+  fieldScopes,
+  ownerOnlyFields,
+  readScopes,
+  type Unit,
+  uuidv7,
+} from '@gym-next/core'
 import { recordAudit } from './audit.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
@@ -79,8 +86,9 @@ const DELETE_SCOPES: ReadonlyMap<string, TokenScope> = new Map([
 
 /**
  * Actions a mutation needs, in the order they are checked: its scope, the delete scope for a
- * destructive one, then the scope of each patched field another area owns (`fieldScopes`), then
- * the owner-only action when it would write a field no token may write.
+ * destructive one, then the scope of each patched field another area owns (`fieldScopes`), the
+ * read scope when the answer would otherwise tell what is stored (`readScopes`), then the
+ * owner-only action when it would write a field no token may write.
  */
 export function mutationActions(name: string, scope: string, args?: unknown): string[] {
   const deleting = DELETE_SCOPES.get(name)
@@ -88,6 +96,7 @@ export function mutationActions(name: string, scope: string, args?: unknown): st
     scope,
     ...(deleting === undefined ? [] : [deleting]),
     ...fieldScopes(name, args),
+    ...readScopes(name, args),
     ...(ownerOnlyFields(name, args).length > 0 ? ['cardio:intensity'] : []),
     ...(name === 'decideProposal' ? ['proposals:decide'] : []),
   ]

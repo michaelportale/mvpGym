@@ -11,6 +11,7 @@ import {
   goalFields,
   goalRow,
   gymRow,
+  lengthFitsAnyRow,
   MEASUREMENT_FIELDS,
   measurementRow,
   measurementValues,
@@ -27,6 +28,7 @@ import {
   setRow,
   settingsRow,
   stationRow,
+  storedLength,
   supplementRow,
   weighInRow,
   workoutInput,
@@ -88,6 +90,32 @@ export function fieldScopes(name: string, args: unknown): TrainingWriteScope[] {
     if (scope !== undefined) needed.add(scope)
   }
   return [...needed]
+}
+
+/**
+ * Mutations whose answer depends on the stored row when the arguments set no value: a change
+ * that only clears is refused on an empty day and taken on a day that keeps another value. Such
+ * a change also needs the area's read scope, so a write-only token cannot use it to find which
+ * days hold a row. A change that sets a value is written either way and tells nothing.
+ */
+export const CLEAR_ONLY_READ_SCOPES: Readonly<Partial<Record<string, 'body:read'>>> = {
+  setMeasurement: 'body:read',
+}
+
+/**
+ * The read scope a mutation's arguments need (`CLEAR_ONLY_READ_SCOPES`), if any. Without
+ * arguments (a listing of what a mutation needs in general) there is none.
+ */
+export function readScopes(name: string, args: unknown): 'body:read'[] {
+  const scope = Object.hasOwn(CLEAR_ONLY_READ_SCOPES, name)
+    ? CLEAR_ONLY_READ_SCOPES[name]
+    : undefined
+  if (scope === undefined || typeof args !== 'object' || args === null) return []
+  const given = args as { values?: unknown; bodyFatPercent?: unknown }
+  const values =
+    typeof given.values === 'object' && given.values !== null ? Object.values(given.values) : []
+  const setsOne = (given.bodyFatPercent ?? null) !== null || values.some((v) => v !== null)
+  return setsOne ? [] : [scope]
 }
 
 /**
@@ -473,24 +501,35 @@ function bodyMutations() {
     defineMutation({
       name: 'setMeasurement',
       scope: 'body:write',
-      args: z.strictObject({
-        id: rowId,
-        day: daySchema,
-        unit: z.enum(['in', 'cm']),
-        /** Only the supplied fields change; `null` clears one. */
-        values: patchOf(measurementValues),
-        bodyFatPercent: bodyFatPercent.optional(),
-      }),
+      args: z
+        .strictObject({
+          id: rowId,
+          day: daySchema,
+          unit: z.enum(['in', 'cm']),
+          /** Only the supplied fields change; `null` clears one. */
+          values: patchOf(measurementValues),
+          bodyFatPercent: bodyFatPercent.optional(),
+        })
+        .refine(
+          ({ unit, values }) =>
+            Object.values(values).every(
+              (value) => value == null || lengthFitsAnyRow(value as number, unit),
+            ),
+          {
+            path: ['values'],
+            message: 'Lengths must round to between 0.1 and 120 in (304.8 cm) in either unit',
+          },
+        ),
       apply(tx: TrainingTx, input) {
         assertNotFuture(tx, input.day)
         const existing = findByDay(tx, 'measurements', input.day)
         const base = existing ?? { id: input.id, day: input.day, unit: input.unit, values: {} }
-        const factor = base.unit === input.unit ? 1 : input.unit === 'in' ? 2.54 : 1 / 2.54
+        const rowUnit = base.unit as 'in' | 'cm'
         const values: Record<string, unknown> = { ...(base.values as object) }
         for (const field of MEASUREMENT_FIELDS) {
           const value = input.values[field] as number | null | undefined
           if (value === undefined) continue
-          values[field] = value === null ? null : Math.round(value * factor * 10) / 10
+          values[field] = value === null ? null : storedLength(value, input.unit, rowUnit)
         }
         const row = measurementRow.parse({
           ...base,
