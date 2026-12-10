@@ -75,7 +75,6 @@ export function ProfileScreen() {
           keyboardType="number-pad"
           onChangeText={(birthYear) => set({ birthYear })}
         />
-        {errors.birthYear !== undefined && <Text tone="danger">{errors.birthYear}</Text>}
         <TextField
           label="Height (cm)"
           value={form.heightCm}
@@ -83,7 +82,6 @@ export function ProfileScreen() {
           keyboardType="decimal-pad"
           onChangeText={(heightCm) => set({ heightCm })}
         />
-        {errors.heightCm !== undefined && <Text tone="danger">{errors.heightCm}</Text>}
       </Card>
       <Card>
         <Text variant="headline" accessibilityRole="header">
@@ -127,7 +125,6 @@ export function ProfileScreen() {
           keyboardType="number-pad"
           onChangeText={(maxHr) => set({ maxHr })}
         />
-        {errors.maxHr !== undefined && <Text tone="danger">{errors.maxHr}</Text>}
         <Text variant="caption" tone="secondary">
           Only a number you have actually reached. Without one, an age formula is used.
         </Text>

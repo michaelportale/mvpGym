@@ -257,7 +257,6 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
               keyboardType="decimal-pad"
               onChangeText={(text) => act({ type: 'step', text })}
             />
-            {errors.step !== undefined && <Text tone="danger">{errors.step}</Text>}
             {rule.kind === 'triple' && rule.maxSets !== null && (
               <Stepper
                 label="Most sets before adding load"

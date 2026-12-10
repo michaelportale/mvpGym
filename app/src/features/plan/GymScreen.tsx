@@ -72,14 +72,12 @@ export function GymScreen({ gymId }: { gymId: string | null }) {
           error={errors.name ?? null}
           onChangeText={(name) => set({ name })}
         />
-        {errors.name !== undefined && <Text tone="danger">{errors.name}</Text>}
         <TextField
           label="Note (optional)"
           value={form.note}
           error={errors.note ?? null}
           onChangeText={(note) => set({ note })}
         />
-        {errors.note !== undefined && <Text tone="danger">{errors.note}</Text>}
       </Card>
       <Button title="Save" onPress={save} />
       {gymId !== null && (

@@ -163,14 +163,12 @@ export function GoalScreen({ goalId }: { goalId: string | null }) {
             keyboardType="numbers-and-punctuation"
             onChangeText={(eventDate) => set({ eventDate })}
           />
-          {errors.eventDate !== undefined && <Text tone="danger">{errors.eventDate}</Text>}
           <TextField
             label="Name (optional)"
             value={form.name}
             error={errors.name ?? null}
             onChangeText={(name) => set({ name })}
           />
-          {errors.name !== undefined && <Text tone="danger">{errors.name}</Text>}
         </Card>
       )}
       <Card>

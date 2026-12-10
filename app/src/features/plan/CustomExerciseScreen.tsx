@@ -120,7 +120,6 @@ export function CustomExerciseScreen({
           maxLength={100}
           onChangeText={(name) => set({ name })}
         />
-        {shown.name !== undefined && <Text tone="danger">{shown.name}</Text>}
       </Card>
       <Card>
         <Text variant="headline" accessibilityRole="header">

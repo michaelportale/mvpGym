@@ -89,7 +89,6 @@ export function GymCardioScreen() {
           onChangeText={(minutes) => set({ minutes })}
           {...number}
         />
-        {errors.minutes !== undefined && <Text tone="danger">{errors.minutes}</Text>}
         {form.machine === 'treadmill' && (
           <>
             <TextField
@@ -99,7 +98,6 @@ export function GymCardioScreen() {
               onChangeText={(speed) => set({ speed })}
               {...number}
             />
-            {errors.speed !== undefined && <Text tone="danger">{errors.speed}</Text>}
             <TextField
               label="Incline (%)"
               value={form.incline}
@@ -107,7 +105,6 @@ export function GymCardioScreen() {
               onChangeText={(incline) => set({ incline })}
               {...number}
             />
-            {errors.incline !== undefined && <Text tone="danger">{errors.incline}</Text>}
           </>
         )}
         {form.machine === 'bike' && (
@@ -119,7 +116,6 @@ export function GymCardioScreen() {
               onChangeText={(watts) => set({ watts })}
               {...number}
             />
-            {errors.watts !== undefined && <Text tone="danger">{errors.watts}</Text>}
           </>
         )}
         {form.machine !== 'treadmill' && (
@@ -131,7 +127,6 @@ export function GymCardioScreen() {
               onChangeText={(level) => set({ level })}
               {...number}
             />
-            {errors.level !== undefined && <Text tone="danger">{errors.level}</Text>}
           </>
         )}
       </Card>

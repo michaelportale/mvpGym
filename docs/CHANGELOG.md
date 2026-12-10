@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Simulator pass
+
+- A pass in the iOS Simulator against a local server (schema v6 copy migrated to v10) walked goals and targets, gym cardio, effort and training load, the 10K plan, coach suggestions, agent proposals, voice with the microphone declined, the rest Live Activity on the Lock Screen and the station catalogue.
+- Fixed: forms printed each field error twice, once from the text field and once from the screen (gym cardio, goals, about you, gyms, stations, routine items, custom exercises). The text field's own line stays.
+- Not provable in a simulator: speech recognition, haptics, Health with real data, WHOOP, and the Dynamic Island on hardware.
+
 ## 2026-12-09 — Step 10 review fixes
 
 - FIT: a multisport file gave its first session every lap in the file, the other sports' included. It now gives the laps the session points at, and none when the file does not say.
