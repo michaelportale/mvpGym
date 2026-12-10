@@ -2,6 +2,15 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-10 — A body or nutrition write permission needs its read permission
+
+Decision: stop hiding answers from write-only tokens and stop having write-only tokens. Three attempts to hide what such a token could infer (the row id in receipts, the empty measurement change, the receipt's sequence number) each left another route: `id_taken` on a reused row id, the pull cursor, `goal_exists`. Row ids are client-chosen and the change counter is shared, so the routes cannot all be closed.
+
+- Agents: every mutation that needs `body:write` now also needs `body:read`; `nutrition:write` needs `nutrition:read`. That includes `updateSettings` fields those areas own. A token cannot be created with the write alone (400), and one created earlier is refused when it writes (403 naming the read scope). No migration.
+- Removed as no longer reachable: the `result.id: null` hiding in receipts and the rule that an empty measurement change needs `body:read`. The length check against both units stays.
+- App: in the token form, ticking a body or nutrition change permission ticks its read permission, and unticking the read unticks the change.
+- Not done: hiding `appliedSeq` (PR 40, closed unmerged).
+
 ## 2026-12-10 — Measurement days no longer leak to a write-only token
 
 - Agents: a `setMeasurement` change that sets no value (empty, or only clearing) now also needs `body:read`. Before, a `body:write` token without `body:read` got 400 on an empty day and 200 on a day with a row, so it could map which days hold measurements. A change that sets a value is written as before, and so are the owner's session and tokens that hold `body:read`. No migration.

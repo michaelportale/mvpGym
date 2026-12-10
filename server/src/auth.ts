@@ -4,9 +4,9 @@ import {
   displayNameSchema,
   fieldScopes,
   ownerOnlyFields,
-  readScopes,
   type Unit,
   uuidv7,
+  withReadScope,
 } from '@gym-next/core'
 import { recordAudit } from './audit.ts'
 import { transaction } from './db.ts'
@@ -86,17 +86,17 @@ const DELETE_SCOPES: ReadonlyMap<string, TokenScope> = new Map([
 
 /**
  * Actions a mutation needs, in the order they are checked: its scope, the delete scope for a
- * destructive one, then the scope of each patched field another area owns (`fieldScopes`), the
- * read scope when the answer would otherwise tell what is stored (`readScopes`), then the
- * owner-only action when it would write a field no token may write.
+ * destructive one, then the scope of each patched field another area owns (`fieldScopes`), then
+ * the owner-only action when it would write a field no token may write. A body or nutrition
+ * write scope brings its read scope with it (`withReadScope`): nothing is written to rows the
+ * caller may not read.
  */
 export function mutationActions(name: string, scope: string, args?: unknown): string[] {
   const deleting = DELETE_SCOPES.get(name)
   return [
-    scope,
+    ...withReadScope(scope),
     ...(deleting === undefined ? [] : [deleting]),
-    ...fieldScopes(name, args),
-    ...readScopes(name, args),
+    ...fieldScopes(name, args).flatMap(withReadScope),
     ...(ownerOnlyFields(name, args).length > 0 ? ['cardio:intensity'] : []),
     ...(name === 'decideProposal' ? ['proposals:decide'] : []),
   ]

@@ -3,7 +3,6 @@
 // file or session secret.
 
 import {
-  CLEAR_ONLY_READ_SCOPES,
   createHttpTransport,
   createMemoryReplicaStorage,
   createSyncEngine,
@@ -15,6 +14,7 @@ import {
   trainingMutations,
   uuidv7,
   uuidv7Schema,
+  withReadScope,
 } from '@gym-next/core'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import {
@@ -63,7 +63,7 @@ const EXTRA_SCOPES: Readonly<Record<string, readonly string[]>> = {
 
 /** Every scope a token must hold for the server to accept this mutation. */
 export function requiredScopes(mutation: Pick<Mutation, 'name' | 'scope'>): string[] {
-  return [mutation.scope, ...(EXTRA_SCOPES[mutation.name] ?? [])]
+  return [...withReadScope(mutation.scope), ...(EXTRA_SCOPES[mutation.name] ?? [])]
 }
 
 /** A tool failure reported to the agent as JSON; never thrown past the request handler. */
@@ -246,13 +246,7 @@ function fieldScopeNote(name: string): string {
   const fields = Object.entries(FIELD_SCOPES[name] ?? {})
   return fields.length === 0
     ? ''
-    : `${fields.map(([field, scope]) => `Changing ${field} also needs ${scope}`).join('; ')}. `
-}
-
-/** "A change that sets no value also needs body:read. " where that applies. */
-function clearOnlyNote(name: string): string {
-  const scope = CLEAR_ONLY_READ_SCOPES[name]
-  return scope === undefined ? '' : `A change that sets no value also needs ${scope}. `
+    : `${fields.map(([field, scope]) => `Changing ${field} also needs ${withReadScope(scope).join(' + ')}`).join('; ')}. `
 }
 
 function describeMutation(mutation: Mutation): string {
@@ -270,7 +264,6 @@ function describeMutation(mutation: Mutation): string {
   return (
     `The ${mutation.name} mutation (scope ${scopes}): the same validated write the app makes. ` +
     fieldScopeNote(mutation.name) +
-    clearOnlyNote(mutation.name) +
     'It applies at once, attributed to this agent; the owner can review and revert it. ' +
     'Say why in reason; the owner sees it beside the change. ' +
     'Row ids are client-chosen UUIDv7s (get them from new_ids). Set _meta.mutationId to a ' +

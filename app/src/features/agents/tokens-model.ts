@@ -1,6 +1,7 @@
 // Settings > Agent access (F8): the owner's agent tokens over the HTTP API with the session token.
 // A new token's secret exists only in the creation result: it is shown once and never stored,
 // logged or listed on the phone.
+import { READ_SCOPE_OF_WRITE, withReadScope } from '@gym-next/core'
 import type { Api } from '../../api/api-client.ts'
 import { failureWords, type Outcome, outcomeOf } from '../../api/api-words.ts'
 
@@ -42,9 +43,24 @@ export interface TokenForm {
   expiresInDays: number
 }
 
+/**
+ * The permissions after a tap on one. A permission to change body or nutrition data only comes
+ * with the one to read it (the server refuses the write alone): ticking the write ticks the
+ * read, and unticking the read unticks the write.
+ */
+export function toggleScope(scopes: readonly string[], scope: string): string[] {
+  if (scopes.includes(scope)) {
+    const needsIt = (other: string) => READ_SCOPE_OF_WRITE[other] === scope
+    return scopes.filter((other) => other !== scope && !needsIt(other))
+  }
+  return [...scopes, ...withReadScope(scope).filter((added) => !scopes.includes(added))]
+}
+
 export function tokenFormError(form: TokenForm): string | null {
   if (form.name.trim() === '') return 'Give the token a name.'
   if (form.scopes.length === 0) return 'Pick at least one permission.'
+  if (form.scopes.some((scope) => withReadScope(scope).some((s) => !form.scopes.includes(s))))
+    return 'A permission to change body or nutrition data needs the one to read it.'
   if (
     !Number.isInteger(form.expiresInDays) ||
     form.expiresInDays < 1 ||

@@ -3,11 +3,11 @@ import { z } from 'zod'
 import {
   fieldScopes,
   ownerOnlyFields,
-  readScopes,
   type TrainingRow,
   type TrainingTable,
   type TrainingTx,
   trainingMutations,
+  withReadScope,
 } from './index.ts'
 
 const exercise = {
@@ -573,28 +573,13 @@ describe('fieldScopes', () => {
   })
 })
 
-describe('readScopes', () => {
-  const change = (extra: object) => ({ id: 'm', day: '2026-12-01', unit: 'cm', ...extra })
-
-  it('asks for body:read when a measurement change sets no value', () => {
-    // Such a change is refused on an empty day and taken on a day with a row: it would tell.
-    expect(readScopes('setMeasurement', change({ values: {} }))).toEqual(['body:read'])
-    expect(readScopes('setMeasurement', change({ values: { waist: null } }))).toEqual(['body:read'])
-    expect(readScopes('setMeasurement', change({ values: {}, bodyFatPercent: null }))).toEqual([
-      'body:read',
-    ])
-    expect(readScopes('setMeasurement', change({}))).toEqual(['body:read'])
-  })
-
-  it('asks for nothing more when a value is set, or for another mutation', () => {
-    expect(readScopes('setMeasurement', change({ values: { waist: 80 } }))).toEqual([])
-    expect(readScopes('setMeasurement', change({ values: { waist: null, hips: 95 } }))).toEqual([])
-    expect(readScopes('setMeasurement', change({ values: {}, bodyFatPercent: 18 }))).toEqual([])
-    expect(readScopes('setWeighIn', change({ values: {} }))).toEqual([])
-    expect(readScopes('constructor', change({ values: {} }))).toEqual([])
-    // No arguments: what the mutation needs in general, as OpenAPI and the tool list ask.
-    expect(readScopes('setMeasurement', undefined)).toEqual([])
-    expect(readScopes('setMeasurement', null)).toEqual([])
+describe('withReadScope', () => {
+  it('pairs a body or nutrition write with its read scope, and nothing else', () => {
+    expect(withReadScope('body:write')).toEqual(['body:write', 'body:read'])
+    expect(withReadScope('nutrition:write')).toEqual(['nutrition:write', 'nutrition:read'])
+    expect(withReadScope('workouts:write')).toEqual(['workouts:write'])
+    expect(withReadScope('body:delete')).toEqual(['body:delete'])
+    expect(withReadScope('constructor')).toEqual(['constructor'])
   })
 })
 

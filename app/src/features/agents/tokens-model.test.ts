@@ -7,6 +7,7 @@ import {
   listTokens,
   revokeToken,
   SCOPE_CHOICES,
+  toggleScope,
   tokenFormError,
   tokenState,
 } from './tokens-model.ts'
@@ -60,6 +61,33 @@ describe('agent tokens', () => {
     expect(tokenFormError({ ...ok, expiresInDays: 0 })).toBe('Choose an expiry from 1 to 365 days.')
     expect(tokenFormError({ ...ok, expiresInDays: 400 })).not.toBeNull()
     expect(tokenFormError({ ...ok, expiresInDays: Number.NaN })).not.toBeNull()
+  })
+
+  it('a body or nutrition write permission always comes with its read permission', () => {
+    // Ticking a write ticks the read; unticking the read unticks the write.
+    expect(toggleScope(['training:read'], 'body:write')).toEqual([
+      'training:read',
+      'body:write',
+      'body:read',
+    ])
+    expect(toggleScope(['body:read'], 'body:write')).toEqual(['body:read', 'body:write'])
+    expect(toggleScope(['body:read', 'body:write', 'body:delete'], 'body:read')).toEqual([
+      'body:delete',
+    ])
+    expect(toggleScope(['nutrition:read', 'nutrition:write'], 'nutrition:read')).toEqual([])
+    // Everything else toggles alone.
+    expect(toggleScope(['body:read', 'body:write'], 'body:write')).toEqual(['body:read'])
+    expect(toggleScope(['training:read'], 'workouts:write')).toEqual([
+      'training:read',
+      'workouts:write',
+    ])
+    expect(toggleScope(['training:read', 'workouts:write'], 'training:read')).toEqual([
+      'workouts:write',
+    ])
+    // A form that still asks for a write without its read is stopped before the request.
+    expect(tokenFormError({ name: 'Scale', scopes: ['body:write'], expiresInDays: 30 })).toBe(
+      'A permission to change body or nutrition data needs the one to read it.',
+    )
   })
 
   it('lists, and revokes by id, with plain-words failures', async () => {

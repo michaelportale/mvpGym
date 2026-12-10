@@ -28,6 +28,7 @@ import {
   SCOPE_CHOICES,
   scopeWords,
   type TokenSummary,
+  toggleScope,
   tokenFormError,
   tokenState,
 } from './tokens-model.ts'
@@ -192,13 +193,7 @@ function CreateTokenSheet({
             key={choice.scope}
             title={choice.title}
             selected={scopes.includes(choice.scope)}
-            onPress={() =>
-              setScopes((prev) =>
-                prev.includes(choice.scope)
-                  ? prev.filter((s) => s !== choice.scope)
-                  : [...prev, choice.scope],
-              )
-            }
+            onPress={() => setScopes((prev) => toggleScope(prev, choice.scope))}
           />
         ))}
         <Text variant="caption" tone="secondary">

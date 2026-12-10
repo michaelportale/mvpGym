@@ -142,7 +142,16 @@ describe('write tools', () => {
       ['training:read', 'routines:write'],
       ['training:read', 'workouts:write'],
       ['workouts:write', 'workouts:delete'],
-      ['body:write', 'nutrition:write', 'settings:write', 'exercises:write'],
+      // Body and nutrition writes only come with their read scopes; the file's token cap
+      // leaves room for one such preset.
+      [
+        'body:read',
+        'body:write',
+        'nutrition:write',
+        'nutrition:read',
+        'settings:write',
+        'exercises:write',
+      ],
     ]
     for (const scopes of presets) {
       const { client } = await connect(scopes)

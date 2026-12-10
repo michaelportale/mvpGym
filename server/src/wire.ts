@@ -1,4 +1,10 @@
-import { MAX_PULL_PAGE, MAX_PUSH_BATCH, mutationReason, uuidv7Schema } from '@gym-next/core'
+import {
+  MAX_PULL_PAGE,
+  MAX_PUSH_BATCH,
+  mutationReason,
+  uuidv7Schema,
+  withReadScope,
+} from '@gym-next/core'
 import { z } from 'zod'
 import { TOKEN_SCOPES } from './auth.ts'
 
@@ -28,12 +34,19 @@ export const verifyRegistrationBody = z.strictObject({
 export const verifyLoginBody = verifyRegistrationBody.extend({ device: loginBody.shape.device })
 export const maxTokenDays = 365
 export const defaultTokenDays = 90
-export const createTokenBody = z.strictObject({
-  name: z.string().min(1).max(64),
-  scopes: z.array(z.enum(TOKEN_SCOPES)).min(1).max(TOKEN_SCOPES.length),
-  // Every token expires: null or a missing bound is invalid, an omitted value means the default.
-  expiresInDays: z.int().min(1).max(maxTokenDays).default(defaultTokenDays),
-})
+export const createTokenBody = z
+  .strictObject({
+    name: z.string().min(1).max(64),
+    scopes: z.array(z.enum(TOKEN_SCOPES)).min(1).max(TOKEN_SCOPES.length),
+    // Every token expires: null or a missing bound is invalid, an omitted value means the default.
+    expiresInDays: z.int().min(1).max(maxTokenDays).default(defaultTokenDays),
+  })
+  // A body or nutrition write scope only comes with its read scope (core READ_SCOPE_OF_WRITE).
+  .refine(
+    ({ scopes }) =>
+      scopes.every((scope) => withReadScope(scope).every((s) => (scopes as string[]).includes(s))),
+    { path: ['scopes'], message: 'A body or nutrition write scope needs its read scope' },
+  )
 export const auditPageLimit = 200
 export const acceptFriendBody = z.strictObject({ code: z.string().min(1).max(32) })
 /** An OAuth authorization code: URL-safe characters only, so the callback page can reflect it. */

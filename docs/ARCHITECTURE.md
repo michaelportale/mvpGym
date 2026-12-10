@@ -595,20 +595,23 @@ app, the API and the agents cannot drift apart.
 - **Scopes (final list, `TOKEN_SCOPES` in `server/src/auth.ts`):** `training:read` (catalogue
   and the sync pull of training rows), `body:read` (weigh-ins, measurements), `nutrition:read`
   (nutrition days, supplements and the nutrition targets in settings; without it they pull as
-  defaults; a `body:write` or `nutrition:write` receipt then answers `result.id: null`, so a
-  day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
+  defaults), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
   `settings:write`, `body:write`, `body:delete`, `nutrition:write`. `deleteWorkout`, `deleteSet`
   and `deleteCardioSession` need `workouts:write` and `workouts:delete`; `deleteGoal`,
   `deletePlanVersion`, `removeWeighIn` and `removeMeasurement` need `body:write` and
   `body:delete` (`DELETE_SCOPES` in `server/src/auth.ts`). Grant a delete scope deliberately;
-  the app leaves both unticked. A `setMeasurement` change that sets no value (it only clears)
-  also needs `body:read` (`readScopes` in `core/`): it is refused on an empty day and taken on
-  a day that keeps another value, so without the read scope it would tell which days hold a
-  row. Its lengths are checked against both units before any row is read (`lengthFitsAnyRow`),
-  so a value is never taken in one row unit and refused in the other. An
-  `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes
-  `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES` in `core/`, checked by
+  the app leaves both unticked. **A body or nutrition write scope only comes with its read
+  scope** (`READ_SCOPE_OF_WRITE` in `core/`): every mutation that needs `body:write` also needs
+  `body:read`, and `nutrition:write` needs `nutrition:read`; a token cannot be made with the
+  write alone, and one made before the rule is refused when it writes. The reason: a caller
+  that writes rows it cannot read still learns which days hold one (a Health weigh-in kept out
+  by a manual one, an `id_taken` on a reused row id, the shared change counter), and hiding
+  those one at a time did not hold. `setMeasurement` checks its lengths against both units
+  before any row is read (`lengthFitsAnyRow`). An
+  `updateSettings` patch that changes `goalWeight` also needs `body:write` and `body:read`, and
+  one that changes `nutritionTargets` also needs `nutrition:write` and `nutrition:read`
+  (`FIELD_SCOPES` in `core/`, checked by
   `mutationActions`; stated in each OpenAPI operation and MCP tool description). A coach preset
   is `training:read` + `routines:write`. No scope grants WHOOP data, and none ever will without
   the owner asking.

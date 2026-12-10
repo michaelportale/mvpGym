@@ -1,12 +1,12 @@
 import {
   ARCHIVE_TABLES,
   CARDIO_INTENSITY_FIELDS,
-  CLEAR_ONLY_READ_SCOPES,
   FIELD_SCOPES,
   MAX_REASON_LENGTH,
   SYNCED_TABLES,
   TABLE_ROWS,
   trainingMutations,
+  withReadScope,
 } from '@gym-next/core'
 import { z } from 'zod'
 import { mutationActions, TOKEN_SCOPES } from './auth.ts'
@@ -137,18 +137,14 @@ function operation(
 /** The scopes an agent token needs for a mutation; an owner session holds them all. */
 function mutationDescription(name: string, scope: string): string {
   const fields = Object.entries(FIELD_SCOPES[name] ?? {}).map(
-    ([field, fieldScope]) => ` A patch that changes \`${field}\` also needs \`${fieldScope}\`.`,
+    ([field, fieldScope]) =>
+      ` A patch that changes \`${field}\` also needs \`${withReadScope(fieldScope).join('` and `')}\`.`,
   )
   const ownerOnly =
     name === 'logCardioSession' || name === 'updateCardioSession'
       ? ` The heart-rate fields (${CARDIO_INTENSITY_FIELDS.join(', ')}) can be written only from the owner's own session; an agent token reads them as null.`
       : ''
-  const readScope = CLEAR_ONLY_READ_SCOPES[name]
-  const clearOnly =
-    readScope === undefined
-      ? ''
-      : ` A change that sets no value (it only clears) also needs \`${readScope}\`.`
-  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}${clearOnly}${ownerOnly}`
+  return `Agent tokens need \`${mutationActions(name, scope).join('` and `')}\`.${fields.join('')}${ownerOnly}`
 }
 
 function stringLiteral(name: string): Schema {
@@ -282,9 +278,7 @@ export function openApi(passkeysEnabled: boolean) {
     result: object({
       id: {
         anyOf: [id, { type: 'null' }],
-        description:
-          'Null when there was nothing to change, or when a body or nutrition write comes from ' +
-          'a token without the matching read scope',
+        description: 'Null when there was nothing to change',
       },
     }),
   })
