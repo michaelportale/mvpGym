@@ -14,7 +14,7 @@ import { WhyLink, WhyThisInline } from '../../components/WhyThis.tsx'
 import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
 import { Button, CheckIcon, Stepper, Tap, Text } from '../../ui/index.ts'
 import { VoiceBar } from '../voice/VoiceBar.tsx'
-import { type FilledValues, fillTracker, fitFill } from '../voice/voice-model.ts'
+import { type FilledValues, fillTracker, fitFill, saidLoad } from '../voice/voice-model.ts'
 import { loadText, typedLoadText } from './format.ts'
 import { Keypad } from './Keypad.tsx'
 import type { SessionSet, SetEdit } from './session-model.ts'
@@ -107,6 +107,7 @@ export function SetEditor({
     text: string
     notes: string[]
     values: FilledValues
+    said?: Load
   } | null>(null)
   const shownValues = () => ({
     load: state.load,
@@ -120,7 +121,12 @@ export function SetEditor({
   useEffect(() => () => fills.dropped(), [fills])
   const step = defaultStep(exercise ?? { primary: [] }, unit).value
   const basis = set.basis
-  const entry = (): EditorEntry => editorEntry(state, set, unit)
+  const entry = (): EditorEntry => {
+    const typed = editorEntry(state, set, unit)
+    // A weight said in the other unit is saved as said while it is still the one shown.
+    const said = saidLoad(heard?.said, state.load, unit)
+    return said === null ? typed : { ...typed, load: said }
+  }
   const blocker = editorBlocker(state, exercise?.loadKind ?? 'external')
   const shownLoad = state.load === null ? null : { value: state.load, unit }
   const typedText = shownLoadText(state)
@@ -296,7 +302,7 @@ export function SetEditor({
                 // Saying it again is a fix to the fill before it.
                 fills.filled(fit.values, shownValues())
                 dispatch({ type: 'fill', ...fit.values })
-                setHeard({ text, notes: fit.notes, values: fit.values })
+                setHeard({ text, notes: fit.notes, values: fit.values, said: fit.said })
               }}
             />
           )}
