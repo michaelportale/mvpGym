@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PASSWORD_RULE, SETUP_ERRORS, setupProblem } from './setup-form.ts'
+import { compactCode, PASSWORD_RULE, SETUP_ERRORS, setupProblem } from './setup-form.ts'
 
 const good = {
   login: 'bob',
@@ -25,6 +25,31 @@ describe('setup form', () => {
     expect(setupProblem({ ...good, code: ' \t' })).toBe('Enter your setup code.')
     const spaces = ' '.repeat(15)
     expect(setupProblem({ ...good, password: spaces, repeat: spaces })).toBeNull()
+  })
+
+  it('a setup code has 10 characters however it is typed, and is sent without spaces or dashes', () => {
+    const help = 'A setup code has 10 characters, like ABCDE-12345.'
+    for (const typed of ['ABCDE-12345', 'abcde12345', ' abc de - 123 45 ', 'ABCDE - 12345']) {
+      expect(setupProblem({ ...good, code: typed }), typed).toBeNull()
+      expect(compactCode(typed), typed).toMatch(/^[A-Za-z0-9]{10}$/)
+    }
+    for (const typed of [
+      'ABCDE-1234',
+      'ABCDE-123456',
+      'ABCDE-1234!',
+      `code: ABCDE-12345 ${'x'.repeat(40)}`,
+    ])
+      expect(setupProblem({ ...good, code: typed }), typed).toBe(help)
+    // The server takes at most 32 characters; a code padded with spaces is still sent as 10.
+    expect(compactCode(`A B C D E ${' '.repeat(40)}- 1 2 3 4 5`)).toBe('ABCDE12345')
+  })
+
+  it('a login longer than the server takes is caught before it is sent', () => {
+    expect(setupProblem({ ...good, login: 'b'.repeat(64) })).toBeNull()
+    expect(setupProblem({ ...good, login: ` ${'b'.repeat(64)} ` })).toBeNull()
+    expect(setupProblem({ ...good, login: 'b'.repeat(65) })).toBe(
+      'That login is too long. Check it.',
+    )
   })
 
   it('needs at least 15 characters, counted as the server counts them', () => {
@@ -60,7 +85,9 @@ describe('setup form', () => {
 
   it('says what each refusal from the server means, without saying which part was wrong', () => {
     expect(SETUP_ERRORS).toEqual({
-      bad_code: 'That code is not valid for this login. Check both, or ask for a new code.',
+      // Also what a second try gets when the first one worked but its answer was lost.
+      bad_code:
+        'That code is not valid for this login. Check both, or ask for a new code. If you already created your password, go back and sign in with it.',
       bad_password: 'That password was not accepted. Use at least 15 characters.',
       too_many: 'Too many tries. Wait a minute and try again.',
       // The server has already set the password and spent the code by the time the phone refuses.

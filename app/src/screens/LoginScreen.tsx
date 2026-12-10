@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost } from '../app-context.tsx'
 import { spacing } from '../theme/tokens.ts'
 import { Button, Screen, Text, TextField, useLatest } from '../ui/index.ts'
-import { PASSWORD_RULE, SETUP_ERRORS, setupProblem } from './setup-form.ts'
+import { compactCode, PASSWORD_RULE, SETUP_ERRORS, setupProblem } from './setup-form.ts'
 
 const ERRORS = {
   bad_credentials: 'Wrong login or password.',
@@ -117,7 +117,7 @@ function SetupForm({ onBack }: { onBack: () => void }) {
     if (problem !== null) return fail(problem)
     setBusy(true)
     setError(null)
-    const result = await host.setUp(form.login.trim(), form.code.trim(), form.password)
+    const result = await host.setUp(form.login.trim(), compactCode(form.code), form.password)
     setBusy(false)
     // Once the server has taken the password it never stays in state. `other_account` is that
     // case too: the password is set, and only this phone refused the session.

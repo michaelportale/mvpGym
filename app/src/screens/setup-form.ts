@@ -4,6 +4,12 @@
 /** The server's minimum (auth.ts MIN_PASSWORD_CODE_POINTS), counted in code points as it counts. */
 const MIN_PASSWORD_CHARACTERS = 15
 
+/** The longest login the server reads (wire.ts loginBody), in the units it counts. */
+const MAX_LOGIN_LENGTH = 64
+
+/** A setup code is ten letters and digits, shown in two groups of five. */
+const CODE_SHAPE = /^[A-Za-z0-9]{10}$/
+
 /** Shown under the new password field before any error. */
 export const PASSWORD_RULE = `At least ${MIN_PASSWORD_CHARACTERS} characters.`
 
@@ -15,12 +21,25 @@ export interface SetupForm {
 }
 
 /**
+ * The code as it is sent: without the spaces and dashes it was shown, pasted or typed with. The
+ * server ignores them too, but only reads 32 characters, so they are dropped here.
+ */
+export function compactCode(code: string): string {
+  return code.replace(/[\s-]/g, '')
+}
+
+/**
  * The first problem with the form, top to bottom, or null when it can be sent. A short password
- * is reported before a mismatch: both fields are typed again either way.
+ * is reported before a mismatch: both fields are typed again either way. A login or code the
+ * server would not even read is caught here, where it can be named: the server's answer to one
+ * is the same 400 it gives a password it will not take.
  */
 export function setupProblem({ login, code, password, repeat }: SetupForm): string | null {
   if (login.trim() === '') return 'Enter your login.'
+  if (login.trim().length > MAX_LOGIN_LENGTH) return 'That login is too long. Check it.'
   if (code.trim() === '') return 'Enter your setup code.'
+  if (!CODE_SHAPE.test(compactCode(code)))
+    return 'A setup code has 10 characters, like ABCDE-12345.'
   if (password === '') return 'Choose a password.'
   if ([...password].length < MIN_PASSWORD_CHARACTERS)
     return `Use at least ${MIN_PASSWORD_CHARACTERS} characters for the password.`
@@ -30,12 +49,15 @@ export function setupProblem({ login, code, password, repeat }: SetupForm): stri
 
 /**
  * What a refused setup means, in plain words. The server never says whether the code or the
- * login was wrong, so neither does `bad_code`. `other_account` comes after the server accepted
+ * login was wrong, so neither does `bad_code`. It is also what a second try gets when the first
+ * one worked and only its answer was lost: the password is set and the code is spent, so the
+ * sentence says where to go then. `other_account` comes after the server accepted
  * the code: the password is set and the code is spent, and only this phone refused the session.
  * An unreachable server uses the sign-in form's own sentence.
  */
 export const SETUP_ERRORS = {
-  bad_code: 'That code is not valid for this login. Check both, or ask for a new code.',
+  bad_code:
+    'That code is not valid for this login. Check both, or ask for a new code. If you already created your password, go back and sign in with it.',
   bad_password: `That password was not accepted. Use at least ${MIN_PASSWORD_CHARACTERS} characters.`,
   too_many: 'Too many tries. Wait a minute and try again.',
   other_account:
