@@ -3,6 +3,7 @@ import {
   fillTracker,
   fitFill,
   fixOutcome,
+  saidLoad,
   voiceContext,
   voiceFill,
   voiceLogLines,
@@ -63,13 +64,44 @@ describe('voice on the phone (step 9b)', () => {
     })
   })
 
-  it('shows a weight said in the other unit in the account unit, and says so', () => {
-    expect(voiceFill('80 kilos for 5', ctx, 'lb')).toEqual({
+  it('shows a weight said in the other unit in the account unit, and keeps what was said', () => {
+    const fill = voiceFill('80 kilos for 5', ctx, 'lb')
+    expect(fill).toEqual({
       status: 'filled',
-      load: 176.37,
+      load: 176.4,
+      said: { value: 80, unit: 'kg' },
       reps: 5,
-      notes: ['Said in kilograms; shown in your unit.'],
+      notes: ['Said in kilograms: shown in your unit, saved in kilograms.'],
     })
+    if (fill.status !== 'filled') throw new Error('not filled')
+    const open = { load: 185, lockedLoad: false, rirShown: true }
+    expect(fitFill(fill, open).said).toEqual({ value: 80, unit: 'kg' })
+    // A weight fixed by the other side is not the said one.
+    expect(fitFill(fill, { ...open, lockedLoad: true }).said).toBeUndefined()
+    // Said in the account's own unit: nothing to keep.
+    expect(voiceFill('185 pounds for 5', ctx, 'lb')).not.toHaveProperty('said')
+    // A load that only comes from the set was not said in any unit, whatever unit it is in.
+    const kilos = { ...ctx, last: { load: { value: 100, unit: 'kg' as const }, reps: 5 } }
+    for (const phrase of ['same again', 'plus 5']) {
+      const from = voiceFill(phrase, kilos, 'lb')
+      expect(from).not.toHaveProperty('said')
+      expect(from).toMatchObject({
+        status: 'filled',
+        notes: expect.not.arrayContaining([
+          'Said in kilograms: shown in your unit, saved in kilograms.',
+        ]),
+      })
+    }
+    expect(voiceFill('same again', kilos, 'lb')).toMatchObject({ load: 220.5 })
+  })
+
+  it('saves the weight as said while the number on screen is still that weight', () => {
+    const said = { value: 80, unit: 'kg' as const }
+    expect(saidLoad(said, 176.4, 'lb')).toEqual(said)
+    // Changed by hand afterwards: the number typed is what counts, in the account unit.
+    expect(saidLoad(said, 180, 'lb')).toBeNull()
+    expect(saidLoad(said, null, 'lb')).toBeNull()
+    expect(saidLoad(undefined, 176.4, 'lb')).toBeNull()
   })
 
   it('keeps "each" as said on a total-load exercise and asks for a look', () => {

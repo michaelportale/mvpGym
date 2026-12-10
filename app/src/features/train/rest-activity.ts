@@ -17,8 +17,14 @@ export const isRestActivityUrl = (url: string | null | undefined): boolean =>
   url === REST_ACTIVITY_URL
 
 /**
- * What the activity shows: the open session's rest, running, paused or over. No rest, or no open
- * session, means no activity.
+ * How long "Rest over" is worth showing. After that the activity is removed the next time the app
+ * runs (it cannot remove it while suspended), and a launch never starts one for an old rest.
+ */
+export const REST_OVER_SHOWN_MS = 2 * 60_000
+
+/**
+ * What the activity shows: the open session's rest, running, paused or over. No rest, no open
+ * session, or a rest that ended more than `REST_OVER_SHOWN_MS` ago, means no activity.
  */
 export function restActivityContent(
   rest: Rest | null,
@@ -36,6 +42,7 @@ export function restActivityContent(
       pausedText: clockText(Math.ceil(left / 1000) * 1000),
       next,
     }
+  if (rest.deadlineMs !== null && nowMs - rest.deadlineMs >= REST_OVER_SHOWN_MS) return null
   if (rest.deadlineMs === null || left === 0)
     return { status: 'over', fromMs: nowMs, endsAtMs: nowMs, pausedText: '', next }
   return { status: 'resting', fromMs: nowMs, endsAtMs: rest.deadlineMs, pausedText: '', next }

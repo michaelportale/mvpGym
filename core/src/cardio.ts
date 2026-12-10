@@ -3,7 +3,7 @@
 // machine settings. Calories never come from a machine's display or a wearable. [E 06#1-6]
 
 import { uuidv7 } from './ids.ts'
-import { dayIndex } from './local-day.ts'
+import { dayIndex, localDayOf } from './local-day.ts'
 
 export const CARDIO_SPORTS = ['run', 'walk', 'ride', 'swim', 'stairs', 'other'] as const
 export type CardioSport = (typeof CARDIO_SPORTS)[number]
@@ -45,8 +45,8 @@ export function healthCardioId(healthUuid: string, startedAtMs: number): string 
 export interface HrMax {
   bpm: number
   /**
-   * `measured`: a maximum the owner entered. `observed`: the highest heart rate a session
-   * recorded. `age`: 208 - 0.7 x age. [E Tanaka]
+   * `measured`: a maximum the owner entered. `observed`: the highest heart rate two sessions
+   * reached (`observedMaxHr`). `age`: 208 - 0.7 x age. [E Tanaka]
    */
   basis: 'measured' | 'observed' | 'age'
 }
@@ -54,21 +54,31 @@ export interface HrMax {
 /** How far back a session's max heart rate still says something about today's. [H] */
 export const OBSERVED_MAX_DAYS = 365
 
-/** The highest max heart rate any session of the last year recorded, or null. */
+/**
+ * The highest heart rate that two sessions of the last year reached, or null. One reading alone
+ * is not trusted: a wrist sensor can spike far above the true maximum, and that one number would
+ * move every zone for a year. [H: asking for two sessions is this app's guard, not a tested rule]
+ * A session counts on its local day (`localDayOf`).
+ */
 export function observedMaxHr(
   sessions: readonly { startedAt: string; maxHr: number | null }[],
   today: string,
+  offsetMinutes: number,
 ): number | null {
   const todayIndex = dayIndex(today)
   if (todayIndex === null) throw new RangeError(`invalid day: ${today}`)
   let best: number | null = null
+  let second: number | null = null
   for (const { startedAt, maxHr } of sessions) {
     if (maxHr === null) continue
-    const index = dayIndex(startedAt.slice(0, 10))
+    const index = dayIndex(localDayOf(startedAt, offsetMinutes))
     if (index === null || index > todayIndex || index <= todayIndex - OBSERVED_MAX_DAYS) continue
-    if (best === null || maxHr > best) best = maxHr
+    if (best === null || maxHr > best) {
+      second = best
+      best = maxHr
+    } else if (second === null || maxHr > second) second = maxHr
   }
-  return best
+  return second
 }
 
 /**

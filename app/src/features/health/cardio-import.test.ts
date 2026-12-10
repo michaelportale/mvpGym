@@ -296,26 +296,37 @@ describe('cardio import from Apple Health (step 5c)', () => {
     expect(port.heartRateReads).toHaveLength(reads)
   })
 
-  it('counts zones against a heart rate a session has reached when it beats the age estimate', async () => {
-    // Born 1990: the estimate is 208 - 0.7 x 36 = 183. A session has recorded 200.
-    const { session, port, rows, pass } = setup({ maxHr: null, birthYear: 1990 })
-    session.engine.mutate('logCardioSession', {
-      id: newId(),
-      source: 'manual',
-      sport: 'run',
-      startedAt: '2026-11-01T07:00:00.000Z',
-      endedAt: '2026-11-01T07:30:00.000Z',
-      durationS: 1800,
-      distanceM: null,
-      avgHr: 170,
-      maxHr: 200,
-      intensitySource: 'whoop',
-    })
-    port.cardio.push(run(1))
-    // 165 bpm is 90% of 183 (zone 5) but 82.5% of 200 (zone 4).
-    port.heartRates.push(...beats(165, 40))
-    await pass()
-    expect(rows()[1]?.zoneS).toEqual([0, 0, 0, 0, 2400, 0])
+  it('counts zones against a heart rate two sessions have reached when it beats the age estimate', async () => {
+    // Born 1990: the estimate is 208 - 0.7 x 36 = 183. 165 bpm is 90% of that: zone 5.
+    const zonesAfter = async (reached: readonly (readonly [string, number])[]) => {
+      const { session, port, rows, pass } = setup({ maxHr: null, birthYear: 1990 })
+      for (const [day, maxHr] of reached)
+        session.engine.mutate('logCardioSession', {
+          id: newId(),
+          source: 'manual',
+          sport: 'run',
+          startedAt: `${day}T07:00:00.000Z`,
+          endedAt: `${day}T07:30:00.000Z`,
+          durationS: 1800,
+          distanceM: null,
+          avgHr: 170,
+          maxHr,
+          intensitySource: 'whoop',
+        })
+      port.cardio.push(run(1))
+      port.heartRates.push(...beats(165, 40))
+      await pass()
+      return rows().find((row) => row.intensitySource === 'health-hr')?.zoneS
+    }
+    // One session at 200 may be a sensor spike: the estimate stands.
+    expect(await zonesAfter([['2026-11-01', 200]])).toEqual([0, 0, 0, 0, 0, 2400])
+    // A second session up there makes it real: 165 bpm is 82.5% of 200, zone 4.
+    expect(
+      await zonesAfter([
+        ['2026-11-01', 200],
+        ['2026-11-08', 201],
+      ]),
+    ).toEqual([0, 0, 0, 0, 2400, 0])
   })
 
   it('asks WHOOP for at most 31 days, whatever the sessions span', async () => {

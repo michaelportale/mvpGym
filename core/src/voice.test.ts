@@ -306,6 +306,10 @@ const REJECTED: [string, VoiceRejection][] = [
   ['3 x 10', 'no-match'],
   ['5 times 5', 'no-match'],
   ['10 by 10', 'no-match'],
+  // Reps first or weight first? A bare whole number before a larger one could be either.
+  ['12 x 60', 'no-match'],
+  ['12 by 100', 'no-match'],
+  ['20 times 45', 'no-match'],
   ['185 for -8', 'no-match'],
   ['up to 185 for 8', 'no-match'],
   ['drop to 135 for 12', 'no-match'],

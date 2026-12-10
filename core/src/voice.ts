@@ -430,6 +430,18 @@ function grammar(tokens: readonly Token[]): VoiceParse | null {
         return null
       const count = reps()
       if (count === null) return null
+      // "12 x 60": twelve reps at 60, or 12 for sixty reps? A bare whole number before a larger
+      // one could be either, so it is not guessed. "60 for 12" and "12 at 60" say which.
+      if (
+        separator !== null &&
+        separator !== 'for' &&
+        said !== 'bodyweight' &&
+        said.unit === null &&
+        !said.each &&
+        Number.isInteger(said.value) &&
+        count > said.value
+      )
+        return null
       const end = tail()
       return end === false ? null : { kind: 'set', load: said, reps: count, rir: end }
     },

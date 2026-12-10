@@ -280,9 +280,10 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   never guessed. Zone time from two methods is added and the week names both. There is no
   acute:chronic ratio anywhere, and nothing alerts on one.
 - Max heart rate (`hrMaxOf`): an entered maximum, else the age estimate (208 - 0.7 x age)
-  raised to the highest heart rate a session of the last year recorded. A session's highest
-  heart rate is a lower bound on the true maximum, so it never lowers the estimate and is
-  never used without one.
+  raised to the highest heart rate that two sessions of the last year reached
+  (`observedMaxHr`). A session's highest heart rate is a lower bound on the true maximum, so
+  it never lowers the estimate and is never used without one; a single reading is never used,
+  because one sensor spike would move every zone for a year. Sessions count on their local day.
 - `readiness.ts`: `hrvBand` compares the 7-day mean of nightly ln(RMSSD) with the owner's own
   28-day mean plus or minus 0.5 SD. It answers unknown, never a guess, without a night at
   least 28 days old, 3 valid nights of the last 7, and 14 valid nights in the baseline (that
@@ -420,7 +421,10 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - `restActivityContent` (`app/src/features/train/rest-activity.ts`) derives what to show from the
   stored rest: running (counts down to the deadline), paused (the time left) or over. A running
   rest is sent with the deadline as its stale date; the layout reads "Rest over" once the system
-  marks it stale, with the app suspended. No rest or no open session removes the activity.
+  marks it stale, with the app suspended. No rest or no open session removes the activity, and
+  so does a rest that ended more than two minutes ago (`REST_OVER_SHOWN_MS`): it is removed
+  the next time the app runs, and a launch never starts one for an old rest. The app cannot
+  remove it while suspended, so on a locked phone it stays until then.
 - `createRestActivity` sends a change once, in order, and swallows native failures; it is synced
   wherever the rest alert is reconciled (launch, foreground, every rest change) and does not
   depend on the notification permission. The first sync removes an activity left by an earlier
@@ -440,7 +444,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   and RIR, and must use every token or it rejects the phrase. `resolveVoice` turns a parse and
   the open set's context (account unit, prescription, last set, load kind and meaning) into the
   values the set editor writes.
-- Nothing is guessed silently. A number alone is rejected. "each" on an exercise logged as a
+- Nothing is guessed silently. A number alone is rejected. So is a bare whole number before a
+  larger one with "x", "by" or "times" ("12 x 60": the order is not known). "each" on an exercise logged as a
   total is kept as said and flagged; reps or a load that were not said come from the set and
   are flagged; RIR is written only when said. The phone shows a confirm card before any write.
 - `voiceTally` is the kill criterion: voice is dropped if fewer than 90% of at least 100 field
@@ -452,7 +457,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   the phone cannot do that). What was heard fills the editor (`fill` action) and is shown with
   its notes; the editor is the confirm step, every fix is a tap on its fields, and Done is the
   only write. A weight locked by the other side of a pair stays; RIR is never written on a set
-  that records none.
+  that records none. A weight said in the other unit is shown in the account's unit and saved
+  as said (`saidLoad`) unless the number is changed by hand first.
 - Each use is counted once in the phone's own database (`local_prefs`, never synced): saved as
   heard, one fix, more than one fix, or not understood. A field changed by hand is a fix and so
   is saying it again; nothing heard counts as not understood. Settings shows the two rates

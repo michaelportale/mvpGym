@@ -3,8 +3,8 @@
 // Done is the only write. Fixes are taps on the editor's own fields. Only how each utterance
 // ended is counted, for the kill criterion; the words themselves are never kept.
 import {
-  convert,
   type Exercise,
+  type Load,
   type LoadBasis,
   parseVoice,
   resolveVoice,
@@ -62,6 +62,8 @@ export type VoiceFill =
       status: 'filled'
       /** The weight in the account's unit, as the editor holds it; null for none. */
       load: number | null
+      /** The weight as it was said, when that was in the other unit: what Done saves. */
+      said?: Load
       reps: number | null
       /** Set only when effort was said. */
       rir?: number
@@ -98,20 +100,40 @@ export function voiceFill(heard: string, ctx: VoiceContext, unit: 'kg' | 'lb'): 
   const resolved = resolveVoice(parsed.parse, ctx)
   if (!resolved.ok) return { status: 'rejected', message: REJECTED[resolved.reason] }
   const { load, reps, rir } = resolved.entry
+  const converted = load !== null && load.unit !== unit
+  // Only a unit that was spoken is kept: a load that comes from the set was not said.
+  const spoke = parsed.parse.kind === 'set' ? parsed.parse.load : null
+  const other = converted && spoke !== null && spoke !== 'bodyweight' && spoke.unit !== null
+  const saidIn = load?.unit === 'kg' ? 'kilograms' : 'pounds'
   return {
     status: 'filled',
-    // The editor holds the weight in the account's unit; a weight said in the other unit is
-    // converted and shown, so the owner sees what will be saved.
-    load: load === null ? null : round2(convert(load.value, load.unit, unit)),
+    // The editor holds every weight in the account's unit. One said in the other unit is shown
+    // converted, like any stored load in that unit, and saved as said (`saidLoad`).
+    load: load === null ? null : converted ? shownIn(load, unit) : round2(load.value),
+    ...(other ? { said: load } : {}),
     reps,
     ...(rir === undefined ? {} : { rir }),
     notes: [
-      ...(load !== null && load.unit !== unit
-        ? [`Said in ${load.unit === 'kg' ? 'kilograms' : 'pounds'}; shown in your unit.`]
-        : []),
+      ...(other ? [`Said in ${saidIn}: shown in your unit, saved in ${saidIn}.`] : []),
       ...resolved.flags.map((flag) => NOTES[flag]),
     ],
   }
+}
+
+const shownIn = (load: Load, unit: 'kg' | 'lb'): number | null =>
+  displayLoad(load, unit)?.value ?? null
+
+/**
+ * The load Done saves for a weight said in the other unit: the weight as said, for as long as
+ * the editor still shows it. Null once the number was changed by hand, or when nothing was said
+ * in the other unit: the editor's own number is saved then, in the account's unit.
+ */
+export function saidLoad(
+  said: Load | undefined,
+  shown: number | null,
+  unit: 'kg' | 'lb',
+): Load | null {
+  return said !== undefined && shown !== null && shownIn(said, unit) === shown ? said : null
 }
 
 export interface FilledValues {
@@ -127,7 +149,7 @@ export interface FilledValues {
 export function fitFill(
   fill: Extract<VoiceFill, { status: 'filled' }>,
   editor: { load: number | null; lockedLoad: boolean; rirShown: boolean },
-): { values: FilledValues; notes: string[] } {
+): { values: FilledValues; notes: string[]; said?: Load } {
   const locked = editor.lockedLoad && fill.load !== editor.load
   const noEffort = fill.rir !== undefined && !editor.rirShown
   return {
@@ -136,6 +158,7 @@ export function fitFill(
       reps: fill.reps,
       ...(fill.rir === undefined || noEffort ? {} : { rir: fill.rir }),
     },
+    ...(fill.said === undefined || editor.lockedLoad ? {} : { said: fill.said }),
     notes: [
       ...fill.notes,
       ...(locked ? ['The weight is fixed by the other side, so it was left as it is.'] : []),
