@@ -150,20 +150,49 @@ export function createHttpTransport(opts: {
   }
 }
 
+type Session = { token: string; expiresAt: string; userId: string }
+
+/** A public sign-in route: posts `body`, returns the session, or throws `LoginError`. */
+async function requestSession(
+  opts: { baseUrl: string; fetch: FetchLike },
+  path: string,
+  body: Record<string, string>,
+): Promise<Session> {
+  const res = await opts.fetch(`${trimSlash(opts.baseUrl)}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (res.status !== 200)
+    throw new LoginError(res.status, (await readError(res))?.error ?? `http_${res.status}`)
+  const { token, expiresAt, userId } = sessionSchema.parse(await res.json())
+  return { token, expiresAt, userId }
+}
+
 export async function login(opts: {
   baseUrl: string
   fetch: FetchLike
   login: string
   password: string
   device: string
-}): Promise<{ token: string; expiresAt: string; userId: string }> {
-  const res = await opts.fetch(`${trimSlash(opts.baseUrl)}/v1/auth/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ login: opts.login, password: opts.password, device: opts.device }),
-  })
-  if (res.status !== 200)
-    throw new LoginError(res.status, (await readError(res))?.error ?? `http_${res.status}`)
-  const { token, expiresAt, userId } = sessionSchema.parse(await res.json())
-  return { token, expiresAt, userId }
+}): Promise<Session> {
+  const { login, password, device } = opts
+  return requestSession(opts, '/v1/auth/login', { login, password, device })
+}
+
+/**
+ * An invited person sets their first password with the operator's one-time setup code and is
+ * signed in (`POST /v1/auth/setup`). Throws `LoginError` like `login`: 401 for a code or login
+ * the server does not accept, 400 for a password it does not accept, 429 for too many tries.
+ */
+export async function setUpAccount(opts: {
+  baseUrl: string
+  fetch: FetchLike
+  login: string
+  code: string
+  password: string
+  device: string
+}): Promise<Session> {
+  const { login, code, password, device } = opts
+  return requestSession(opts, '/v1/auth/setup', { login, code, password, device })
 }
