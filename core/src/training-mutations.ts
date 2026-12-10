@@ -93,29 +93,22 @@ export function fieldScopes(name: string, args: unknown): TrainingWriteScope[] {
 }
 
 /**
- * Mutations whose answer depends on the stored row when the arguments set no value: a change
- * that only clears is refused on an empty day and taken on a day that keeps another value. Such
- * a change also needs the area's read scope, so a write-only token cannot use it to find which
- * days hold a row. A change that sets a value is written either way and tells nothing.
+ * Write scopes that only come with their read scope. A caller that wrote body or nutrition rows
+ * without reading them could still tell which days hold one (a Health weigh-in kept out by a
+ * manual one, a reused row id, the change counter), so a mutation that needs one of these scopes
+ * needs its read scope too, and no token is made with the write alone.
  */
-export const CLEAR_ONLY_READ_SCOPES: Readonly<Partial<Record<string, 'body:read'>>> = {
-  setMeasurement: 'body:read',
+export const READ_SCOPE_OF_WRITE: Readonly<
+  Partial<Record<string, 'body:read' | 'nutrition:read'>>
+> = {
+  'body:write': 'body:read',
+  'nutrition:write': 'nutrition:read',
 }
 
-/**
- * The read scope a mutation's arguments need (`CLEAR_ONLY_READ_SCOPES`), if any. Without
- * arguments (a listing of what a mutation needs in general) there is none.
- */
-export function readScopes(name: string, args: unknown): 'body:read'[] {
-  const scope = Object.hasOwn(CLEAR_ONLY_READ_SCOPES, name)
-    ? CLEAR_ONLY_READ_SCOPES[name]
-    : undefined
-  if (scope === undefined || typeof args !== 'object' || args === null) return []
-  const given = args as { values?: unknown; bodyFatPercent?: unknown }
-  const values =
-    typeof given.values === 'object' && given.values !== null ? Object.values(given.values) : []
-  const setsOne = (given.bodyFatPercent ?? null) !== null || values.some((v) => v !== null)
-  return setsOne ? [] : [scope]
+/** A scope, followed by the read scope it only comes with, if any. */
+export function withReadScope(scope: string): string[] {
+  const read = Object.hasOwn(READ_SCOPE_OF_WRITE, scope) ? READ_SCOPE_OF_WRITE[scope] : undefined
+  return read === undefined ? [scope] : [scope, read]
 }
 
 /**

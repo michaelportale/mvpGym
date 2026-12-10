@@ -299,7 +299,7 @@ describe('F8 scoped agent tokens', () => {
     expect(await settingsRowFor(alice)).toMatchObject({ goalWeight: goal })
 
     // A settings writer without body:read gets only the row id back, never the stored goal.
-    const writer = await mintToken(alice, ['settings:write', 'body:write'])
+    const writer = await mintToken(alice, ['settings:write'])
     const echo = await mutate(writer.token, 'updateSettings', {
       id: aliceId,
       patch: { unit: 'lb' },
@@ -311,7 +311,14 @@ describe('F8 scoped agent tokens', () => {
       expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
-  it('a write-only body or nutrition token cannot learn which days already hold rows', async () => {
+  it('a body or nutrition write needs the matching read scope', async () => {
+    // A token that writes rows it cannot read learns which days hold one anyway (a kept-out
+    // Health weigh-in, a reused row id, the change counter), so there is no such token.
+    for (const scopes of [['body:write'], ['nutrition:write'], ['training:read', 'body:write']])
+      expect(await call('POST', '/v1/tokens', alice, { name: 'blind', scopes })).toEqual({
+        status: 400,
+        body: expect.objectContaining({ error: 'invalid_input' }),
+      })
     const day = '2026-11-20'
     const weighIn = (id: string, source: 'manual' | 'health') => ({
       id,
@@ -324,19 +331,40 @@ describe('F8 scoped agent tokens', () => {
     const existing = newId()
     const owned = await mutate(alice, 'setWeighIn', weighIn(existing, 'manual'))
     expect(owned.body.result).toEqual({ id: existing })
-    const writer = await mintToken(alice, ['body:write', 'nutrition:write'])
-    const probe = newId()
-    const args = weighIn(newId(), 'health')
-    const blind = await mutate(writer.token, 'setWeighIn', args, probe)
-    expect(blind.status).toBe(200)
-    expect(blind.body.result).toEqual({ id: null })
-    // A replay of the same mutation is redacted too.
-    const replay = await mutate(writer.token, 'setWeighIn', args, probe)
-    expect(replay).toMatchObject({ status: 200, body: { result: { id: null } } })
+    // A token made before the rule, holding the write scopes alone, is refused when it writes.
+    const old = await mintToken(alice, [
+      'body:read',
+      'body:write',
+      'nutrition:read',
+      'nutrition:write',
+    ])
+    db.prepare('UPDATE api_tokens SET scopes = ? WHERE id = ?').run(
+      JSON.stringify(['body:write', 'body:delete', 'nutrition:write', 'settings:write']),
+      old.id,
+    )
+    const refused = (scope: string) => ({ status: 403, body: { error: 'forbidden', scope } })
+    for (const otherDay of [day, '2026-11-21']) {
+      expect(
+        await mutate(old.token, 'setWeighIn', { ...weighIn(newId(), 'health'), day: otherDay }),
+      ).toEqual(refused('body:read'))
+      expect(await mutate(old.token, 'removeWeighIn', { day: otherDay })).toEqual(
+        refused('body:read'),
+      )
+      expect(await mutate(old.token, 'clearNutritionDay', { day: otherDay })).toEqual(
+        refused('nutrition:read'),
+      )
+    }
+    // A settings field another area owns needs that area's read scope too.
+    expect(
+      await mutate(old.token, 'updateSettings', {
+        id: aliceId,
+        patch: { goalWeight: { value: 80, unit: 'kg' } },
+      }),
+    ).toEqual(refused('body:read'))
     const reader = await mintToken(alice, ['body:write', 'body:read'])
     const seen = await mutate(reader.token, 'setWeighIn', weighIn(newId(), 'health'))
     expect(seen.body.result).toEqual({ id: existing })
-    for (const { id } of [writer, reader])
+    for (const { id } of [old, reader])
       expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
@@ -588,8 +616,12 @@ describe('F8 scoped agent tokens', () => {
 
   it('updateSettings needs body:write for goalWeight and nutrition:write for targets', async () => {
     const settingsOnly = await mintToken(alice, ['settings:write'])
-    const withBody = await mintToken(alice, ['settings:write', 'body:write'])
-    const withNutrition = await mintToken(alice, ['settings:write', 'nutrition:write'])
+    const withBody = await mintToken(alice, ['settings:write', 'body:write', 'body:read'])
+    const withNutrition = await mintToken(alice, [
+      'settings:write',
+      'nutrition:write',
+      'nutrition:read',
+    ])
     const goalWeight = { value: 80, unit: 'kg' }
     const nutritionTargets = {
       training: { kcal: 2800, proteinG: 180, fiberG: 30 },
@@ -643,8 +675,8 @@ describe('F8 scoped agent tokens', () => {
   })
 
   it('removing a goal, plan version, weigh-in or measurement requires body:delete', async () => {
-    const writer = await mintToken(alice, ['body:write'])
-    const deleter = await mintToken(alice, ['body:write', 'body:delete'])
+    const writer = await mintToken(alice, ['body:read', 'body:write'])
+    const deleter = await mintToken(alice, ['body:read', 'body:write', 'body:delete'])
     const [first, second] = [newId(), newId()]
     const forbidden = { status: 403, body: { error: 'forbidden', scope: 'body:delete' } }
     expect(
@@ -676,27 +708,14 @@ describe('F8 scoped agent tokens', () => {
       expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
-  it('a measurement change that sets no value needs body:read, so it cannot probe for days', async () => {
-    const blind = await mintToken(alice, ['body:write'])
-    const reader = await mintToken(alice, ['body:write', 'body:read'])
-    const [held, empty] = ['2026-02-02', '2026-02-03']
+  it('a measurement length is taken or refused the same whatever the day holds', async () => {
+    const agent = await mintToken(alice, ['body:write', 'body:read'])
+    const [held, inches, empty] = ['2026-02-02', '2026-02-04', '2026-02-03']
     const change = (day: string, extra: object) => ({ id: newId(), day, unit: 'cm', ...extra })
     expect(
       (await mutate(alice, 'setMeasurement', change(held, { values: { waist: 80, hips: 95 } })))
         .status,
     ).toBe(200)
-    const needsRead = { status: 403, body: { error: 'forbidden', scope: 'body:read' } }
-    // Before: 200 on the day with a row, 400 on the empty one.
-    for (const probe of [
-      { values: {} },
-      { values: { waist: null } },
-      { values: {}, bodyFatPercent: null },
-    ])
-      for (const day of [held, empty])
-        expect(await mutate(blind.token, 'setMeasurement', change(day, probe))).toEqual(needsRead)
-    // A length a row in one unit would take and a row in the other would not: refused on every
-    // day, whatever unit the day's row is in. Before, each of these told a stored day apart.
-    const inches = '2026-02-04'
     expect(
       (
         await mutate(alice, 'setMeasurement', {
@@ -705,6 +724,8 @@ describe('F8 scoped agent tokens', () => {
         })
       ).status,
     ).toBe(200)
+    // A length a row in one unit would take and a row in the other would not is refused on
+    // every day: the change is checked against both units before any row is read.
     for (const probe of [
       { unit: 'in', values: { hips: 0.04 } },
       { unit: 'in', values: { neck: 120.04 } },
@@ -712,7 +733,7 @@ describe('F8 scoped agent tokens', () => {
     ])
       for (const day of [held, inches, empty])
         expect(
-          (await mutate(blind.token, 'setMeasurement', { ...change(day, {}), ...probe })).status,
+          (await mutate(agent.token, 'setMeasurement', { ...change(day, {}), ...probe })).status,
         ).toBe(400)
     // The limits themselves are taken on every day.
     for (const probe of [
@@ -722,22 +743,16 @@ describe('F8 scoped agent tokens', () => {
     ])
       for (const day of [held, inches, empty])
         expect(
-          (await mutate(blind.token, 'setMeasurement', { ...change(day, {}), ...probe })).status,
+          (await mutate(agent.token, 'setMeasurement', { ...change(day, {}), ...probe })).status,
         ).toBe(200)
-    // A real value is written either way, and the answer does not say which day had a row.
-    for (const day of [held, empty])
-      expect(
-        await mutate(blind.token, 'setMeasurement', change(day, { values: { chest: 100 } })),
-      ).toMatchObject({ status: 200, body: { result: { id: null } } })
-    // A token that may read the days, and the owner, can still clear one value.
-    for (const who of [reader.token, alice])
+    // An agent and the owner can clear one value of a day that keeps another.
+    for (const who of [agent.token, alice])
       expect(
         (await mutate(who, 'setMeasurement', change(held, { values: { hips: null } }))).status,
       ).toBe(200)
     for (const day of [held, inches, empty])
       expect((await mutate(alice, 'removeMeasurement', { day })).status).toBe(200)
-    for (const { id } of [blind, reader])
-      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+    expect((await call('DELETE', `/v1/tokens/${agent.id}`, alice)).status).toBe(204)
   })
 
   it('deleteCardioSession requires workouts:delete', async () => {
@@ -998,7 +1013,7 @@ describe('F10 agent review and revert', () => {
   })
 
   it('revert refuses to restore a supplement whose name was taken since', async () => {
-    const coach = await mintToken(alice, ['nutrition:write'])
+    const coach = await mintToken(alice, ['nutrition:read', 'nutrition:write'])
     const supplementId = newId()
     await mutate(coach.token, 'createSupplement', { id: supplementId, name: 'Magnesium' })
     const removal = newId()
@@ -1015,7 +1030,7 @@ describe('F10 agent review and revert', () => {
   })
 
   it('revert refuses to restore a body goal when another was made since, and restores it once free', async () => {
-    const coach = await mintToken(alice, ['body:write', 'body:delete'])
+    const coach = await mintToken(alice, ['body:read', 'body:write', 'body:delete'])
     const goalId = newId()
     await mutate(coach.token, 'createGoal', { id: goalId, kind: 'lose', ratePctPerWeek: -0.5 })
     const removal = newId()
@@ -1037,7 +1052,7 @@ describe('F10 agent review and revert', () => {
   })
 
   it('reverting an agent making a goal the main one gives the flag back to the goal that had it', async () => {
-    const coach = await mintToken(alice, ['body:write'])
+    const coach = await mintToken(alice, ['body:read', 'body:write'])
     const first = newId()
     const second = newId()
     const event = (id: string, eventDate: string, primary: boolean) =>

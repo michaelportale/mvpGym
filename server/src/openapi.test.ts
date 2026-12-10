@@ -526,18 +526,24 @@ describe('OpenAPI', () => {
       (doc.paths[`/v1/mutations/${name}`] as { post: { description: string } }).post.description
     expect(about('logSet')).toBe('Agent tokens need `workouts:write`.')
     expect(about('deleteSet')).toBe('Agent tokens need `workouts:write` and `workouts:delete`.')
-    expect(about('deleteGoal')).toBe('Agent tokens need `body:write` and `body:delete`.')
-    expect(about('deletePlanVersion')).toBe('Agent tokens need `body:write` and `body:delete`.')
-    expect(about('removeWeighIn')).toBe('Agent tokens need `body:write` and `body:delete`.')
-    expect(about('removeMeasurement')).toBe('Agent tokens need `body:write` and `body:delete`.')
-    expect(about('setMeasurement')).toBe(
-      'Agent tokens need `body:write`. A change that sets no value (it only clears) also needs ' +
-        '`body:read`.',
+    expect(about('deleteGoal')).toBe(
+      'Agent tokens need `body:write` and `body:read` and `body:delete`.',
     )
+    expect(about('deletePlanVersion')).toBe(
+      'Agent tokens need `body:write` and `body:read` and `body:delete`.',
+    )
+    expect(about('removeWeighIn')).toBe(
+      'Agent tokens need `body:write` and `body:read` and `body:delete`.',
+    )
+    expect(about('removeMeasurement')).toBe(
+      'Agent tokens need `body:write` and `body:read` and `body:delete`.',
+    )
+    expect(about('setMeasurement')).toBe('Agent tokens need `body:write` and `body:read`.')
     expect(about('updateSettings')).toBe(
       'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
-        '`body:write`. A patch that changes `nutritionTargets` also needs `nutrition:write`. ' +
-        'A patch that changes `profile` also needs `body:write`.',
+        '`body:write` and `body:read`. A patch that changes `nutritionTargets` also needs ' +
+        '`nutrition:write` and `nutrition:read`. A patch that changes `profile` also needs ' +
+        '`body:write` and `body:read`.',
     )
   })
 

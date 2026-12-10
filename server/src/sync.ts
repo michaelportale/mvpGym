@@ -4,6 +4,7 @@ import {
   type Change,
   createTrainingTx,
   isArchiveTable,
+  READ_SCOPE_OF_WRITE,
   type RowBackend,
   rejectionOf,
   SYNCED_TABLES,
@@ -24,11 +25,6 @@ interface Receipt {
   result: { id: string | null }
 }
 
-/** Writes whose results can name rows only the matching read scope may see. */
-const READ_SCOPE_OF_WRITE: Partial<Record<string, string>> = {
-  'body:write': 'body:read',
-  'nutrition:write': 'nutrition:read',
-}
 /** A row's state before the first write a mutation made to it; `before` null means it was new. */
 interface Effect {
   table: string
@@ -94,13 +90,6 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
       for (const action of mutationActions(name, definition.scope, args))
         requireAction(actor, action)
-      // A day-keyed upsert answers with the existing row's id; without the read scope that id
-      // would reveal which days already hold a row, so the caller gets null instead.
-      const readScope = READ_SCOPE_OF_WRITE[definition.scope]
-      const shown = (value: unknown) =>
-        readScope !== undefined && !can(actor, readScope, actor.userId)
-          ? { id: null }
-          : (value as { id: string | null })
       const previous = lookup.get(actor.userId, id)
       if (previous && previous.name !== name) throw new HttpError(409, 'mutation_conflict')
       const argsJson = JSON.stringify(definition.args.parse(args))
@@ -115,7 +104,7 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
         return {
           id,
           appliedSeq: Number(previous.applied_seq),
-          result: shown(JSON.parse(String(previous.result))),
+          result: JSON.parse(String(previous.result)) as { id: string | null },
         }
       }
       let result: unknown
@@ -153,7 +142,7 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
           effect.before,
           effect.deletedAt,
         )
-      return { id, appliedSeq, result: shown(result) }
+      return { id, appliedSeq, result: result as { id: string | null } }
     })
     // F13: the friend card follows every write that touches workouts, sets or exercises.
     refreshFriendCardAfter(db, actor.userId, startSeq, Date.parse(now))

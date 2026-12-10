@@ -168,11 +168,11 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   base a weekly ceiling in miles (at most 35), an event a date. The store keeps one live body
   goal and one live base goal (`goal_exists`, 409, on a second; edit the first instead) and at
   most one primary goal: making a goal primary demotes the other in the same transaction.
-  Events are not limited. Goal mutations need `body:write`, and `deleteGoal` also `body:delete`; goals pull only with
-  `body:read`.
+  Events are not limited. Goal mutations need `body:write` and `body:read`, and `deleteGoal` also `body:delete`; goals
+  pull only with `body:read`.
 - The settings row gains `profile` (sex, birth year, height, measured max heart rate, injury in
   the last 12 months, restarting running), every field null until answered. Writing it needs
-  `body:write`; without `body:read` it reads as unanswered. It lives in the settings JSON, so
+  `body:write` and `body:read`; without `body:read` it reads as unanswered. It lives in the settings JSON, so
   migration v7 only creates the empty `goals` table and writes nothing to the change feed.
 - `energy.ts` turns the body goal into daily targets. There is always a body goal: until one
   is chosen it is to hold weight. Spending is seeded from Mifflin-St Jeor times a conventional
@@ -344,8 +344,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   and the newest per goal is the plan, so a changed date keeps the previous version.
   `planVersionRow` checks the 110% rule and that every week keeps at least one strength
   session, so no writer, agent or app, can store a compressed progression. Read under
-  `body:read`, written under `body:write`, like goals; `deletePlanVersion` also needs
-  `body:delete`. Migration v9 only creates the empty
+  `body:read`, written under `body:write` with `body:read`, like goals; `deletePlanVersion`
+  also needs `body:delete`. Migration v9 only creates the empty
   table and writes nothing to the change feed. As with every new table, a build from before
   contract v11 stops pulling once it meets a plan version.
 - App (`features/running/`): `run-plan-model.ts` reads runs from `cardio_sessions`, asks the
@@ -595,20 +595,23 @@ app, the API and the agents cannot drift apart.
 - **Scopes (final list, `TOKEN_SCOPES` in `server/src/auth.ts`):** `training:read` (catalogue
   and the sync pull of training rows), `body:read` (weigh-ins, measurements), `nutrition:read`
   (nutrition days, supplements and the nutrition targets in settings; without it they pull as
-  defaults; a `body:write` or `nutrition:write` receipt then answers `result.id: null`, so a
-  day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
+  defaults), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
   `settings:write`, `body:write`, `body:delete`, `nutrition:write`. `deleteWorkout`, `deleteSet`
   and `deleteCardioSession` need `workouts:write` and `workouts:delete`; `deleteGoal`,
   `deletePlanVersion`, `removeWeighIn` and `removeMeasurement` need `body:write` and
   `body:delete` (`DELETE_SCOPES` in `server/src/auth.ts`). Grant a delete scope deliberately;
-  the app leaves both unticked. A `setMeasurement` change that sets no value (it only clears)
-  also needs `body:read` (`readScopes` in `core/`): it is refused on an empty day and taken on
-  a day that keeps another value, so without the read scope it would tell which days hold a
-  row. Its lengths are checked against both units before any row is read (`lengthFitsAnyRow`),
-  so a value is never taken in one row unit and refused in the other. An
-  `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes
-  `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES` in `core/`, checked by
+  the app leaves both unticked. **A body or nutrition write scope only comes with its read
+  scope** (`READ_SCOPE_OF_WRITE` in `core/`): every mutation that needs `body:write` also needs
+  `body:read`, and `nutrition:write` needs `nutrition:read`; a token cannot be made with the
+  write alone, and one made before the rule is refused when it writes. The reason: a caller
+  that writes rows it cannot read still learns which days hold one (a Health weigh-in kept out
+  by a manual one, an `id_taken` on a reused row id, the shared change counter), and hiding
+  those one at a time did not hold. `setMeasurement` checks its lengths against both units
+  before any row is read (`lengthFitsAnyRow`). An
+  `updateSettings` patch that changes `goalWeight` also needs `body:write` and `body:read`, and
+  one that changes `nutritionTargets` also needs `nutrition:write` and `nutrition:read`
+  (`FIELD_SCOPES` in `core/`, checked by
   `mutationActions`; stated in each OpenAPI operation and MCP tool description). A coach preset
   is `training:read` + `routines:write`. No scope grants WHOOP data, and none ever will without
   the owner asking.
