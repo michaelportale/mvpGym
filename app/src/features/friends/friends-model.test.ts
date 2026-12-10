@@ -5,6 +5,7 @@ import {
   acceptCode,
   cardView,
   codeError,
+  codeShareText,
   endFriendship,
   type FriendEntry,
   friendActivity,
@@ -268,6 +269,10 @@ describe('cards', () => {
     expect(LOADING_CARD_NOTE).toMatch(/^Checking with the server/)
     expect(LOADING_CARD_NOTE).not.toContain('did not send')
     expect(shownOwnCard(card, view, '2026-12-05T12:00:00.000Z', true)).toEqual({ card, note: null })
+  })
+
+  it('a shared friend code names the app', () => {
+    expect(codeShareText('ABCD-EFGH')).toBe('My mvpGym friend code: ABCD-EFGH')
   })
 
   it('the share text carries the card and nothing else', () => {

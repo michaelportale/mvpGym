@@ -6,7 +6,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createGymMcp } from './tools.ts'
 
 const log = (line: string) => {
-  process.stderr.write(`gym-next-mcp: ${line}\n`)
+  process.stderr.write(`mvpgym-mcp: ${line}\n`)
 }
 
 const baseUrl = process.env.GYM_NEXT_URL

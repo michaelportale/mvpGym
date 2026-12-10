@@ -20,7 +20,7 @@ KEEP=30
 
 fail() {
   echo "$(date -u +%FT%TZ) FAILED: $1"
-  /usr/bin/osascript -e "display notification \"$1\" with title \"gym-next backup failed\"" 2>/dev/null
+  /usr/bin/osascript -e "display notification \"$1\" with title \"mvpGym backup failed\"" 2>/dev/null
   exit 1
 }
 

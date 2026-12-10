@@ -1,9 +1,10 @@
-# gym-next
+# mvpGym
 
-gym-next is a private, iPhone-first strength-training project. The training model and HTTP
-server are implemented. The server stores training rows in SQLite, authenticates people with
-password sessions or configured passkeys, and serves the exercise catalogue, writes and offline
-sync over HTTP. The iPhone app (mvpGym) is next, in P3; scoped agent tokens and MCP follow in P4.
+mvpGym is a private, iPhone-first strength-training app. This repository keeps its codename,
+`gym-next`, in package names, environment variables and host paths. The server stores training
+rows in SQLite, authenticates people with password sessions or configured passkeys, and serves
+the exercise catalogue, writes and offline sync over HTTP. The iPhone app is in `app/`, and
+scoped agent tokens with an MCP server are in `mcp/`.
 See [the architecture and phase plan](docs/ARCHITECTURE.md).
 
 ## Requirements
@@ -42,7 +43,7 @@ Provision an account locally on the host Mac using the same database path as the
 From the repository root in zsh, enter a password of at least 15 characters at the hidden prompt:
 
 ```sh
-read -rs 'gym_password?New gym-next password: '
+read -rs 'gym_password?New mvpGym password: '
 printf '%s\n' "$gym_password" | DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/provision.ts alice "Alice" kg
 unset gym_password
 ```

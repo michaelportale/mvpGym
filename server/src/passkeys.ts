@@ -289,7 +289,7 @@ export function createPasskeys(
     const registered = userPasskeys.all(actor.userId)
     if (registered.length >= MAX_PASSKEYS_PER_USER) throw new HttpError(409, 'too_many_passkeys')
     const options = await generateRegistrationOptions({
-      rpName: 'Gym Next',
+      rpName: 'mvpGym',
       rpID: rpId,
       userID: Buffer.from(actor.userId, 'utf8'),
       userName: account.login,

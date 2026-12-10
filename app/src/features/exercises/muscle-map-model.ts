@@ -1,5 +1,5 @@
 // The muscle map (plan-and-exercises §12): an own-drawn front and back figure with a region for each
-// of the 17 muscles. Simple rounded shapes, drawn fresh for gym-next; nothing traced or copied.
+// of the 17 muscles. Simple rounded shapes, drawn fresh for mvpGym; nothing traced or copied.
 // Geometry is in a 200 × 210 viewBox: the front figure centred at x 50, the back at x 150.
 import type { Exercise, Muscle } from '@gym-next/core'
 import { words } from '../plan/custom-exercise-model.ts'

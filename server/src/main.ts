@@ -38,6 +38,6 @@ const server = createApp({
 server.listen({ port, host }, () => {
   const address = server.address()
   if (address && typeof address !== 'string') {
-    console.log(`gym-next server listening on ${address.address}:${address.port}`)
+    console.log(`mvpGym server listening on ${address.address}:${address.port}`)
   }
 })
