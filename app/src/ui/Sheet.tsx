@@ -12,6 +12,8 @@ export interface SheetProps {
   onClose: () => void
   /** Called once the sheet has finished closing (iOS); see useAfterDismiss. */
   onDismissed?: () => void
+  /** The header button's word. "Close" where the sheet has its own "Done" that saves. */
+  closeLabel?: string
   children: ReactNode
 }
 
@@ -19,7 +21,14 @@ export interface SheetProps {
  * A bottom sheet over a scrim, on an opaque raised surface so the screen behind never shows
  * through (and Reduce Transparency has nothing to swap). It appears instantly under Reduce Motion.
  */
-export function Sheet({ visible, title, onClose, onDismissed, children }: SheetProps) {
+export function Sheet({
+  visible,
+  title,
+  onClose,
+  onDismissed,
+  closeLabel = 'Done',
+  children,
+}: SheetProps) {
   const prefs = usePrefs()
   const insets = useSafeAreaInsets()
   return (
@@ -44,9 +53,9 @@ export function Sheet({ visible, title, onClose, onDismissed, children }: SheetP
             <Text variant="headline" accessibilityRole="header" style={styles.title}>
               {title}
             </Text>
-            <Tap onPress={onClose} accessibilityLabel="Done" style={styles.done}>
+            <Tap onPress={onClose} accessibilityLabel={closeLabel} style={styles.done}>
               <Text variant="button" tone="accent">
-                Done
+                {closeLabel}
               </Text>
             </Tap>
           </View>

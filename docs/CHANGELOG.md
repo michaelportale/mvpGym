@@ -6,6 +6,7 @@ Newest first. Facts only; see git history for detail.
 
 - A pass in the iOS Simulator against a local server (schema v6 copy migrated to v10) walked goals and targets, gym cardio, effort and training load, the 10K plan, coach suggestions, agent proposals, voice with the microphone declined, the rest Live Activity on the Lock Screen and the station catalogue.
 - Fixed: forms printed each field error twice, once from the text field and once from the screen (gym cardio, goals, about you, gyms, stations, routine items, custom exercises). The text field's own line stays.
+- Fixed: the set editor's sheet had two "Done" buttons, and the header one only closed the sheet without logging the set. The header button now reads "Close" there; other sheets keep "Done".
 - Not provable in a simulator: speech recognition, haptics, Health with real data, WHOOP, and the Dynamic Island on hardware.
 
 ## 2026-12-09 — Step 10 review fixes

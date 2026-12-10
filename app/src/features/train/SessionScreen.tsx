@@ -732,6 +732,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         visible={editingSet !== null && layout === 'list'}
         title={editingSet ? `${editingSet.group.name}, ${setName(editingSet.set)}` : 'Set'}
         onClose={closeEditor}
+        // The editor's own Done logs the set; this one only closes the sheet.
+        closeLabel="Close"
       >
         {editingSet !== null && editorFor(editingSet)}
       </Sheet>
