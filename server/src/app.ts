@@ -23,6 +23,7 @@ import {
   loginBody,
   mutationBody,
   pushBody,
+  setupBody,
   verifyLoginBody,
   verifyRegistrationBody,
   whoopCompleteBody,
@@ -121,6 +122,10 @@ export function createApp({
       case 'POST /v1/auth/login': {
         const body = loginBody.parse(await readJson(req))
         return sendJson(res, 200, await auth.login(body, req.socket.remoteAddress ?? 'local'))
+      }
+      case 'POST /v1/auth/setup': {
+        const body = setupBody.parse(await readJson(req))
+        return sendJson(res, 200, await auth.setUp(body, req.socket.remoteAddress ?? 'local'))
       }
       case 'POST /v1/auth/logout':
         auth.logout(actorFor(req, 'session:manage'))

@@ -27,6 +27,8 @@ export const loginBody = z.strictObject({
   password: z.string().min(1).max(1024),
   device: z.string().min(1).max(128),
 })
+/** Login's fields plus the one-time setup code as typed (dash, spaces and case are forgiven). */
+export const setupBody = loginBody.extend({ code: z.string().min(1).max(32) })
 export const verifyRegistrationBody = z.strictObject({
   ceremonyId: z.string().min(1).max(128),
   response: z.record(z.string(), z.unknown()),
