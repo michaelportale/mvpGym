@@ -47,7 +47,8 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
   const [runsPerWeek, setRunsPerWeek] = useState<number | null>(null)
   const [longest, setLongest] = useState('')
   const [weekly, setWeekly] = useState('')
-  const [asking, setAsking] = useState(false)
+  // The plan request waiting on typed start figures (no run history gives them), or null.
+  const [asking, setAsking] = useState<PlanCause | null>(null)
   const [tooClose, setTooClose] = useState<Extract<MakeResult, { status: 'too-close' }> | null>(
     null,
   )
@@ -60,11 +61,14 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
 
   function plan(cause: PlanCause) {
     setMessage(null)
-    const typed = asking || start?.longestKm === null
+    const typed = asking !== null || start?.longestKm === null
     const longestKm = typed ? kmFrom(longest, unit) : null
     const weeklyKm = typed ? kmFrom(weekly, unit) : null
-    if (typed && (longestKm === null || weeklyKm === null))
+    if (typed && (longestKm === null || weeklyKm === null)) {
+      // Beside a stored plan the fields are hidden until asked for: show them, keep the request.
+      setAsking((waiting) => waiting ?? cause)
       return fail('Enter your longest recent run and your weekly distance, each 1 km or more.')
+    }
     const result = makePlan(
       host.engine,
       ctx,
@@ -79,7 +83,7 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
     )
     if (result.status === 'saved') {
       setTooClose(null)
-      setAsking(false)
+      setAsking(null)
       return announcer.success('Plan saved')
     }
     if (result.status === 'too-close') {
@@ -87,7 +91,7 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
       return announcer.say(result.lines[0] ?? 'The race is too close for a full plan.')
     }
     if (result.status === 'needs-start') {
-      setAsking(true)
+      setAsking((waiting) => waiting ?? cause)
       return fail('Enter your longest recent run and your weekly distance.')
     }
     if (result.status === 'too-far') return fail(result.line)
@@ -127,7 +131,7 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
           {line}
         </Text>
       ))}
-      {(asking || shown.start.longestKm === null) && (
+      {(asking !== null || shown.start.longestKm === null) && (
         <>
           <TextField
             label={`Longest run you can do now (${unit === 'kg' ? 'km' : 'mi'})`}
@@ -258,10 +262,15 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
               onPress={() => nav.push(<GoalScreen goalId={goalId} />)}
             />
           )}
-          <Button variant="secondary" title="Start over from now" onPress={() => setAsking(true)} />
+          <Button
+            variant="secondary"
+            title="Start over from now"
+            onPress={() => setAsking('restarted')}
+          />
         </Card>
       )}
-      {asking && startCard('restarted', 'Start the plan over')}
+      {asking !== null &&
+        startCard(asking, asking === 'restarted' ? 'Start the plan over' : 'Plan again')}
       <Card>
         <Text variant="headline" accessibilityRole="header">
           Weeks
@@ -288,7 +297,7 @@ export function RunPlanScreen({ goalId }: { goalId: string }) {
           {shown.confidence}
         </Text>
       </Card>
-      {!asking && (
+      {asking === null && (
         <Button variant="secondary" title="Plan again from now" onPress={() => plan('rebuilt')} />
       )}
     </Screen>
