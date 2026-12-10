@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { can, createAuth, OWNER_ACTIONS, TOKEN_SCOPES } from './auth.ts'
 import { migrate } from './db.ts'
-import { tokenHash } from './secrets.ts'
+import { normalizeOneTimeCode, tokenHash } from './secrets.ts'
 
 const NOW = Date.parse('2026-12-01T12:00:00Z')
 const DAY = 24 * 60 * 60 * 1000
@@ -334,5 +334,343 @@ describe('audit and disabled accounts', () => {
       kind: 'login.failed',
       detail: '{"reason":"disabled"}',
     })
+  })
+})
+
+describe('invite and setup code', () => {
+  const WEEK = 7 * DAY
+  const invalid = { status: 401, code: 'invalid_credentials' }
+  const newPassword = 'fifteen chars!!'
+  let serial = 0
+  /** A login no other test has used: accounts made here stay in the shared database. */
+  const fresh = () => `carol${++serial}`
+  const invite = (login: string) => auth.invite({ login, displayName: 'Carol Doe', unit: 'kg' })
+  const setUp = (login: string, code: string, pass = newPassword, client = 'client-a') =>
+    auth.setUp({ login, code, password: pass, device: 'Phone' }, client)
+  const signIn = (login: string, pass: string, client = 'client-b') =>
+    auth.login({ login, password: pass, device: 'Phone' }, client)
+  const credentials = (userId: string) =>
+    db.prepare('SELECT count(*) AS n FROM credentials WHERE user_id = ?').get(userId)?.n
+  const codeRow = (userId: string) =>
+    db.prepare('SELECT * FROM setup_codes WHERE user_id = ?').get(userId)
+  const everything = () =>
+    JSON.stringify(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all()
+        .map(({ name }) => db.prepare(`SELECT * FROM "${String(name)}"`).all()),
+    )
+
+  it('invite creates an account without a password, which no password signs in to', async () => {
+    const invited = auth.invite({ login: 'Carol', displayName: ' Carol Doe ', unit: 'lb' })
+    expect(invited).toEqual({
+      userId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      code: expect.stringMatching(/^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/),
+      expiresAt: new Date(NOW + WEEK).toISOString(),
+    })
+    expect(db.prepare('SELECT * FROM users WHERE id = ?').get(invited.userId)).toMatchObject({
+      login: 'carol',
+      display_name: 'Carol Doe',
+      unit: 'lb',
+      created_at: '2026-12-01T12:00:00.000Z',
+      disabled_at: null,
+    })
+    expect(credentials(invited.userId)).toBe(0)
+    for (const guess of [password, invited.code, 'x', ' '.repeat(15)])
+      await expect(signIn('carol', guess)).rejects.toMatchObject(invalid)
+    expect(db.prepare('SELECT token_hash FROM sessions').all()).toEqual([])
+  })
+
+  it('invite validates the login, display name and unit as provisioning does', () => {
+    const before = db.prepare('SELECT count(*) AS n FROM users').get()?.n
+    for (const bad of [
+      { login: 'no spaces', displayName: 'Carol', unit: 'kg' },
+      { login: '', displayName: 'Carol', unit: 'kg' },
+      { login: fresh(), displayName: '   ', unit: 'kg' },
+      { login: fresh(), displayName: 'Carol', unit: 'stone' },
+    ])
+      expect(() => auth.invite(bad as never)).toThrow(
+        expect.objectContaining({ status: 400, code: 'invalid_input' }),
+      )
+    expect(db.prepare('SELECT count(*) AS n FROM users').get()?.n).toBe(before)
+    // The unit is optional and defaults to kg.
+    const { userId } = auth.invite({ login: fresh(), displayName: 'Carol' })
+    expect(db.prepare('SELECT unit FROM users WHERE id = ?').get(userId)).toEqual({ unit: 'kg' })
+  })
+
+  it('stores only the hash of the code', () => {
+    const { userId, code } = invite(fresh())
+    const canonical = normalizeOneTimeCode(code) as string
+    expect(codeRow(userId)).toEqual({
+      user_id: userId,
+      code_hash: tokenHash(canonical),
+      created_at: '2026-12-01T12:00:00.000Z',
+      expires_at: new Date(NOW + WEEK).toISOString(),
+      used_at: null,
+    })
+    const stored = everything()
+    for (const raw of [code, canonical, code.slice(0, 5), code.slice(6)])
+      expect(stored).not.toContain(raw)
+  })
+
+  it('setup with the code and a 15-character password signs in, and the password then logs in', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    expect([...newPassword]).toHaveLength(15)
+    time += 1000
+    const session = await setUp(login.toUpperCase(), code)
+    expect(session).toEqual({
+      token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      expiresAt: new Date(time + 30 * DAY).toISOString(),
+      userId,
+    })
+    expect(auth.authenticate(session.token)).toMatchObject({ kind: 'session', userId })
+    expect(db.prepare('SELECT * FROM credentials WHERE user_id = ?').get(userId)).toEqual({
+      user_id: userId,
+      password_hash: expect.stringMatching(/^scrypt-v1\$/),
+    })
+    expect(codeRow(userId)).toMatchObject({ used_at: new Date(time).toISOString() })
+    await expect(signIn(login, newPassword)).resolves.toMatchObject({ userId })
+  })
+
+  it('the code works once: a second setup is refused and the first password stays', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    await setUp(login, code)
+    await expect(setUp(login, code, 'another long password')).rejects.toMatchObject(invalid)
+    expect(credentials(userId)).toBe(1)
+    await expect(signIn(login, 'another long password')).rejects.toMatchObject(invalid)
+    await expect(signIn(login, newPassword, 'client-c')).resolves.toMatchObject({ userId })
+  })
+
+  it('accepts the code in lower case, without the dash, and with spaces', async () => {
+    const typed = [
+      (code: string) => code.toLowerCase(),
+      (code: string) => code.replace('-', ''),
+      (code: string) => ` ${code.slice(0, 3)} ${code.slice(3).replace('-', ' ')} `,
+    ]
+    for (const retype of typed) {
+      const login = fresh()
+      const { userId, code } = invite(login)
+      expect(retype(code)).not.toBe(code)
+      await expect(setUp(login, retype(code))).resolves.toMatchObject({ userId })
+    }
+  }, 15_000)
+
+  it('every refusal is the same 401: wrong, expired or malformed code, unknown login, an account with a password, a disabled one', async () => {
+    const failure = async (run: Promise<unknown>) => {
+      const error = await run.then(
+        () => null,
+        (e: unknown) => e as { status: number; code: string; detail: unknown },
+      )
+      return error && { status: error.status, code: error.code, detail: error.detail }
+    }
+    const pending = fresh()
+    const { userId, code } = invite(pending)
+    const other = invite(fresh())
+    const disabled = fresh()
+    const disabledInvite = invite(disabled)
+    db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(
+      new Date(NOW).toISOString(),
+      disabledInvite.userId,
+    )
+    const expired = fresh()
+    const expiredInvite = auth.invite({ login: expired, displayName: 'Carol' })
+    const spent = () => [
+      db.prepare('SELECT count(*) AS n FROM credentials').get()?.n,
+      db.prepare('SELECT count(*) AS n FROM setup_codes WHERE used_at IS NOT NULL').get()?.n,
+    ]
+    const before = spent()
+    const outcomes = [
+      await failure(setUp(pending, other.code)), // a real code, of another account
+      await failure(setUp(pending, 'ZZZZZ-ZZZZZ')),
+      await failure(setUp(pending, 'not a code')),
+      await failure(setUp('nobody-here', code)),
+      await failure(setUp('not a login', code)),
+      await failure(setUp('alice', code)), // has a password
+      await failure(setUp(disabled, disabledInvite.code)),
+    ]
+    time = NOW + WEEK // the instant it expires
+    outcomes.push(await failure(setUp(expired, expiredInvite.code)))
+    for (const outcome of outcomes) expect(outcome).toEqual({ ...invalid, detail: {} })
+    // None of them set a password or spent the code they named.
+    expect(spent()).toEqual(before)
+    for (const id of [userId, other.userId, disabledInvite.userId, expiredInvite.userId]) {
+      expect(credentials(id)).toBe(0)
+      expect(codeRow(id)).toMatchObject({ used_at: null })
+    }
+    expect(db.prepare('SELECT token_hash FROM sessions').all()).toEqual([])
+  })
+
+  it('a code is good until the instant it expires, and a disabled account can set up once enabled', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(
+      new Date(NOW).toISOString(),
+      userId,
+    )
+    await expect(setUp(login, code)).rejects.toMatchObject(invalid)
+    db.prepare('UPDATE users SET disabled_at = NULL WHERE id = ?').run(userId)
+    time = NOW + WEEK - 1
+    await expect(setUp(login, code, newPassword, 'client-c')).resolves.toMatchObject({ userId })
+  })
+
+  it('a password under 15 code points or over 1024 bytes is 400 and does not spend the code', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    for (const bad of ['💪'.repeat(14), 'fourteen chars', 'a'.repeat(1025), ''])
+      await expect(setUp(login, code, bad)).rejects.toMatchObject({
+        status: 400,
+        code: 'invalid_input',
+      })
+    // The same answer whatever the code or the login: it says nothing about either.
+    await expect(setUp(login, 'ZZZZZ-ZZZZZ', 'short', 'client-c')).rejects.toMatchObject({
+      status: 400,
+    })
+    await expect(setUp('nobody-here', code, 'short')).rejects.toMatchObject({ status: 400 })
+    expect(credentials(userId)).toBe(0)
+    expect(codeRow(userId)).toMatchObject({ used_at: null })
+    expect(
+      db.prepare("SELECT count(*) AS n FROM audit_events WHERE kind = 'login.failed'").get(),
+    ).toEqual({ n: 0 })
+    await expect(setUp(login, code, '💪'.repeat(15))).resolves.toMatchObject({ userId })
+  })
+
+  it('a second invite for an account not yet set up replaces its code', async () => {
+    const login = fresh()
+    const first = invite(login)
+    time += DAY
+    const second = auth.invite({ login: login.toUpperCase(), displayName: 'Renamed', unit: 'lb' })
+    expect(second).toEqual({
+      userId: first.userId,
+      code: expect.not.stringMatching(first.code),
+      expiresAt: new Date(time + WEEK).toISOString(),
+    })
+    // Only the code is new: the account keeps the name and unit it was created with.
+    expect(
+      db.prepare('SELECT display_name, unit FROM users WHERE id = ?').get(first.userId),
+    ).toEqual({ display_name: 'Carol Doe', unit: 'kg' })
+    expect(
+      db.prepare('SELECT count(*) AS n FROM setup_codes WHERE user_id = ?').get(first.userId),
+    ).toEqual({ n: 1 })
+    await expect(setUp(login, first.code)).rejects.toMatchObject(invalid)
+    await expect(setUp(login, second.code)).resolves.toMatchObject({ userId: first.userId })
+  })
+
+  it('a second invite revives an expired code', async () => {
+    const login = fresh()
+    const first = invite(login)
+    time += WEEK
+    await expect(setUp(login, first.code)).rejects.toMatchObject(invalid)
+    const second = invite(login)
+    await expect(setUp(login, second.code)).resolves.toMatchObject({ userId: first.userId })
+  })
+
+  it('invite for a login that has a password is 409 and changes nothing', async () => {
+    const login = fresh()
+    const { code } = invite(login)
+    await setUp(login, code)
+    const before = everything()
+    for (const taken of ['alice', 'ALICE', 'bob', login])
+      expect(() => invite(taken)).toThrow(
+        expect.objectContaining({ status: 409, code: 'login_taken' }),
+      )
+    expect(everything()).toBe(before)
+  })
+
+  it('invite for a disabled account that is not set up is refused and keeps its code', () => {
+    const login = fresh()
+    const { userId } = invite(login)
+    db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(
+      new Date(NOW).toISOString(),
+      userId,
+    )
+    const before = everything()
+    expect(() => invite(login)).toThrow(
+      expect.objectContaining({ status: 409, code: 'account_disabled' }),
+    )
+    expect(everything()).toBe(before)
+  })
+
+  it('the sixth attempt in a minute for one login and client is 429, shared with password login', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    for (let attempt = 0; attempt < 4; attempt++)
+      await expect(setUp(login, 'ZZZZZ-ZZZZZ', newPassword, 'shared')).rejects.toMatchObject(
+        invalid,
+      )
+    await expect(signIn(login, 'a wrong password', 'shared')).rejects.toMatchObject(invalid)
+    // The right code, but the limit is spent.
+    await expect(setUp(login.toUpperCase(), code, newPassword, 'shared')).rejects.toMatchObject({
+      status: 429,
+      code: 'too_many_attempts',
+    })
+    expect(credentials(userId)).toBe(0)
+    expect(codeRow(userId)).toMatchObject({ used_at: null })
+    time += 60_000
+    await expect(setUp(login, code, newPassword, 'shared')).resolves.toMatchObject({ userId })
+  })
+
+  it('releases its password job after a success and after each kind of failure', async () => {
+    const login = fresh()
+    const { code } = invite(login)
+    await expect(setUp(login, code, 'short')).rejects.toMatchObject({ status: 400 })
+    await expect(setUp(login, 'ZZZZZ-ZZZZZ')).rejects.toMatchObject(invalid)
+    await expect(setUp('nobody-here', code)).rejects.toMatchObject(invalid)
+    await expect(setUp(login, code)).resolves.toBeTruthy()
+    await expect(setUp(login, code)).rejects.toMatchObject(invalid)
+    // Two password jobs may run at once. One leaked job would refuse the second of these.
+    const outcomes = await Promise.allSettled([signIn('alice', password), signIn('bob', password)])
+    expect(outcomes).toMatchObject([
+      { status: 'fulfilled', value: { userId: aliceId } },
+      { status: 'fulfilled', value: { userId: bobId } },
+    ])
+  })
+
+  it('two setups racing with one code: one succeeds, one is refused, one password is stored', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    const passwords = ['the first long password', 'the second long password']
+    const outcomes = await Promise.allSettled(passwords.map((pass) => setUp(login, code, pass)))
+    const won = outcomes.flatMap((outcome, index) =>
+      outcome.status === 'fulfilled' ? [index] : [],
+    )
+    expect(won).toHaveLength(1)
+    expect(outcomes.find((outcome) => outcome.status === 'rejected')).toMatchObject({
+      reason: invalid,
+    })
+    expect(credentials(userId)).toBe(1)
+    expect(db.prepare('SELECT count(*) AS n FROM sessions WHERE user_id = ?').get(userId)).toEqual({
+      n: 1,
+    })
+    const [winner] = won as [number]
+    await expect(signIn(login, passwords[winner] as string)).resolves.toMatchObject({ userId })
+    await expect(signIn(login, passwords[1 - winner] as string, 'client-c')).rejects.toMatchObject(
+      invalid,
+    )
+  })
+
+  it('audits the invite, the setup and failed tries without the code, the password or the login', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    await expect(setUp(login, 'ZZZZZ-ZZZZZ')).rejects.toMatchObject(invalid)
+    await expect(setUp('nobody-here', code)).rejects.toMatchObject(invalid)
+    await setUp(login, code)
+    const second = invite(`${login}-again`)
+    invite(`${login}-again`)
+    expect(db.prepare('SELECT user_id, kind, detail FROM audit_events ORDER BY seq').all()).toEqual(
+      [
+        { user_id: userId, kind: 'account.invited', detail: '{}' },
+        { user_id: userId, kind: 'login.failed', detail: '{"reason":"setup"}' },
+        { user_id: null, kind: 'login.failed', detail: '{"reason":"setup"}' },
+        { user_id: userId, kind: 'account.setup', detail: '{}' },
+        { user_id: userId, kind: 'login.ok', detail: '{}' },
+        { user_id: second.userId, kind: 'account.invited', detail: '{}' },
+        { user_id: second.userId, kind: 'account.invited', detail: '{}' },
+      ],
+    )
+    const stored = JSON.stringify(db.prepare('SELECT * FROM audit_events').all())
+    for (const secret of [code, normalizeOneTimeCode(code) as string, newPassword, login, 'Phone'])
+      expect(stored).not.toContain(secret)
   })
 })

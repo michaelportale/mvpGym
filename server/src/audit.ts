@@ -1,6 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
 
-/** Security events. Details never hold secrets, passwords, login names, IPs or user agents. */
+/**
+ * Security events. Details never hold secrets, passwords, codes, login names, IPs or user
+ * agents.
+ */
 export type AuditKind =
   | 'login.ok'
   | 'login.failed'
@@ -12,6 +15,8 @@ export type AuditKind =
   | 'mutation.reverted'
   | 'account.disabled'
   | 'account.enabled'
+  | 'account.invited'
+  | 'account.setup'
   | 'friend.added'
   | 'friend.removed'
   | 'whoop.connected'
