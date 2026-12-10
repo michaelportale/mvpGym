@@ -47,6 +47,10 @@ export const createTokenBody = z
       scopes.every((scope) => withReadScope(scope).every((s) => (scopes as string[]).includes(s))),
     { path: ['scopes'], message: 'A body or nutrition write scope needs its read scope' },
   )
+  .describe(
+    'A token with `body:write` must also hold `body:read`, and one with `nutrition:write` must ' +
+      'also hold `nutrition:read`.',
+  )
 export const auditPageLimit = 200
 export const acceptFriendBody = z.strictObject({ code: z.string().min(1).max(32) })
 /** An OAuth authorization code: URL-safe characters only, so the callback page can reflect it. */

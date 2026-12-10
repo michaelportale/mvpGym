@@ -168,11 +168,11 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   base a weekly ceiling in miles (at most 35), an event a date. The store keeps one live body
   goal and one live base goal (`goal_exists`, 409, on a second; edit the first instead) and at
   most one primary goal: making a goal primary demotes the other in the same transaction.
-  Events are not limited. Goal mutations need `body:write`, and `deleteGoal` also `body:delete`; goals pull only with
-  `body:read`.
+  Events are not limited. Goal mutations need `body:write` and `body:read`, and `deleteGoal` also `body:delete`; goals
+  pull only with `body:read`.
 - The settings row gains `profile` (sex, birth year, height, measured max heart rate, injury in
   the last 12 months, restarting running), every field null until answered. Writing it needs
-  `body:write`; without `body:read` it reads as unanswered. It lives in the settings JSON, so
+  `body:write` and `body:read`; without `body:read` it reads as unanswered. It lives in the settings JSON, so
   migration v7 only creates the empty `goals` table and writes nothing to the change feed.
 - `energy.ts` turns the body goal into daily targets. There is always a body goal: until one
   is chosen it is to hold weight. Spending is seeded from Mifflin-St Jeor times a conventional
@@ -344,8 +344,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   and the newest per goal is the plan, so a changed date keeps the previous version.
   `planVersionRow` checks the 110% rule and that every week keeps at least one strength
   session, so no writer, agent or app, can store a compressed progression. Read under
-  `body:read`, written under `body:write`, like goals; `deletePlanVersion` also needs
-  `body:delete`. Migration v9 only creates the empty
+  `body:read`, written under `body:write` with `body:read`, like goals; `deletePlanVersion`
+  also needs `body:delete`. Migration v9 only creates the empty
   table and writes nothing to the change feed. As with every new table, a build from before
   contract v11 stops pulling once it meets a plan version.
 - App (`features/running/`): `run-plan-model.ts` reads runs from `cardio_sessions`, asks the
