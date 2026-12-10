@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-09 — Pre-merge review fixes
+
+An outside reviewer read the parts of the branch that had only had the author's review (steps 6, 9 and 10, the simulator fixes) and the v7 to v10 migrations as one chain.
+
+- Agents: `deleteCardioSession` needed only `workouts:write`, so a token without `workouts:delete` could delete cardio sessions, heart rate included. It now needs `workouts:delete`, like `deleteWorkout` and `deleteSet`; the MCP tool list and the app's permission label follow.
+- Voice: a fill that was heard and then dropped (editor closed, set skipped or kept as a draft, without Done) was not counted, so the field test read better than it was. It now counts as rejected.
+- Left as they are, noted for later: one heart-rate spike can set the zone maximum for a year; "Rest over" stays on the Lock Screen until the next set; "12 x 60" is read as 12 for 60 reps; a weight said in the other unit is saved converted.
+
 ## 2026-12-09 — Simulator pass
 
 - A pass in the iOS Simulator against a local server (schema v6 copy migrated to v10) walked goals and targets, gym cardio, effort and training load, the 10K plan, coach suggestions, agent proposals, voice with the microphone declined, the rest Live Activity on the Lock Screen and the station catalogue.

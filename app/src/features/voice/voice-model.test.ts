@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { fitFill, fixOutcome, voiceContext, voiceFill, voiceLogLines } from './voice-model.ts'
+import {
+  fillTracker,
+  fitFill,
+  fixOutcome,
+  voiceContext,
+  voiceFill,
+  voiceLogLines,
+} from './voice-model.ts'
 
 const lb = (value: number) => ({ value, unit: 'lb' as const })
 const row = (id: string, load: number | null, reps: number | null, done: boolean, extra = {}) => ({
@@ -120,6 +127,29 @@ describe('voice kill-criterion log (step 9c)', () => {
     // Saying it again is itself a fix.
     expect(fixOutcome(filled, { load: 185, reps: 8, rir: null }, true)).toBe('one-fix')
     expect(fixOutcome(filled, { load: 185, reps: 7, rir: null }, true)).toBe('many-fixes')
+  })
+
+  it('counts every fill once: saved, said again, or dropped without saving', () => {
+    const outcomes: string[] = []
+    const tracker = fillTracker((outcome) => outcomes.push(outcome))
+    const shown = { load: 185, reps: 8, rir: null }
+    // Nothing was heard: closing the editor counts nothing.
+    tracker.dropped()
+    expect(outcomes).toEqual([])
+    // Heard, then the editor is closed, skipped or left without Done: thrown away.
+    tracker.filled({ load: 185, reps: 8 }, shown)
+    tracker.dropped()
+    expect(outcomes).toEqual(['rejected'])
+    // Heard and saved as heard; the editor closing afterwards adds nothing.
+    tracker.filled({ load: 185, reps: 8 }, shown)
+    tracker.saved(shown)
+    tracker.dropped()
+    expect(outcomes).toEqual(['rejected', 'exact'])
+    // Said again closes the first fill as a fix; the second is then scored on its own.
+    tracker.filled({ load: 185, reps: 8 }, shown)
+    tracker.filled({ load: 190, reps: 8 }, shown)
+    tracker.saved({ load: 190, reps: 7, rir: null })
+    expect(outcomes).toEqual(['rejected', 'exact', 'one-fix', 'one-fix'])
   })
 
   it('words the test, and says nothing is decided before 100 uses', () => {

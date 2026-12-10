@@ -7,14 +7,14 @@ import {
   type VoiceContext,
   type VoiceOutcome,
 } from '@gym-next/core'
-import { useEffect, useReducer, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { loadWords, repsWords, rirChipLabel } from '../../a11y/labels.ts'
 import { WhyLink, WhyThisInline } from '../../components/WhyThis.tsx'
 import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
 import { Button, CheckIcon, Stepper, Tap, Text } from '../../ui/index.ts'
 import { VoiceBar } from '../voice/VoiceBar.tsx'
-import { type FilledValues, fitFill, fixOutcome } from '../voice/voice-model.ts'
+import { type FilledValues, fillTracker, fitFill } from '../voice/voice-model.ts'
 import { loadText, typedLoadText } from './format.ts'
 import { Keypad } from './Keypad.tsx'
 import type { SessionSet, SetEdit } from './session-model.ts'
@@ -113,6 +113,11 @@ export function SetEditor({
     reps: state.reps,
     rir: state.rirTouched ? state.rir : null,
   })
+  // Each fill is counted once: saved, said again, or dropped when this editor goes away.
+  const onOutcome = useRef(voice?.onOutcome)
+  onOutcome.current = voice?.onOutcome
+  const fills = useRef(fillTracker((outcome) => onOutcome.current?.(outcome))).current
+  useEffect(() => () => fills.dropped(), [fills])
   const step = defaultStep(exercise ?? { primary: [] }, unit).value
   const basis = set.basis
   const entry = (): EditorEntry => editorEntry(state, set, unit)
@@ -283,13 +288,13 @@ export function SetEditor({
               heard={heard}
               onRejected={() => voice.onOutcome('rejected')}
               onFill={(fill, text) => {
-                // Saying it again is a fix to the fill before it.
-                if (heard) voice.onOutcome(fixOutcome(heard.values, shownValues(), true))
                 const fit = fitFill(fill, {
                   load: state.load,
                   lockedLoad: set.locked.load,
                   rirShown: state.rirShown,
                 })
+                // Saying it again is a fix to the fill before it.
+                fills.filled(fit.values, shownValues())
                 dispatch({ type: 'fill', ...fit.values })
                 setHeard({ text, notes: fit.notes, values: fit.values })
               }}
@@ -306,10 +311,8 @@ export function SetEditor({
             disabled={blocker !== null}
             accessibilityHint={blocker === null ? undefined : 'Logs the set once it is entered'}
             onPress={() => {
-              if (voice && heard) {
-                voice.onOutcome(fixOutcome(heard.values, shownValues()))
-                setHeard(null)
-              }
+              fills.saved(shownValues())
+              setHeard(null)
               onComplete?.(entry())
             }}
           />

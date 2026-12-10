@@ -162,6 +162,36 @@ export function fixOutcome(
   return fixes === 0 ? 'exact' : fixes === 1 ? 'one-fix' : 'many-fixes'
 }
 
+type ShownValues = { load: number | null; reps: number | null; rir: number | null }
+
+/**
+ * Counts how each fill ended, once each. A fill is open until it is saved (Done), said again, or
+ * dropped: the editor closed, the set skipped, kept as a draft or left, without Done. A dropped
+ * fill is `rejected`; leaving it out would make voice look better than it is.
+ */
+export function fillTracker(onOutcome: (outcome: VoiceOutcome) => void) {
+  let open: FilledValues | null = null
+  const close = (outcome: VoiceOutcome) => {
+    open = null
+    onOutcome(outcome)
+  }
+  return {
+    /** A new fill. `shown` is the editor before it: a fill still open was fixed by saying it again. */
+    filled(values: FilledValues, shown: ShownValues) {
+      if (open !== null) close(fixOutcome(open, shown, true))
+      open = values
+    },
+    /** Done: the set is logged with what the editor shows now. */
+    saved(shown: ShownValues) {
+      if (open !== null) close(fixOutcome(open, shown))
+    },
+    /** The editor went away. */
+    dropped() {
+      if (open !== null) close('rejected')
+    },
+  }
+}
+
 export const STARTED: Readonly<Record<Exclude<SpeechStart, 'started'>, string>> = {
   unsupported:
     'This phone cannot recognise speech on the device, so voice is off. Nothing is sent to a server.',
