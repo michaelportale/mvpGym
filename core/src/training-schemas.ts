@@ -637,6 +637,26 @@ export const MEASUREMENT_FIELDS = [
 export type MeasurementField = (typeof MEASUREMENT_FIELDS)[number]
 const MAX_LENGTH = { in: 120, cm: 304.8 } as const
 const length = z.number().positive().max(MAX_LENGTH.cm).nullable()
+const LENGTH_UNITS = ['in', 'cm'] as const
+type LengthUnit = (typeof LENGTH_UNITS)[number]
+
+/** A length entered in `from` as a row in `to` stores it: converted, rounded to 0.1. */
+export function storedLength(value: number, from: LengthUnit, to: LengthUnit): number {
+  const factor = from === to ? 1 : from === 'in' ? 2.54 : 1 / 2.54
+  return Math.round(value * factor * 10) / 10
+}
+
+/**
+ * Whether a length entered in `unit` can be stored whichever unit the day's row is in. A change
+ * is checked with this before any row is read, so whether it is taken never depends on what is
+ * stored: a caller that may not read the rows learns nothing from the answer.
+ */
+export function lengthFitsAnyRow(value: number, unit: LengthUnit): boolean {
+  return LENGTH_UNITS.every((to) => {
+    const stored = storedLength(value, unit, to)
+    return stored > 0 && stored <= MAX_LENGTH[to]
+  })
+}
 export const bodyFatPercent = z.number().positive().max(100).nullable()
 export const measurementValues = z.strictObject(
   Object.fromEntries(MEASUREMENT_FIELDS.map((field) => [field, length.default(null)])) as Record<
