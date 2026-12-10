@@ -312,6 +312,24 @@ function migrateToV10(db: DatabaseSync): void {
   db.exec(trainingTable('proposals'))
 }
 
+/**
+ * Setup codes: an account the operator invited has no password yet, and its one unused code
+ * lets its owner choose one (`invite` and `setUp` in auth.ts). One row per account at most; only
+ * the code's hash is kept. Additive: no existing row changes and nothing enters the change feed,
+ * so devices never see it.
+ */
+function migrateToV11(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE setup_codes (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT
+    ) STRICT;
+  `)
+}
+
 const MIGRATIONS = [
   migrateToV1,
   migrateToV2,
@@ -323,6 +341,7 @@ const MIGRATIONS = [
   migrateToV8,
   migrateToV9,
   migrateToV10,
+  migrateToV11,
 ]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
