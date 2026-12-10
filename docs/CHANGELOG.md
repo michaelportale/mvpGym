@@ -2,6 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-10 — Every shown name is mvpGym
+
+- The last places that showed the codename now say mvpGym: the passkey sheet (`rpName`, was "Gym Next"), the friend-code share text, the OpenAPI title, the MCP server name (`mvpgym`), its instructions and error messages, server log lines, and the backup-failed notification.
+- Kept on purpose, because a rename would break something that exists: the bundle ID (the TestFlight listing), `@gym-next/*` package names, `GYM_NEXT_*` environment variables, host paths and launchd labels, backup file names, and the `gnt_` token prefix.
+
 ## 2026-12-10 — A body or nutrition write permission needs its read permission
 
 Decision: stop hiding answers from write-only tokens and stop having write-only tokens. Three attempts to hide what such a token could infer (the row id in receipts, the empty measurement change, the receipt's sequence number) each left another route: `id_taken` on a reused row id, the pull cursor, `goal_exists`. Row ids are client-chosen and the change counter is shared, so the routes cannot all be closed.

@@ -268,6 +268,11 @@ export function cardView(card: FriendCard, unit: Unit, name: string, offsetMinut
   }
 }
 
+/** A friend code as plain text for the share sheet. */
+export function codeShareText(code: string): string {
+  return `My mvpGym friend code: ${code}`
+}
+
 /** Your card as plain text for the share sheet. */
 export function shareText(card: FriendCard, unit: Unit, name: string, offsetMinutes = 0): string {
   const view = cardView(card, unit, name, offsetMinutes)

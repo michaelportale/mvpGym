@@ -1,4 +1,4 @@
-// The gym-next MCP server: read tools over an in-memory replica, write tools generated from the
+// The mvpGym MCP server: read tools over an in-memory replica, write tools generated from the
 // trainingMutations registry. It talks to the HTTP API with one agent token and holds no database,
 // file or session secret.
 
@@ -78,9 +78,9 @@ class ToolError extends Error {
 
 const UNAUTHORIZED = {
   error: 'unauthorized',
-  message: 'gym-next rejected the token: it was revoked or expired, or the account is disabled.',
+  message: 'mvpGym rejected the token: it was revoked or expired, or the account is disabled.',
 }
-const UNAVAILABLE = { error: 'unavailable', message: 'The gym-next server could not be reached.' }
+const UNAVAILABLE = { error: 'unavailable', message: 'The mvpGym server could not be reached.' }
 
 const json = (data: unknown): CallToolResult => ({
   content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
@@ -344,7 +344,7 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
     me = await getMe()
   } catch (error) {
     const body = error instanceof ToolError ? error.body : { error: String(error) }
-    throw new Error(`gym-next MCP cannot start: ${body.error} (${String(body.message ?? '')})`)
+    throw new Error(`mvpGym MCP cannot start: ${body.error} (${String(body.message ?? '')})`)
   }
   const held = new Set(me.scopes)
   const allowed = (scopes: readonly string[]) => scopes.every((scope) => held.has(scope))
@@ -487,11 +487,11 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
   }
 
   const server = new Server(
-    { name: 'gym-next', version: MCP_VERSION },
+    { name: 'mvpgym', version: MCP_VERSION },
     {
       capabilities: { tools: {} },
       instructions:
-        'gym-next strength training data for one account. Before advising on a session, call ' +
+        'mvpGym strength training data for one account. Before advising on a session, call ' +
         'preview_next_session: stored routines omit progression and history. Writes apply ' +
         "directly and are attributed to this agent. Write timestamps with the lifter's local " +
         `UTC offset, as in ${nowIso(clock())}, not Z: a workout's day is the date written ` +

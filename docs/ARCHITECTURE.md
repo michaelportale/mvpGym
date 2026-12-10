@@ -1,6 +1,12 @@
 # Architecture
 
-Status: v1 (2026-12-01). Codename `gym-next`; the product is named mvpGym.
+Status: v1 (2026-12-01). Codename `gym-next`; the product is named mvpGym. Everything a person
+or an agent is shown says mvpGym: the app name, permission prompts, the passkey sheet, share
+text, the OpenAPI title, the MCP server name (`mvpgym`) and its messages. The codename stays
+only where renaming would break something that exists: the repository and `@gym-next/*`
+packages, the `GYM_NEXT_*` environment variables, host paths and the launchd labels, backup
+file names, the `gnt_` token prefix, the passkey login context string, and the bundle ID
+`io.github.michaelportale.opengym`.
 
 An iPhone-first strength-training app for a small circle of people (the owner, a partner,
 friends), with a public API and MCP server that AI agents use the same way the app does.

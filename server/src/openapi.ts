@@ -832,7 +832,7 @@ export function openApi(passkeysEnabled: boolean) {
 
   return {
     openapi: '3.1.1',
-    info: { title: 'gym-next API', version: '1.0.0' },
+    info: { title: 'mvpGym API', version: '1.0.0' },
     paths,
     components: {
       securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'opaque' } },

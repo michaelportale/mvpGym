@@ -184,6 +184,8 @@ describe('passkey ceremony service', () => {
       displayName: 'Alice',
     })
     expect(registration.options.rp.id).toBe(config.rpId)
+    // The name the iPhone shows in the passkey sheet.
+    expect(registration.options.rp.name).toBe('mvpGym')
     expect(registration.options.authenticatorSelection).toMatchObject({
       residentKey: 'required',
       requireResidentKey: true,

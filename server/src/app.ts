@@ -305,7 +305,7 @@ export function createApp({
         return sendJson(res, error.status, body)
       }
       if (error instanceof z.ZodError) return sendJson(res, 400, { error: 'invalid_input' })
-      console.error('gym-next could not complete an HTTP request')
+      console.error('mvpGym could not complete an HTTP request')
       return sendJson(res, 500, { error: 'internal_error' })
     })
   })

@@ -242,6 +242,9 @@ describe('write tools', () => {
   it('read-only token exposes no write tools', async () => {
     const { client } = await connect(['training:read'])
     expect(await writeToolNames(client)).toEqual([])
+    // What an agent's client shows for this server.
+    expect(client.getServerVersion()?.name).toBe('mvpgym')
+    expect(client.getInstructions()).toMatch(/^mvpGym strength training data/)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name)).toContain('preview_next_session')
   })

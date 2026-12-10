@@ -13,6 +13,7 @@ import {
   shareText as cardShareText,
   cardView,
   codeError,
+  codeShareText,
   endFriendship,
   type FriendEntry,
   listFriends,
@@ -142,7 +143,7 @@ export function FriendsScreen() {
             <Button
               variant="secondary"
               title="Share code"
-              onPress={() => void shareText(`My gym-next friend code: ${code.code}`)}
+              onPress={() => void shareText(codeShareText(code.code))}
             />
           </>
         )}

@@ -25,6 +25,10 @@ const secure = [{ bearerAuth: [] }]
 const id = z.toJSONSchema(mutationId, { io: 'input' })
 
 describe('OpenAPI', () => {
+  it('is titled with the product name', () => {
+    expect(openApi(false).info.title).toBe('mvpGym API')
+  })
+
   it('documents every fixed route the app serves', () => {
     const source = readFileSync(new URL('./app.ts', import.meta.url), 'utf8')
     const routes = [...source.matchAll(/case '(GET|POST|DELETE) (\/[^']*)'/g)]

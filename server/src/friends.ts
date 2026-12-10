@@ -173,7 +173,7 @@ export function refreshFriendCardAfter(
     // SQLite itself rolled the write back (a full disk, an I/O error): the write must fail too,
     // or what runs after this would commit on its own.
     if (!db.isTransaction) throw error
-    console.error('gym-next could not rebuild a friend card; it is rebuilt when next read stale')
+    console.error('mvpGym could not rebuild a friend card; it is rebuilt when next read stale')
   }
 }
 
