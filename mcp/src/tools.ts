@@ -47,11 +47,13 @@ const REQUEST_TIMEOUT_MS = 30_000
 
 type Mutation = (typeof trainingMutations)[number]
 
-/** Mutations that also need `workouts:delete`, as `mutationActions` in server/src/auth.ts. */
+/** Mutations that also need a delete scope, as `mutationActions` in server/src/auth.ts. */
 const EXTRA_SCOPES: Readonly<Record<string, readonly string[]>> = {
   deleteWorkout: ['workouts:delete'],
   deleteSet: ['workouts:delete'],
   deleteCardioSession: ['workouts:delete'],
+  deleteGoal: ['body:delete'],
+  deletePlanVersion: ['body:delete'],
   // The owner's own session only: no token holds it, so an agent never gets this tool.
   decideProposal: ['proposals:decide'],
 }

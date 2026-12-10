@@ -37,6 +37,7 @@ export const TOKEN_SCOPES = [
   'workouts:delete',
   'settings:write',
   'body:write',
+  'body:delete',
   'nutrition:write',
   // Draft a change for the owner to approve or decline; it applies nothing by itself.
   'proposals:write',
@@ -62,24 +63,28 @@ export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Deleting training history (workouts, sets, cardio sessions) also needs `workouts:delete`, which
- * a token holds only if granted. A cardio session may hold heart rate no token could put back.
+ * Deletes that need a delete scope as well as the area's write scope; a token holds one only if
+ * granted. `workouts:delete`: training history (a cardio session may hold heart rate no token
+ * could put back). `body:delete`: a goal, or a plan version made for one.
  */
-const DESTRUCTIVE_MUTATIONS: ReadonlySet<string> = new Set([
-  'deleteWorkout',
-  'deleteSet',
-  'deleteCardioSession',
+const DELETE_SCOPES: ReadonlyMap<string, TokenScope> = new Map([
+  ['deleteWorkout', 'workouts:delete'],
+  ['deleteSet', 'workouts:delete'],
+  ['deleteCardioSession', 'workouts:delete'],
+  ['deleteGoal', 'body:delete'],
+  ['deletePlanVersion', 'body:delete'],
 ])
 
 /**
- * Actions a mutation needs, in the order they are checked: its scope, `workouts:delete` for a
+ * Actions a mutation needs, in the order they are checked: its scope, the delete scope for a
  * destructive one, then the scope of each patched field another area owns (`fieldScopes`), then
  * the owner-only action when it would write a field no token may write.
  */
 export function mutationActions(name: string, scope: string, args?: unknown): string[] {
+  const deleting = DELETE_SCOPES.get(name)
   return [
     scope,
-    ...(DESTRUCTIVE_MUTATIONS.has(name) ? ['workouts:delete'] : []),
+    ...(deleting === undefined ? [] : [deleting]),
     ...fieldScopes(name, args),
     ...(ownerOnlyFields(name, args).length > 0 ? ['cardio:intensity'] : []),
     ...(name === 'decideProposal' ? ['proposals:decide'] : []),

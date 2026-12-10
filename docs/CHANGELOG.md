@@ -2,7 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
-## 2026-12-09 — Review minors
+## 2026-12-09 — Delete permission for goals and plans
+
+- Agents: new token scope `body:delete`. `deleteGoal` and `deletePlanVersion` now need it as well as `body:write`, so a token that may write goals can no longer remove one. Existing tokens do not hold it; the app offers it unticked as "Delete goals and plans". No migration.
+- Not changed: `removeWeighIn` and `removeMeasurement` still need only `body:write`.
+- Deploy order: the server first. An app build that offers the new scope to an older server gets a rejected token request if it is ticked.
 
 The four minor findings left open by the pre-merge review.
 

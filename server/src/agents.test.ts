@@ -642,6 +642,35 @@ describe('F8 scoped agent tokens', () => {
     expect((await mutate(alice, 'deleteWorkout', { id: workoutId })).status).toBe(200)
   })
 
+  it('deleteGoal and deletePlanVersion require body:delete', async () => {
+    const writer = await mintToken(alice, ['body:write'])
+    const deleter = await mintToken(alice, ['body:write', 'body:delete'])
+    const [first, second] = [newId(), newId()]
+    const forbidden = { status: 403, body: { error: 'forbidden', scope: 'body:delete' } }
+    expect(
+      (await mutate(writer.token, 'createGoal', { id: first, kind: 'lose', ratePctPerWeek: -0.5 }))
+        .status,
+    ).toBe(200)
+    // Writing goals does not carry the right to remove one, or a plan made for it.
+    expect(await mutate(writer.token, 'deleteGoal', { id: first })).toEqual(forbidden)
+    expect(await mutate(writer.token, 'deletePlanVersion', { id: newId() })).toEqual(forbidden)
+    expect((await mutate(deleter.token, 'deletePlanVersion', { id: newId() })).status).not.toBe(403)
+    expect((await mutate(deleter.token, 'deleteGoal', { id: first })).status).toBe(200)
+    // The delete scope alone writes nothing; the owner keeps full rights.
+    const onlyDelete = await mintToken(alice, ['body:delete'])
+    expect(
+      (await mutate(alice, 'createGoal', { id: second, kind: 'gain', ratePctPerWeek: 0.25 }))
+        .status,
+    ).toBe(200)
+    expect(await mutate(onlyDelete.token, 'deleteGoal', { id: second })).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'body:write' },
+    })
+    expect((await mutate(alice, 'deleteGoal', { id: second })).status).toBe(200)
+    for (const { id } of [writer, deleter, onlyDelete])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('deleteCardioSession requires workouts:delete', async () => {
     const writer = await mintToken(alice, ['workouts:write'])
     const deleter = await mintToken(alice, ['workouts:write', 'workouts:delete'])
@@ -917,7 +946,7 @@ describe('F10 agent review and revert', () => {
   })
 
   it('revert refuses to restore a body goal when another was made since, and restores it once free', async () => {
-    const coach = await mintToken(alice, ['body:write'])
+    const coach = await mintToken(alice, ['body:write', 'body:delete'])
     const goalId = newId()
     await mutate(coach.token, 'createGoal', { id: goalId, kind: 'lose', ratePctPerWeek: -0.5 })
     const removal = newId()
