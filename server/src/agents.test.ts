@@ -676,6 +676,40 @@ describe('F8 scoped agent tokens', () => {
       expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
+  it('a measurement change that sets no value needs body:read, so it cannot probe for days', async () => {
+    const blind = await mintToken(alice, ['body:write'])
+    const reader = await mintToken(alice, ['body:write', 'body:read'])
+    const [held, empty] = ['2026-02-02', '2026-02-03']
+    const change = (day: string, extra: object) => ({ id: newId(), day, unit: 'cm', ...extra })
+    expect(
+      (await mutate(alice, 'setMeasurement', change(held, { values: { waist: 80, hips: 95 } })))
+        .status,
+    ).toBe(200)
+    const needsRead = { status: 403, body: { error: 'forbidden', scope: 'body:read' } }
+    // Before: 200 on the day with a row, 400 on the empty one.
+    for (const probe of [
+      { values: {} },
+      { values: { waist: null } },
+      { values: {}, bodyFatPercent: null },
+    ])
+      for (const day of [held, empty])
+        expect(await mutate(blind.token, 'setMeasurement', change(day, probe))).toEqual(needsRead)
+    // A real value is written either way, and the answer does not say which day had a row.
+    for (const day of [held, empty])
+      expect(
+        await mutate(blind.token, 'setMeasurement', change(day, { values: { chest: 100 } })),
+      ).toMatchObject({ status: 200, body: { result: { id: null } } })
+    // A token that may read the days, and the owner, can still clear one value.
+    for (const who of [reader.token, alice])
+      expect(
+        (await mutate(who, 'setMeasurement', change(held, { values: { hips: null } }))).status,
+      ).toBe(200)
+    for (const day of [held, empty])
+      expect((await mutate(alice, 'removeMeasurement', { day })).status).toBe(200)
+    for (const { id } of [blind, reader])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('deleteCardioSession requires workouts:delete', async () => {
     const writer = await mintToken(alice, ['workouts:write'])
     const deleter = await mintToken(alice, ['workouts:write', 'workouts:delete'])

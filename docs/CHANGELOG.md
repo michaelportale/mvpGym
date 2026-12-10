@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-10 — Measurement days no longer leak to a write-only token
+
+- Agents: a `setMeasurement` change that sets no value (empty, or only clearing) now also needs `body:read`. Before, a `body:write` token without `body:read` got 400 on an empty day and 200 on a day with a row, so it could map which days hold measurements. A change that sets a value is unchanged, and so are the owner's session and tokens that hold `body:read`. No migration.
+
 ## 2026-12-09 — Delete permission covers weigh-ins and measurements
 
 - Agents: `removeWeighIn` and `removeMeasurement` now also need `body:delete`, so the scope covers every removal in the body area. A `body:write` token can still set or overwrite a day's entry. The app's label reads "Delete weigh-ins, measurements, goals and plans". No migration.
