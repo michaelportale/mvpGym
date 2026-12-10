@@ -642,6 +642,31 @@ describe('F8 scoped agent tokens', () => {
     expect((await mutate(alice, 'deleteWorkout', { id: workoutId })).status).toBe(200)
   })
 
+  it('deleteCardioSession requires workouts:delete', async () => {
+    const writer = await mintToken(alice, ['workouts:write'])
+    const deleter = await mintToken(alice, ['workouts:write', 'workouts:delete'])
+    const run = (id: string) => ({
+      id,
+      source: 'manual',
+      sport: 'run',
+      startedAt: '2026-11-23T07:00:00Z',
+      endedAt: '2026-11-23T07:40:00Z',
+      durationS: 2400,
+    })
+    const [first, second] = [newId(), newId()]
+    for (const id of [first, second])
+      expect((await mutate(writer.token, 'logCardioSession', run(id))).status).toBe(200)
+    // A session is training history, and may hold heart rate a token could never put back.
+    expect(await mutate(writer.token, 'deleteCardioSession', { id: first })).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'workouts:delete' },
+    })
+    expect((await mutate(deleter.token, 'deleteCardioSession', { id: first })).status).toBe(200)
+    expect((await mutate(alice, 'deleteCardioSession', { id: second })).status).toBe(200)
+    for (const { id } of [writer, deleter])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('coach preset token cannot write workouts', async () => {
     const coach = await mintToken(alice, ['training:read', 'routines:write'])
     expect((await mutate(coach.token, 'startWorkout', workoutArgs(newId()))).status).toBe(403)

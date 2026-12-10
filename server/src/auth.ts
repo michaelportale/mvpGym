@@ -61,8 +61,15 @@ export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
   'proposals:decide',
 ])
 
-/** Deleting workouts or sets also needs `workouts:delete`, which a token holds only if granted. */
-const DESTRUCTIVE_MUTATIONS: ReadonlySet<string> = new Set(['deleteWorkout', 'deleteSet'])
+/**
+ * Deleting training history (workouts, sets, cardio sessions) also needs `workouts:delete`, which
+ * a token holds only if granted. A cardio session may hold heart rate no token could put back.
+ */
+const DESTRUCTIVE_MUTATIONS: ReadonlySet<string> = new Set([
+  'deleteWorkout',
+  'deleteSet',
+  'deleteCardioSession',
+])
 
 /**
  * Actions a mutation needs, in the order they are checked: its scope, `workouts:delete` for a

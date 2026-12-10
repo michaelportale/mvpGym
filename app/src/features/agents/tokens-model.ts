@@ -20,7 +20,7 @@ export const SCOPE_CHOICES = [
   { scope: 'routines:write', title: 'Change routines and the schedule', off: false },
   { scope: 'exercises:write', title: 'Change your exercises', off: false },
   { scope: 'workouts:write', title: 'Log workouts and sets', off: false },
-  { scope: 'workouts:delete', title: 'Delete workouts and sets', off: true },
+  { scope: 'workouts:delete', title: 'Delete workouts, sets and cardio', off: true },
   { scope: 'settings:write', title: 'Change settings', off: false },
   { scope: 'body:read', title: 'Read body weight and measurements', off: false },
   { scope: 'body:write', title: 'Change body weight and measurements', off: false },

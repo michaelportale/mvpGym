@@ -51,6 +51,7 @@ type Mutation = (typeof trainingMutations)[number]
 const EXTRA_SCOPES: Readonly<Record<string, readonly string[]>> = {
   deleteWorkout: ['workouts:delete'],
   deleteSet: ['workouts:delete'],
+  deleteCardioSession: ['workouts:delete'],
   // The owner's own session only: no token holds it, so an agent never gets this tool.
   decideProposal: ['proposals:decide'],
 }

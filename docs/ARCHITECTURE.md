@@ -590,8 +590,8 @@ app, the API and the agents cannot drift apart.
   defaults; a `body:write` or `nutrition:write` receipt then answers `result.id: null`, so a
   day-keyed upsert cannot reveal which days hold rows), `exercises:write`,
   `routines:write` (routines, items, plan, stations), `workouts:write`, `workouts:delete`,
-  `settings:write`, `body:write`, `nutrition:write`. `deleteWorkout` and `deleteSet` need
-  `workouts:write` and `workouts:delete`; grant the delete scope deliberately. An
+  `settings:write`, `body:write`, `nutrition:write`. `deleteWorkout`, `deleteSet` and
+  `deleteCardioSession` need `workouts:write` and `workouts:delete`; grant the delete scope deliberately. An
   `updateSettings` patch that changes `goalWeight` also needs `body:write`, and one that changes
   `nutritionTargets` also needs `nutrition:write` (`FIELD_SCOPES` in `core/`, checked by
   `mutationActions`; stated in each OpenAPI operation and MCP tool description). A coach preset
