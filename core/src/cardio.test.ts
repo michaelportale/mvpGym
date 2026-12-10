@@ -58,21 +58,42 @@ describe('max heart rate', () => {
     })
   })
 
-  it('reads the highest session max of the last year, ignoring unfinished history', () => {
+  it('reads the highest heart rate two sessions of the last year reached', () => {
     const at = (day: string, maxHr: number | null) => ({ startedAt: `${day}T07:00:00Z`, maxHr })
     expect(
       observedMaxHr(
         [
           at('2026-11-01', 182),
           at('2026-06-01', 189),
+          at('2026-03-01', 190),
           at('2025-11-01', 201),
           at('2026-12-01', null),
         ],
         '2026-12-09',
+        0,
       ),
     ).toBe(189)
-    expect(observedMaxHr([at('2026-12-01', null)], '2026-12-09')).toBeNull()
-    expect(observedMaxHr([], '2026-12-09')).toBeNull()
+    expect(observedMaxHr([at('2026-12-01', null)], '2026-12-09', 0)).toBeNull()
+    expect(observedMaxHr([], '2026-12-09', 0)).toBeNull()
+  })
+
+  it('does not let one reading set the maximum: it may be a sensor spike', () => {
+    const at = (day: string, maxHr: number) => ({ startedAt: `${day}T07:00:00Z`, maxHr })
+    const runs = [at('2026-10-01', 181), at('2026-11-01', 184)]
+    // One optical-sensor spike to 230 changes nothing; a second session up there would.
+    expect(observedMaxHr([...runs, at('2026-12-01', 230)], '2026-12-09', 0)).toBe(184)
+    expect(observedMaxHr([at('2026-12-01', 194)], '2026-12-09', 0)).toBeNull()
+    expect(observedMaxHr([at('2026-11-20', 193), at('2026-12-01', 194)], '2026-12-09', 0)).toBe(193)
+  })
+
+  it('places a session on its local day', () => {
+    // 23:30 on 9 Dec at UTC-5, written with Z by an agent: today, not tomorrow.
+    const late = { startedAt: '2026-12-10T04:30:00Z', maxHr: 190 }
+    const other = { startedAt: '2026-12-01T12:00:00-05:00', maxHr: 191 }
+    expect(observedMaxHr([late, other], '2026-12-09', -300)).toBe(190)
+    // A session's own offset wins over the device's.
+    const own = { startedAt: '2026-12-10T00:30:00+02:00', maxHr: 192 }
+    expect(observedMaxHr([own, other], '2026-12-09', -300)).toBeNull()
   })
 })
 

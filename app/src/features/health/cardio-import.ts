@@ -260,6 +260,7 @@ export function createCardioImporter(deps: CardioImportDeps): CardioImporter {
           return parsed.success ? [parsed.data] : []
         }),
       today,
+      deps.offsetMinutes(),
     )
     const hrMax = settings.success ? hrMaxOf(settings.data.profile, today, observed) : null
     // A wearable can write its samples to Health hours after the session: a recent session
