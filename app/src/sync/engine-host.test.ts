@@ -51,6 +51,13 @@ function fakeServer() {
         ? { status: 200, body: { token: 'tok-1', expiresAt: '2027-01-01T00:00:00Z', userId: USER } }
         : { status: 401, body: { error: 'invalid_credentials' } }
     }
+    if (path === '/v1/auth/setup') {
+      const { code, password } = body as { code: string; password: string }
+      if ([...password].length < 15) return { status: 400, body: { error: 'invalid_input' } }
+      return code === 'GOOD0-C0DE1'
+        ? { status: 200, body: { token: 'tok-2', expiresAt: '2027-01-01T00:00:00Z', userId: USER } }
+        : { status: 401, body: { error: 'invalid_credentials' } }
+    }
     if (path === '/v1/sync/push') {
       const { mutations } = body as { mutations: { id: string; name: string; args: never }[] }
       const receipts = mutations.map((m) => {
@@ -571,6 +578,62 @@ describe('engine host', () => {
     expect(storage.userId()).toBe('someone-else')
   })
 
+  const NEW_PASSWORD = 'fifteen chars!!'
+
+  it('setUp stores the token, binds the replica and syncs what was queued, as signIn does', async () => {
+    const { host, server, storage, flush, tokenStore } = setup({ signedIn: false })
+    host.engine.mutate('startWorkout', workout(1))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('ok')
+    expect(tokenStore.get()).toBe('tok-2')
+    expect(storage.userId()).toBe(USER)
+    expect(server.calls.map((c) => c.url)).toEqual([`${BASE}/v1/auth/setup`])
+    expect(server.calls[0]?.body).toEqual({
+      login: 'bob',
+      code: 'GOOD0-C0DE1',
+      password: NEW_PASSWORD,
+      device: 'iPhone',
+    })
+    expect(host.status().state).not.toBe('signed_out')
+    await flush()
+    expect(server.pushes()[0]?.auth).toBe('Bearer tok-2')
+    expect(host.status()).toMatchObject({ state: 'idle', pending: 0 })
+  })
+
+  it('setUp tells a refused code, a refused password and too many tries apart', async () => {
+    const { host, server, tokenStore } = setup({ signedIn: false })
+    expect(await host.setUp('bob', 'WRONG-C0DE1', NEW_PASSWORD)).toBe('bad_code')
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', 'fourteen chars')).toBe('bad_password')
+    server.fail(() => ({ status: 429, body: { error: 'too_many_attempts' } }))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('too_many')
+    expect(tokenStore.get()).toBeNull()
+    expect(host.status().state).toBe('signed_out')
+  })
+
+  it('setUp against an unreachable server, or one from before the setup route, returns offline', async () => {
+    const { host, server, tokenStore } = setup({ signedIn: false })
+    server.fail(() => 'network_error')
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('offline')
+    // An older server has no such route: it answers 404 not_found.
+    server.fail(() => ({ status: 404, body: { error: 'not_found' } }))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('offline')
+    server.fail(() => ({ status: 503 }))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('offline')
+    // A 200 that is not a session is not a sign-in either.
+    server.fail(() => ({ status: 200, body: { ok: true } }))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('offline')
+    expect(tokenStore.get()).toBeNull()
+  })
+
+  it('setUp on a phone that holds another account is refused and keeps that data', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId('someone-else')
+    const { host, tokenStore } = setup({ signedIn: false, storage })
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('other_account')
+    expect(tokenStore.get()).toBeNull()
+    expect(storage.userId()).toBe('someone-else')
+    expect(host.status().state).toBe('unbound')
+  })
+
   it('signOut clears the token only and keeps the replica and queue', async () => {
     const { host, storage, tokenStore } = setup()
     host.engine.mutate('startWorkout', workout(1))
@@ -708,6 +771,39 @@ describe('engine host', () => {
       setTimer: () => {},
     })
     await host.signIn('lifter', 'right')
+    expect(decodeSession(raw.value, BASE)?.origin).toBe(originOf(BASE))
+    expect(tokens.get()).toBeNull() // bound to the old host, so never used for the new one
+    await host.syncNow()
+    expect(calls.filter((c) => c.url.startsWith(OTHER) && c.auth !== undefined)).toEqual([])
+  })
+
+  it('a server change during an in-flight setup binds the token to the address the setup went to', async () => {
+    const OTHER = 'http://other.test'
+    let url = BASE
+    const raw = {
+      value: null as string | null,
+      get: () => raw.value,
+      set: (v: string | null) => {
+        raw.value = v
+      },
+    }
+    const tokens = createSessionTokens(raw, () => url, BASE)
+    const server = fakeServer()
+    const calls: { url: string; auth: string | undefined }[] = []
+    const host = createEngineHost({
+      storage: createMemoryReplicaStorage(),
+      baseUrl: () => url,
+      tokenStore: tokens,
+      fetch: async (u, init) => {
+        calls.push({ url: u, auth: init.headers.authorization })
+        if (u.endsWith('/v1/auth/setup')) url = OTHER // the address changes mid-request
+        return server.fetch(u.replace(OTHER, BASE), init)
+      },
+      now: () => T0,
+      random: () => new Uint8Array(10),
+      setTimer: () => {},
+    })
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', 'fifteen chars!!')).toBe('ok')
     expect(decodeSession(raw.value, BASE)?.origin).toBe(originOf(BASE))
     expect(tokens.get()).toBeNull() // bound to the old host, so never used for the new one
     await host.syncNow()

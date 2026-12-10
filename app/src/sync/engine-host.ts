@@ -7,6 +7,7 @@ import {
   type ReplicaStorage,
   type SyncEngine,
   type SyncTransport,
+  setUpAccount,
 } from '@gym-next/core'
 import { originOf } from './session-tokens.ts'
 import type { SyncStatus } from './sync-status.ts'
@@ -45,6 +46,17 @@ export interface EngineHost {
     login: string,
     password: string,
   ): Promise<'ok' | 'bad_credentials' | 'offline' | 'other_account'>
+  /**
+   * An invited person's first sign-in: sets their password with the operator's one-time setup
+   * code. A good answer is handled exactly as `signIn` handles one. `bad_code`: the server did
+   * not accept the code for this login (it never says which was wrong). `offline` also covers a
+   * server from before this route.
+   */
+  setUp(
+    login: string,
+    code: string,
+    password: string,
+  ): Promise<'ok' | 'bad_code' | 'bad_password' | 'too_many' | 'offline' | 'other_account'>
   /** Clears the token only, keeps the replica and queue. */
   signOut(): void
 }
@@ -252,6 +264,28 @@ export function createEngineHost(deps: {
     },
   }
 
+  /**
+   * A session the server just issued for a request sent to `url` (a sign-in or a first password
+   * setup): store its token for that address and bind this phone's replica to its account.
+   */
+  function adopt(session: { token: string; userId: string }, url: string): 'ok' | 'other_account' {
+    // The transport binds the token current at bindUser time, so store it first.
+    tokenStore.set(session.token, originOf(url))
+    if (inner.bindUser(session.userId) === 'mismatch') {
+      // This replica's queue belongs to another account; never push it under this login.
+      tokenStore.set(null)
+      unbound = true
+      forgetLastSync()
+      notify()
+      return 'other_account'
+    }
+    unbound = false
+    lastOutcome = null
+    notify()
+    requestSync()
+    return 'ok'
+  }
+
   return {
     engine,
     status() {
@@ -319,21 +353,29 @@ export function createEngineHost(deps: {
           error instanceof LoginError && (error.status === 401 || error.status === 400)
         return refused ? 'bad_credentials' : 'offline'
       }
-      // The transport binds the token current at bindUser time, so store it first.
-      tokenStore.set(session.token, originOf(loginUrl))
-      if (inner.bindUser(session.userId) === 'mismatch') {
-        // This replica's queue belongs to another account; never push it under this login.
-        tokenStore.set(null)
-        unbound = true
-        forgetLastSync()
-        notify()
-        return 'other_account'
+      return adopt(session, loginUrl)
+    },
+    async setUp(loginName, code, password) {
+      let session: { token: string; userId: string }
+      const setupUrl = baseUrl() // as in signIn: the token belongs to the address asked
+      try {
+        session = await setUpAccount({
+          baseUrl: setupUrl,
+          fetch: deps.fetch,
+          login: loginName,
+          code,
+          password,
+          device: DEVICE,
+        })
+      } catch (error) {
+        // Anything else is worth retrying later: the network, 5xx, an unreadable body, or the
+        // 404 of a server from before this route.
+        const status = error instanceof LoginError ? error.status : null
+        if (status === 401) return 'bad_code'
+        if (status === 400) return 'bad_password'
+        return status === 429 ? 'too_many' : 'offline'
       }
-      unbound = false
-      lastOutcome = null
-      notify()
-      requestSync()
-      return 'ok'
+      return adopt(session, setupUrl)
     },
     signOut() {
       tokenStore.set(null)
