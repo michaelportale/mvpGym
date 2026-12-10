@@ -24,7 +24,7 @@ export const SCOPE_CHOICES = [
   { scope: 'settings:write', title: 'Change settings', off: false },
   { scope: 'body:read', title: 'Read body weight, measurements, goals and plans', off: false },
   { scope: 'body:write', title: 'Change body weight, measurements, goals and plans', off: false },
-  { scope: 'body:delete', title: 'Delete goals and plans', off: true },
+  { scope: 'body:delete', title: 'Delete weigh-ins, measurements, goals and plans', off: true },
   { scope: 'nutrition:read', title: 'Read nutrition', off: false },
   { scope: 'nutrition:write', title: 'Change nutrition', off: false },
   { scope: 'proposals:write', title: 'Propose changes for you to approve', off: false },

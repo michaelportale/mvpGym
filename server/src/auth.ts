@@ -65,7 +65,7 @@ export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
 /**
  * Deletes that need a delete scope as well as the area's write scope; a token holds one only if
  * granted. `workouts:delete`: training history (a cardio session may hold heart rate no token
- * could put back). `body:delete`: a goal, or a plan version made for one.
+ * could put back). `body:delete`: a goal, a plan version, a day's weigh-in or measurement.
  */
 const DELETE_SCOPES: ReadonlyMap<string, TokenScope> = new Map([
   ['deleteWorkout', 'workouts:delete'],
@@ -73,6 +73,8 @@ const DELETE_SCOPES: ReadonlyMap<string, TokenScope> = new Map([
   ['deleteCardioSession', 'workouts:delete'],
   ['deleteGoal', 'body:delete'],
   ['deletePlanVersion', 'body:delete'],
+  ['removeWeighIn', 'body:delete'],
+  ['removeMeasurement', 'body:delete'],
 ])
 
 /**

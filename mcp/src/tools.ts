@@ -54,6 +54,8 @@ const EXTRA_SCOPES: Readonly<Record<string, readonly string[]>> = {
   deleteCardioSession: ['workouts:delete'],
   deleteGoal: ['body:delete'],
   deletePlanVersion: ['body:delete'],
+  removeWeighIn: ['body:delete'],
+  removeMeasurement: ['body:delete'],
   // The owner's own session only: no token holds it, so an agent never gets this tool.
   decideProposal: ['proposals:decide'],
 }
