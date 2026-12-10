@@ -48,6 +48,19 @@ printf '%s\n' "$gym_password" | DATABASE_PATH="$HOME/.gym-next/app.db" node serv
 unset gym_password
 ```
 
+To add a person without choosing their password, invite them instead. This creates the account
+with no password and prints a one-time setup code (good for 7 days and one use). Send it to
+them; in the app they choose "I have a setup code" on the sign-in screen and pick their own
+password. Run it again to replace a lost or expired code. The database must already exist (the
+server creates it), and an account that has a password is never changed:
+
+```sh
+DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/invite.ts bob "Bob" kg
+```
+
+On the deployed host, run `scripts/deploy/invite.sh bob "Bob" kg` from your own machine: it
+runs the same command there over SSH (`DEPLOY_HOST` in `.deploy.env`).
+
 Use `POST /v1/auth/login` with JSON fields `login`, `password`, and `device`. Send the returned
 token in `Authorization: Bearer <token>`. Sessions expire after 30 days. `POST /v1/auth/logout`
 revokes the current token. Connect your phone over HTTPS through Tailscale Serve. The Node

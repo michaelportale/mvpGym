@@ -57,12 +57,15 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v10)
+## Data model (schema v11)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
 agent, audit and vault tables below to the v2 training, body and nutrition tables, v4 the
-three friends tables (contract v3 content), and v5 the nullable `mutations.reason`.
+three friends tables (contract v3 content), and v5 the nullable `mutations.reason`. v11 adds
+`setup_codes` for invited accounts (see Auth and authorization): the table is outside the sync
+feed and writes nothing to `changes`, so no contract changes and no device sees it. A database
+newer than the code is refused, so v11 is undone only by restoring the backup taken before it.
 Contract v6 adds a set's `loadMeans` (`total` or `each`) inside the JSON body, so it needs no
 migration: the app snapshots it whenever it writes a set, and a null (every set logged before v6,
 or a writer that omits it) reads as the exercise's meaning (`setLoadMeans`). A catalogue test pins
@@ -145,6 +148,7 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 | `settings` / `plan` (views)  | per-account synced rows over `users` (settings: week start, rest, bar, plates, nutrition targets)        |
 | `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                            |
 | `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                          |
+| `setup_codes`                | user_id (one row per account), code hash (SHA-256, unique), created/expires/used_at (v11)                |
 | `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at                       |
 | `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                              |
 | `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                                 |
@@ -591,6 +595,25 @@ app, the API and the agents cannot drift apart.
   sessions. Passkeys can be enrolled after login when the operator supplies a relying-party ID
   and exact HTTPS origin. Native iOS passkeys also require Associated Domains. The server stores
   only a digest of each session token. The planned iPhone client will keep the token in the keychain.
+- **Adding a person:** there is no open sign-up; an account exists only because the operator
+  made it on the host. `server/src/provision.ts` creates one with a password piped on stdin.
+  `server/src/invite.ts` (`auth.invite`) creates one with no `credentials` row, which no
+  password signs in to, and prints a one-time setup code: 10 Crockford base32 symbols (50
+  random bits, shown as `XXXXX-XXXXX`; the helpers friend codes use), good for 7 days and one
+  use, stored only as a SHA-256 hash in `setup_codes`. Inviting a login that is not set up yet
+  replaces its code and nothing else (a lost or expired code); a login that has a password is
+  409 `login_taken`, so an invite never resets a password. The person enters login, code and
+  a new password of at least 15 characters in the app ("I have a setup code" on the sign-in
+  screen), which posts the public `POST /v1/auth/setup` (`auth.setUp`). A password the server
+  cannot accept is 400 and is checked before the code, so it never spends it. Every other
+  refusal is the same 401 `invalid_credentials` a failed login gets: a wrong, expired or used
+  code, an unknown login, an account that already has a password, a disabled account. So the
+  route tells nobody which logins exist or are waiting. A good code is checked again inside
+  the transaction that stores the password, marks the code used and issues the session, so
+  two racing requests set one password. Setup shares login's limit (5 tries a minute per login
+  and client, two password jobs at once); there is no separate lockout. A used or expired code
+  stays in the table until the next invite replaces it. `invite.ts` never creates or migrates
+  a database: it refuses a missing file and a schema version other than its own.
 - **Session renewal:** authenticating a session with under 15 days left extends it to 30 days
   from now with one guarded `UPDATE` (an expired or revoked session is never extended) and
   records one `session.renewed` audit event. `last_used_at` is written at most once a minute.
@@ -681,9 +704,10 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
 
 `audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
 else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.revoked`,
-`mutation.reverted`, `account.disabled`, `account.enabled`, `friend.added`, `friend.removed`,
+`mutation.reverted`, `account.disabled`, `account.enabled`, `account.invited`, `account.setup`
+(a failed setup try is `login.failed` with reason `setup`), `friend.added`, `friend.removed`,
 `whoop.connected`, `whoop.connect_failed` (a reason code only), `whoop.disconnected`,
-`whoop.refresh_revoked` and `pruned`. No passwords, login
+`whoop.refresh_revoked` and `pruned`. No passwords, codes, login
 names, IPs, user agents or device labels. Retention: 90 days or the newest 10,000 events,
 checked every 256 events; pruning records a `pruned` event and `seq` never reuses a number.
 People read only their own events (`GET /v1/audit`). The app's Settings → Security lists them
@@ -826,7 +850,10 @@ Operator CLI (no admin screen): `DATABASE_PATH=<file> node scripts/gym-admin.ts`
 `disable <login>` (signs out everywhere and blocks login), `enable <login>`,
 `revoke-tokens <login>`, `audit [count]` and `audit-prune`. It refuses a missing database file
 and prints login names and counts only, never display names, hashes or tokens. Accounts are
-still provisioned with `server/src/provision.ts`.
+still provisioned with `server/src/provision.ts`, or invited with `server/src/invite.ts`. From
+the operator's own machine, `scripts/deploy/invite.sh <login> <display-name> [kg|lb]` runs the
+running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.env`, the
+server's Node from the launchd plist, the host database) and prints the setup code.
 
 Backups: a launchd job (03:30, run on wake if missed) runs `scripts/deploy/nightly-backup.sh`
 (installed into the host's `bin/` by each deploy). It takes a `VACUUM INTO` snapshot with
