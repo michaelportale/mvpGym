@@ -2,7 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
-## 2026-12-09 — Pre-merge review fixes
+## 2026-12-09 — Review minors
+
+The four minor findings left open by the pre-merge review.
+
+- Heart-rate zones: one session's highest reading no longer sets the maximum. `observedMaxHr` returns the highest heart rate two sessions of the last year reached, so a single sensor spike changes nothing, and it places each session on its local day instead of the UTC date. The two-session rule is this app's guard, not a tested one.
+- Rest Live Activity: "Rest over" is shown for two minutes after the deadline. After that the activity is removed the next time the app runs, and a launch no longer starts a new one for an old rest. The app cannot remove it while suspended, so on a locked phone it still stays until the app is opened.
+- Voice: "12 x 60", "12 by 100" and "20 times 45" are rejected instead of read as 12 for 60 reps. "60 for 12", "12 at 60" and "60 kilos x 12" still work.
+- Voice: a weight said in the other unit is shown in the account's unit and saved as said (100 kg stays 100 kg), unless the number is changed by hand.
 
 An outside reviewer read the parts of the branch that had only had the author's review (steps 6, 9 and 10, the simulator fixes) and the v7 to v10 migrations as one chain.
 
