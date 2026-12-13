@@ -605,13 +605,16 @@ app, the API and the agents cannot drift apart.
   409 `login_taken`, so an invite never resets a password. The person enters login, code and
   a new password of at least 15 characters in the app ("I have a setup code" on the sign-in
   screen), which posts the public `POST /v1/auth/setup` (`auth.setUp`). A password the server
-  cannot accept is 400 and is checked before the code, so it never spends it. Every other
+  cannot accept is 400, checked before anything is looked up or counted, so it never spends
+  the code or an attempt. Every other
   refusal is the same 401 `invalid_credentials` a failed login gets: a wrong, expired or used
   code, an unknown login, an account that already has a password, a disabled account. So the
   route tells nobody which logins exist or are waiting. A good code is checked again inside
   the transaction that stores the password, marks the code used and issues the session, so
   two racing requests set one password. Setup shares login's limit (5 tries a minute per login
-  and client, two password jobs at once); there is no separate lockout. A used or expired code
+  and client, two password jobs at once); there is no separate lockout. A refused setup does
+  the dummy password check a failed login does, so refusals for made-up logins cannot fill
+  the shared limiter faster than failed logins can. A used or expired code
   stays in the table until the next invite replaces it. `invite.ts` never creates or migrates
   a database: it refuses a missing file and a schema version other than its own.
 - **Session renewal:** authenticating a session with under 15 days left extends it to 30 days
@@ -853,7 +856,8 @@ and prints login names and counts only, never display names, hashes or tokens. A
 still provisioned with `server/src/provision.ts`, or invited with `server/src/invite.ts`. From
 the operator's own machine, `scripts/deploy/invite.sh <login> <display-name> [kg|lb]` runs the
 running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.env`, the
-server's Node from the launchd plist, the host database) and prints the setup code.
+server's Node from the launchd plist, the agent's `DATABASE_PATH` or else `data/app.db` in the
+host layout) and prints the setup code.
 
 Backups: a launchd job (03:30, run on wake if missed) runs `scripts/deploy/nightly-backup.sh`
 (installed into the host's `bin/` by each deploy). It takes a `VACUUM INTO` snapshot with
