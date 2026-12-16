@@ -5,6 +5,9 @@ import {
   type ReplicaStorage,
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
+import { createDevicePrefs } from '../storage/device-prefs.ts'
+import { nodeSqlDb } from '../storage/node-sql-db.ts'
+import { createSqliteReplica } from '../storage/sqlite-replica.ts'
 import {
   createEngineHost,
   type EngineHost,
@@ -971,6 +974,47 @@ describe('engine host', () => {
       device.state.locked = 'none'
       expect(tokens.get()).toBeNull()
       expect(device.items.size).toBe(0)
+      expect(host.status().state).toBe('unbound')
+    })
+
+    it(`${way} answers other_account when SQLite itself refuses the write that records the refusal`, async () => {
+      // The phone's real stores over one SQLite database, as platform.ts wires them: the
+      // replica, and the device preferences that hold the keychain value's pending delete.
+      const db = nodeSqlDb(':memory:')
+      const storage = createSqliteReplica(db)
+      const prefs = createDevicePrefs(db)
+      storage.setUserId('someone-else')
+      const keychain: Keychain = {
+        getItem: () => null,
+        setItemAsync: async () => {},
+        deleteItemAsync: async () => {},
+      }
+      const tokens = createSessionTokens(
+        createSecureValue('session_token', keychain, {
+          get: () => prefs.get('tokenDeletePending') !== null,
+          set: (on) =>
+            on ? prefs.set('tokenDeletePending', '1') : prefs.remove('tokenDeletePending'),
+        }),
+        () => BASE,
+        BASE,
+      )
+      const host = createEngineHost({
+        storage,
+        baseUrl: BASE,
+        tokenStore: tokens,
+        fetch: fakeServer().fetch,
+        now: () => T0,
+        random: () => new Uint8Array(10),
+        setTimer: () => {},
+      })
+      host.subscribe(() => void host.status())
+      // Reads still work and every write fails, as while another connection holds the lock.
+      db.exec('PRAGMA query_only = ON')
+      expect(() => prefs.set('tokenDeletePending', '1')).toThrow()
+      await expect(enter(host)).resolves.toBe('other_account')
+      db.exec('PRAGMA query_only = OFF')
+      expect(tokens.get()).toBeNull()
+      expect(storage.userId()).toBe('someone-else')
       expect(host.status().state).toBe('unbound')
     })
 
