@@ -582,11 +582,28 @@ ID changes, it clears the old base and acknowledgements and pulls from zero. Que
 writes still go through normal validation and sync. Quarantined writes stay available for
 review. A fully acknowledged change made after the backup can be lost on restore.
 
-A snapshot also brings setup codes back as they were when it was taken: a code that was
-replaced or used since is good again until its first expiry. So before starting the server on
-a restored database, run `node server/src/invite.ts --expire-codes` on it (`DATABASE_PATH` set,
-from the release folder): it ends every code not yet used and prints how many. Then invite
-again whoever was still waiting.
+A snapshot also brings accounts and setup codes back as they were when it was taken. So every
+restore, from the local snapshots or from iCloud, has these steps as well:
+
+1. Before the server starts on the restored file, run
+   `DATABASE_PATH=<restored file> node server/src/invite.ts --expire-codes` from the current
+   release folder. It deletes every setup code not yet used and prints how many: a code that
+   was replaced or used after the snapshot would otherwise work again until its first expiry.
+   The rows are deleted rather than marked expired, so a later clock change cannot bring one
+   back. The command never migrates the file and reads any snapshot up to its own schema. On
+   one from before schema v11 (the backup a deploy takes before that migration) it prints
+   `{"removed":0}`: no codes existed then. `restore-check.ts` prints a snapshot's
+   `schemaVersion`.
+2. Start the server, then invite again everyone whose restored account has no password. That
+   includes anyone who finished setup after the snapshot: their password went with it. Their
+   account keeps its ID, so once they set a password again their phone signs in and its queued
+   changes sync.
+3. An account first invited after the snapshot is not in it. Inviting that login again makes a
+   new account with a new ID, and a phone that already holds the old account's data answers
+   `other_account` to setup and to sign-in. That check stays: a phone's queue is never pushed
+   under another account. Leave that phone's data alone and look for a later backup that holds
+   the original account before recreating it. If there is none, the changes that phone had not
+   synced cannot be attached to the new account. That is the limit of this recovery.
 
 An ordinary server restart also triggers a full pull. This trades one rebuild per client
 for automatic restore detection on the single-server deployment, without a database migration.
@@ -623,12 +640,18 @@ app, the API and the agents cannot drift apart.
   the shared limiter faster than failed logins can. A used or expired code
   stays in the table until the next invite replaces it. `invite.ts` never creates or migrates
   a database: it refuses a missing file and a schema version other than its own. Its
-  `--expire-codes` mode ends every unused code (see Recovery from backup).
+  `--expire-codes` mode deletes every unused code and is the one job it also does on an older
+  snapshot (see Recovery from backup). It opens the file once, read/write and never creating
+  it (`openExistingDatabase`), and checks the schema on that handle inside the transaction
+  that writes.
 - **A session on the phone:** the app trusts a stored token at launch as belonging to the
   account that owns the phone's replica, and syncs the replica's queue under it. So sign-in and
   setup (`adopt` in `app/src/sync/engine-host.ts`) read the replica's owner first and store a
   new token only for that account, or for a replica nobody owns yet. Another account's token
-  is never stored, and if binding the replica fails the token is dropped (`not_saved`).
+  is never stored, and if binding the replica fails the token is dropped (`not_saved`). `ok`
+  is answered only once the keychain holds the token (`saved` on the token store): a write the
+  keychain refused is `not_saved` too, not a sign-in that is gone at the next launch. Once the
+  server has accepted, adoption always answers; it never throws at the form.
 - **Session renewal:** authenticating a session with under 15 days left extends it to 30 days
   from now with one guarded `UPDATE` (an expired or revoked session is never extended) and
   records one `session.renewed` audit event. `last_used_at` is written at most once a minute.
@@ -867,11 +890,14 @@ Operator CLI (no admin screen): `DATABASE_PATH=<file> node scripts/gym-admin.ts`
 and prints login names and counts only, never display names, hashes or tokens. Accounts are
 still provisioned with `server/src/provision.ts`, or invited with `server/src/invite.ts`. From
 the operator's own machine, `scripts/deploy/invite.sh <login> <display-name> [kg|lb]` runs the
-running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.env`, the
-server's Node from the launchd plist) and prints the setup code. It finds the database as the
-server does: the agent's `DATABASE_PATH`, a relative one (or the default `./data/app.db`)
-against the agent's `WorkingDirectory`, and `data/app.db` in the host layout when the plist
-has neither. A relative path it cannot resolve is refused, and the database used is printed.
+running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.env`) the way
+launchd runs the server: through that release's `run-server.sh`, with the agent's
+`GYM_NEXT_NODE` and `DATABASE_PATH` and from its `WorkingDirectory`. The wrapper loads
+`secrets.env` as it does for the server, so a database path set there is followed. The path is
+resolved as `main.ts` resolves it (`./data/app.db` when unset). If it is relative and the
+agent has no `WorkingDirectory`, or the wrapper refuses `secrets.env`, nothing runs. The
+database used is printed. `scripts/deploy/invite.test.ts` runs a copy of the script against a
+stand-in host (stub `ssh`, temporary `HOME`); it needs zsh.
 
 Backups: a launchd job (03:30, run on wake if missed) runs `scripts/deploy/nightly-backup.sh`
 (installed into the host's `bin/` by each deploy). It takes a `VACUUM INTO` snapshot with
@@ -882,7 +908,7 @@ key is kept off the host. launchd jobs cannot list iCloud folders, so the script
 from its own list of copied names (`backups/icloud-copies.txt`, oldest first), never a glob. After each confirmed iCloud copy it writes `backups/icloud-last-ok`, which the host monitor
 alerts on (Telegram) when it is over 26 hours old. It posts a macOS notification on failure. To restore from iCloud:
 `age -d -i key.txt gym-next-<ts>.db.age > app.db`, then
-`node scripts/restore-check.ts app.db` before stopping the server and swapping the file in. A restore drill (start the
+`node scripts/restore-check.ts app.db` before stopping the server and swapping the file in; then follow the setup-code and re-invite steps under Recovery from backup before starting the server. A restore drill (start the
 server on a copied snapshot, compare row counts with live) is run when the host changes.
 Litestream is a possible later upgrade.
 

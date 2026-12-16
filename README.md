@@ -61,13 +61,17 @@ DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/invite.ts bob "Bob" kg
 On the deployed host, run `scripts/deploy/invite.sh bob "Bob" kg` from your own machine: it
 runs the same command there over SSH (`DEPLOY_HOST` in `.deploy.env`).
 
-After restoring a backup, and before starting the server on it, end every setup code that was
-not used yet (a backup brings back codes that were replaced since), then invite again whoever
-was still waiting:
+After restoring any backup, and before starting the server on it, delete every setup code that
+was not used yet (a backup brings back codes that were replaced since). The command never
+migrates the file; on a backup from before setup codes existed it prints `{"removed":0}`:
 
 ```sh
 DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/invite.ts --expire-codes
 ```
+
+Then invite again everyone whose account has no password in the restored database, including
+anyone who set theirs after the backup was taken. `docs/ARCHITECTURE.md` (Recovery from
+backup) has the full steps and the one case that cannot be recovered.
 
 Use `POST /v1/auth/login` with JSON fields `login`, `password`, and `device`. Send the returned
 token in `Authorization: Bearer <token>`. Sessions expire after 30 days. `POST /v1/auth/logout`
