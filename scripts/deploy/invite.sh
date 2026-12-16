@@ -5,15 +5,16 @@
 #
 # Reads DEPLOY_HOST (ssh target) from .deploy.env at the repo root, like deploy-server.sh. On the
 # host it runs the running release's server/src/invite.ts (the release in the launchd plist, so
-# the code matches the database's schema) the way launchd runs the server itself: through that
-# release's run-server.sh, with the agent's GYM_NEXT_NODE and DATABASE_PATH and from its
-# WorkingDirectory. run-server.sh loads secrets.env (with its ownership and mode checks) exactly
-# as it does for the server, so a database path set there is followed too. The path is then
-# resolved as main.ts resolves it: DATABASE_PATH, or ./data/app.db when none is set, a relative
-# one against the WorkingDirectory. If that cannot be established (a relative or default path
-# with no WorkingDirectory, a DATABASE_PATH set but empty, a secrets.env the wrapper refuses)
-# nothing is run. The database used
-# is printed on stderr. invite.ts never creates or migrates a database, so a wrong path fails.
+# the code matches the database's schema) on the database the server itself opens. To find that
+# file it asks the release's run-server.sh, started as launchd starts it (the agent's
+# GYM_NEXT_NODE and DATABASE_PATH, from its WorkingDirectory), what path the server ends up
+# with: the wrapper loads secrets.env (with its ownership and mode checks) exactly as it does
+# for the server, so a path set or derived there is followed. The path is then resolved as
+# main.ts resolves it: DATABASE_PATH, or ./data/app.db when none is set, a relative one against
+# the WorkingDirectory. If that cannot be established (a relative or default path with no
+# WorkingDirectory, a DATABASE_PATH set but empty, a secrets.env the wrapper refuses) nothing is
+# run. The database is printed on stderr, and invite.ts is then run on exactly that path with
+# the agent's Node. invite.ts never creates or migrates a database, so a wrong path fails.
 # Deploy a release that has invite.ts first. Prints one JSON line on stdout: userId, code,
 # expiresAt. The code is good for 7 days and for one use; the person enters it in the app under
 # "I have a setup code".
@@ -70,5 +71,8 @@ if [[ $DB != /* ]]; then
   DB="$WD/${DB#./}"
 fi
 print -u2 -r -- "invite: database $DB"
-DATABASE_PATH=$DB "$WRAPPER" "$RELEASE/server/src/invite.ts" "$@"
+# Run with the agent's Node itself, not through the wrapper again: secrets.env has been applied
+# once, as it is for the server. A second pass would apply it to its own result, and a path it
+# derives from the one it is given would come out as another file than the one just printed.
+DATABASE_PATH=$DB "$GYM_NEXT_NODE" "$RELEASE/server/src/invite.ts" "$@"
 REMOTE

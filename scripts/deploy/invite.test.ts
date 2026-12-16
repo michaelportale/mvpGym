@@ -84,6 +84,22 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/invite.sh against a stand-in hos
     expect(users(plistDb)).toEqual([])
   })
 
+  it('writes to the path it printed when secrets.env derives the path from the one it is given', () => {
+    // Loaded once for the server, so loaded once here: a second pass would derive it again.
+    const live = join(dir, 'plist-live.db')
+    const twice = join(dir, 'plist-live-live.db')
+    for (const file of [live, twice]) openDatabase(file).close()
+    writePlist({ env: { DATABASE_PATH: plistDb } })
+    // (the shell's own ${...}, kept out of a JS template)
+    writeSecrets(`export DATABASE_PATH="$${'{DATABASE_PATH%.db}'}-live.db"\n`)
+    const run = invite(['bob', 'Bob Doe'])
+    expect(run.stderr).toContain(`invite: database ${live}\n`)
+    expect(run.status).toBe(0)
+    expect(users(live)).toEqual([{ login: 'bob', display_name: 'Bob Doe' }])
+    expect(users(twice)).toEqual([])
+    expect(users(plistDb)).toEqual([])
+  })
+
   it('resolves a relative path, and the default ./data/app.db, against the agent WorkingDirectory', () => {
     writePlist({ env: { DATABASE_PATH: './data/app.db' }, workingDirectory: join(dir, 'work') })
     expect(invite(['bob', 'Bob Doe']).status).toBe(0)
