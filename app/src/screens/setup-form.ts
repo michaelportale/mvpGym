@@ -51,8 +51,9 @@ export function setupProblem({ login, code, password, repeat }: SetupForm): stri
  * What a refused setup means, in plain words. The server never says whether the code or the
  * login was wrong, so neither does `bad_code`. It is also what a second try gets when the first
  * one worked and only its answer was lost: the password is set and the code is spent, so the
- * sentence says where to go then. `other_account` comes after the server accepted
- * the code: the password is set and the code is spent, and only this phone refused the session.
+ * sentence says where to go then. `other_account` and `not_saved` come after the server
+ * accepted the code: the password is set and the code is spent, and only this phone has no
+ * session (it holds another account's data, or could not store the session).
  * An unreachable server uses the sign-in form's own sentence.
  */
 export const SETUP_ERRORS = {
@@ -63,3 +64,5 @@ export const SETUP_ERRORS = {
   other_account:
     'Your password is set, but this phone holds another account’s training. Sign in on it as that account.',
 } as const
+  not_saved:
+    'Your password is set, but this phone could not save the sign-in. Go back and sign in with it.',

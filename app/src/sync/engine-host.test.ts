@@ -5,7 +5,12 @@ import {
   type ReplicaStorage,
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
-import { createEngineHost, type LastSyncStore, SYNC_DEBOUNCE_MS } from './engine-host.ts'
+import {
+  createEngineHost,
+  type EngineHost,
+  type LastSyncStore,
+  SYNC_DEBOUNCE_MS,
+} from './engine-host.ts'
 import { createSessionTokens, decodeSession, originOf } from './session-tokens.ts'
 import { syncLabel } from './sync-status.ts'
 
@@ -100,21 +105,55 @@ function fakeServer() {
   }
 }
 
+/** A keychain that outlives a host, and remembers every token it was ever asked to hold. */
+function keychain() {
+  let token: string | null = null
+  const everHeld: string[] = []
+  return {
+    get: () => token,
+    set: (t: string | null) => {
+      if (t !== null) everHeld.push(t)
+      token = t
+    },
+    everHeld,
+  }
+}
+
+/** A replica whose owner cannot be read or written while `locked`, as a busy database refuses. */
+function lockable(inner: ReplicaStorage) {
+  const lock = { locked: false }
+  const refuse = () => {
+    if (lock.locked) throw new Error('database is locked')
+  }
+  const storage: ReplicaStorage = {
+    ...inner,
+    userId: () => {
+      refuse()
+      return inner.userId()
+    },
+    setUserId: (id) => {
+      refuse()
+      inner.setUserId(id)
+    },
+  }
+  return { storage, lock }
+}
+
 function setup(
-  opts: { signedIn?: boolean; storage?: ReplicaStorage; lastSync?: LastSyncStore } = {},
+  opts: {
+    signedIn?: boolean
+    storage?: ReplicaStorage
+    lastSync?: LastSyncStore
+    /** The phone's keychain, kept across a relaunch; `signedIn` is then whatever it holds. */
+    tokenStore?: ReturnType<typeof keychain>
+  } = {},
 ) {
   const server = fakeServer()
   const storage = opts.storage ?? createMemoryReplicaStorage()
-  let token: string | null = null
-  if (opts.signedIn ?? true) {
-    token = 'tok-0'
+  const tokenStore = opts.tokenStore ?? keychain()
+  if (opts.tokenStore === undefined && (opts.signedIn ?? true)) {
+    tokenStore.set('tok-0')
     storage.setUserId(USER)
-  }
-  const tokenStore = {
-    get: () => token,
-    set: (t: string | null) => {
-      token = t
-    },
   }
   let now = T0
   let minted = 0
@@ -633,6 +672,72 @@ describe('engine host', () => {
     expect(storage.userId()).toBe('someone-else')
     expect(host.status().state).toBe('unbound')
   })
+
+  // The server has issued a session, so only this phone can still refuse it. Both ways in.
+  const WAYS_IN = [
+    ['signIn', (host: EngineHost) => host.signIn('lifter', 'right'), 'tok-1'],
+    ['setUp', (host: EngineHost) => host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD), 'tok-2'],
+  ] as const
+
+  for (const [way, enter, issued] of WAYS_IN) {
+    it(`${way} on a phone that holds another account never stores the new session, even for a moment`, async () => {
+      const storage = createMemoryReplicaStorage()
+      storage.setUserId('someone-else')
+      const tokenStore = keychain()
+      const { host } = setup({ storage, tokenStore })
+      expect(await enter(host)).toBe('other_account')
+      // A crash between storing and checking would leave it for the next launch to trust.
+      expect(tokenStore.everHeld).not.toContain(issued)
+    })
+
+    it(`${way} while the replica cannot be read keeps no session, and a relaunch sends nothing under it`, async () => {
+      // Another account's workout waits in this phone's queue, signed out.
+      const replica = lockable(createMemoryReplicaStorage())
+      replica.storage.setUserId('someone-else')
+      const tokenStore = keychain()
+      const first = setup({ storage: replica.storage, tokenStore })
+      first.host.engine.mutate('startWorkout', workout(1))
+      replica.lock.locked = true
+      expect(await enter(first.host)).toBe('not_saved')
+      expect(tokenStore.get()).toBeNull()
+      expect(tokenStore.everHeld).not.toContain(issued)
+      // The database answers again and the app is opened again.
+      replica.lock.locked = false
+      const relaunched = setup({ storage: replica.storage, tokenStore })
+      expect(relaunched.host.status()).toMatchObject({ state: 'signed_out', pending: 1 })
+      relaunched.host.requestSync()
+      await relaunched.host.syncNow()
+      await relaunched.flush()
+      expect(relaunched.server.calls).toEqual([])
+      expect(replica.storage.userId()).toBe('someone-else')
+    })
+
+    it(`${way} on a new phone whose replica cannot be bound drops the session it had stored`, async () => {
+      const inner = createMemoryReplicaStorage()
+      let locked = false
+      const storage: ReplicaStorage = {
+        ...inner,
+        setUserId: (id) => {
+          if (locked) throw new Error('database is locked')
+          inner.setUserId(id)
+        },
+      }
+      const tokenStore = keychain()
+      const first = setup({ storage, tokenStore })
+      locked = true
+      expect(await enter(first.host)).toBe('not_saved')
+      expect(tokenStore.get()).toBeNull()
+      expect(storage.userId()).toBeNull()
+      expect(first.host.status().state).toBe('signed_out')
+      // Trying again once the database answers works: nothing was left half done.
+      locked = false
+      first.server.fail(null)
+      const again = setup({ storage, tokenStore })
+      expect(await again.host.signIn('lifter', 'right')).toBe('ok')
+      expect(tokenStore.get()).toBe('tok-1')
+      expect(storage.userId()).toBe(USER)
+    })
+  }
 
   it('signOut clears the token only and keeps the replica and queue', async () => {
     const { host, storage, tokenStore } = setup()

@@ -9,6 +9,7 @@ const ERRORS = {
   bad_credentials: 'Wrong login or password.',
   offline: 'Cannot reach the server. Check Tailscale and try again.',
   other_account: 'This phone holds another account’s training. Sign in as that account.',
+  not_saved: 'This phone could not save the sign-in. Try again.',
 } as const
 
 /** iOS suggests a strong password that meets the server's minimum. */
@@ -119,9 +120,9 @@ function SetupForm({ onBack }: { onBack: () => void }) {
     setError(null)
     const result = await host.setUp(form.login.trim(), compactCode(form.code), form.password)
     setBusy(false)
-    // Once the server has taken the password it never stays in state. `other_account` is that
-    // case too: the password is set, and only this phone refused the session.
-    if (result === 'ok' || result === 'other_account') {
+    // Once the server has taken the password it never stays in state. `other_account` and
+    // `not_saved` are that case too: the password is set, and only this phone has no session.
+    if (result === 'ok' || result === 'other_account' || result === 'not_saved') {
       setPassword('')
       setRepeat('')
     }

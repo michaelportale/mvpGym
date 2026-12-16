@@ -100,3 +100,6 @@ describe('setup form', () => {
     expect(PASSWORD_RULE).toBe('At least 15 characters.')
   })
 })
+      // Likewise set and spent, and nothing kept on the phone: signing in is the way on.
+      not_saved:
+        'Your password is set, but this phone could not save the sign-in. Go back and sign in with it.',
