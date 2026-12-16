@@ -1,6 +1,15 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -234,6 +243,59 @@ it('--expire-codes reads any snapshot up to its own schema, without migrating it
     stdout: '',
     stderr: 'Expire failed (database_schema_mismatch).\n',
   })
+}, 40000)
+
+it('both commands follow a symlink before "..", to the file the server itself opens', async () => {
+  const root = join(dir, 'linked')
+  for (const folder of ['real/sub', 'alt']) mkdirSync(join(root, folder), { recursive: true })
+  symlinkSync('../real/sub', join(root, 'alt/current'))
+  const real = join(root, 'real/active.db')
+  const lookalike = join(root, 'alt/active.db')
+  for (const file of [real, lookalike]) openDatabase(file).close()
+  // Written out, not joined: path.join would fold the ".." away before anything saw it.
+  const env = { DATABASE_PATH: `${root}/alt/current/../active.db` }
+  const count = (file: string, table: string) => {
+    const db = openDatabase(file)
+    try {
+      return db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n
+    } finally {
+      db.close()
+    }
+  }
+
+  expect((await invite(['bob', 'Bob Doe'], env)).status).toBe(0)
+  expect(count(real, 'users')).toBe(1)
+  expect(count(lookalike, 'users')).toBe(0)
+  expect(await invite(['--expire-codes'], env)).toMatchObject({
+    status: 0,
+    stdout: '{"removed":1}\n',
+  })
+  expect(count(real, 'setup_codes')).toBe(0)
+}, 40000)
+
+it('--expire-codes refuses a file that is not a snapshot of this app', async () => {
+  const refused = {
+    status: 1,
+    stdout: '',
+    stderr: 'Expire failed (database_not_recognized).\n',
+  }
+  // A typo that lands on an existing empty file.
+  const empty = join(dir, 'empty.db')
+  writeFileSync(empty, '')
+  expect(await invite(['--expire-codes'], { DATABASE_PATH: empty })).toEqual(refused)
+  expect(readFileSync(empty).length).toBe(0)
+  // Some other program's SQLite database, with a low version number of its own.
+  const unrelated = join(dir, 'unrelated.db')
+  const other = new DatabaseSync(unrelated)
+  other.exec('CREATE TABLE notes (body TEXT); PRAGMA user_version = 2')
+  other.close()
+  expect(await invite(['--expire-codes'], { DATABASE_PATH: unrelated })).toEqual(refused)
+  // A version in range, but none of the app's tables.
+  const hollow = join(dir, 'hollow.db')
+  const shell = new DatabaseSync(hollow)
+  shell.exec(`CREATE TABLE notes (body TEXT); PRAGMA user_version = ${SCHEMA_VERSION}`)
+  shell.close()
+  expect(await invite(['--expire-codes'], { DATABASE_PATH: hollow })).toEqual(refused)
 }, 40000)
 
 it('refuses a database from an older schema and leaves it unmigrated', async () => {

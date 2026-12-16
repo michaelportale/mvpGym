@@ -18,16 +18,24 @@ import { HttpError } from './http.ts'
  *
  * An invite needs this code's own schema. Removing codes is for restored snapshots, which can
  * be older: it runs on any schema up to this one, and a snapshot from before setup codes
- * existed has none to remove.
+ * existed has none to remove. A file that is not this app's database at all is refused.
  */
+/** Tables every schema version of this app has had: what tells its snapshot from another file. */
+const ACCOUNT_TABLES = ['users', 'credentials']
+
 function work(path: string, asked: Job): unknown {
   const db = openExistingDatabase(path)
   try {
     return transaction(db, () => {
       const version = schemaVersion(db)
+      const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
       const mismatch = new HttpError(409, 'database_schema_mismatch')
       if (asked.expire) {
         if (version > SCHEMA_VERSION) throw mismatch
+        // "No codes to remove" is only true of a snapshot of this app. An empty file or some
+        // other program's database (a mistyped path) must not read as a finished recovery step.
+        if (version < 1 || !ACCOUNT_TABLES.every((table) => hasTable.get(table)))
+          throw new HttpError(409, 'database_not_recognized')
         return { removed: version < SETUP_CODES_SCHEMA ? 0 : removeUnusedSetupCodes(db) }
       }
       if (version !== SCHEMA_VERSION) throw mismatch
