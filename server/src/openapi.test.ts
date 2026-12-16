@@ -320,6 +320,19 @@ describe('OpenAPI', () => {
       expect(operation?.responses[status]?.content?.[json].schema, String(status)).toEqual({
         $ref: '#/components/schemas/Error',
       })
+    // The password limits are setup's own, not login's: what the server refuses, the schema says.
+    expect(request?.properties?.password).toMatchObject({
+      type: 'string',
+      minLength: 15,
+      maxLength: 1024,
+      description: expect.stringMatching(/1,024 UTF-8 bytes/),
+    })
+    expect(operation?.description).toMatch(/at least 15 characters/)
+    expect(operation?.description).toMatch(/1,024 UTF-8 bytes/)
+    expect(operation?.description).toMatch(/400 invalid_input/)
+    expect(doc.paths['/v1/auth/login']?.post?.requestBody?.content[json].schema).toMatchObject({
+      properties: { password: { minLength: 1, maxLength: 1024 } },
+    })
     // It says what the code is and that a refusal never tells which part was wrong.
     expect(operation?.description).toMatch(/setup code/)
     expect(operation?.description).toMatch(/401/)

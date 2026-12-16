@@ -28,7 +28,19 @@ export const loginBody = z.strictObject({
   device: z.string().min(1).max(128),
 })
 /** Login's fields plus the one-time setup code as typed (dash, spaces and case are forgiven). */
-export const setupBody = loginBody.extend({ code: z.string().min(1).max(32) })
+/**
+ * A first password has a minimum, unlike the password of a login (which only has to match one
+ * already stored). The lengths here are in characters; the server also refuses more than 1,024
+ * UTF-8 bytes, which a schema length cannot say.
+ */
+export const setupBody = loginBody.extend({
+  code: z.string().min(1).max(32),
+  password: z
+    .string()
+    .min(15)
+    .max(1024)
+    .describe('The new password: at least 15 characters and at most 1,024 UTF-8 bytes.'),
+})
 export const verifyRegistrationBody = z.strictObject({
   ceremonyId: z.string().min(1).max(128),
   response: z.record(z.string(), z.unknown()),
