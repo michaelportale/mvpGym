@@ -582,6 +582,12 @@ ID changes, it clears the old base and acknowledgements and pulls from zero. Que
 writes still go through normal validation and sync. Quarantined writes stay available for
 review. A fully acknowledged change made after the backup can be lost on restore.
 
+A snapshot also brings setup codes back as they were when it was taken: a code that was
+replaced or used since is good again until its first expiry. So before starting the server on
+a restored database, run `node server/src/invite.ts --expire-codes` on it (`DATABASE_PATH` set,
+from the release folder): it ends every code not yet used and prints how many. Then invite
+again whoever was still waiting.
+
 An ordinary server restart also triggers a full pull. This trades one rebuild per client
 for automatic restore detection on the single-server deployment, without a database migration.
 Deploy the server update before clients that require the history ID.
@@ -616,7 +622,13 @@ app, the API and the agents cannot drift apart.
   the dummy password check a failed login does, so refusals for made-up logins cannot fill
   the shared limiter faster than failed logins can. A used or expired code
   stays in the table until the next invite replaces it. `invite.ts` never creates or migrates
-  a database: it refuses a missing file and a schema version other than its own.
+  a database: it refuses a missing file and a schema version other than its own. Its
+  `--expire-codes` mode ends every unused code (see Recovery from backup).
+- **A session on the phone:** the app trusts a stored token at launch as belonging to the
+  account that owns the phone's replica, and syncs the replica's queue under it. So sign-in and
+  setup (`adopt` in `app/src/sync/engine-host.ts`) read the replica's owner first and store a
+  new token only for that account, or for a replica nobody owns yet. Another account's token
+  is never stored, and if binding the replica fails the token is dropped (`not_saved`).
 - **Session renewal:** authenticating a session with under 15 days left extends it to 30 days
   from now with one guarded `UPDATE` (an expired or revoked session is never extended) and
   records one `session.renewed` audit event. `last_used_at` is written at most once a minute.
@@ -856,8 +868,10 @@ and prints login names and counts only, never display names, hashes or tokens. A
 still provisioned with `server/src/provision.ts`, or invited with `server/src/invite.ts`. From
 the operator's own machine, `scripts/deploy/invite.sh <login> <display-name> [kg|lb]` runs the
 running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.env`, the
-server's Node from the launchd plist, the agent's `DATABASE_PATH` or else `data/app.db` in the
-host layout) and prints the setup code.
+server's Node from the launchd plist) and prints the setup code. It finds the database as the
+server does: the agent's `DATABASE_PATH`, a relative one (or the default `./data/app.db`)
+against the agent's `WorkingDirectory`, and `data/app.db` in the host layout when the plist
+has neither. A relative path it cannot resolve is refused, and the database used is printed.
 
 Backups: a launchd job (03:30, run on wake if missed) runs `scripts/deploy/nightly-backup.sh`
 (installed into the host's `bin/` by each deploy). It takes a `VACUUM INTO` snapshot with

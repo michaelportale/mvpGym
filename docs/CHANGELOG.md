@@ -10,6 +10,10 @@ Newest first. Facts only; see git history for detail.
 - App: the sign-in screen has "I have a setup code": login, setup code, new password twice, then "Create password". The form names a code that is not 10 characters or a login that is too long before sending. A refused code also says to sign in if the password was already created (a first try whose answer was lost). A server from before this change answers the form as unreachable. Settings → Security names the new events ("Account invited", "Password set").
 - Audit: `account.invited`, `account.setup`, and `login.failed` with reason `setup`. No code, password or login name is recorded.
 - `invite.ts` refuses a missing database file and a database on another schema version, so it never creates or migrates one.
+- Restores: a snapshot brings setup codes back as they were, so a replaced code would work again. `invite.ts --expire-codes` ends every unused code; run it on a restored database before starting the server, then invite again whoever was waiting.
+- `scripts/deploy/invite.sh` finds the database as the server does (the agent's `DATABASE_PATH`, relative ones against its `WorkingDirectory`), refuses a relative path it cannot resolve, and prints the database it used.
+- App, sign-in and setup: a new session's token is stored only for the account that owns this phone's data, or for a phone nobody owns yet, and is dropped if binding fails ("could not save the sign-in"). Before, a failed read of the local database during sign-in left the token stored, and the next launch would have synced the phone's queued changes under it. This ordering predates setup; password sign-in had it too.
+- App: the setup form names a password over the server's 1,024 bytes instead of asking for at least 15 characters.
 - Unchanged: `provision.ts`, password login, existing accounts and sessions.
 - Not done: open sign-up, inviting from inside the app, password reset or change, an admin role. `scripts/deploy/invite.sh` has not been run against a host; the form has not been tried on a phone.
 
