@@ -6,12 +6,15 @@
 # Reads DEPLOY_HOST (ssh target) from .deploy.env at the repo root, like deploy-server.sh. On the
 # host it runs the running release's server/src/invite.ts (the release in the launchd plist, as
 # nightly-backup.sh finds it, so the code matches the database's schema) with the Node the server
-# itself runs on (GYM_NEXT_NODE in the plist) and the host database: DATABASE_PATH from the plist
-# when the agent sets an absolute one, otherwise data/app.db in the host layout, as
-# nightly-backup.sh has it. invite.ts refuses a missing file or another schema, so a wrong path
-# fails instead of making a database. Deploy a release that has invite.ts first. Prints one JSON
-# line: userId, code, expiresAt. The code is good for 7 days and for one use; the person enters
-# it in the app under "I have a setup code".
+# itself runs on (GYM_NEXT_NODE in the plist) and the database the server itself opens, worked
+# out as main.ts does: DATABASE_PATH from the plist, a relative one (or the default
+# ./data/app.db when none is set) against the agent's WorkingDirectory. With neither in the
+# plist it is data/app.db in the host layout, as nightly-backup.sh has it. A relative path with
+# no WorkingDirectory to resolve it against is refused, never guessed. The database used is
+# printed on stderr. invite.ts refuses a missing file or another schema, so a wrong path fails
+# instead of making a database. Deploy a release that has invite.ts first. Prints one JSON line
+# on stdout: userId, code, expiresAt. The code is good for 7 days and for one use; the person
+# enters it in the app under "I have a setup code".
 set -eu
 
 if (( $# < 2 || $# > 3 )) || [[ ${3-kg} != (kg|lb) ]]; then
@@ -39,7 +42,17 @@ if [[ ! -f $RELEASE/server/src/invite.ts ]]; then
   exit 1
 fi
 DB=$($PB -c 'Print :EnvironmentVariables:DATABASE_PATH' "$PLIST" 2>/dev/null) || DB=
-[[ $DB == /* ]] || DB="$G/data/app.db"
+WD=$($PB -c 'Print :WorkingDirectory' "$PLIST" 2>/dev/null) || WD=
+if [[ -z $DB && $WD != /* ]]; then
+  DB="$G/data/app.db"
+elif [[ $DB != /* ]]; then
+  if [[ $WD != /* ]]; then
+    print -u2 -r -- "invite: the agent's DATABASE_PATH ($DB) is relative and its plist has no WorkingDirectory; not guessing which database"
+    exit 1
+  fi
+  DB="$WD/${DB:-data/app.db}"
+fi
+print -u2 -r -- "invite: database $DB"
 cd "$RELEASE"
 DATABASE_PATH="$DB" "$NODE" server/src/invite.ts "$@"
 REMOTE
