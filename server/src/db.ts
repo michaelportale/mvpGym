@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { CATALOGUE, uuidv7 } from '@gym-next/core'
@@ -371,10 +372,15 @@ export function migrate(db: DatabaseSync, target = SCHEMA_VERSION): void {
 export function openExistingDatabase(path: string): DatabaseSync {
   let db: DatabaseSync
   try {
+    // The server hands its path to the filesystem as written, which follows a symlink before
+    // it applies a ".." after it. A file URL folds ".." away as text first, and so can name
+    // another file. Resolve the path as the filesystem does, then build the URL from that.
+    const real = realpathSync.native(path)
     // mode=rw: read and write, never create.
-    db = new DatabaseSync(`${pathToFileURL(path).href}?mode=rw`)
+    db = new DatabaseSync(`${pathToFileURL(real).href}?mode=rw`)
   } catch (error) {
-    if ((error as { errcode?: unknown }).errcode === SQLITE_CANTOPEN)
+    const { code, errcode } = error as { code?: unknown; errcode?: unknown }
+    if (code === 'ENOENT' || code === 'ENOTDIR' || errcode === SQLITE_CANTOPEN)
       throw new HttpError(404, 'database_not_found')
     throw error
   }

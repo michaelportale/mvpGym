@@ -1,6 +1,6 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   assembleWorkouts,
@@ -80,6 +80,34 @@ it('openExistingDatabase opens the file that is there, for writing, and never ma
   } finally {
     after.close()
   }
+})
+it('openExistingDatabase opens the file the server would, when a symlink comes before ".."', () => {
+  // alt/current -> ../real/sub, so alt/current/../active.db is real/active.db to the filesystem
+  // (and to the server), though the text of the path reads as alt/active.db.
+  const root = dirname(path())
+  for (const folder of ['real/sub', 'alt']) mkdirSync(join(root, folder), { recursive: true })
+  symlinkSync('../real/sub', join(root, 'alt/current'))
+  for (const file of ['real/active.db', 'alt/active.db']) openDatabase(join(root, file)).close()
+  // Written out, not joined: path.join would fold the ".." away before anything saw it.
+  const asConfigured = `${root}/alt/current/../active.db`
+
+  const server = new DatabaseSync(asConfigured)
+  server.exec('CREATE TABLE opened_by_server (x)')
+  server.close()
+  const operator = openExistingDatabase(asConfigured)
+  try {
+    expect(
+      operator.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'opened_by_%'").all(),
+    ).toEqual([{ name: 'opened_by_server' }])
+  } finally {
+    operator.close()
+  }
+  // A missing file behind the same kind of path is still only "not found", and makes nothing.
+  expect(() => openExistingDatabase(`${root}/alt/current/../typo.db`)).toThrow(
+    expect.objectContaining({ code: 'database_not_found' }),
+  )
+  expect(existsSync(join(root, 'real/typo.db'))).toBe(false)
+  expect(existsSync(join(root, 'alt/typo.db'))).toBe(false)
 })
 it('refuses a database from a newer version', () => {
   const file = path()
