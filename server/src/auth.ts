@@ -129,7 +129,7 @@ interface ProvisionInput {
   unit?: Unit
 }
 
-interface InviteInput {
+export interface InviteInput {
   login: string
   displayName: string
   unit?: Unit
@@ -234,6 +234,9 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
       created_at = excluded.created_at, expires_at = excluded.expires_at, used_at = NULL
   `)
   const useSetupCode = db.prepare('UPDATE setup_codes SET used_at = ? WHERE user_id = ?')
+  const expireCodes = db.prepare(
+    'UPDATE setup_codes SET expires_at = ? WHERE used_at IS NULL AND expires_at > ?',
+  )
   const clearExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?')
   const insertSession = db.prepare(`
     INSERT INTO sessions (token_hash, user_id, device, expires_at, created_at) VALUES (?, ?, ?, ?, ?)
@@ -346,6 +349,17 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
       insertCredential.run(userId, passwordHash)
       return { userId }
     })
+  }
+
+  /**
+   * For the operator, on a database restored from a backup, before the server starts on it: a
+   * snapshot brings setup codes back as they were, so one that was replaced or used since is
+   * good again until its first expiry. This ends every code not yet used; whoever is still
+   * waiting is invited again. Returns how many codes it ended.
+   */
+  function expireSetupCodes(): number {
+    const at = iso(now())
+    return Number(expireCodes.run(at, at).changes)
   }
 
   /**
@@ -543,6 +557,7 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
   return {
     provision,
     invite,
+    expireSetupCodes,
     setUp,
     login,
     authenticate,

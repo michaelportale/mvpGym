@@ -577,6 +577,42 @@ describe('invite and setup code', () => {
     await expect(setUp(login, second.code)).resolves.toMatchObject({ userId: first.userId })
   })
 
+  it('after a restore, expiring every outstanding code refuses them all until a new invite', async () => {
+    // A restored snapshot brings codes back as they were: one since replaced is good again.
+    const waiting = fresh()
+    const old = invite(waiting)
+    const done = fresh()
+    const spent = invite(done)
+    await setUp(done, spent.code)
+    const usedRow = codeRow(spent.userId)
+    const outstanding = () =>
+      Number(
+        db
+          .prepare('SELECT count(*) AS n FROM setup_codes WHERE used_at IS NULL AND expires_at > ?')
+          .get(new Date(time).toISOString())?.n,
+      )
+    const before = outstanding()
+    expect(before).toBeGreaterThanOrEqual(1)
+    const people = db.prepare('SELECT count(*) AS n FROM users').get()
+    const passwords = db.prepare('SELECT count(*) AS n FROM credentials').get()
+
+    expect(auth.expireSetupCodes()).toBe(before)
+    expect(outstanding()).toBe(0)
+    await expect(setUp(waiting, old.code)).rejects.toMatchObject(invalid)
+    expect(credentials(old.userId)).toBe(0)
+    // Nothing else moved: a used code, the accounts, their passwords.
+    expect(codeRow(spent.userId)).toEqual(usedRow)
+    expect(db.prepare('SELECT count(*) AS n FROM users').get()).toEqual(people)
+    expect(db.prepare('SELECT count(*) AS n FROM credentials').get()).toEqual(passwords)
+    await expect(signIn(done, newPassword)).resolves.toMatchObject({ userId: spent.userId })
+    expect(auth.expireSetupCodes()).toBe(0)
+    // The operator then invites again whoever was still waiting.
+    const again = invite(waiting)
+    await expect(setUp(waiting, again.code, newPassword, 'client-c')).resolves.toMatchObject({
+      userId: old.userId,
+    })
+  })
+
   it('invite for a login that has a password is 409 and changes nothing', async () => {
     const login = fresh()
     const { code } = invite(login)

@@ -1,9 +1,13 @@
 // Operator command: create an account with no password and print its one-time setup code, or
 // print a fresh code for an account that is not set up yet. Nothing is read from stdin: the
 // person chooses their own password in the app (POST /v1/auth/setup).
+//
+// `--expire-codes` is for a database restored from a backup, before the server starts on it:
+// it ends every setup code not yet used (a restore brings replaced codes back) and prints how
+// many. Invite again whoever was still waiting.
 import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { createAuth } from './auth.ts'
+import { createAuth, type InviteInput } from './auth.ts'
 import { openDatabase, SCHEMA_VERSION, schemaVersion } from './db.ts'
 import { HttpError } from './http.ts'
 
@@ -22,17 +26,23 @@ function requireCurrentDatabase(path: string): void {
   }
 }
 
-const [, , login, displayName, unit, ...extra] = process.argv
+type Job = { expire: true } | { expire: false; invite: InviteInput }
+
+/** What the arguments ask for, or null when they ask for neither thing properly. */
+function job(args: string[]): Job | null {
+  if (args.includes('--expire-codes')) return args.length === 1 ? { expire: true } : null
+  const [login, displayName, unit, ...extra] = args
+  if (!login || !displayName || extra.length > 0) return null
+  if (unit !== undefined && unit !== 'kg' && unit !== 'lb') return null
+  return { expire: false, invite: { login, displayName, unit } }
+}
+
 const path = process.env.DATABASE_PATH
-if (
-  !path ||
-  !login ||
-  !displayName ||
-  extra.length > 0 ||
-  (unit !== undefined && unit !== 'kg' && unit !== 'lb')
-) {
+const asked = job(process.argv.slice(2))
+if (!path || asked === null) {
   console.error(
-    'Usage: DATABASE_PATH=<file> node server/src/invite.ts <login> <display-name> [kg|lb]',
+    'Usage: DATABASE_PATH=<file> node server/src/invite.ts <login> <display-name> [kg|lb]\n' +
+      '       DATABASE_PATH=<file> node server/src/invite.ts --expire-codes',
   )
   process.exitCode = 1
 } else {
@@ -42,13 +52,15 @@ if (
     process.umask(process.umask() | 0o077)
     const db = openDatabase(path)
     try {
-      console.log(JSON.stringify(createAuth(db).invite({ login, displayName, unit })))
+      const auth = createAuth(db)
+      const done = asked.expire ? { expired: auth.expireSetupCodes() } : auth.invite(asked.invite)
+      console.log(JSON.stringify(done))
     } finally {
       db.close()
     }
   } catch (error) {
     const reason = error instanceof HttpError ? ` (${error.code})` : ''
-    console.error(`Invite failed${reason}.`)
+    console.error(`${asked.expire ? 'Expire' : 'Invite'} failed${reason}.`)
     process.exitCode = 1
   }
 }

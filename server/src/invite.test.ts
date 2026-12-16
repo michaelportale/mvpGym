@@ -113,7 +113,8 @@ it('exits non-zero with the error code for a login that has a password, and prin
 it('prints its usage and changes nothing when the arguments or the database path are wrong', async () => {
   const database = newDatabase()
   const usage =
-    'Usage: DATABASE_PATH=<file> node server/src/invite.ts <login> <display-name> [kg|lb]\n'
+    'Usage: DATABASE_PATH=<file> node server/src/invite.ts <login> <display-name> [kg|lb]\n' +
+    '       DATABASE_PATH=<file> node server/src/invite.ts --expire-codes\n'
   for (const args of [
     [],
     ['carol'],
@@ -133,6 +134,72 @@ it('prints its usage and changes nothing when the arguments or the database path
     db.close()
   }
 }, 30000)
+
+it('--expire-codes stops every outstanding code, says how many, and leaves a new invite working', async () => {
+  const database = newDatabase()
+  const env = { DATABASE_PATH: database }
+  const bob = output.parse(JSON.parse((await invite(['bob', 'Bob Doe'], env)).stdout))
+  expect((await invite(['carol', 'Carol Doe'], env)).status).toBe(0)
+
+  expect(await invite(['--expire-codes'], env)).toEqual({
+    status: 0,
+    stdout: '{"expired":2}\n',
+    stderr: '',
+  })
+  expect(await invite(['--expire-codes'], env)).toEqual({
+    status: 0,
+    stdout: '{"expired":0}\n',
+    stderr: '',
+  })
+  const again = output.parse(JSON.parse((await invite(['bob', 'Bob Doe'], env)).stdout))
+  const db = openDatabase(database)
+  try {
+    const auth = createAuth(db)
+    const setUp = (code: string, client: string) =>
+      auth.setUp({ login: 'bob', code, password: 'fifteen chars!!', device: 'Phone' }, client)
+    await expect(setUp(bob.code, 'a')).rejects.toMatchObject({ status: 401 })
+    await expect(setUp(again.code, 'b')).resolves.toMatchObject({ userId: bob.userId })
+  } finally {
+    db.close()
+  }
+}, 40000)
+
+it('--expire-codes takes nothing else, and refuses a missing database like an invite', async () => {
+  const database = newDatabase()
+  const env = { DATABASE_PATH: database }
+  expect((await invite(['bob', 'Bob Doe'], env)).status).toBe(0)
+  for (const args of [
+    ['--expire-codes', 'now'],
+    ['bob', '--expire-codes'],
+    ['--expire-codes', 'bob', 'kg'],
+  ]) {
+    const run = await invite(args, env)
+    expect(run, args.join(' ')).toMatchObject({ status: 1, stdout: '' })
+    expect(run.stderr, args.join(' ')).toMatch(/^Usage: /)
+  }
+  const db = openDatabase(database)
+  try {
+    expect(db.prepare('SELECT count(*) AS n FROM setup_codes WHERE used_at IS NULL').get()).toEqual(
+      {
+        n: 1,
+      },
+    )
+    expect(
+      db
+        .prepare('SELECT count(*) AS n FROM setup_codes WHERE expires_at > ?')
+        .get(new Date().toISOString()),
+    ).toEqual({ n: 1 })
+  } finally {
+    db.close()
+  }
+  const missing = join(dir, 'nowhere', 'app.db')
+  expect(await invite(['--expire-codes'], { DATABASE_PATH: missing })).toEqual({
+    status: 1,
+    stdout: '',
+    stderr: 'Expire failed (database_not_found).\n',
+  })
+  expect(existsSync(join(dir, 'nowhere'))).toBe(false)
+}, 40000)
 
 it('refuses a missing database instead of making an empty one', async () => {
   const missing = join(dir, 'typo', 'app.db')
