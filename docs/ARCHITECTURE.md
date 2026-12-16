@@ -592,8 +592,9 @@ restore, from the local snapshots or from iCloud, has these steps as well:
    The rows are deleted rather than marked expired, so a later clock change cannot bring one
    back. The command never migrates the file and reads any snapshot up to its own schema. On
    one from before schema v11 (the backup a deploy takes before that migration) it prints
-   `{"removed":0}`: no codes existed then. `restore-check.ts` prints a snapshot's
-   `schemaVersion`.
+   `{"removed":0}`: no codes existed then. A file that is not a snapshot of this app fails
+   with `database_not_recognized` instead, so `{"removed":0}` always means a real snapshot
+   was checked. `restore-check.ts` prints a snapshot's `schemaVersion`.
 2. Start the server, then invite again everyone whose restored account has no password. That
    includes anyone who finished setup after the snapshot: their password went with it. Their
    account keeps its ID, so once they set a password again their phone signs in and its queued
@@ -641,17 +642,24 @@ app, the API and the agents cannot drift apart.
   stays in the table until the next invite replaces it. `invite.ts` never creates or migrates
   a database: it refuses a missing file and a schema version other than its own. Its
   `--expire-codes` mode deletes every unused code and is the one job it also does on an older
-  snapshot (see Recovery from backup). It opens the file once, read/write and never creating
-  it (`openExistingDatabase`), and checks the schema on that handle inside the transaction
-  that writes.
+  snapshot (see Recovery from backup); a file that is not this app's database (empty, or
+  without the account tables) is refused as `database_not_recognized`, so a mistyped path
+  does not read as "no codes to remove". It opens the file once, read/write and never
+  creating it (`openExistingDatabase`), and checks the schema on that handle inside the
+  transaction that writes. The path is resolved as the filesystem resolves it for the server
+  (a symlink is followed before a `..` after it), so both open the same file.
 - **A session on the phone:** the app trusts a stored token at launch as belonging to the
   account that owns the phone's replica, and syncs the replica's queue under it. So sign-in and
   setup (`adopt` in `app/src/sync/engine-host.ts`) read the replica's owner first and store a
   new token only for that account, or for a replica nobody owns yet. Another account's token
-  is never stored, and if binding the replica fails the token is dropped (`not_saved`). `ok`
-  is answered only once the keychain holds the token (`saved` on the token store): a write the
-  keychain refused is `not_saved` too, not a sign-in that is gone at the next launch. Once the
-  server has accepted, adoption always answers; it never throws at the form.
+  is never stored. The new token goes to the keychain first and stays private while it does
+  (`prepare` in `secure-value.ts`): no status shows a session, no request carries the token
+  and the replica is not bound. It counts as saved only when the keychain holds it and no
+  recorded sign-out delete is left to wipe it at the next launch. Then the token is published
+  and the replica bound in one step with nothing awaited between. A save the keychain refused,
+  or a bind that failed (the token is dropped again), is `not_saved`: not a sign-in that is
+  gone at the next launch, and not an empty phone left bound to the account. Once the server
+  has accepted, adoption always answers; it never throws at the form.
 - **Session renewal:** authenticating a session with under 15 days left extends it to 30 days
   from now with one guarded `UPDATE` (an expired or revoked session is never extended) and
   records one `session.renewed` audit event. `last_used_at` is written at most once a minute.
@@ -894,9 +902,10 @@ running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.
 launchd runs the server: through that release's `run-server.sh`, with the agent's
 `GYM_NEXT_NODE` and `DATABASE_PATH` and from its `WorkingDirectory`. The wrapper loads
 `secrets.env` as it does for the server, so a database path set there is followed. The path is
-resolved as `main.ts` resolves it (`./data/app.db` when unset). If it is relative and the
-agent has no `WorkingDirectory`, or the wrapper refuses `secrets.env`, nothing runs. The
-database used is printed. `scripts/deploy/invite.test.ts` runs a copy of the script against a
+resolved as `main.ts` resolves it (`./data/app.db` only when unset). If it is relative and the
+agent has no `WorkingDirectory`, if it is set but empty (the server would then be on a
+temporary database), or if the wrapper refuses `secrets.env`, nothing runs. The database
+used is printed. `scripts/deploy/invite.test.ts` runs a copy of the script against a
 stand-in host (stub `ssh`, temporary `HOME`); it needs zsh.
 
 Backups: a launchd job (03:30, run on wake if missed) runs `scripts/deploy/nightly-backup.sh`
@@ -911,6 +920,18 @@ alerts on (Telegram) when it is over 26 hours old. It posts a macOS notification
 `node scripts/restore-check.ts app.db` before stopping the server and swapping the file in; then follow the setup-code and re-invite steps under Recovery from backup before starting the server. A restore drill (start the
 server on a copied snapshot, compare row counts with live) is run when the host changes.
 Litestream is a possible later upgrade.
+
+The backup script always snapshots `data/app.db` under the host's gym-next folder. It does
+not read the agent's `DATABASE_PATH`, its `WorkingDirectory` or `secrets.env`. If any of those
+points the server at another file, the nightly job and the backup a deploy takes first both
+copy whatever is at the fixed path and report success (they fail only when nothing is there),
+so the server's real file is not backed up. On such a host, before every deploy
+that migrates (and for nightly cover, on a schedule of your own), snapshot the server's real
+file by hand from the release folder and check it:
+`DATABASE_PATH=<the server's file> BACKUP_DIR=<folder> node scripts/backup.ts`, then
+`node scripts/restore-check.ts <the snapshot>`. Which file the server uses: the agent plist's
+`EnvironmentVariables:DATABASE_PATH`, unless `secrets.env` sets one; `./data/app.db` under
+the plist's `WorkingDirectory` when neither does. `invite.sh` prints it on every run.
 
 Shipping: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
 locally (production dependencies), copies it to the host, takes a backup, points the launchd

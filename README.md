@@ -63,7 +63,8 @@ runs the same command there over SSH (`DEPLOY_HOST` in `.deploy.env`).
 
 After restoring any backup, and before starting the server on it, delete every setup code that
 was not used yet (a backup brings back codes that were replaced since). The command never
-migrates the file; on a backup from before setup codes existed it prints `{"removed":0}`:
+migrates the file; on a backup from before setup codes existed it prints `{"removed":0}`, and
+it refuses a file that is not this app's database:
 
 ```sh
 DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/invite.ts --expire-codes
