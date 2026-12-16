@@ -21,6 +21,9 @@ import { openDatabase } from '../../server/src/db.ts'
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '')
 const hasZsh = spawnSync('zsh', ['-c', 'exit 0']).status === 0
+// CI installs zsh for this. There the tests run whatever happens, so a missing zsh fails them
+// instead of skipping them unseen.
+const skip = !hasZsh && !process.env.CI
 const REAL_PLISTBUDDY = '/usr/libexec/PlistBuddy'
 
 /** `PlistBuddy -c 'Print :A:B' file`, for machines without it: strings in nested dicts and arrays. */
@@ -158,7 +161,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-describe.skipIf(!hasZsh)('scripts/deploy/invite.sh against a stand-in host', () => {
+describe.skipIf(skip)('scripts/deploy/invite.sh against a stand-in host', () => {
   it('invites into the database the launchd agent names, and prints the code line alone on stdout', () => {
     writePlist({ env: { DATABASE_PATH: plistDb } })
     const run = invite(['bob', 'Bob "B" $(touch pwned) `id` O\'Doe', 'lb'])
