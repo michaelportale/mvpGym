@@ -408,9 +408,10 @@ describe('invite and setup code', () => {
       expires_at: new Date(NOW + WEEK).toISOString(),
       used_at: null,
     })
+    // The whole code, as shown and as compared. Half a code is five symbols, which a random
+    // code can share with an id, a hash or a timestamp without anything being stored.
     const stored = everything()
-    for (const raw of [code, canonical, code.slice(0, 5), code.slice(6)])
-      expect(stored).not.toContain(raw)
+    for (const raw of [code, canonical]) expect(stored).not.toContain(raw)
   })
 
   it('setup with the code and a 15-character password signs in, and the password then logs in', async () => {
@@ -444,16 +445,23 @@ describe('invite and setup code', () => {
   })
 
   it('accepts the code in lower case, without the dash, and with spaces', async () => {
+    // Known codes with letters in them: a random one can be all digits, which has no lower case.
     const typed = [
-      (code: string) => code.toLowerCase(),
-      (code: string) => code.replace('-', ''),
-      (code: string) => ` ${code.slice(0, 3)} ${code.slice(3).replace('-', ' ')} `,
-    ]
-    for (const retype of typed) {
+      ['ABCDE-FGHJK', 'abcde-fghjk'],
+      ['MNPQR-STVWX', 'MNPQRSTVWX'],
+      ['YZ012-3456A', ' yz0 12 3456a '],
+    ] as const
+    for (const [issued, retyped] of typed) {
       const login = fresh()
-      const { userId, code } = invite(login)
-      expect(retype(code)).not.toBe(code)
-      await expect(setUp(login, retype(code))).resolves.toMatchObject({ userId })
+      const { userId } = invite(login)
+      // Give the account that code, as an invite would have stored it.
+      const canonical = normalizeOneTimeCode(issued) as string
+      expect(canonical).toBe(issued.replace('-', ''))
+      db.prepare('UPDATE setup_codes SET code_hash = ? WHERE user_id = ?').run(
+        tokenHash(canonical),
+        userId,
+      )
+      await expect(setUp(login, retyped)).resolves.toMatchObject({ userId })
     }
   }, 15_000)
 
