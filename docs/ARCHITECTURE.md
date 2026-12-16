@@ -921,17 +921,16 @@ alerts on (Telegram) when it is over 26 hours old. It posts a macOS notification
 server on a copied snapshot, compare row counts with live) is run when the host changes.
 Litestream is a possible later upgrade.
 
-The backup script always snapshots `data/app.db` under the host's gym-next folder. It does
-not read the agent's `DATABASE_PATH`, its `WorkingDirectory` or `secrets.env`. If any of those
-points the server at another file, the nightly job and the backup a deploy takes first both
-copy whatever is at the fixed path and report success (they fail only when nothing is there),
-so the server's real file is not backed up. On such a host, before every deploy
-that migrates (and for nightly cover, on a schedule of your own), snapshot the server's real
-file by hand from the release folder and check it:
-`DATABASE_PATH=<the server's file> BACKUP_DIR=<folder> node scripts/backup.ts`, then
-`node scripts/restore-check.ts <the snapshot>`. Which file the server uses: the agent plist's
-`EnvironmentVariables:DATABASE_PATH`, unless `secrets.env` sets one; `./data/app.db` under
-the plist's `WorkingDirectory` when neither does. `invite.sh` prints it on every run.
+The backup script snapshots the database the server opens, found the way `invite.sh` finds
+it: the agent plist's `DATABASE_PATH`, or the one the release's `run-server.sh` ends up with
+after loading `secrets.env`; `./data/app.db` when none is set; a relative path against the
+plist's `WorkingDirectory`. (An agent that still starts Node directly never loaded
+`secrets.env`, so only the plist is read.) If that cannot be established, or the file is not
+there, the backup fails and notifies; it never falls back to a fixed file, so a deploy stops
+before it migrates. Its first output line, which a deploy prints, names the snapshot and the
+database it came from. `scripts/deploy/nightly-backup.test.ts` runs the script against a
+stand-in host (stub `age`, temporary `HOME` and iCloud folder); like the `invite.sh` test it
+needs zsh.
 
 Shipping: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
 locally (production dependencies), copies it to the host, takes a backup, points the launchd
