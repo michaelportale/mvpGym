@@ -4,17 +4,18 @@
 # Usage: scripts/deploy/invite.sh <login> <display-name> [kg|lb]
 #
 # Reads DEPLOY_HOST (ssh target) from .deploy.env at the repo root, like deploy-server.sh. On the
-# host it runs the running release's server/src/invite.ts (the release in the launchd plist, as
-# nightly-backup.sh finds it, so the code matches the database's schema) with the Node the server
-# itself runs on (GYM_NEXT_NODE in the plist) and the database the server itself opens, worked
-# out as main.ts does: DATABASE_PATH from the plist, a relative one (or the default
-# ./data/app.db when none is set) against the agent's WorkingDirectory. With neither in the
-# plist it is data/app.db in the host layout, as nightly-backup.sh has it. A relative path with
-# no WorkingDirectory to resolve it against is refused, never guessed. The database used is
-# printed on stderr. invite.ts refuses a missing file or another schema, so a wrong path fails
-# instead of making a database. Deploy a release that has invite.ts first. Prints one JSON line
-# on stdout: userId, code, expiresAt. The code is good for 7 days and for one use; the person
-# enters it in the app under "I have a setup code".
+# host it runs the running release's server/src/invite.ts (the release in the launchd plist, so
+# the code matches the database's schema) the way launchd runs the server itself: through that
+# release's run-server.sh, with the agent's GYM_NEXT_NODE and DATABASE_PATH and from its
+# WorkingDirectory. run-server.sh loads secrets.env (with its ownership and mode checks) exactly
+# as it does for the server, so a database path set there is followed too. The path is then
+# resolved as main.ts resolves it: DATABASE_PATH, or ./data/app.db when none is set, a relative
+# one against the WorkingDirectory. If that cannot be established (a relative or default path
+# with no WorkingDirectory, a secrets.env the wrapper refuses) nothing is run. The database used
+# is printed on stderr. invite.ts never creates or migrates a database, so a wrong path fails.
+# Deploy a release that has invite.ts first. Prints one JSON line on stdout: userId, code,
+# expiresAt. The code is good for 7 days and for one use; the person enters it in the app under
+# "I have a setup code".
 set -eu
 
 if (( $# < 2 || $# > 3 )) || [[ ${3-kg} != (kg|lb) ]]; then
@@ -32,27 +33,39 @@ cd "$ROOT"
 ssh "$DEPLOY_HOST" zsh -s -- "${(@qq)@}" <<'REMOTE'
 set -eu
 setopt pipefail
-G="$HOME/Library/Application Support/gym-next"
 PLIST="$HOME/Library/LaunchAgents/dev.gym-next.server.plist"
-PB=/usr/libexec/PlistBuddy
-NODE=$($PB -c 'Print :EnvironmentVariables:GYM_NEXT_NODE' "$PLIST")
-RELEASE=$($PB -c 'Print :ProgramArguments:1' "$PLIST" | sed 's#/server/src/main.ts$##')
-if [[ ! -f $RELEASE/server/src/invite.ts ]]; then
-  print -u2 -r -- "invite: the running release has no invite.ts; deploy the server first"
-  exit 1
+# PLISTBUDDY is only for the test on machines without PlistBuddy.
+PB=${PLISTBUDDY:-/usr/libexec/PlistBuddy}
+stop() { print -u2 -r -- "invite: $*"; exit 1 }
+WRAPPER=$($PB -c 'Print :ProgramArguments:0' "$PLIST")
+MAIN=$($PB -c 'Print :ProgramArguments:1' "$PLIST")
+[[ $WRAPPER == */scripts/deploy/run-server.sh && $MAIN == */server/src/main.ts ]] ||
+  stop "the launchd agent does not start the server through run-server.sh; deploy the server first"
+RELEASE=${MAIN%/server/src/main.ts}
+[[ -f $RELEASE/server/src/invite.ts ]] ||
+  stop "the running release has no invite.ts; deploy the server first"
+
+# The agent's own environment and directory, as launchd gives them to the server. Whatever this
+# shell had in DATABASE_PATH is not the server's.
+export GYM_NEXT_NODE=$($PB -c 'Print :EnvironmentVariables:GYM_NEXT_NODE' "$PLIST")
+unset DATABASE_PATH
+if DB=$($PB -c 'Print :EnvironmentVariables:DATABASE_PATH' "$PLIST" 2>/dev/null); then
+  export DATABASE_PATH=$DB
 fi
-DB=$($PB -c 'Print :EnvironmentVariables:DATABASE_PATH' "$PLIST" 2>/dev/null) || DB=
 WD=$($PB -c 'Print :WorkingDirectory' "$PLIST" 2>/dev/null) || WD=
-if [[ -z $DB && $WD != /* ]]; then
-  DB="$G/data/app.db"
-elif [[ $DB != /* ]]; then
-  if [[ $WD != /* ]]; then
-    print -u2 -r -- "invite: the agent's DATABASE_PATH ($DB) is relative and its plist has no WorkingDirectory; not guessing which database"
-    exit 1
-  fi
-  DB="$WD/${DB:-data/app.db}"
+[[ -z $WD || $WD == /* ]] || stop "the agent's WorkingDirectory ($WD) is not an absolute path"
+cd "${WD:-/}"
+
+# Ask the wrapper, which loads secrets.env as it does for the server, what DATABASE_PATH the
+# server ends up with. It stops here if it refuses secrets.env.
+DB=$("$WRAPPER" -p 'process.env.DATABASE_PATH ?? ""')
+# main.ts: process.env.DATABASE_PATH ?? './data/app.db', relative to the working directory.
+[[ -n $DB ]] || DB=./data/app.db
+if [[ $DB != /* ]]; then
+  [[ -n $WD ]] ||
+    stop "the server's database path ($DB) is relative and the agent has no WorkingDirectory; not guessing which database"
+  DB="$WD/$DB"
 fi
 print -u2 -r -- "invite: database $DB"
-cd "$RELEASE"
-DATABASE_PATH="$DB" "$NODE" server/src/invite.ts "$@"
+DATABASE_PATH=$DB "$WRAPPER" "$RELEASE/server/src/invite.ts" "$@"
 REMOTE
