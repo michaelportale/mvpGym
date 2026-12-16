@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { can, createAuth, OWNER_ACTIONS, TOKEN_SCOPES } from './auth.ts'
+import { can, createAuth, OWNER_ACTIONS, removeUnusedSetupCodes, TOKEN_SCOPES } from './auth.ts'
 import { migrate } from './db.ts'
 import { normalizeOneTimeCode, tokenHash } from './secrets.ts'
 
@@ -594,7 +594,7 @@ describe('invite and setup code', () => {
 
     // The restored host's clock runs an hour fast when the operator retires the codes.
     time += 60 * 60 * 1000
-    expect(auth.expireSetupCodes()).toBe(before)
+    expect(removeUnusedSetupCodes(db)).toBe(before)
     expect(unused()).toBe(0)
     expect(codeRow(old.userId)).toBeUndefined()
     await expect(setUp(waiting, old.code)).rejects.toMatchObject(invalid)
@@ -607,7 +607,7 @@ describe('invite and setup code', () => {
     expect(db.prepare('SELECT count(*) AS n FROM users').get()).toEqual(people)
     expect(db.prepare('SELECT count(*) AS n FROM credentials').get()).toEqual(passwords)
     await expect(signIn(done, newPassword)).resolves.toMatchObject({ userId: spent.userId })
-    expect(auth.expireSetupCodes()).toBe(0)
+    expect(removeUnusedSetupCodes(db)).toBe(0)
     // The operator then invites again whoever was still waiting.
     const again = invite(waiting)
     await expect(setUp(waiting, again.code, newPassword, 'client-c')).resolves.toMatchObject({

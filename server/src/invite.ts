@@ -5,7 +5,7 @@
 // `--expire-codes` is for a database restored from a backup, before the server starts on it:
 // it removes every setup code not yet used (a restore brings replaced codes back) and prints
 // how many. Invite again whoever was still waiting.
-import { createAuth, type InviteInput } from './auth.ts'
+import { createAuth, type InviteInput, removeUnusedSetupCodes, SETUP_CODES_SCHEMA } from './auth.ts'
 import { openExistingDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
 import { HttpError } from './http.ts'
 
@@ -15,14 +15,23 @@ import { HttpError } from './http.ts'
  * belongs to a server running other code, which would refuse to start once it was migrated.
  * So the file is opened as it is, and its version is checked on that handle inside the write
  * transaction that does the work: no other file can take its place between check and write.
+ *
+ * An invite needs this code's own schema. Removing codes is for restored snapshots, which can
+ * be older: it runs on any schema up to this one, and a snapshot from before setup codes
+ * existed has none to remove.
  */
 function work(path: string, asked: Job): unknown {
   const db = openExistingDatabase(path)
   try {
     return transaction(db, () => {
-      if (schemaVersion(db) !== SCHEMA_VERSION) throw new HttpError(409, 'database_schema_mismatch')
-      const auth = createAuth(db)
-      return asked.expire ? { removed: auth.expireSetupCodes() } : auth.invite(asked.invite)
+      const version = schemaVersion(db)
+      const mismatch = new HttpError(409, 'database_schema_mismatch')
+      if (asked.expire) {
+        if (version > SCHEMA_VERSION) throw mismatch
+        return { removed: version < SETUP_CODES_SCHEMA ? 0 : removeUnusedSetupCodes(db) }
+      }
+      if (version !== SCHEMA_VERSION) throw mismatch
+      return createAuth(db).invite(asked.invite)
     })
   } finally {
     db.close()

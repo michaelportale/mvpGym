@@ -210,6 +210,32 @@ it('refuses a missing database instead of making an empty one', async () => {
   expect(readdirSync(folder).filter((name) => !name.startsWith('app.db'))).toEqual([])
 }, 40000)
 
+it('--expire-codes reads any snapshot up to its own schema, without migrating it', async () => {
+  // The backup taken before the setup-codes migration: no such table, so nothing to remove.
+  const older = join(dir, 'pre-codes.db')
+  const seed = new DatabaseSync(older)
+  transaction(seed, () => migrate(seed, 10))
+  seed.close()
+  expect(await invite(['--expire-codes'], { DATABASE_PATH: older })).toEqual({
+    status: 0,
+    stdout: '{"removed":0}\n',
+    stderr: '',
+  })
+  const after = new DatabaseSync(older)
+  try {
+    expect(schemaVersion(after)).toBe(10)
+    // A database from a later release is not this code's to touch.
+    after.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`)
+  } finally {
+    after.close()
+  }
+  expect(await invite(['--expire-codes'], { DATABASE_PATH: older })).toEqual({
+    status: 1,
+    stdout: '',
+    stderr: 'Expire failed (database_schema_mismatch).\n',
+  })
+}, 40000)
+
 it('refuses a database from an older schema and leaves it unmigrated', async () => {
   const older = join(dir, 'older.db')
   const seed = new DatabaseSync(older)
