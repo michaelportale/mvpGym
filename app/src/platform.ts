@@ -28,14 +28,14 @@ import { openExpoSqlDb } from './storage/expo-sql-db.ts'
 import type { SqlDb } from './storage/sql-db.ts'
 import { createSqliteReplica } from './storage/sqlite-replica.ts'
 import { createEngineHost, type EngineHost } from './sync/engine-host.ts'
-import { createSecureValue } from './sync/secure-value.ts'
+import { createSecureValue, type SecureValue } from './sync/secure-value.ts'
 import { createSessionTokens, type SessionTokens } from './sync/session-tokens.ts'
 
 /** One keychain value: the session token and the origin that issued it (sync/session-tokens). */
 const TOKEN_KEY = 'session_token'
 
 /** The session token's keychain value; an unconfirmed sign-out delete is remembered in SQLite. */
-function secureValue(key: string): { get(): string | null; set(value: string | null): void } {
+function secureValue(key: string): SecureValue {
   return createSecureValue(
     key,
     { getItem, setItemAsync, deleteItemAsync },

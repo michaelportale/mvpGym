@@ -11,6 +11,17 @@ export interface PendingDelete {
   set(on: boolean): void
 }
 
+export interface SecureValue {
+  get(): string | null
+  set(value: string | null): void
+  /**
+   * Resolves once the writes asked for so far have settled: whether the keychain holds the
+   * latest value. `get` answers from memory at once, so it cannot tell a value that will be
+   * there at the next launch from one whose write failed.
+   */
+  saved(): Promise<boolean>
+}
+
 /**
  * One keychain value. Reads are served from memory so a sign-out takes effect at once. Keychain
  * writes run one after another and each stores the latest value, so a sign-out's delete can
@@ -23,20 +34,27 @@ export function createSecureValue(
   key: string,
   keychain: Keychain,
   pendingDelete: PendingDelete,
-): { get(): string | null; set(value: string | null): void } {
+): SecureValue {
   let value: string | null = null
+  /** What the keychain is known to hold; undefined while a write has failed or not yet run. */
+  let stored: string | null | undefined
   let writes: Promise<void> = Promise.resolve()
   const persist = async () => {
     const target = value
+    stored = undefined
     if (target === null) await keychain.deleteItemAsync(key)
     else await keychain.setItemAsync(key, target)
+    stored = target
     if (value === target && pendingDelete.get()) pendingDelete.set(false)
   }
   const enqueue = () => {
     writes = writes.then(persist).catch(() => {}) // a failed write is retried by the next set
   }
   if (pendingDelete.get()) enqueue()
-  else value = keychain.getItem(key)
+  else {
+    value = keychain.getItem(key)
+    stored = value
+  }
   return {
     get: () => value,
     set(next) {
@@ -44,5 +62,6 @@ export function createSecureValue(
       if (next === null) pendingDelete.set(true)
       enqueue()
     },
+    saved: () => writes.then(() => stored === value),
   }
 }

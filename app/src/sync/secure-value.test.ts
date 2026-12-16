@@ -41,6 +41,36 @@ describe('secure value (the keychain session token)', () => {
     expect(items.get(KEY)).toBe('new')
   })
 
+  it('saved tells whether the keychain really holds the latest value, once its writes have settled', async () => {
+    const items = new Map<string, string>()
+    let failing = false
+    const keychain: Keychain = {
+      getItem: (key) => items.get(key) ?? null,
+      async setItemAsync(key, value) {
+        if (failing) throw new Error('keychain unavailable')
+        items.set(key, value)
+      },
+      async deleteItemAsync(key) {
+        items.delete(key)
+      },
+    }
+    const value = createSecureValue(KEY, keychain, flag())
+    expect(await value.saved()).toBe(true) // nothing asked for, nothing to save
+    value.set('first')
+    expect(await value.saved()).toBe(true)
+    expect(items.get(KEY)).toBe('first')
+    failing = true
+    value.set('second')
+    expect(value.get()).toBe('second') // in memory at once, as before
+    expect(await value.saved()).toBe(false)
+    expect(items.get(KEY)).toBe('first')
+    // The next write stores the latest value, and saved says so.
+    failing = false
+    value.set('third')
+    expect(await value.saved()).toBe(true)
+    expect(items.get(KEY)).toBe('third')
+  })
+
   it('a sign-out whose keychain delete fails stays signed out at the next launch', async () => {
     const { keychain, items, failNextDeletes } = fakeKeychain('token')
     const pending = flag()

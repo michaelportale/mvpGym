@@ -45,8 +45,11 @@ function SignInForm({ onSetUp }: { onSetUp: () => void }) {
     if (busy || name === '' || secret === '') return
     setBusy(true)
     setError(null)
-    const result = await host.signIn(name.trim(), secret)
-    setBusy(false)
+    // Whatever happens, the form is released: a stuck Sign in cannot be retried.
+    const result = await host
+      .signIn(name.trim(), secret)
+      .catch(() => 'not_saved' as const)
+      .finally(() => setBusy(false))
     if (result === 'ok') {
       setPassword('')
       return
@@ -118,8 +121,13 @@ function SetupForm({ onBack }: { onBack: () => void }) {
     if (problem !== null) return fail(problem)
     setBusy(true)
     setError(null)
-    const result = await host.setUp(form.login.trim(), compactCode(form.code), form.password)
-    setBusy(false)
+    // Whatever happens, the form is released, so Back to sign in always works. The host
+    // answers every case it knows; the catch is for one nobody foresaw, where trying to sign
+    // in is the way to find out whether the password was set.
+    const result = await host
+      .setUp(form.login.trim(), compactCode(form.code), form.password)
+      .catch(() => 'not_saved' as const)
+      .finally(() => setBusy(false))
     // Once the server has taken the password it never stays in state. `other_account` and
     // `not_saved` are that case too: the password is set, and only this phone has no session.
     if (result === 'ok' || result === 'other_account' || result === 'not_saved') {

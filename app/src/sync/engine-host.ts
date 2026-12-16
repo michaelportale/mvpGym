@@ -20,6 +20,11 @@ export interface TokenStore {
   set(token: string | null, origin?: string): void
   /** The token for a request to `url` only; stores without it use `get`. */
   tokenFor?(url: string): string | null
+  /**
+   * Resolves once the writes asked for so far have settled: whether the token last set will
+   * still be there at the next launch. Stores without it are taken to save at once.
+   */
+  saved?(): Promise<boolean>
 }
 
 export interface EngineHost {
@@ -279,10 +284,27 @@ export function createEngineHost(deps: {
    * stored for the account that owns the replica, or for a replica nobody owns yet. `not_saved`:
    * the replica could not be read or bound (a busy database), and no token is kept.
    */
-  function adopt(
+  async function adopt(
     session: { token: string; userId: string },
     url: string,
-  ): 'ok' | 'other_account' | 'not_saved' {
+  ): Promise<'ok' | 'other_account' | 'not_saved'> {
+    // The server has already said yes, so from here on the caller always gets an answer it can
+    // show: nothing below may throw, whatever the local database or the keychain does.
+    const dropToken = () => {
+      try {
+        tokenStore.set(null)
+      } catch {
+        // Recording the delete failed. What is left can only be this replica owner's own token,
+        // or one for a replica nobody owns, which the next launch drops.
+      }
+    }
+    const announce = () => {
+      try {
+        notify()
+      } catch {
+        // A subscriber that cannot read the database right now reads it at the next change.
+      }
+    }
     let bound: 'ok' | 'mismatch'
     try {
       // Read the owner before anything is stored: another account's token is never held, even
@@ -291,27 +313,26 @@ export function createEngineHost(deps: {
       // The transport binds the token current at bindUser time, so store it first.
       if (owner === null || owner === session.userId) tokenStore.set(session.token, originOf(url))
       bound = inner.bindUser(session.userId)
+      // Signed in means still signed in at the next launch: wait for the keychain to hold it.
+      if (bound === 'ok' && tokenStore.saved !== undefined && !(await tokenStore.saved()))
+        throw new Error('the session was not saved')
     } catch {
-      try {
-        tokenStore.set(null)
-      } catch {
-        // What is left can only be this replica owner's own token, or one for a replica nobody
-        // owns, which the next launch drops.
-      }
-      notify()
+      // Nothing is announced: subscribers saw no session before and see none now, and telling
+      // them would have them read a database that may be the thing that just failed.
+      dropToken()
       return 'not_saved'
     }
     if (bound === 'mismatch') {
       // This replica's queue belongs to another account; never push it under this login.
-      tokenStore.set(null)
       unbound = true
+      dropToken()
       forgetLastSync()
-      notify()
+      announce()
       return 'other_account'
     }
     unbound = false
     lastOutcome = null
-    notify()
+    announce()
     requestSync()
     return 'ok'
   }
