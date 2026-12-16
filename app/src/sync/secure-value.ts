@@ -18,8 +18,9 @@ export interface SecureValue {
    * Saves `next` in the keychain without making it the value `get` answers with. True once the
    * keychain holds it and nothing recorded on this phone would remove it at the next launch;
    * the caller then publishes it with `set(next)`, which has nothing left to write. False when
-   * that could not be confirmed, or a `set` overtook it: `get` answers as before, and the
-   * keychain is put back to match.
+   * that could not be confirmed, or when a `set` or another `prepare` was asked for after this
+   * one (even while it was still waiting its turn, in which case nothing is written at all):
+   * `get` answers as before, and the keychain follows the later request.
    */
   prepare(next: string): Promise<boolean>
 }
@@ -44,8 +45,12 @@ export function createSecureValue(
    */
   let stored: string | null | undefined
   let writes: Promise<void> = Promise.resolve()
-  /** Counts calls to `set`, so a write can tell that one happened while it was out. */
-  let sets = 0
+  /**
+   * Counts every `set` and `prepare` asked for. A prepare is only good while it is the latest
+   * request: one made stale by a later request must not reach the keychain, or a sign-out
+   * would be undone and a launch could find a token nobody published.
+   */
+  let requests = 0
   const write = (target: string | null) => {
     stored = undefined
     return target === null ? keychain.deleteItemAsync(key) : keychain.setItemAsync(key, target)
@@ -73,7 +78,7 @@ export function createSecureValue(
     get: () => value,
     set(next) {
       value = next
-      sets += 1
+      requests += 1
       // Prepared and confirmed already: publishing it is this assignment and nothing else.
       if (next !== null && stored === next) return
       try {
@@ -83,12 +88,15 @@ export function createSecureValue(
       }
     },
     prepare(next) {
+      // Taken now, not when the queue reaches this write: a request made while it waits counts.
+      requests += 1
+      const mine = requests
       const done = writes.then(async () => {
-        const before = sets
+        if (requests !== mine) return false // stale before it started: nothing is written
         try {
           await write(next)
-          // A set made meanwhile has queued its own write, which decides.
-          if (sets !== before) return false
+          // A request made meanwhile has queued its own write, which decides.
+          if (requests !== mine) return false
           confirm(next)
           return true
         } catch {

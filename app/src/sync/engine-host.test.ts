@@ -901,18 +901,22 @@ describe('engine host', () => {
       keychainFails: false,
       /** A sign-out's keychain delete that was recorded and never confirmed. */
       deletePending: false,
-      /** While set, a keychain write waits for it: the secure store taking its time. */
+      /** While set, a keychain call waits for it: the secure store taking its time. */
       keychainHold: null as Promise<void> | null,
     }
     const items = new Map<string, string>()
+    /** Each token that reached the keychain, with the account that owned the phone just then. */
+    const landed: { token: string | undefined; owner: string | null }[] = []
     const keychain: Keychain = {
       getItem: (key) => items.get(key) ?? null,
       async setItemAsync(key, value) {
         await state.keychainHold
         if (state.keychainFails) throw new Error('keychain unavailable')
         items.set(key, value)
+        landed.push({ token: decodeSession(value, BASE)?.token, owner: inner.userId() })
       },
       async deleteItemAsync(key) {
+        await state.keychainHold
         if (state.keychainFails) throw new Error('keychain unavailable')
         items.delete(key)
       },
@@ -988,7 +992,7 @@ describe('engine host', () => {
         release()
       }
     }
-    return { state, items, launch, holdKeychain, owner: () => inner.userId() }
+    return { state, items, landed, launch, holdKeychain, owner: () => inner.userId() }
   }
 
   for (const [way, enter] of WAYS_IN) {
@@ -1251,5 +1255,67 @@ describe('engine host', () => {
       expect(prefs.get('tokenDeletePending')).toBeNull()
       expect(open().host.status().state).not.toBe('signed_out')
     })
+
+    it(`${way} waiting behind a slow keychain and followed by a sign-out stays signed out`, async () => {
+      const device = phone({ owner: null })
+      const { host, tokens, seen } = device.launch()
+      expect(await host.signIn('lifter', 'right')).toBe('ok')
+      await settle()
+      const before = device.landed.length
+      const release = device.holdKeychain()
+      host.signOut() // its keychain delete is still out
+      const entering = enter(host) // so the new session's save waits behind it
+      await settle()
+      host.signOut() // and the person signs out again before that save has started
+      release()
+      await expect(entering).resolves.toBe('not_saved')
+      expect(tokens.get()).toBeNull()
+      expect(seen.at(-1)).toBe('signed_out')
+      await settle()
+      // The stale session was never sent to the keychain, so there is nothing a launch could find.
+      expect(device.landed.slice(before)).toEqual([])
+      expect(device.items.size).toBe(0)
+      expect(device.launch().host.status().state).toBe('signed_out')
+    })
   }
+
+  it('two first sign-ins as different accounts, overlapping on a slow keychain: no token is ever kept for an account the phone does not belong to', async () => {
+    const accountOf: Record<string, string> = { 'tok-1': USER, 'tok-b': 'user-b' }
+    for (const firstHasStarted of [true, false]) {
+      const device = phone({ owner: null })
+      const { host, server } = device.launch()
+      const release = device.holdKeychain()
+      // Not started: a delete goes out first, so the first save waits its turn behind it.
+      if (!firstHasStarted) host.signOut()
+      const first = host.signIn('lifter', 'right')
+      await settle()
+      server.fail((url) =>
+        url.endsWith('/v1/auth/login')
+          ? {
+              status: 200,
+              body: { token: 'tok-b', expiresAt: '2027-01-01T00:00:00Z', userId: 'user-b' },
+            }
+          : undefined,
+      )
+      const second = host.signIn('other', 'right')
+      await settle()
+      release()
+      const answers = [await first, await second]
+      await settle()
+      // A launch at any moment trusts the keychain's token as the owner's. So at the moment a
+      // token lands, the phone belongs to that token's account or to nobody (a launch then
+      // drops it).
+      for (const { token, owner } of device.landed)
+        expect(owner === null || owner === accountOf[token ?? ''], `${token} with ${owner}`).toBe(
+          true,
+        )
+      // One of them is in, the other was told it was not, and the phone agrees with itself.
+      expect(answers.filter((answer) => answer === 'ok')).toHaveLength(1)
+      const kept = decodeSession(device.items.get('session_token') ?? null, BASE)?.token
+      expect(accountOf[kept ?? '']).toBe(device.owner())
+      const relaunched = device.launch()
+      expect(relaunched.tokens.get()).toBe(kept)
+      expect(relaunched.host.status().state).not.toBe('signed_out')
+    }
+  })
 })

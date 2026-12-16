@@ -45,22 +45,41 @@ describe('secure value (the keychain session token)', () => {
   function slowKeychain(start: string | null) {
     const items = new Map<string, string>()
     if (start !== null) items.set(KEY, start)
-    const control = { failing: false, writes: 0, hold: null as Promise<void> | null }
+    const control = {
+      failing: false,
+      writes: 0,
+      hold: null as Promise<void> | null,
+      /** Every value the keychain was ever asked to hold, whether or not the write landed. */
+      asked: [] as string[],
+    }
     const keychain: Keychain = {
       getItem: (key) => items.get(key) ?? null,
       async setItemAsync(key, value) {
         control.writes += 1
+        control.asked.push(value)
         await control.hold
         if (control.failing) throw new Error('keychain unavailable')
         items.set(key, value)
       },
       async deleteItemAsync(key) {
         control.writes += 1
+        await control.hold
         if (control.failing) throw new Error('keychain unavailable')
         items.delete(key)
       },
     }
-    return { keychain, items, control }
+    /** Makes keychain calls wait; the returned function lets them through. */
+    const hold = () => {
+      let release = () => {}
+      control.hold = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return () => {
+        control.hold = null
+        release()
+      }
+    }
+    return { keychain, items, control, hold }
   }
 
   it('prepare saves a value without handing it out; set then publishes it with nothing left to write', async () => {
@@ -144,6 +163,62 @@ describe('secure value (the keychain session token)', () => {
     expect(items.has(KEY)).toBe(false)
     expect(pending.get()).toBe(false)
     expect(createSecureValue(KEY, keychain, pending).get()).toBeNull()
+  })
+
+  it('a prepare still waiting its turn when a sign-out follows never reaches the keychain', async () => {
+    // The order a slow keychain allows: a delete is still out, a save is asked for behind it,
+    // and a sign-out comes before that save has started.
+    const { keychain, items, control, hold } = slowKeychain('current')
+    const pending = flag()
+    const value = createSecureValue(KEY, keychain, pending)
+    const release = hold()
+    value.set(null)
+    const prepared = value.prepare('fresh')
+    await settle()
+    value.set(null)
+    release()
+    expect(await prepared).toBe(false)
+    await settle()
+    expect(control.asked).toEqual([])
+    expect(value.get()).toBeNull()
+    expect(items.has(KEY)).toBe(false)
+    expect(createSecureValue(KEY, keychain, pending).get()).toBeNull()
+  })
+
+  it('of two prepares asked for together only the later one is saved, whichever had started', async () => {
+    for (const firstHasStarted of [true, false]) {
+      const { keychain, items, control, hold } = slowKeychain(null)
+      const value = createSecureValue(KEY, keychain, flag())
+      const release = hold()
+      // Not started: an earlier delete is still out, so the first save waits behind it.
+      if (!firstHasStarted) value.set(null)
+      const first = value.prepare('first')
+      await settle()
+      const second = value.prepare('second')
+      release()
+      expect(await first, String(firstHasStarted)).toBe(false)
+      expect(await second, String(firstHasStarted)).toBe(true)
+      expect(items.get(KEY)).toBe('second')
+      // One that had not started is never sent to the keychain at all.
+      expect(control.asked).toEqual(firstHasStarted ? ['first', 'second'] : ['second'])
+      expect(value.get()).toBeNull() // neither is handed out until its caller publishes it
+    }
+  })
+
+  it('a prepare asked for before a set, and reached after it, is refused without a keychain write', async () => {
+    // The first save's caller publishes its value; a second save asked for meanwhile is stale.
+    const { keychain, items, control, hold } = slowKeychain(null)
+    const value = createSecureValue(KEY, keychain, flag())
+    const release = hold()
+    value.set(null) // an earlier delete, still out
+    const stale = value.prepare('stale')
+    value.set('published')
+    release()
+    expect(await stale).toBe(false)
+    await settle()
+    expect(control.asked).not.toContain('stale')
+    expect(items.get(KEY)).toBe('published')
+    expect(value.get()).toBe('published')
   })
 
   it('a sign-out still deletes from the keychain when its pending record cannot be written', async () => {
