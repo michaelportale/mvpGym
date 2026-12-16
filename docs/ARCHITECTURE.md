@@ -655,8 +655,10 @@ app, the API and the agents cannot drift apart.
   is never stored. The new token goes to the keychain first and stays private while it does
   (`prepare` in `secure-value.ts`): no status shows a session, no request carries the token
   and the replica is not bound. It counts as saved only when the keychain holds it and no
-  recorded sign-out delete is left to wipe it at the next launch. Then the token is published
-  and the replica bound in one step with nothing awaited between. A save the keychain refused,
+  recorded sign-out delete is left to wipe it at the next launch. A save is good only while
+  it is the latest request: a sign-out or another save asked for since, even while this one
+  still waits behind a slow keychain call, refuses it before it is written. Then the token is
+  published and the replica bound in one step with nothing awaited between. A save the keychain refused,
   or a bind that failed (the token is dropped again), is `not_saved`: not a sign-in that is
   gone at the next launch, and not an empty phone left bound to the account. Once the server
   has accepted, adoption always answers; it never throws at the form.
@@ -898,10 +900,12 @@ Operator CLI (no admin screen): `DATABASE_PATH=<file> node scripts/gym-admin.ts`
 and prints login names and counts only, never display names, hashes or tokens. Accounts are
 still provisioned with `server/src/provision.ts`, or invited with `server/src/invite.ts`. From
 the operator's own machine, `scripts/deploy/invite.sh <login> <display-name> [kg|lb]` runs the
-running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.env`) the way
-launchd runs the server: through that release's `run-server.sh`, with the agent's
-`GYM_NEXT_NODE` and `DATABASE_PATH` and from its `WorkingDirectory`. The wrapper loads
-`secrets.env` as it does for the server, so a database path set there is followed. The path is
+running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.env`), on the
+database the server opens. It asks that release's `run-server.sh`, started as launchd starts
+it (the agent's `GYM_NEXT_NODE` and `DATABASE_PATH`, from its `WorkingDirectory`), which path
+the server ends up with: the wrapper loads `secrets.env` as it does for the server, so a path
+set or derived there is followed. `invite.ts` then runs on exactly that path with the agent's
+Node, not through the wrapper a second time. The path is
 resolved as `main.ts` resolves it (`./data/app.db` only when unset). If it is relative and the
 agent has no `WorkingDirectory`, if it is set but empty (the server would then be on a
 temporary database), or if the wrapper refuses `secrets.env`, nothing runs. The database
@@ -928,7 +932,11 @@ plist's `WorkingDirectory`. (An agent that still starts Node directly never load
 `secrets.env`, so only the plist is read.) If that cannot be established, or the file is not
 there, the backup fails and notifies; it never falls back to a fixed file, so a deploy stops
 before it migrates. Its first output line, which a deploy prints, names the snapshot and the
-database it came from. `scripts/deploy/nightly-backup.test.ts` runs the script against a
+database it came from. A deploy also passes the incoming release's wrapper
+(`INCOMING_WRAPPER`): the backup then goes ahead only if that wrapper, started as the deploy
+will leave the agent, opens the same file the server uses now. The first switch from Node to
+the wrapper starts loading `secrets.env`, which could otherwise send the new release to
+migrate a database that was not the one backed up. `scripts/deploy/nightly-backup.test.ts` runs the script against a
 stand-in host (stub `age`, temporary `HOME` and iCloud folder); like the `invite.sh` test it
 needs zsh.
 
