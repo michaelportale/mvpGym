@@ -11,7 +11,8 @@
 # as it does for the server, so a database path set there is followed too. The path is then
 # resolved as main.ts resolves it: DATABASE_PATH, or ./data/app.db when none is set, a relative
 # one against the WorkingDirectory. If that cannot be established (a relative or default path
-# with no WorkingDirectory, a secrets.env the wrapper refuses) nothing is run. The database used
+# with no WorkingDirectory, a DATABASE_PATH set but empty, a secrets.env the wrapper refuses)
+# nothing is run. The database used
 # is printed on stderr. invite.ts never creates or migrates a database, so a wrong path fails.
 # Deploy a release that has invite.ts first. Prints one JSON line on stdout: userId, code,
 # expiresAt. The code is good for 7 days and for one use; the person enters it in the app under
@@ -56,11 +57,13 @@ WD=$($PB -c 'Print :WorkingDirectory' "$PLIST" 2>/dev/null) || WD=
 [[ -z $WD || $WD == /* ]] || stop "the agent's WorkingDirectory ($WD) is not an absolute path"
 cd "${WD:-/}"
 
-# Ask the wrapper, which loads secrets.env as it does for the server, what DATABASE_PATH the
-# server ends up with. It stops here if it refuses secrets.env.
-DB=$("$WRAPPER" -p 'process.env.DATABASE_PATH ?? ""')
-# main.ts: process.env.DATABASE_PATH ?? './data/app.db', relative to the working directory.
-[[ -n $DB ]] || DB=./data/app.db
+# Ask the wrapper, which loads secrets.env as it does for the server (and stops here if it
+# refuses that file), what DATABASE_PATH the server ends up with, and apply main.ts's own default
+# there: ./data/app.db only when the variable is unset. One that is set but empty is not unset:
+# the server would be on a temporary database, not on the file at the default path.
+DB=$("$WRAPPER" -p 'process.env.DATABASE_PATH ?? "./data/app.db"')
+[[ -n $DB ]] ||
+  stop "the server's DATABASE_PATH is set but empty, so it is not using a database file; fix the agent's plist or secrets.env"
 if [[ $DB != /* ]]; then
   [[ -n $WD ]] ||
     stop "the server's database path ($DB) is relative and the agent has no WorkingDirectory; not guessing which database"

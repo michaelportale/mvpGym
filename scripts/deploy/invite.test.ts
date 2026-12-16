@@ -224,6 +224,30 @@ describe.skipIf(skip)('scripts/deploy/invite.sh against a stand-in host', () => 
     expect(users(otherDb)).toEqual([])
   })
 
+  it('refuses a DATABASE_PATH that is set but empty, instead of using the default file', () => {
+    // main.ts falls back to ./data/app.db only when the variable is unset. With an empty one the
+    // server is on a temporary database, so the file at the default path is not the server's.
+    const workingDirectory = join(dir, 'work')
+    const empties: [string, () => void][] = [
+      ['empty in the plist', () => writePlist({ env: { DATABASE_PATH: '' }, workingDirectory })],
+      [
+        'emptied by secrets.env',
+        () => {
+          writePlist({ env: { DATABASE_PATH: plistDb }, workingDirectory })
+          writeSecrets("DATABASE_PATH=''\n")
+        },
+      ],
+    ]
+    for (const [what, arrange] of empties) {
+      arrange()
+      const run = invite(['bob', 'Bob Doe'])
+      expect(run.stderr, what).toMatch(/invite: .*DATABASE_PATH is set but empty/)
+      expect(run, what).toMatchObject({ status: 1, stdout: '' })
+    }
+    expect(users(otherDb)).toEqual([])
+    expect(users(plistDb)).toEqual([])
+  })
+
   it('checks its arguments before it contacts the host', () => {
     writePlist({ env: { DATABASE_PATH: plistDb } })
     for (const args of [
