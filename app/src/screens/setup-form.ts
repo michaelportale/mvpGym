@@ -4,6 +4,19 @@
 /** The server's minimum (auth.ts MIN_PASSWORD_CODE_POINTS), counted in code points as it counts. */
 const MIN_PASSWORD_CHARACTERS = 15
 
+/** The longest password the server stores (secrets.ts MAX_PASSWORD_BYTES), in UTF-8 bytes. */
+const MAX_PASSWORD_BYTES = 1024
+
+/** The UTF-8 length of `text`, as the server measures a password. */
+function utf8Bytes(text: string): number {
+  let bytes = 0
+  for (const character of text) {
+    const point = character.codePointAt(0) ?? 0
+    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4
+  }
+  return bytes
+}
+
 /** The longest login the server reads (wire.ts loginBody), in the units it counts. */
 const MAX_LOGIN_LENGTH = 64
 
@@ -43,6 +56,8 @@ export function setupProblem({ login, code, password, repeat }: SetupForm): stri
   if (password === '') return 'Choose a password.'
   if ([...password].length < MIN_PASSWORD_CHARACTERS)
     return `Use at least ${MIN_PASSWORD_CHARACTERS} characters for the password.`
+  if (utf8Bytes(password) > MAX_PASSWORD_BYTES)
+    return 'That password is too long. Use a shorter one.'
   if (repeat === '') return 'Type the password again.'
   return password === repeat ? null : 'The two passwords do not match.'
 }
@@ -63,6 +78,6 @@ export const SETUP_ERRORS = {
   too_many: 'Too many tries. Wait a minute and try again.',
   other_account:
     'Your password is set, but this phone holds another account’s training. Sign in on it as that account.',
-} as const
   not_saved:
     'Your password is set, but this phone could not save the sign-in. Go back and sign in with it.',
+} as const

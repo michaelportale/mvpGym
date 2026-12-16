@@ -68,6 +68,22 @@ describe('setup form', () => {
     expect(setupProblem({ ...good, password: fifteen, repeat: fifteen })).toBeNull()
   })
 
+  it('a password over the 1,024 bytes the server stores is too long, counted in UTF-8 as it counts', () => {
+    const tooLong = 'That password is too long. Use a shorter one.'
+    const check = (password: string) => setupProblem({ ...good, password, repeat: password })
+    expect(check('a'.repeat(1024))).toBeNull()
+    expect(check('a'.repeat(1025))).toBe(tooLong)
+    // Two bytes each, three bytes each, four bytes each: fewer characters reach the limit.
+    expect(check('é'.repeat(512))).toBeNull()
+    expect(check('é'.repeat(513))).toBe(tooLong)
+    expect(check('€'.repeat(341))).toBeNull()
+    expect(check('€'.repeat(342))).toBe(tooLong)
+    expect(check('💪'.repeat(256))).toBeNull()
+    expect(check('💪'.repeat(257))).toBe(tooLong)
+    // Said before the repeat is looked at: typing it again would not help.
+    expect(setupProblem({ ...good, password: 'a'.repeat(1025), repeat: '' })).toBe(tooLong)
+  })
+
   it('the two passwords must match exactly', () => {
     expect(setupProblem({ ...good, repeat: 'fifteen chars!?' })).toBe(
       'The two passwords do not match.',
@@ -93,6 +109,9 @@ describe('setup form', () => {
       // The server has already set the password and spent the code by the time the phone refuses.
       other_account:
         'Your password is set, but this phone holds another account’s training. Sign in on it as that account.',
+      // Likewise set and spent, and nothing kept on the phone: signing in is the way on.
+      not_saved:
+        'Your password is set, but this phone could not save the sign-in. Go back and sign in with it.',
     })
   })
 
@@ -100,6 +119,3 @@ describe('setup form', () => {
     expect(PASSWORD_RULE).toBe('At least 15 characters.')
   })
 })
-      // Likewise set and spent, and nothing kept on the phone: signing in is the way on.
-      not_saved:
-        'Your password is set, but this phone could not save the sign-in. Go back and sign in with it.',
