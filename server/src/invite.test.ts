@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { afterAll, expect, it } from 'vitest'
@@ -143,12 +143,12 @@ it('--expire-codes stops every outstanding code, says how many, and leaves a new
 
   expect(await invite(['--expire-codes'], env)).toEqual({
     status: 0,
-    stdout: '{"expired":2}\n',
+    stdout: '{"removed":2}\n',
     stderr: '',
   })
   expect(await invite(['--expire-codes'], env)).toEqual({
     status: 0,
-    stdout: '{"expired":0}\n',
+    stdout: '{"removed":0}\n',
     stderr: '',
   })
   const again = output.parse(JSON.parse((await invite(['bob', 'Bob Doe'], env)).stdout))
@@ -179,16 +179,7 @@ it('--expire-codes takes nothing else, and refuses a missing database like an in
   }
   const db = openDatabase(database)
   try {
-    expect(db.prepare('SELECT count(*) AS n FROM setup_codes WHERE used_at IS NULL').get()).toEqual(
-      {
-        n: 1,
-      },
-    )
-    expect(
-      db
-        .prepare('SELECT count(*) AS n FROM setup_codes WHERE expires_at > ?')
-        .get(new Date().toISOString()),
-    ).toEqual({ n: 1 })
+    expect(db.prepare('SELECT count(*) AS n FROM setup_codes').get()).toEqual({ n: 1 })
   } finally {
     db.close()
   }
@@ -209,7 +200,15 @@ it('refuses a missing database instead of making an empty one', async () => {
     stderr: 'Invite failed (database_not_found).\n',
   })
   expect(existsSync(join(dir, 'typo'))).toBe(false)
-}, 20000)
+  // A mistyped file name in a folder that exists: nothing is made there either.
+  const folder = dirname(newDatabase())
+  for (const args of [['carol', 'Carol'], ['--expire-codes']]) {
+    const run = await invite(args, { DATABASE_PATH: join(folder, 'ap.db') })
+    expect(run, args.join(' ')).toMatchObject({ status: 1, stdout: '' })
+    expect(run.stderr, args.join(' ')).toMatch(/ failed \(database_not_found\)\.\n$/)
+  }
+  expect(readdirSync(folder).filter((name) => !name.startsWith('app.db'))).toEqual([])
+}, 40000)
 
 it('refuses a database from an older schema and leaves it unmigrated', async () => {
   const older = join(dir, 'older.db')

@@ -234,9 +234,7 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
       created_at = excluded.created_at, expires_at = excluded.expires_at, used_at = NULL
   `)
   const useSetupCode = db.prepare('UPDATE setup_codes SET used_at = ? WHERE user_id = ?')
-  const expireCodes = db.prepare(
-    'UPDATE setup_codes SET expires_at = ? WHERE used_at IS NULL AND expires_at > ?',
-  )
+  const removeUnusedCodes = db.prepare('DELETE FROM setup_codes WHERE used_at IS NULL')
   const clearExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?')
   const insertSession = db.prepare(`
     INSERT INTO sessions (token_hash, user_id, device, expires_at, created_at) VALUES (?, ?, ?, ?, ?)
@@ -354,12 +352,13 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
   /**
    * For the operator, on a database restored from a backup, before the server starts on it: a
    * snapshot brings setup codes back as they were, so one that was replaced or used since is
-   * good again until its first expiry. This ends every code not yet used; whoever is still
-   * waiting is invited again. Returns how many codes it ended.
+   * good again until its first expiry. This removes every code not yet used; whoever is still
+   * waiting is invited again. The rows are deleted, not marked expired: an expiry is compared
+   * with the clock, and a clock set back later would make the code good again. Returns how many
+   * codes it removed.
    */
   function expireSetupCodes(): number {
-    const at = iso(now())
-    return Number(expireCodes.run(at, at).changes)
+    return Number(removeUnusedCodes.run().changes)
   }
 
   /**

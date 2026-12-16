@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,7 +15,14 @@ import {
   stationRow,
 } from '@gym-next/core'
 import { afterEach, expect, it } from 'vitest'
-import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
+import {
+  migrate,
+  openDatabase,
+  openExistingDatabase,
+  SCHEMA_VERSION,
+  schemaVersion,
+  transaction,
+} from './db.ts'
 import { pullChanges, pushMutations } from './sync.ts'
 
 const dirs: string[] = []
@@ -44,6 +51,34 @@ it('upgrades a version-zero database once and preserves its rows on reopen', () 
     } finally {
       db.close()
     }
+  }
+})
+it('openExistingDatabase opens the file that is there, for writing, and never makes or migrates one', () => {
+  const missing = path()
+  expect(() => openExistingDatabase(missing)).toThrow(
+    expect.objectContaining({ status: 404, code: 'database_not_found' }),
+  )
+  expect(existsSync(missing)).toBe(false)
+
+  const older = path()
+  const seed = new DatabaseSync(older)
+  transaction(seed, () => migrate(seed, SCHEMA_VERSION - 1))
+  seed.close()
+  const db = openExistingDatabase(older)
+  try {
+    // Left as found: checking the version is the caller's job, on this same handle.
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION - 1)
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
+    expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 })
+    db.exec('BEGIN IMMEDIATE; COMMIT') // a read-only handle refuses this
+  } finally {
+    db.close()
+  }
+  const after = new DatabaseSync(older, { readOnly: true })
+  try {
+    expect(schemaVersion(after)).toBe(SCHEMA_VERSION - 1)
+  } finally {
+    after.close()
   }
 })
 it('refuses a database from a newer version', () => {

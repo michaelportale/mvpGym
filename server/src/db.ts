@@ -1,8 +1,13 @@
 import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { CATALOGUE, uuidv7 } from '@gym-next/core'
 import { AUTH_SCHEMA } from './auth-schema.ts'
+import { HttpError } from './http.ts'
 import { PASSKEY_SCHEMA } from './passkey-schema.ts'
+
+/** SQLite's "unable to open database file": with mode=rw, the file is not there. */
+const SQLITE_CANTOPEN = 14
 
 export function transaction<T>(
   db: DatabaseSync,
@@ -353,6 +358,33 @@ export function migrate(db: DatabaseSync, target = SCHEMA_VERSION): void {
   for (let next = version; next < target; next += 1) {
     MIGRATIONS[next]?.(db)
     db.exec(`PRAGMA user_version = ${next + 1}`)
+  }
+}
+
+/**
+ * For an operator command working beside a running server: opens the database that is already
+ * at `path`, for writing, and nothing else. It never creates a file (a mistyped path) and never
+ * migrates one (that is the server's to do at its own start). The caller checks the schema
+ * version on this same handle, inside its write transaction, so the file it checked is the file
+ * it writes: a path checked on one handle and reopened could be another file by then.
+ */
+export function openExistingDatabase(path: string): DatabaseSync {
+  let db: DatabaseSync
+  try {
+    // mode=rw: read and write, never create.
+    db = new DatabaseSync(`${pathToFileURL(path).href}?mode=rw`)
+  } catch (error) {
+    if ((error as { errcode?: unknown }).errcode === SQLITE_CANTOPEN)
+      throw new HttpError(404, 'database_not_found')
+    throw error
+  }
+  try {
+    db.exec('PRAGMA busy_timeout = 5000')
+    db.exec('PRAGMA foreign_keys = ON')
+    return db
+  } catch (error) {
+    db.close()
+    throw error
   }
 }
 

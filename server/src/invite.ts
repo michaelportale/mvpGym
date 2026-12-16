@@ -3,24 +3,27 @@
 // person chooses their own password in the app (POST /v1/auth/setup).
 //
 // `--expire-codes` is for a database restored from a backup, before the server starts on it:
-// it ends every setup code not yet used (a restore brings replaced codes back) and prints how
-// many. Invite again whoever was still waiting.
-import { existsSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
+// it removes every setup code not yet used (a restore brings replaced codes back) and prints
+// how many. Invite again whoever was still waiting.
 import { createAuth, type InviteInput } from './auth.ts'
-import { openDatabase, SCHEMA_VERSION, schemaVersion } from './db.ts'
+import { openExistingDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
 import { HttpError } from './http.ts'
 
 /**
  * This command never creates or migrates a database. A missing file is a mistyped path, and
  * the code printed for an empty new database would work nowhere. A database on another schema
  * belongs to a server running other code, which would refuse to start once it was migrated.
+ * So the file is opened as it is, and its version is checked on that handle inside the write
+ * transaction that does the work: no other file can take its place between check and write.
  */
-function requireCurrentDatabase(path: string): void {
-  if (!existsSync(path)) throw new HttpError(404, 'database_not_found')
-  const db = new DatabaseSync(path, { readOnly: true })
+function work(path: string, asked: Job): unknown {
+  const db = openExistingDatabase(path)
   try {
-    if (schemaVersion(db) !== SCHEMA_VERSION) throw new HttpError(409, 'database_schema_mismatch')
+    return transaction(db, () => {
+      if (schemaVersion(db) !== SCHEMA_VERSION) throw new HttpError(409, 'database_schema_mismatch')
+      const auth = createAuth(db)
+      return asked.expire ? { removed: auth.expireSetupCodes() } : auth.invite(asked.invite)
+    })
   } finally {
     db.close()
   }
@@ -47,17 +50,9 @@ if (!path || asked === null) {
   process.exitCode = 1
 } else {
   try {
-    requireCurrentDatabase(path)
     // SQLite may create WAL and shared-memory files beside the database; keep them owner-only.
     process.umask(process.umask() | 0o077)
-    const db = openDatabase(path)
-    try {
-      const auth = createAuth(db)
-      const done = asked.expire ? { expired: auth.expireSetupCodes() } : auth.invite(asked.invite)
-      console.log(JSON.stringify(done))
-    } finally {
-      db.close()
-    }
+    console.log(JSON.stringify(work(path, asked)))
   } catch (error) {
     const reason = error instanceof HttpError ? ` (${error.code})` : ''
     console.error(`${asked.expire ? 'Expire' : 'Invite'} failed${reason}.`)

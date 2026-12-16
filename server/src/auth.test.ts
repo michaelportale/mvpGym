@@ -577,7 +577,7 @@ describe('invite and setup code', () => {
     await expect(setUp(login, second.code)).resolves.toMatchObject({ userId: first.userId })
   })
 
-  it('after a restore, expiring every outstanding code refuses them all until a new invite', async () => {
+  it('after a restore, retiring every unused code refuses them all for good, until a new invite', async () => {
     // A restored snapshot brings codes back as they were: one since replaced is good again.
     const waiting = fresh()
     const old = invite(waiting)
@@ -585,20 +585,22 @@ describe('invite and setup code', () => {
     const spent = invite(done)
     await setUp(done, spent.code)
     const usedRow = codeRow(spent.userId)
-    const outstanding = () =>
-      Number(
-        db
-          .prepare('SELECT count(*) AS n FROM setup_codes WHERE used_at IS NULL AND expires_at > ?')
-          .get(new Date(time).toISOString())?.n,
-      )
-    const before = outstanding()
+    const unused = () =>
+      Number(db.prepare('SELECT count(*) AS n FROM setup_codes WHERE used_at IS NULL').get()?.n)
+    const before = unused()
     expect(before).toBeGreaterThanOrEqual(1)
     const people = db.prepare('SELECT count(*) AS n FROM users').get()
     const passwords = db.prepare('SELECT count(*) AS n FROM credentials').get()
 
+    // The restored host's clock runs an hour fast when the operator retires the codes.
+    time += 60 * 60 * 1000
     expect(auth.expireSetupCodes()).toBe(before)
-    expect(outstanding()).toBe(0)
+    expect(unused()).toBe(0)
+    expect(codeRow(old.userId)).toBeUndefined()
     await expect(setUp(waiting, old.code)).rejects.toMatchObject(invalid)
+    // The clock is then corrected to before that moment. A retired code stays retired.
+    time = NOW + 59 * 60 * 1000
+    await expect(setUp(waiting, old.code, newPassword, 'client-d')).rejects.toMatchObject(invalid)
     expect(credentials(old.userId)).toBe(0)
     // Nothing else moved: a used code, the accounts, their passwords.
     expect(codeRow(spent.userId)).toEqual(usedRow)
@@ -702,6 +704,30 @@ describe('invite and setup code', () => {
       { status: 'fulfilled', value: { userId: aliceId } },
       { status: 'fulfilled', value: { userId: bobId } },
     ])
+  })
+
+  it('rolls back the password, the code and the audit when the session cannot be issued, and the code still works', async () => {
+    const login = fresh()
+    const { userId, code } = invite(login)
+    const before = codeRow(userId)
+    db.exec(`
+      CREATE TEMP TRIGGER reject_session BEFORE INSERT ON sessions
+      BEGIN SELECT RAISE(ABORT, 'test session insertion failure'); END;
+    `)
+    try {
+      await expect(setUp(login, code)).rejects.toThrow('test session insertion failure')
+    } finally {
+      db.exec('DROP TRIGGER reject_session')
+    }
+    expect(credentials(userId)).toBe(0)
+    expect(codeRow(userId)).toEqual(before)
+    expect(db.prepare("SELECT kind FROM audit_events WHERE kind = 'account.setup'").all()).toEqual(
+      [],
+    )
+    await expect(signIn(login, newPassword)).rejects.toMatchObject(invalid)
+    // The same code is still good, and the password job was released.
+    await expect(setUp(login, code, newPassword, 'client-c')).resolves.toMatchObject({ userId })
+    expect(credentials(userId)).toBe(1)
   })
 
   it('two setups racing with one code: one succeeds, one is refused, one password is stored', async () => {
