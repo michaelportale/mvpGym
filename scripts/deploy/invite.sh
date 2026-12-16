@@ -67,7 +67,7 @@ DB=$("$WRAPPER" -p 'process.env.DATABASE_PATH ?? "./data/app.db"')
 if [[ $DB != /* ]]; then
   [[ -n $WD ]] ||
     stop "the server's database path ($DB) is relative and the agent has no WorkingDirectory; not guessing which database"
-  DB="$WD/$DB"
+  DB="$WD/${DB#./}"
 fi
 print -u2 -r -- "invite: database $DB"
 DATABASE_PATH=$DB "$WRAPPER" "$RELEASE/server/src/invite.ts" "$@"
