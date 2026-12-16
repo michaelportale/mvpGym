@@ -48,7 +48,8 @@ function standIn() {
   )
   const nightly = join(host.gymNext, 'backups/nightly')
   mkdirSync(nightly, { recursive: true })
-  function backup() {
+  /** `deploying`: as deploy-server.sh runs it, naming the wrapper of the release coming in. */
+  function backup(deploying?: { incomingWrapper: string }) {
     const run = spawnSync('zsh', [join(REPO, 'scripts/deploy/nightly-backup.sh')], {
       encoding: 'utf8',
       timeout: 60_000,
@@ -60,6 +61,7 @@ function standIn() {
         BACKUP_NOTIFY: '/usr/bin/true',
         // A DATABASE_PATH in the job's own environment is not the server's.
         DATABASE_PATH: join(host.dir, 'job-environment.db'),
+        ...(deploying ? { INCOMING_WRAPPER: deploying.incomingWrapper } : {}),
       },
     })
     const snapshots = existsSync(nightly)
@@ -129,6 +131,83 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/nightly-backup.sh against a stan
     host.writePlist({ program: process.execPath, env: { DATABASE_PATH: moved } })
     host.writeSecrets(`DATABASE_PATH='${fixed}'\n`)
     expect(backup()).toMatchObject({ status: 0, backedUp: ['moved'] })
+  })
+
+  // A deploy switches the agent to the incoming release's wrapper. The first time, that wrapper
+  // starts loading secrets.env for a server that never read it before.
+  const incoming = { incomingWrapper: join(REPO, 'scripts/deploy/run-server.sh') }
+
+  it('for a deploy, refuses when the incoming release would start on another database than the one in use', () => {
+    const { host, fixed, moved, backup } = standIn()
+    host.writePlist({ program: process.execPath, env: { DATABASE_PATH: moved } })
+    host.writeSecrets(`DATABASE_PATH='${fixed}'\n`)
+    const run = backup(incoming)
+    // Backing up `moved` and then migrating `fixed` would leave no copy of what was migrated.
+    expect(run.output).toContain('FAILED: ')
+    expect(run.output).toContain(moved)
+    expect(run.output).toContain(fixed)
+    expect(run).toMatchObject({ status: 1, backedUp: [], cloud: [], confirmed: false })
+    // The nightly run on the same host is not a deploy: it backs up what the server uses now.
+    expect(backup()).toMatchObject({ status: 0, backedUp: ['moved'] })
+  })
+
+  it('for a deploy, goes ahead when the incoming release opens the same file, however it is named', () => {
+    const agents: ((at: ReturnType<typeof standIn>) => void)[] = [
+      // First switch to the wrapper, no secrets.env: nothing changes.
+      ({ host, moved }) =>
+        host.writePlist({ program: process.execPath, env: { DATABASE_PATH: moved } }),
+      // First switch, and secrets.env names the same file through a symlink.
+      ({ host, moved }) => {
+        host.writePlist({ program: process.execPath, env: { DATABASE_PATH: moved } })
+        symlinkSync(moved, join(host.dir, 'link.db'))
+        host.writeSecrets(`DATABASE_PATH='${join(host.dir, 'link.db')}'\n`)
+      },
+      // The wrapper is already in place, and secrets.env moves the database for old and new.
+      ({ host, fixed, moved }) => {
+        host.writePlist({ env: { DATABASE_PATH: fixed } })
+        host.writeSecrets(`DATABASE_PATH='${moved}'\n`)
+      },
+    ]
+    for (const [index, arrange] of agents.entries()) {
+      const at = standIn()
+      arrange(at)
+      expect(at.backup(incoming), String(index)).toMatchObject({ status: 0, backedUp: ['moved'] })
+    }
+  })
+
+  it("for a deploy, refuses when the incoming release's database cannot be verified", () => {
+    const refusals: [string, (at: ReturnType<typeof standIn>) => { incomingWrapper: string }][] = [
+      [
+        'secrets.env the incoming wrapper refuses',
+        ({ host, moved }) => {
+          host.writePlist({ program: process.execPath, env: { DATABASE_PATH: moved } })
+          host.writeSecrets(`DATABASE_PATH='${moved}'\n`, 0o644)
+          return incoming
+        },
+      ],
+      [
+        'secrets.env naming a file that is not there',
+        ({ host, moved }) => {
+          host.writePlist({ program: process.execPath, env: { DATABASE_PATH: moved } })
+          host.writeSecrets(`DATABASE_PATH='${join(host.dir, 'typo.db')}'\n`)
+          return incoming
+        },
+      ],
+      [
+        'a release without the wrapper',
+        ({ host, moved }) => {
+          host.writePlist({ program: process.execPath, env: { DATABASE_PATH: moved } })
+          return { incomingWrapper: join(host.dir, 'no-such-release/run-server.sh') }
+        },
+      ],
+    ]
+    for (const [what, arrange] of refusals) {
+      const at = standIn()
+      const run = at.backup(arrange(at))
+      expect(run.output, what).toContain('FAILED: ')
+      expect(run, what).toMatchObject({ status: 1, backedUp: [], cloud: [], confirmed: false })
+      expect(existsSync(join(at.host.dir, 'typo.db')), what).toBe(false)
+    }
   })
 
   it('fails, and takes no snapshot, when the database the server uses cannot be established', () => {

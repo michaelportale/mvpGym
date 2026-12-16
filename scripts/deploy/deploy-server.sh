@@ -83,7 +83,9 @@ fi
 # The nightly job runs this release's backup script from now on (bin/ is outside releases so the
 # launchd job keeps a stable path).
 install -m 700 "$G/releases/$SHA/scripts/deploy/nightly-backup.sh" "$G/bin/nightly-backup.sh"
-out=$(zsh "$G/bin/nightly-backup.sh") || { print -r -- "$out"; say "backup failed: not deploying"; exit 1; }
+# INCOMING_WRAPPER: the backup also checks that this release's wrapper will open the database
+# just backed up (it loads secrets.env, which a server started by Node itself never read).
+out=$(INCOMING_WRAPPER="$WRAPPER" zsh "$G/bin/nightly-backup.sh") || { print -r -- "$out"; say "backup failed: not deploying"; exit 1; }
 say "${out%%$'\n'*}"
 
 # Point the agent at this release's wrapper and main.ts. The first time, Node moves from the

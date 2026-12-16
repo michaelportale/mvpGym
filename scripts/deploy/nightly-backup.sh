@@ -13,6 +13,12 @@
 # with after loading secrets.env; ./data/app.db when none is set; a relative path against the
 # agent's WorkingDirectory. If that cannot be established the backup fails; it never falls back
 # to a fixed file. The first output line names the snapshot and the database it came from.
+#
+# A deploy also sets INCOMING_WRAPPER to the run-server.sh of the release it is about to start.
+# The backup then goes ahead only if that wrapper, started as the deploy will leave the agent,
+# opens the same file as the server does now. Otherwise the deploy would back up one database
+# and migrate another: the first switch from Node to the wrapper starts loading secrets.env,
+# which can name a different one. The nightly run sets nothing and is not affected.
 set -u
 G="$HOME/Library/Application Support/gym-next"
 NODE="$G/node/v24.22.1/bin/node"
@@ -62,6 +68,23 @@ if [[ $DB != /* ]]; then
   [[ -n $WD ]] ||
     fail "the server's database path ($DB) is relative and the agent has no WorkingDirectory"
   DB="$WD/${DB#./}"
+fi
+
+if [[ -n ${INCOMING_WRAPPER-} ]]; then
+  # What the deploy is about to do to the agent: the same DATABASE_PATH and WorkingDirectory,
+  # the incoming wrapper in the program slot, and (the first time) today's program as its Node.
+  [[ $PROGRAM == */scripts/deploy/run-server.sh ]] || export GYM_NEXT_NODE=$PROGRAM
+  NEXT=$(cd "${WD:-/}" && "$INCOMING_WRAPPER" -p 'process.env.DATABASE_PATH ?? "./data/app.db"') ||
+    fail "cannot tell which database the incoming release would use: its run-server.sh did not start (secrets.env?)"
+  [[ -n $NEXT ]] || fail "the incoming release would start with an empty DATABASE_PATH"
+  if [[ $NEXT != /* ]]; then
+    [[ -n $WD ]] ||
+      fail "the incoming release's database path ($NEXT) is relative and the agent has no WorkingDirectory"
+    NEXT="$WD/${NEXT#./}"
+  fi
+  # -ef: the same file on disk, whatever the two paths look like.
+  [[ -f $NEXT && $NEXT -ef $DB ]] ||
+    fail "the incoming release would open $NEXT, but the server is using $DB (secrets.env?). Not backing up one database for a deploy that would migrate another"
 fi
 
 out=$(DATABASE_PATH="$DB" BACKUP_DIR="$LOCAL" BACKUP_KEEP=$KEEP "$NODE" scripts/backup.ts 2>&1) || fail "snapshot: $out"
