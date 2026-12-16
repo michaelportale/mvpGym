@@ -45,7 +45,7 @@ export function createSessionTokens(
   keychain: {
     get(): string | null
     set(value: string | null): void
-    saved?(): Promise<boolean>
+    prepare?(value: string): Promise<boolean>
   },
   currentUrl: () => string,
   legacyUrl: string,
@@ -66,7 +66,9 @@ export function createSessionTokens(
         token === null ? null : encodeSession({ token, origin: origin ?? originOf(currentUrl()) }),
       )
     },
-    // A keychain that cannot say (tests) is taken at its word.
-    saved: () => keychain.saved?.() ?? Promise.resolve(true),
+    // The same text `set` writes, so publishing a prepared session writes nothing more. A
+    // keychain that cannot save ahead (tests) is taken to save at once.
+    prepareSession: (token, origin) =>
+      keychain.prepare?.(encodeSession({ token, origin })) ?? Promise.resolve(true),
   }
 }

@@ -41,34 +41,124 @@ describe('secure value (the keychain session token)', () => {
     expect(items.get(KEY)).toBe('new')
   })
 
-  it('saved tells whether the keychain really holds the latest value, once its writes have settled', async () => {
+  /** A keychain that counts its writes, can refuse them, and can hold one until released. */
+  function slowKeychain(start: string | null) {
     const items = new Map<string, string>()
-    let failing = false
+    if (start !== null) items.set(KEY, start)
+    const control = { failing: false, writes: 0, hold: null as Promise<void> | null }
     const keychain: Keychain = {
       getItem: (key) => items.get(key) ?? null,
       async setItemAsync(key, value) {
-        if (failing) throw new Error('keychain unavailable')
+        control.writes += 1
+        await control.hold
+        if (control.failing) throw new Error('keychain unavailable')
         items.set(key, value)
       },
       async deleteItemAsync(key) {
+        control.writes += 1
+        if (control.failing) throw new Error('keychain unavailable')
         items.delete(key)
       },
     }
+    return { keychain, items, control }
+  }
+
+  it('prepare saves a value without handing it out; set then publishes it with nothing left to write', async () => {
+    const { keychain, items, control } = slowKeychain(null)
+    const pending = flag()
+    const value = createSecureValue(KEY, keychain, pending)
+    let release = () => {}
+    control.hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const prepared = value.prepare('fresh')
+    await settle()
+    expect(value.get()).toBeNull() // not readable while the keychain write is still out
+    release()
+    expect(await prepared).toBe(true)
+    expect(items.get(KEY)).toBe('fresh')
+    expect(value.get()).toBeNull() // and not until the caller publishes it
+    value.set('fresh')
+    expect(value.get()).toBe('fresh')
+    await settle()
+    expect(control.writes).toBe(1)
+    expect(createSecureValue(KEY, keychain, pending).get()).toBe('fresh')
+  })
+
+  it('prepare answers false when the keychain refuses, and the value in use is untouched', async () => {
+    const { keychain, items, control } = slowKeychain('current')
     const value = createSecureValue(KEY, keychain, flag())
-    expect(await value.saved()).toBe(true) // nothing asked for, nothing to save
-    value.set('first')
-    expect(await value.saved()).toBe(true)
-    expect(items.get(KEY)).toBe('first')
-    failing = true
-    value.set('second')
-    expect(value.get()).toBe('second') // in memory at once, as before
-    expect(await value.saved()).toBe(false)
-    expect(items.get(KEY)).toBe('first')
-    // The next write stores the latest value, and saved says so.
-    failing = false
-    value.set('third')
-    expect(await value.saved()).toBe(true)
-    expect(items.get(KEY)).toBe('third')
+    control.failing = true
+    expect(await value.prepare('fresh')).toBe(false)
+    expect(value.get()).toBe('current')
+    control.failing = false
+    await settle()
+    expect(items.get(KEY)).toBe('current')
+    expect(await value.prepare('fresh')).toBe(true)
+  })
+
+  it('prepare is not done while an earlier delete is still pending and that record cannot be cleared', async () => {
+    // A sign-out's delete was recorded and never confirmed. The next launch wipes whatever the
+    // keychain holds for as long as that record stands, so a value saved under it is not saved.
+    const { keychain, items } = slowKeychain('old')
+    let on = true
+    let refusing = true
+    const pending = {
+      get: () => on,
+      set: (next: boolean) => {
+        if (refusing) throw new Error('database is locked')
+        on = next
+      },
+    }
+    const value = createSecureValue(KEY, keychain, pending)
+    expect(await value.prepare('fresh')).toBe(false)
+    expect(value.get()).toBeNull()
+    await settle()
+    const relaunched = createSecureValue(KEY, keychain, pending)
+    expect(relaunched.get()).toBeNull() // what the caller was told is what a launch finds
+    // Once the record can be cleared, a prepared value is there at the next launch.
+    refusing = false
+    expect(await relaunched.prepare('fresh')).toBe(true)
+    expect(on).toBe(false)
+    relaunched.set('fresh')
+    await settle()
+    expect(items.get(KEY)).toBe('fresh')
+    expect(createSecureValue(KEY, keychain, pending).get()).toBe('fresh')
+  })
+
+  it('a prepare overtaken by a sign-out answers false, and the sign-out stands', async () => {
+    const { keychain, items, control } = slowKeychain('current')
+    const pending = flag()
+    const value = createSecureValue(KEY, keychain, pending)
+    let release = () => {}
+    control.hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const prepared = value.prepare('fresh')
+    await settle()
+    value.set(null)
+    release()
+    expect(await prepared).toBe(false)
+    await settle()
+    expect(value.get()).toBeNull()
+    expect(items.has(KEY)).toBe(false)
+    expect(pending.get()).toBe(false)
+    expect(createSecureValue(KEY, keychain, pending).get()).toBeNull()
+  })
+
+  it('a sign-out still deletes from the keychain when its pending record cannot be written', async () => {
+    const { keychain, items } = slowKeychain('token')
+    const pending = {
+      get: () => false,
+      set: () => {
+        throw new Error('database is locked')
+      },
+    }
+    const value = createSecureValue(KEY, keychain, pending)
+    expect(() => value.set(null)).toThrow('database is locked')
+    expect(value.get()).toBeNull()
+    await settle()
+    expect(items.has(KEY)).toBe(false)
   })
 
   it('a sign-out whose keychain delete fails stays signed out at the next launch', async () => {

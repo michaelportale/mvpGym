@@ -15,11 +15,13 @@ export interface SecureValue {
   get(): string | null
   set(value: string | null): void
   /**
-   * Resolves once the writes asked for so far have settled: whether the keychain holds the
-   * latest value. `get` answers from memory at once, so it cannot tell a value that will be
-   * there at the next launch from one whose write failed.
+   * Saves `next` in the keychain without making it the value `get` answers with. True once the
+   * keychain holds it and nothing recorded on this phone would remove it at the next launch;
+   * the caller then publishes it with `set(next)`, which has nothing left to write. False when
+   * that could not be confirmed, or a `set` overtook it: `get` answers as before, and the
+   * keychain is put back to match.
    */
-  saved(): Promise<boolean>
+  prepare(next: string): Promise<boolean>
 }
 
 /**
@@ -36,16 +38,28 @@ export function createSecureValue(
   pendingDelete: PendingDelete,
 ): SecureValue {
   let value: string | null = null
-  /** What the keychain is known to hold; undefined while a write has failed or not yet run. */
+  /**
+   * What the keychain is known to hold with no pending delete left to remove it at the next
+   * launch; undefined while a write is out, has failed, or its pending delete is not cleared.
+   */
   let stored: string | null | undefined
   let writes: Promise<void> = Promise.resolve()
+  /** Counts calls to `set`, so a write can tell that one happened while it was out. */
+  let sets = 0
+  const write = (target: string | null) => {
+    stored = undefined
+    return target === null ? keychain.deleteItemAsync(key) : keychain.setItemAsync(key, target)
+  }
+  /** The keychain holds `target`. It counts as stored only once no pending delete remains. */
+  const confirm = (target: string | null) => {
+    if (pendingDelete.get()) pendingDelete.set(false)
+    stored = target
+  }
   const persist = async () => {
     const target = value
-    stored = undefined
-    if (target === null) await keychain.deleteItemAsync(key)
-    else await keychain.setItemAsync(key, target)
-    stored = target
-    if (value === target && pendingDelete.get()) pendingDelete.set(false)
+    await write(target)
+    // A set made meanwhile has queued its own write, which decides.
+    if (value === target) confirm(target)
   }
   const enqueue = () => {
     writes = writes.then(persist).catch(() => {}) // a failed write is retried by the next set
@@ -59,9 +73,38 @@ export function createSecureValue(
     get: () => value,
     set(next) {
       value = next
-      if (next === null) pendingDelete.set(true)
-      enqueue()
+      sets += 1
+      // Prepared and confirmed already: publishing it is this assignment and nothing else.
+      if (next !== null && stored === next) return
+      try {
+        if (next === null) pendingDelete.set(true)
+      } finally {
+        enqueue() // the keychain delete is still tried when recording it failed
+      }
     },
-    saved: () => writes.then(() => stored === value),
+    prepare(next) {
+      const done = writes.then(async () => {
+        const before = sets
+        try {
+          await write(next)
+          // A set made meanwhile has queued its own write, which decides.
+          if (sets !== before) return false
+          confirm(next)
+          return true
+        } catch {
+          // The keychain may hold `next` all the same. Put it back to the value in use; when
+          // that is "nothing", record the delete first so a launch repeats it if it fails.
+          try {
+            if (value === null) pendingDelete.set(true)
+          } catch {
+            // The record could not be written; the delete below is still tried.
+          }
+          enqueue()
+          return false
+        }
+      })
+      writes = done.then(() => {})
+      return done
+    },
   }
 }
