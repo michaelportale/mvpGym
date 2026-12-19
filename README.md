@@ -104,6 +104,28 @@ user can enroll a discoverable passkey. Enrollment and login each use an options
 followed by a verification endpoint. See the generated contract for their paths. Choose a stable
 domain before enrolling production devices because passkeys are tied to the relying-party ID.
 
+## Restore drill
+
+Once a month, and after rotating the backup key, prove that the encrypted iCloud backups can
+be restored. On a Mac that syncs the iCloud backups folder, copy the `AGE-SECRET-KEY-` line
+from your password manager, then type (do not paste, or the paste replaces the key):
+
+```sh
+scripts/deploy/restore-drill.sh
+```
+
+It decrypts the newest `gym-next-*.db.age` (or the file you name) and runs
+`scripts/restore-check.ts` on it. The key is never printed or written to disk, and the
+clipboard and the decrypted copy are cleared however it ends. Good output is exactly:
+
+```text
+  "integrity": "ok",
+  "schemaVersion": 11,
+```
+
+with the server's current schema version. Anything else, or `decrypt failed`, means the
+backups cannot be restored with that key: fix it before you need them.
+
 ## Ownership
 
 Copyright © 2026 Michael Portale. The application source is private and proprietary.
