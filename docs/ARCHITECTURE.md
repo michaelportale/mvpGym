@@ -1058,3 +1058,29 @@ temporary keychain in the job. Until fixed, upload locally with `build-testfligh
 - `npm install`, then `npm run check` (typecheck, Biome lint, Vitest). Node 24 is pinned in `.nvmrc`.
 - Run the server: `PORT=3000 DATABASE_PATH=./data/app.db npm start -w server`.
 - `npm run catalogue` regenerates `core/src/catalogue.json` from the pinned upstream data (SHA-256 verified); never edit it by hand.
+
+## Agent tooling
+
+Shared Claude Code settings live in `.claude/settings.json` and apply to every agent session in
+this repo; personal overrides go in the git-ignored `.claude/settings.local.json`.
+
+- **Format on edit.** `PostToolUse` on Edit, Write and MultiEdit runs `.claude/hooks/format.sh`:
+  Biome formats the one edited file if it is `.ts`, `.tsx`, `.js` or `.json` inside the repo. It
+  never blocks an edit.
+- **Checks on stop.** `Stop` runs `.claude/hooks/stop-checks.sh` on the uncommitted changes
+  (`git diff HEAD` plus untracked files). It typechecks each touched part (`core`, `server`,
+  `scripts`, `mcp`, `app`; a `core` change typechecks every part, since all of them import it)
+  and runs `vitest related` on the changed files, with four workers at the root. A failure prints
+  the last 40 lines and exits 2, which sends the agent back to fix it. It skips when
+  `stop_hook_active` is set and when a tool is not installed. Measured on 2026-12-19: about 1s
+  for a server edit, 5s for an app edit, 28s for a `core` edit (the worst case, 67 related test
+  files). The full suite stays in `npm run check` and CI.
+- **Impeccable.** The design detector runs on `SessionStart`, after Edit and Write, and as a deep
+  pass on `Stop` after the checks pass (chained in one command, because hooks for one event
+  otherwise run in parallel). Each entry does nothing when the skill is not installed.
+- **Permissions.** Allowed without a prompt: the check, typecheck, test and Biome commands, git
+  status, diff, log, add, commit, `switch -c` and non-force push, and `gh pr` create, view,
+  checks and squash merge. Denied: reading `.env*`, `.deploy.env`, `*.db` (health data), `*.p8`
+  and `.work/ops/`; `git add -f`; force pushes; the deploy scripts, SSH, launchd and Tailscale;
+  `gh workflow run` and `gh secret`; anything that names `/v1/tokens`, an agent token variable or
+  the host's data folders.

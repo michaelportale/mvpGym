@@ -18,7 +18,8 @@ These apply to every agent, local or cloud. Keep this file under 40 lines; it is
 
 ## This project
 
-- Build/test: `npm install`, then `npm run check` (typecheck + lint + test; Node 24 per `.nvmrc`). Single test: `npx vitest run core/src/units.test.ts`. Format: `npm run format` (Biome).
+- Build/test: `npm install`, then `npm run check` (typecheck + lint + test; Node 24 per `.nvmrc`). Single test: `npx vitest run core/src/units.test.ts`. Format: `npm run format` (Biome). App: `npm --prefix app run check`.
+- Hooks (`.claude/settings.json`): Biome formats each edited file; on stop, `.claude/hooks/stop-checks.sh` typechecks the touched parts and runs `vitest related`. Exit 2 means fix it before you stop. Run `npm run check` before a PR.
 - Layout: `core/` pure domain logic (no I/O, no `node:*`, export via `core/src/index.ts`, sibling `*.test.ts`); `server/` node:http + node:sqlite API; `scripts/` tooling; `mcp/` stdio MCP server over the HTTP API (never imports `node:sqlite`/`node:fs`). `app/` standalone Expo app (`cd app && npm run check`). Design: `docs/ARCHITECTURE.md`.
 - Client kernel in `core/`: `createSyncEngine` (`sync-engine.ts`), `replica.ts`, `store-rules.ts`; `planSession` (`session-plan.ts`), `checkSet` (`plausibility.ts`). Check before adding new sync/planning code.
 - All writes go through one validated `defineMutation` definition shared by app, OpenAPI and MCP. Never hand-edit `core/src/catalogue.json` (use `npm run catalogue`).
