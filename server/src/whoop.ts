@@ -23,8 +23,14 @@ const WHOOP_ENV = [
   'WHOOP_CLIENT_ID',
   'WHOOP_CLIENT_SECRET',
   'WHOOP_REDIRECT_URI',
-  'GYM_NEXT_VAULT_KEY',
+  'MVPGYM_VAULT_KEY',
 ] as const
+/** The vault key's name before the mvpGym rename; still read so a host not yet migrated keeps WHOOP on. */
+const LEGACY_VAULT_KEY = 'GYM_NEXT_VAULT_KEY'
+
+function whoopEnv(env: Record<string, string | undefined>, name: (typeof WHOOP_ENV)[number]) {
+  return name === 'MVPGYM_VAULT_KEY' ? env[name] || env[LEGACY_VAULT_KEY] : env[name]
+}
 
 const STATE_MS = 10 * 60 * 1000
 const STATES_PER_USER = 5
@@ -65,10 +71,10 @@ export interface WhoopOptions {
 /** 32 random bytes as standard base64 (what `openssl rand -base64 32` prints). */
 export function parseVaultKey(value: string): Buffer {
   if (!/^[A-Za-z0-9+/]{43}=$/.test(value)) {
-    throw new RangeError('GYM_NEXT_VAULT_KEY must be 32 bytes, base64')
+    throw new RangeError('MVPGYM_VAULT_KEY must be 32 bytes, base64')
   }
   const key = Buffer.from(value, 'base64')
-  if (key.length !== 32) throw new RangeError('GYM_NEXT_VAULT_KEY must be 32 bytes, base64')
+  if (key.length !== 32) throw new RangeError('MVPGYM_VAULT_KEY must be 32 bytes, base64')
   return key
 }
 
@@ -99,7 +105,7 @@ export function whoopConfigFrom(env: Record<string, string | undefined>): {
   config: WhoopConfig | null
   missing: string[]
 } {
-  const missing = WHOOP_ENV.filter((name) => !env[name])
+  const missing = WHOOP_ENV.filter((name) => !whoopEnv(env, name))
   if (missing.length > 0) return { config: null, missing }
   const redirectUri = String(env.WHOOP_REDIRECT_URI)
   let url: URL
@@ -124,7 +130,7 @@ export function whoopConfigFrom(env: Record<string, string | undefined>): {
       clientId: String(env.WHOOP_CLIENT_ID),
       clientSecret: String(env.WHOOP_CLIENT_SECRET),
       redirectUri,
-      vaultKey: parseVaultKey(String(env.GYM_NEXT_VAULT_KEY)),
+      vaultKey: parseVaultKey(String(whoopEnv(env, 'MVPGYM_VAULT_KEY'))),
       allowedLogins: parseAllowedLogins(env.WHOOP_ALLOWED_LOGINS),
     },
     missing: [],
@@ -141,7 +147,8 @@ export function takeWhoopConfig(env: Record<string, string | undefined>) {
     return whoopConfigFrom(env)
   } finally {
     delete env.WHOOP_CLIENT_SECRET
-    delete env.GYM_NEXT_VAULT_KEY
+    delete env.MVPGYM_VAULT_KEY
+    delete env[LEGACY_VAULT_KEY]
   }
 }
 

@@ -1,4 +1,4 @@
-// stdio entry point: GYM_NEXT_URL=... GYM_NEXT_TOKEN=... node mcp/src/main.ts
+// stdio entry point: MVPGYM_URL=... MVPGYM_TOKEN=... node mcp/src/main.ts
 // stdout carries only MCP protocol messages; every diagnostic goes to stderr. The token is never
 // written anywhere.
 
@@ -9,10 +9,19 @@ const log = (line: string) => {
   process.stderr.write(`mvpgym-mcp: ${line}\n`)
 }
 
-const baseUrl = process.env.GYM_NEXT_URL
-const token = process.env.GYM_NEXT_TOKEN
+/** The new name, or the name from before the mvpGym rename so existing client configs keep working. */
+function setting(name: 'URL' | 'TOKEN') {
+  const current = process.env[`MVPGYM_${name}`]
+  if (current) return current
+  const legacy = process.env[`GYM_NEXT_${name}`]
+  if (legacy) log(`GYM_NEXT_${name} is deprecated: rename it to MVPGYM_${name}`)
+  return legacy
+}
+
+const baseUrl = setting('URL')
+const token = setting('TOKEN')
 if (!baseUrl || !token) {
-  log('set GYM_NEXT_URL (the server base URL) and GYM_NEXT_TOKEN (an agent token)')
+  log('set MVPGYM_URL (the server base URL) and MVPGYM_TOKEN (an agent token)')
   process.exit(2)
 }
 
