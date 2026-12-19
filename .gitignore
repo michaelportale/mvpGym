@@ -12,6 +12,8 @@ exercise-stills/
 docs/*
 !docs/ARCHITECTURE.md
 !docs/CHANGELOG.md
+!docs/OPERATIONS.md
+!docs/screenshots/
 !docs/plans/
 !docs/adr/
 
@@ -24,3 +26,18 @@ app/dist/
 
 # Local deploy settings (host, server address, team): never committed
 .deploy.env
+
+# Agent scrap and tool state (guard.sh blocks committing these). Impeccable's shared config
+# stays committable; its runtime cache does not.
+.work/
+.superpowers/
+.impeccable/*
+!.impeccable/config.json
+!.impeccable/design.json
+!.impeccable/surfaces/
+!.impeccable/live/
+.impeccable/live/*
+!.impeccable/live/config.json
+!.impeccable/critique/
+.impeccable/critique/*
+!.impeccable/critique/ignore.md
