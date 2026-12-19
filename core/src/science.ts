@@ -265,11 +265,11 @@ export const REGISTER: Register = {
   },
   'rest-defaults': {
     claim:
-      'Rest defaults to 90 seconds, rest-pause bursts rest 15 seconds, and the adjust buttons move rest by 15 seconds.',
+      'Rest defaults to 120 seconds, rest-pause bursts rest 15 seconds, and the adjust buttons move rest by 15 seconds.',
     reason: 'A middle-of-the-road rest suits most sets when your program sets none.',
     ...convention,
     inference: 'These defaults are conventions you can change.',
-    values: { restSeconds: 90, burstRestSeconds: 15, adjustSeconds: 15 },
+    values: { restSeconds: 120, burstRestSeconds: 15, adjustSeconds: 15 },
   },
   'load-increments': {
     claim:
