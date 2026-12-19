@@ -12,6 +12,8 @@ exercise-stills/
 docs/*
 !docs/ARCHITECTURE.md
 !docs/CHANGELOG.md
+!docs/plans/
+!docs/adr/
 
 # Expo app: generated native projects and local state
 app/node_modules/
