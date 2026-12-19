@@ -15,7 +15,7 @@ describe('server', () => {
   let base: string
 
   beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'gym-next-'))
+    dir = mkdtempSync(join(tmpdir(), 'mvpgym-'))
     db = openDatabase(join(dir, 'app.db'))
     server = createApp({ db, version: '1.2.3' })
     await new Promise<void>((resolve) => server.listen(0, resolve))

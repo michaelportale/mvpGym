@@ -16,7 +16,7 @@ let db: DatabaseSync
 let userId: string
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'gym-next-restore-'))
+  dir = mkdtempSync(join(tmpdir(), 'mvpgym-restore-'))
   dbPath = join(dir, 'app.db')
   db = openDatabase(dbPath)
   ;({ userId } = await createAuth(db).provision({
