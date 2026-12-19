@@ -10,6 +10,9 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 const hook = resolve(import.meta.dirname, '../.claude/hooks/stop-checks.sh')
 const broken = 'expect(120).toBe(90)\n'
 
+// Inherited GIT_DIR or GIT_INDEX_FILE (when run from a git hook) would point git at the real repo.
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
+
 let dir: string
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'mvpgym-stop-checks-'))
@@ -38,6 +41,8 @@ function git(...args: string[]) {
       '-c',
       'core.hooksPath=/dev/null',
       '-c',
+      'commit.gpgsign=false',
+      '-c',
       'user.name=Test',
       '-c',
       'user.email=test@example.com',
@@ -46,6 +51,7 @@ function git(...args: string[]) {
     {
       cwd: dir,
       encoding: 'utf8',
+      env,
     },
   )
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
@@ -57,7 +63,7 @@ function runHook(stopHookActive = false) {
     cwd: dir,
     input: JSON.stringify({ stop_hook_active: stopHookActive }),
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+    env: { ...env, CLAUDE_PROJECT_DIR: dir },
   })
 }
 
