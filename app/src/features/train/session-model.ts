@@ -714,7 +714,7 @@ export function plateLineFor(
 /**
  * S4: the rest that logging `setId` starts, or null (a warm-up, or a superset round not yet
  * closed). Its length is the block's routine item rest (the longest in its superset), else the
- * settings default, else the register's 90 s.
+ * settings default, else the register's 120 s.
  */
 export function restAfterLog(
   view: RowReader,

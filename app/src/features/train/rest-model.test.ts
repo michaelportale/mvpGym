@@ -60,7 +60,7 @@ describe('rest timer in the session (S4)', () => {
     })
   })
 
-  it('an item rest of null uses the rest default from synced settings (D4), else 90 s', () => {
+  it('an item rest of null uses the rest default from synced settings (D4), else 120 s', () => {
     let s: Session = onDb()
     const { routineId } = routine(s.engine, [{ exerciseId: SQUAT, restSeconds: null }])
     s = withSettings(s, { restSeconds: 150 })
