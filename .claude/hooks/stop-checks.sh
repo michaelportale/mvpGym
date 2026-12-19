@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Stop: typecheck the parts this branch's uncommitted changes touch and run the tests related to
+# the changed files. Exit 2 (with the failure on stderr) sends Claude back to fix it; a missing
+# tool never blocks. The full suite stays in `npm run check` and CI.
+set -u
+
+root=${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}
+command -v jq >/dev/null 2>&1 || { echo "stop checks skipped: install jq (brew install jq)" >&2; exit 0; }
+
+input=$(cat)
+[ "$(printf '%s' "$input" | jq -r '.stop_hook_active // false' 2>/dev/null)" = "true" ] && exit 0
+
+cd "$root" || exit 0
+command -v git >/dev/null 2>&1 || exit 0
+bin="$root/node_modules/.bin"
+[ -x "$bin/tsc" ] && [ -x "$bin/vitest" ] || { echo "stop checks skipped: run npm install in the repo root" >&2; exit 0; }
+
+# Changed code files that still exist: tracked changes against HEAD plus untracked files.
+changed=$( { git diff --name-only HEAD 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null; } |
+  grep -E '\.(ts|tsx|js)$' | grep -v '/node_modules/' | sort -u |
+  while read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
+[ -n "$changed" ] || exit 0
+
+root_parts=""   # tsc projects at the root: core server scripts mcp
+root_files=""   # files for the root vitest
+app_files=""    # files for the app's vitest, relative to app/
+app_tsc=0
+add_part() { case " $root_parts " in *" $1 "*) ;; *) root_parts="$root_parts $1" ;; esac; }
+while read -r f; do
+  case "$f" in
+    core/*)
+      # Every other part imports core, so its types must still hold there.
+      add_part core; add_part server; add_part scripts; add_part mcp; app_tsc=1
+      root_files="$root_files $f" ;;
+    server/*) add_part server; root_files="$root_files $f" ;;
+    mcp/*) add_part mcp; root_files="$root_files $f" ;;
+    scripts/*) add_part scripts; root_files="$root_files $f" ;;
+    app/*) app_tsc=1; app_files="$app_files ${f#app/}" ;;
+  esac
+done <<EOF
+$changed
+EOF
+
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+summary=""
+now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
+elapsed() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
+step() { # step <label> <dir> <command...>
+  local label=$1 dir=$2 start end
+  shift 2
+  start=$(now)
+  if (cd "$dir" && "$@") >"$log" 2>&1; then
+    end=$(now); summary="$summary $label $(elapsed "$start" "$end")s;"
+  else
+    end=$(now)
+    {
+      echo "Stop check failed: $label ($(elapsed "$start" "$end")s). Last 40 lines:"
+      tail -n 40 "$log"
+    } >&2
+    exit 2
+  fi
+}
+
+for p in $root_parts; do step "tsc $p" "$root" "$bin/tsc" -p "$p" --noEmit; done
+if [ "$app_tsc" = 1 ]; then
+  if [ -x "$root/app/node_modules/.bin/tsc" ]; then
+    step "tsc app" "$root/app" ./node_modules/.bin/tsc --noEmit
+  else
+    echo "app typecheck skipped: run npm install in app/" >&2
+  fi
+fi
+# shellcheck disable=SC2086 # word splitting is the point: one argument per file
+[ -n "$root_files" ] && step "vitest related" "$root" "$bin/vitest" related --run --maxWorkers=4 $root_files
+if [ -n "$app_files" ]; then
+  if [ -x "$root/app/node_modules/.bin/vitest" ]; then
+    # shellcheck disable=SC2086
+    step "vitest related (app)" "$root/app" ./node_modules/.bin/vitest related --run $app_files
+  else
+    echo "app tests skipped: run npm install in app/" >&2
+  fi
+fi
+
+echo "stop checks passed:$summary" >&2
+exit 0

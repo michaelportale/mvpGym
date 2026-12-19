@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-19: Claude Code hooks and shared permissions
+
+- `.claude/settings.json` is committed: hooks, and allow and deny rules for every agent session in this repo.
+- `.claude/hooks/format.sh` (after Edit, Write, MultiEdit): Biome formats the edited `.ts`, `.tsx`, `.js` or `.json` file. Never blocks.
+- `.claude/hooks/stop-checks.sh` (Stop): typechecks the parts the uncommitted changes touch and runs `vitest related` on the changed files with four workers; a failure exits 2 with the last 40 lines. Skips on `stop_hook_active` or a missing tool. Measured: 0.8s for a server edit, 4.5s for an app edit, 27.5s for a `core` edit (worst case), 5.7s to catch a broken test.
+- Impeccable's detector is wired at project level (SessionStart, after Edit and Write, and Stop after the checks pass). It added under 0.1s in the tests above.
+- Denied to agents: reading `.env*`, `.deploy.env`, `*.db`, `*.p8` and `.work/ops/`; `git add -f`; force pushes; deploying, SSH, launchd, Tailscale, `gh workflow run`, `gh secret`, and agent token calls.
+
 ## 2026-12-18: Ready to go public
 
 - Licensed MIT (`LICENSE`). The README no longer calls the source private and proprietary.
