@@ -170,7 +170,7 @@ describe('warmupRamp, defaultStep, rest default, effort gate, plausibility and e
   })
 
   it('rest default', () => {
-    expect(restSecondsFor(null)).toBe(90)
+    expect(restSecondsFor(null)).toBe(120)
     expect(restSecondsFor(null, [], stubRegister('rest-defaults', 'restSeconds', 60))).toBe(60)
   })
 

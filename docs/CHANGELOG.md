@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-19: Rest timer defaults to 120 seconds
+
+- The `rest-defaults` register rule now sets `restSeconds: 120` (was 90). It applies when neither the item nor synced training defaults set a rest; the app's training-defaults placeholder follows. The session-length estimate (`isolationRestSeconds: 90`) is unchanged.
+
 ## 2026-12-19: Claude Code hooks and shared permissions
 
 - `.claude/settings.json` is committed: hooks, and allow and deny rules for every agent session in this repo.
