@@ -17,8 +17,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { openDatabase, schemaVersion } from '../../server/src/db.ts'
 import { REPO, skipWithoutZsh } from './stand-in-host.ts'
 
-// The drill needs the real age to prove anything; CI does not install it, so there it skips.
-const hasAge = spawnSync('age-keygen', ['--version']).status === 0
+// The drill needs the real age to prove anything. CI installs it, so there a missing age fails
+// these tests instead of skipping them unseen.
+const skipWithoutAge = spawnSync('age-keygen', ['--version']).status !== 0 && !process.env.CI
 
 const dirs: string[] = []
 afterEach(() => {
@@ -97,7 +98,7 @@ function setUp() {
   return { key, other, version, backup, drill }
 }
 
-describe.skipIf(skipWithoutZsh || !hasAge)('scripts/deploy/restore-drill.sh', () => {
+describe.skipIf(skipWithoutZsh || skipWithoutAge)('scripts/deploy/restore-drill.sh', () => {
   it('decrypts the newest backup with the key on the clipboard and prints only the two lines', () => {
     const { key, other, version, backup, drill } = setUp()
     // An older copy the backup key cannot open: picking it instead of the newest would fail.
