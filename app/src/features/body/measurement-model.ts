@@ -16,7 +16,7 @@ import {
   type RowReader,
   roundToIncrement,
   type SyncEngine,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { DayValue } from '../charts/chart-model.ts'
 import { RANGE_DAYS, type Range } from '../progress/progress-model.ts'
 import { shortDate } from '../today/adjust-model.ts'

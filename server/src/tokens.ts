@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { uuidv7 } from '@gym-next/core'
+import { uuidv7 } from '@mvpgym/core'
 import type { z } from 'zod'
 import { recordAudit } from './audit.ts'
 import { type Actor, label, requireAction, TOKEN_SCOPES } from './auth.ts'

@@ -1,4 +1,4 @@
-import { settingsRow, targetsFromRows } from '@gym-next/core'
+import { settingsRow, targetsFromRows } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { onDb as bare, newId, withSettings } from '../train/train-fixtures.ts'
 import {

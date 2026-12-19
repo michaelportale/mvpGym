@@ -13,7 +13,7 @@ import {
   proposalRow,
   settingsRow,
   stationRow,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { afterEach, expect, it } from 'vitest'
 import {
   migrate,

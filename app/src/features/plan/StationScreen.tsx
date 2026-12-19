@@ -1,4 +1,4 @@
-import { EQUIPMENT } from '@gym-next/core'
+import { EQUIPMENT } from '@mvpgym/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'

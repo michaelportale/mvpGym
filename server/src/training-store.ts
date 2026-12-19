@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { createTrainingTx, type RowBackend, type TrainingTx } from '@gym-next/core'
+import { createTrainingTx, type RowBackend, type TrainingTx } from '@mvpgym/core'
 
 /** Fields of a singleton row kept in the `users` JSON column rather than its own columns. */
 function jsonFields(row: Record<string, unknown>, own: readonly string[]): string {

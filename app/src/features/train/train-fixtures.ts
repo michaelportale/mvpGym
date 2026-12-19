@@ -7,7 +7,7 @@ import {
   type SyncEngine,
   type SyncTransport,
   uuidv7,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'
 import type { SqlDb } from '../../storage/sql-db.ts'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'

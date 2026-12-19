@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@expo/ui": "58.0.30",
-    "@gym-next/core": "file:../core",
+    "@mvpgym/core": "file:../core",
     "@kingstinct/react-native-healthkit": "16.2.0",
     "expo": "58.1.0",
     "expo-constants": "58.0.16",

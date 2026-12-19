@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { SYNCED_TABLES } from '@gym-next/core'
+import { SYNCED_TABLES } from '@mvpgym/core'
 import { schemaVersion } from '../server/src/db.ts'
 
 // Every table the sync contract carries, so a table added there is counted here automatically.

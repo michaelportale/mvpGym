@@ -1,4 +1,4 @@
-import { fromKg, type PrMetric, type RuleId, sessionOffsetMinutes } from '@gym-next/core'
+import { fromKg, type PrMetric, type RuleId, sessionOffsetMinutes } from '@mvpgym/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { durationLabel, loadWords, performanceLabel } from '../../a11y/labels.ts'

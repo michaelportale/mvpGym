@@ -1,4 +1,4 @@
-import { pyramidLabel } from '@gym-next/core'
+import { pyramidLabel } from '@mvpgym/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { movedAnnouncement, moveLabel, moveRefusedAnnouncement } from '../../a11y/labels.ts'

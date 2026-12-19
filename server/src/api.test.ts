@@ -1,6 +1,6 @@
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { pullResponseSchema, pushResponseSchema } from '@gym-next/core'
+import { pullResponseSchema, pushResponseSchema } from '@mvpgym/core'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createApp } from './app.ts'

@@ -1,4 +1,4 @@
-import type { RowReader } from '@gym-next/core'
+import type { RowReader } from '@mvpgym/core'
 import {
   createContext,
   type ReactNode,

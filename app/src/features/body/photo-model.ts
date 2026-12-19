@@ -1,7 +1,7 @@
 // Progress photos (B6, D19): attached to finished workouts, kept on this phone only. Never synced,
 // never uploaded and never part of any export. Gallery order, grouping, limits and compare live
 // here; the files sit behind the PhotoFiles port.
-import { dayIndex, localDate, offsetMinutesOf, type RowReader, workoutRow } from '@gym-next/core'
+import { dayIndex, localDate, offsetMinutesOf, type RowReader, workoutRow } from '@mvpgym/core'
 import type { PhotoFiles } from '../../native/photos.ts'
 import { shortDate } from '../today/adjust-model.ts'
 import type { Photo, PhotoStore } from './photo-store.ts'

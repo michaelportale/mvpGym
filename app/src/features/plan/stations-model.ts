@@ -14,7 +14,7 @@ import {
   stationLoadMeans,
   stationRow,
   stationsFor,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { SessionStore } from '../train/session-store.ts'
 
 export type Station = ReturnType<typeof stationRow.parse>

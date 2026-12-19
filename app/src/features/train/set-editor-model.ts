@@ -19,7 +19,7 @@ import {
   stepLoad,
   stepReps,
   tapRirChip,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { displayLoad, editedLoad } from './format.ts'
 import { rirApplies } from './session-model.ts'
 

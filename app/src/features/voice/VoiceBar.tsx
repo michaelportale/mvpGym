@@ -1,4 +1,4 @@
-import type { VoiceContext } from '@gym-next/core'
+import type { VoiceContext } from '@mvpgym/core'
 import { useEffect, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer } from '../../app-context.tsx'

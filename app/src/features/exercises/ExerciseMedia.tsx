@@ -1,4 +1,4 @@
-import type { Exercise } from '@gym-next/core'
+import type { Exercise } from '@mvpgym/core'
 import { useEffect, useMemo, useReducer, useRef } from 'react'
 import { Animated, Image, StyleSheet, View } from 'react-native'
 import { exerciseStillsLabel, STILLS_TOGGLE_HINT } from '../../a11y/labels.ts'

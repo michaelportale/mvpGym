@@ -1,4 +1,4 @@
-import { DEFAULT_REMINDER_SETTINGS, planRow } from '@gym-next/core'
+import { DEFAULT_REMINDER_SETTINGS, planRow } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { createFakeNotifications } from '../../native/notifications.ts'
 import { createDevicePrefs } from '../../storage/device-prefs.ts'

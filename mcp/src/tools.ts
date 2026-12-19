@@ -15,7 +15,7 @@ import {
   uuidv7,
   uuidv7Schema,
   withReadScope,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import {
   CallToolRequestSchema,

@@ -8,7 +8,7 @@ import {
   type SyncEngine,
   type SyncTransport,
   setUpAccount,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { originOf } from './session-tokens.ts'
 import type { SyncStatus } from './sync-status.ts'
 

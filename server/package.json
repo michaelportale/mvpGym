@@ -1,9 +1,9 @@
 {
-  "name": "@gym-next/server",
+  "name": "@mvpgym/server",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@gym-next/core": "*",
+    "@mvpgym/core": "*",
     "@simplewebauthn/server": "14.1.0",
     "zod": "4.6.7"
   },

@@ -15,7 +15,7 @@ import {
   type SeriesPoint,
   type SetLog,
   type Unit,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { EQUIPMENT_NAMES, words } from '../plan/custom-exercise-model.ts'
 import { stationName } from '../plan/stations-model.ts'
 import { loadText } from '../train/format.ts'

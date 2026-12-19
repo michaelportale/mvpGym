@@ -1,4 +1,4 @@
-import { addDays, planVersionRow } from '@gym-next/core'
+import { addDays, planVersionRow } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { withPlan } from '../plan/plan-fixtures.ts'
 import {

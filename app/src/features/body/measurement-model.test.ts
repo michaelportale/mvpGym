@@ -1,4 +1,4 @@
-import type { SyncEngine } from '@gym-next/core'
+import type { SyncEngine } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { TODAY } from '../plan/plan-fixtures.ts'
 import { newId, onDb } from '../train/train-fixtures.ts'

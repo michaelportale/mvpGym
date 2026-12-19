@@ -10,7 +10,7 @@ import {
   TrainingStoreError,
   type Unit,
   weighInRow,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { type BodyMassPage, HealthAnchorError, type HealthPort } from '../../native/health.ts'
 import type { CardioImporter } from './cardio-import.ts'
 import {

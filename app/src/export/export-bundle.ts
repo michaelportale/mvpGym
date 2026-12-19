@@ -8,7 +8,7 @@ import {
   type PendingMutation,
   type ReplicaStorage,
   type RowReader,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 
 export interface ExportMeta {
   accountId: string | null

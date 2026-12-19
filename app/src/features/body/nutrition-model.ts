@@ -25,7 +25,7 @@ import {
   supplementRow,
   type Unit,
   weekSummary,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { shortDate } from '../today/adjust-model.ts'
 import { workoutsOf } from '../train/session-model.ts'
 

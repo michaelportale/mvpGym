@@ -1,4 +1,4 @@
-import type { Exercise } from '@gym-next/core'
+import type { Exercise } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { loadMedia, mediaFrames, mediaInit, mediaReduce, mediaVisible } from './media-model.ts'
 

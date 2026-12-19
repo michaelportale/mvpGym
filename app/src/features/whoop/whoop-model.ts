@@ -1,7 +1,7 @@
 // WHOOP over the owner API (session only). The server holds the WHOOP tokens; the phone asks
 // for status, opens the authorize URL in the browser, finishes the connect from the
 // mvpgym://whoop/complete link with its own session, and reads per-day numbers.
-import { isoAtOffset } from '@gym-next/core'
+import { isoAtOffset } from '@mvpgym/core'
 import type { Api, ApiResult } from '../../api/api-client.ts'
 import { failureWords, type Outcome } from '../../api/api-words.ts'
 import {

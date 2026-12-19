@@ -1,7 +1,7 @@
 // Gyms (step 3b): the places you train. A station belongs to one gym or to none (any gym); the
 // current gym is the one chosen on Train, or the only one. Writes go through createGym,
 // updateGym, deleteGym and updateSettings.
-import { gymRow, type RowReader, type SyncEngine, stationsByGym } from '@gym-next/core'
+import { gymRow, type RowReader, type SyncEngine, stationsByGym } from '@mvpgym/core'
 import { currentGymOf, type Station, stationsOf } from './stations-model.ts'
 
 export { currentGymOf }

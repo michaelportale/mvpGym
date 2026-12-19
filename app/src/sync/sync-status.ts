@@ -1,4 +1,4 @@
-import type { PendingMutation } from '@gym-next/core'
+import type { PendingMutation } from '@mvpgym/core'
 
 export interface SyncStatus {
   /** `unbound`: this phone holds another account's data, so nothing syncs under this login. */

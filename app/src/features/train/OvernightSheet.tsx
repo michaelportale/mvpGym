@@ -1,4 +1,4 @@
-import { defaultFinishEnd, sessionOffsetMinutes, type Workout } from '@gym-next/core'
+import { defaultFinishEnd, sessionOffsetMinutes, type Workout } from '@mvpgym/core'
 import { StyleSheet, View } from 'react-native'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Sheet, Text } from '../../ui/index.ts'

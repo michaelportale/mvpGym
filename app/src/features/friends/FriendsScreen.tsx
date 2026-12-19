@@ -1,4 +1,4 @@
-import type { FriendCard } from '@gym-next/core'
+import type { FriendCard } from '@mvpgym/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ViewInstance } from 'react-native'
 import { friendCodeLabel } from '../../a11y/labels.ts'

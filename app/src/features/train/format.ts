@@ -8,7 +8,7 @@ import {
   type PlausibilityFlag,
   type SetKind,
   type Unit,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { loadWords, NOT_SET, repsWords, type SetRowState } from '../../a11y/labels.ts'
 
 export { displayLoad }

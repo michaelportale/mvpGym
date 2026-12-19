@@ -16,7 +16,7 @@ import {
   type VoiceOutcome,
   type VoiceTally,
   voiceTally,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { SpeechStart } from '../../native/speech.ts'
 import { displayLoad } from '../train/format.ts'
 

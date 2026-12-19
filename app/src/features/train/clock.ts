@@ -1,4 +1,4 @@
-import { isoAtOffset } from '@gym-next/core'
+import { isoAtOffset } from '@mvpgym/core'
 
 /**
  * "Now" as an ISO timestamp with the device's current UTC offset (S2: never `Z`), read on every

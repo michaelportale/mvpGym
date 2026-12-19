@@ -7,7 +7,7 @@ import {
   type Unit,
   uuidv7,
   withReadScope,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { recordAudit } from './audit.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'

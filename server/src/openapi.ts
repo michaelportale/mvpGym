@@ -7,7 +7,7 @@ import {
   TABLE_ROWS,
   trainingMutations,
   withReadScope,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { z } from 'zod'
 import { mutationActions, TOKEN_SCOPES } from './auth.ts'
 import { MAX_DAYS } from './whoop.ts'

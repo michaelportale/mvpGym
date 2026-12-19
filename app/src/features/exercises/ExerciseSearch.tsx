@@ -1,6 +1,6 @@
 // The Exercises search pieces shared by the tab and picker mode (§5.1): the chip rows, and a
 // picker list whose rows hand back the tapped exercise id.
-import { NO_FILTERS, type SearchFilters } from '@gym-next/core'
+import { NO_FILTERS, type SearchFilters } from '@mvpgym/core'
 import { type ReactNode, useMemo, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import { useView, useViewVersion } from '../../app-context.tsx'

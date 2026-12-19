@@ -20,7 +20,7 @@ import {
   type SyncEngine,
   settingsRow,
   targetsFromRows,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 
 export type { Goal }
 

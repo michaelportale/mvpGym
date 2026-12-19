@@ -8,7 +8,7 @@ import {
   remainingMs,
   restAdjustMs,
   resumeRest,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { SessionStore } from './session-store.ts'
 
 export type RestPhase = 'running' | 'paused' | 'over'

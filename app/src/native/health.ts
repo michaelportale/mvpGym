@@ -2,7 +2,7 @@
 // The real adapter is expo-health.ts (@kingstinct/react-native-healthkit); where HealthKit is not
 // available it is null and Settings shows Health as unavailable. createFakeHealth is the stand-in
 // the tests drive.
-import type { Load } from '@gym-next/core'
+import type { Load } from '@mvpgym/core'
 
 export type HealthAccessState = 'on' | 'off' | 'unknown'
 

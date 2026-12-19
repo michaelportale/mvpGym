@@ -1,5 +1,5 @@
-import type { MeasurementField } from '@gym-next/core'
-import { MEASUREMENT_FIELDS } from '@gym-next/core'
+import type { MeasurementField } from '@mvpgym/core'
+import { MEASUREMENT_FIELDS } from '@mvpgym/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'

@@ -13,7 +13,7 @@ import {
   type RowReader,
   type SearchFilters,
   searchExercises,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { EQUIPMENT_NAMES, words } from '../plan/custom-exercise-model.ts'
 
 export interface ListQuery {

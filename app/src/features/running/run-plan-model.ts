@@ -40,7 +40,7 @@ import {
   type WeekStart,
   weekdayOf,
   weekStartDay,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { dayWords } from '../goals/goals-model.ts'
 import { planRoutines } from '../plan/plan-model.ts'
 

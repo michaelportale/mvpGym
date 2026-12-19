@@ -1,4 +1,4 @@
-import type { KeypadKey } from '@gym-next/core'
+import type { KeypadKey } from '@mvpgym/core'
 import { StyleSheet, View } from 'react-native'
 import { loadStepLabel } from '../../a11y/labels.ts'
 import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'

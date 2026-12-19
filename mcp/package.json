@@ -1,9 +1,9 @@
 {
-  "name": "@gym-next/mcp",
+  "name": "@mvpgym/mcp",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@gym-next/core": "*",
+    "@mvpgym/core": "*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "4.6.7"
   },

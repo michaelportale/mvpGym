@@ -4,7 +4,7 @@ import {
   type ReplicaStorage,
   type SyncEngine,
   type SyncTransport,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'

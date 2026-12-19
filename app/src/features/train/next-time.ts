@@ -10,7 +10,7 @@ import {
   type RowReader,
   type RuleId,
   recommendNextTime,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import {
   itemsHere,
   lookupOf,

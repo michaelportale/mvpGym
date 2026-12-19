@@ -1,4 +1,4 @@
-import { healthCardioId } from '@gym-next/core'
+import { healthCardioId } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import {
   createFakeHealth,

@@ -4,7 +4,7 @@ import {
   PYRAMID_PRESETS,
   type RoutineItem,
   ruleValue,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { pyramidLoadLabel } from '../../a11y/labels.ts'

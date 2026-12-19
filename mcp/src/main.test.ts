@@ -47,7 +47,7 @@ describe('mcp source', () => {
       )
       for (const specifier of imports) {
         expect(specifier, file).not.toMatch(/^(node:)?(sqlite|fs|fs\/promises)$/)
-        expect(specifier, file).not.toMatch(/^\.{1,2}\/.*server\/|^@gym-next\/server/)
+        expect(specifier, file).not.toMatch(/^\.{1,2}\/.*server\/|^@mvpgym\/server/)
       }
     }
   })

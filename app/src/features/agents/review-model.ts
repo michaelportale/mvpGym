@@ -1,7 +1,7 @@
 // Agent changes (F10, D25): direct agent writes, listed with who made them and what changed, and
 // undone one at a time on the server (POST /v1/agent-mutations/:id/revert). The server refuses an
 // undo that would lose later work; that refusal is shown in plain words.
-import type { RowReader, TrainingMutationName } from '@gym-next/core'
+import type { RowReader, TrainingMutationName } from '@mvpgym/core'
 import type { Api } from '../../api/api-client.ts'
 import { failureWords, type Outcome, outcomeOf } from '../../api/api-words.ts'
 import { describeMutation } from '../../sync/failure-text.ts'

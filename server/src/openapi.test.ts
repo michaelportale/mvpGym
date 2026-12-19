@@ -4,7 +4,7 @@ import {
   MUTATION_ERRORS,
   SYNCED_TABLES,
   trainingMutations,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { openApi } from './openapi.ts'

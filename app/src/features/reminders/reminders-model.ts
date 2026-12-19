@@ -11,7 +11,7 @@ import {
   type ReminderSettings,
   type RowReader,
   rescheduleDiff,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { NotificationsPort, OsPermission } from '../../native/notifications.ts'
 import type { DevicePrefs } from '../../storage/device-prefs.ts'
 

@@ -10,7 +10,7 @@ import {
   type SyncEngine,
   type TrainingRow,
   type Unit,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { displayLoad } from '../train/format.ts'
 
 /** The four fields as typed. */

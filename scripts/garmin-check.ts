@@ -1,4 +1,4 @@
-import { type FitSummary, lapSplits } from '@gym-next/core'
+import { type FitSummary, lapSplits } from '@mvpgym/core'
 import {
   createGarminClient,
   type GarminClient,

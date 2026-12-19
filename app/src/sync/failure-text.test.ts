@@ -4,7 +4,7 @@ import {
   type PendingMutation,
   type RowReader,
   trainingMutations,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { describeMutation, failureText, REPLAY_CODES } from './failure-text.ts'
 

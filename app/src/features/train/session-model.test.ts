@@ -8,7 +8,7 @@ import {
   type SyncEngine,
   type SyncTransport,
   uuidv7,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'
 import type { SqlDb } from '../../storage/sql-db.ts'

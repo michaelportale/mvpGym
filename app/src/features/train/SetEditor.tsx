@@ -6,7 +6,7 @@ import {
   type RirChip,
   type VoiceContext,
   type VoiceOutcome,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { loadWords, repsWords, rirChipLabel } from '../../a11y/labels.ts'

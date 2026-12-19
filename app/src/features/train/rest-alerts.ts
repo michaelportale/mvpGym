@@ -2,8 +2,8 @@
 // planning (desiredAlert, planAlerts) plus a small controller that runs native calls one at a
 // time with a per-job timeout, so a hung call can never block logging or change the schedule
 // late. Permission is asked at the first rest start only, never on launch or restore.
-import type { Rest, RowReader } from '@gym-next/core'
-import { remainingMs } from '@gym-next/core'
+import type { Rest, RowReader } from '@mvpgym/core'
+import { remainingMs } from '@mvpgym/core'
 import type {
   AlertRequest,
   NotificationsPort,

@@ -18,7 +18,7 @@ import {
   type RowReader,
   trainingMutations,
   uuidv7,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'

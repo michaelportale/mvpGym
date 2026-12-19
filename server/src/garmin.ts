@@ -1,5 +1,5 @@
 import { crc32, inflateRawSync } from 'node:zlib'
-import { type FitRejection, type FitSummary, parseFit } from '@gym-next/core'
+import { type FitRejection, type FitSummary, parseFit } from '@mvpgym/core'
 
 // Garmin Connect Personal API client (step 10b; Part A 6: the official, owner-only path to pace
 // and splits [F 09#5]). NOT WIRED: no route, store or app code calls this. Going live needs the
