@@ -1,12 +1,14 @@
 # Architecture
 
-Status: v1 (2026-12-01). Codename `gym-next`; the product is named mvpGym. Everything a person
-or an agent is shown says mvpGym: the app name, permission prompts, the passkey sheet, share
-text, the OpenAPI title, the MCP server name (`mvpgym`) and its messages. The codename stays
-only where renaming would break something that exists: the repository and `@mvpgym/*`
-packages, the `GYM_NEXT_*` environment variables, host paths and the launchd labels, backup
-file names, the `gnt_` token prefix, the passkey login context string, and the bundle ID
-`io.github.michaelportale.opengym`.
+Status: v1 (2026-12-01). The product is mvpGym: the app, the npm packages (`@mvpgym/*`), the
+environment variables (`MVPGYM_*`; the server and the MCP server still accept the old
+`GYM_NEXT_*` names), the passkey login context, the OpenAPI title and the MCP server name
+(`mvpgym`). Two names stay on purpose: the bundle ID `io.github.michaelportale.opengym` (the
+TestFlight listing, the keychain and the phone's data are tied to it) and the `gnt_` agent
+token prefix (tokens already issued carry it). The host still uses the old codename in its
+folder (`~/Library/Application Support/gym-next`), launchd labels (`dev.gym-next.*`), logs,
+backup names and `GYM_NEXT_NODE`; those are described below as they are today, and a
+one-time host migration renames them.
 
 An iPhone-first strength-training app for a small circle of people (the owner, a partner,
 friends), with a public API and MCP server that AI agents use the same way the app does.
@@ -725,7 +727,8 @@ after the undone mutation).
 ### MCP
 
 `mcp/` is a thin stdio MCP server, spawned by the owner's agent client:
-`GYM_NEXT_URL=https://<host> GYM_NEXT_TOKEN=gnt_... node mcp/src/main.ts`. Configuration comes
+`MVPGYM_URL=https://<host> MVPGYM_TOKEN=gnt_... node mcp/src/main.ts` (the old `GYM_NEXT_URL` and
+`GYM_NEXT_TOKEN` still work, with a warning on stderr). Configuration comes
 from the environment only; stdout carries protocol only, diagnostics go to stderr, and the token is
 never logged. It holds no database, file access or session secret (a test scans `mcp/src`
 imports). At start it calls `GET /v1/me` and offers only what the token allows:
@@ -807,7 +810,8 @@ none ever will without the owner asking.
 
 - **Settings.** `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET`, `WHOOP_REDIRECT_URI`
   (`$SERVER_URL/v1/whoop/callback`, registered in the WHOOP developer dashboard) and
-  `GYM_NEXT_VAULT_KEY` (32 bytes, base64). Missing any one turns WHOOP off: its routes answer
+  `MVPGYM_VAULT_KEY` (32 bytes, base64; the host's `secrets.env` still names it
+  `GYM_NEXT_VAULT_KEY`, which the server also reads). Missing any one turns WHOOP off: its routes answer
   `503 whoop_not_configured` and everything else works. Optional `WHOOP_ALLOWED_LOGINS`
   (comma-separated logins; unset means every account) limits who may connect: other accounts
   get `403 whoop_not_allowed` on connect, complete and days. A login taken off the list keeps
@@ -998,7 +1002,7 @@ temporary keychain in the job. Until fixed, upload locally with `build-testfligh
 
 ## Independent app and data import
 
-- `core/` and `server/` are built cleanly in `gym-next`'s own domain model. Ideas and formulas
+- `core/` and `server/` are built cleanly in mvpGym's own domain model. Ideas and formulas
   (Epley, linear/double progression) are free to use; `openGym`'s code and exercise catalogue
   are never copied, and `core/` does not imitate `openGym`'s legacy `training.js` API.
 - The catalogue starts from `yuhonas/free-exercise-db` (Unlicense, filtered to 678 strength

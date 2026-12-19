@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-18 — The code says mvpGym
+
+- npm packages are `mvpgym` and `@mvpgym/core`, `@mvpgym/server`, `@mvpgym/mcp` (were `gym-next`, `@gym-next/*`). Lockfiles changed names only.
+- Environment variables: `MVPGYM_VAULT_KEY` for the WHOOP vault key, `MVPGYM_URL` and `MVPGYM_TOKEN` for the MCP server. The old `GYM_NEXT_*` names are still read, so the host's `secrets.env` and existing MCP client configs keep working; the new name wins when both are set, and the MCP server warns on stderr when it reads an old one. Both vault key names are removed from the server's environment once read.
+- The passkey login context is `mvpgym/passkey-login/v1`. Its signing key is random per server process, so no stored challenge or credential depends on it.
+- Kept: the bundle ID `io.github.michaelportale.opengym` (TestFlight listing, keychain and phone data) and the `gnt_` token prefix (issued tokens).
+- Not yet changed: the host's folder, launchd labels, logs, backup file names and `GYM_NEXT_NODE`. A separate change migrates them.
+
 ## 2026-12-10 — A second person joins with a one-time setup code
 
 - The operator can add a person without choosing their password. `server/src/invite.ts <login> <display-name> [kg|lb]` (on the host: `scripts/deploy/invite.sh`) creates an account with no password and prints a setup code: 10 characters, good for 7 days and one use, stored only as a hash. Running it again for a login that is not set up yet replaces the code. A login that has a password is refused (409): an invite never resets a password.
