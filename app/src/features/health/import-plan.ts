@@ -9,7 +9,7 @@ import {
   roundToIncrement,
   type Unit,
   WEIGH_IN_INCREMENT,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { BodyMassPage, BodyMassSample } from '../../native/health.ts'
 import type { HealthReading } from './health-store.ts'
 

@@ -1,4 +1,4 @@
-import type { RowReader, TrainingRow, TrainingTable } from '@gym-next/core'
+import type { RowReader, TrainingRow, TrainingTable } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
 import { setWeekdayRoutine } from '../plan/schedule-model.ts'

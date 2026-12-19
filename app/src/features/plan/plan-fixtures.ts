@@ -5,7 +5,7 @@ import {
   createSyncEngine,
   type SyncEngine,
   type SyncTransport,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
 import { newId, relaunch, type Session } from '../train/train-fixtures.ts'
 

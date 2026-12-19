@@ -1,4 +1,4 @@
-import { InvalidMutationError, type SyncEngine, type Unit } from '@gym-next/core'
+import { InvalidMutationError, type SyncEngine, type Unit } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { type BodyMassSample, createFakeHealth, FAKE_BUNDLE } from '../../native/health.ts'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'

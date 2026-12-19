@@ -1,7 +1,7 @@
 // S1/S2/S4 device-local session state in the app's SQLite file: drafts (typed values not logged),
 // per-session UI state (last seen, open editor, Resume), the rest timer and once-per-session
 // flags. Never synced, so no contract change.
-import type { Load, Rest, Unit } from '@gym-next/core'
+import type { Load, Rest, Unit } from '@mvpgym/core'
 import type { SqlDb } from '../../storage/sql-db.ts'
 
 export interface Draft {

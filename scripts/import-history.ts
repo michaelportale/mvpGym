@@ -42,7 +42,7 @@ import {
   type SyncEngine,
   type TrainingMutationName,
   uuidv7,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 
 const MAX_PASSWORD_BYTES = 1024
 

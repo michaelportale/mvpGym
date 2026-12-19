@@ -1,4 +1,4 @@
-import { NO_FILTERS, type SearchFilters } from '@gym-next/core'
+import { NO_FILTERS, type SearchFilters } from '@mvpgym/core'
 import { useMemo, useState } from 'react'
 import { FlatList, StyleSheet, View } from 'react-native'
 import { useView, useViewVersion } from '../../app-context.tsx'

@@ -14,7 +14,7 @@ import {
   type SyncEngine,
   type SyncTransport,
   uuidv7,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'

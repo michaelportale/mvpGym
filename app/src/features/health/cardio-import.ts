@@ -20,7 +20,7 @@ import {
   type TrainingMutationName,
   TrainingStoreError,
   zoneSeconds,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { HealthCardioWorkout, HealthPort, HeartRateSample } from '../../native/health.ts'
 
 const DAY_MS = 86_400_000

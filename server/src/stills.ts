@@ -2,7 +2,7 @@
 // SHA-256 checked by scripts/fetch-stills.ts into a data directory, never committed, and served to
 // signed-in clients by GET /v1/exercise-images/:id/:n.
 import { dirname, join } from 'node:path'
-import { exerciseById } from '@gym-next/core'
+import { exerciseById } from '@mvpgym/core'
 
 /** `EXERCISE_STILLS_DIR`, else `exercise-stills/` beside the database (`DATABASE_PATH`). */
 export function stillsDirFrom(env: Readonly<Record<string, string | undefined>>): string {

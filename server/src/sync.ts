@@ -11,7 +11,7 @@ import {
   settingsRow,
   type TrainingTable,
   trainingMutations,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { type Actor, can, mutationActions, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
 import { highSeq, refreshFriendCardAfter } from './friends.ts'

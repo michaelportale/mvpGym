@@ -15,7 +15,7 @@ import {
   type RowReader,
   roundToIncrement,
   type Unit,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { loadWords } from '../../a11y/labels.ts'
 import type { Api } from '../../api/api-client.ts'
 import { failureWords, type Outcome } from '../../api/api-words.ts'

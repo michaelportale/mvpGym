@@ -7,7 +7,7 @@ import {
   type RowReader,
   weighInRow,
   workoutVolumeKg,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { HealthBodyMassSave, HealthWorkoutSave } from '../../native/health.ts'
 import { lookupOf, workoutsOf } from '../train/session-model.ts'
 import type { HealthLink, LinkKind } from './health-store.ts'

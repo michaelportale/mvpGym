@@ -13,7 +13,7 @@ import {
   type WeekStart,
   weeklyLoad,
   workoutRow,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { cardioRows } from '../cardio/cardio-model.ts'
 
 export interface RateTarget {

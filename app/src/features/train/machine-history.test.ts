@@ -1,5 +1,5 @@
 // Step 3e: a machine's numbers are read on that machine only, from session start to Progress.
-import type { SyncEngine } from '@gym-next/core'
+import type { SyncEngine } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { exerciseDetail, NO_STATION } from '../exercises/exercise-detail-model.ts'
 import { chooseGym } from '../plan/gyms-model.ts'

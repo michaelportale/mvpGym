@@ -1,4 +1,4 @@
-import type { RuleId } from '@gym-next/core'
+import type { RuleId } from '@mvpgym/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useView } from '../../app-context.tsx'

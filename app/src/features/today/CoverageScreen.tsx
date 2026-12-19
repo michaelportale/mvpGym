@@ -1,4 +1,4 @@
-import type { Muscle } from '@gym-next/core'
+import type { Muscle } from '@mvpgym/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'

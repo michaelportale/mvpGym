@@ -7,7 +7,7 @@ import {
   type TrainingRow,
   type Unit,
   WEIGH_IN_INCREMENT,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { displayLoad } from '../train/format.ts'
 
 export interface Account {

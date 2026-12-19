@@ -1,4 +1,4 @@
-import { CATALOGUE, MUSCLES } from '@gym-next/core'
+import { CATALOGUE, MUSCLES } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import {
   loadMapSummary,

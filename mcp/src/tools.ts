@@ -2,6 +2,13 @@
 // trainingMutations registry. It talks to the HTTP API with one agent token and holds no database,
 // file or session secret.
 
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import {
+  CallToolRequestSchema,
+  type CallToolResult,
+  ListToolsRequestSchema,
+  type Tool,
+} from '@modelcontextprotocol/sdk/types.js'
 import {
   createHttpTransport,
   createMemoryReplicaStorage,
@@ -15,14 +22,7 @@ import {
   uuidv7,
   uuidv7Schema,
   withReadScope,
-} from '@gym-next/core'
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import {
-  CallToolRequestSchema,
-  type CallToolResult,
-  ListToolsRequestSchema,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js'
+} from '@mvpgym/core'
 import { z } from 'zod'
 import {
   bodyWeight,

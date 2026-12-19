@@ -1,4 +1,4 @@
-import type { Rest } from '@gym-next/core'
+import type { Rest } from '@mvpgym/core'
 import { useEffect, useRef } from 'react'
 import { AppState, StyleSheet, View } from 'react-native'
 import { restLabel } from '../../a11y/labels.ts'

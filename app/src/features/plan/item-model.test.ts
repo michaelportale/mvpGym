@@ -1,4 +1,4 @@
-import { exerciseById, type RoutineItem, type Workout } from '@gym-next/core'
+import { exerciseById, type RoutineItem, type Workout } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { startFromRoutine, workoutOf, workoutsOf } from '../train/session-model.ts'
 import { BENCH, history, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'

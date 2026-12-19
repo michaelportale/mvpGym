@@ -1,4 +1,4 @@
-import { isoAtOffset } from '@gym-next/core'
+import { isoAtOffset } from '@mvpgym/core'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 

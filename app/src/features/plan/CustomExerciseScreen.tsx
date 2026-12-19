@@ -1,4 +1,4 @@
-import { EQUIPMENT, MOVEMENT_ROLES, MUSCLES, type Muscle } from '@gym-next/core'
+import { EQUIPMENT, MOVEMENT_ROLES, MUSCLES, type Muscle } from '@mvpgym/core'
 import { useState } from 'react'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'

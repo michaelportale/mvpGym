@@ -11,7 +11,7 @@ import {
   type RowReader,
   ruleValue,
   type SyncEngine,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { words } from '../plan/custom-exercise-model.ts'
 import { type ScheduleWrite, writePlan } from '../plan/schedule-model.ts'
 import { lookupOf } from '../train/session-model.ts'

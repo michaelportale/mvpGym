@@ -1,5 +1,5 @@
-import type { DayType } from '@gym-next/core'
-import { NUTRIENT_FIELDS } from '@gym-next/core'
+import type { DayType } from '@mvpgym/core'
+import { NUTRIENT_FIELDS } from '@mvpgym/core'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'

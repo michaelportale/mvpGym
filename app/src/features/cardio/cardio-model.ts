@@ -14,7 +14,7 @@ import {
   type SyncEngine,
   treadmillGait,
   type Unit,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { dayWords } from '../goals/goals-model.ts'
 
 export type CardioSession = ReturnType<typeof cardioSessionRow.parse>

@@ -16,7 +16,7 @@ let db: DatabaseSync
 let userId: string
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'gym-next-backup-'))
+  dir = mkdtempSync(join(tmpdir(), 'mvpgym-backup-'))
   dbPath = join(dir, 'app.db')
   dest = join(dir, 'backups')
   mkdirSync(dest)

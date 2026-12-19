@@ -1,6 +1,6 @@
 // Spoken text for VoiceOver, built in one place so it can be tested and never drifts (F4.1).
 // Labels read as words: no symbols, dashes or unit shorthand.
-import { type Load, type LoadBasis, loadLabelOf, type RirChip } from '@gym-next/core'
+import { type Load, type LoadBasis, loadLabelOf, type RirChip } from '@mvpgym/core'
 
 export const NOT_SET = 'not set'
 

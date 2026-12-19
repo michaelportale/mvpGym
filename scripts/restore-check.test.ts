@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, rmSync, statSync, truncateSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { SYNCED_TABLES } from '@gym-next/core'
+import { SYNCED_TABLES } from '@mvpgym/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createAuth } from '../server/src/auth.ts'
 import { openDatabase, SCHEMA_VERSION } from '../server/src/db.ts'
@@ -16,7 +16,7 @@ let db: DatabaseSync
 let userId: string
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'gym-next-restore-'))
+  dir = mkdtempSync(join(tmpdir(), 'mvpgym-restore-'))
   dbPath = join(dir, 'app.db')
   db = openDatabase(dbPath)
   ;({ userId } = await createAuth(db).provision({

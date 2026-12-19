@@ -1,4 +1,4 @@
-import { exerciseById, MUSCLES, NO_FILTERS } from '@gym-next/core'
+import { exerciseById, MUSCLES, NO_FILTERS } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { blankForm, ownExercises, saveCustom } from '../plan/custom-exercise-model.ts'
 import { history, newId, onDb } from '../train/train-fixtures.ts'

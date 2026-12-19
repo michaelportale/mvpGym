@@ -19,7 +19,7 @@ import {
   switchMode,
   type Weekday,
   weekdayOf,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { activeWorkoutId, workoutsOf } from '../train/session-model.ts'
 import { planRoutines } from './plan-model.ts'
 

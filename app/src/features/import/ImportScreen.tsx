@@ -1,4 +1,4 @@
-import type { ExerciseMapping } from '@gym-next/core'
+import type { ExerciseMapping } from '@mvpgym/core'
 import { useMemo, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView, useViewVersion } from '../../app-context.tsx'

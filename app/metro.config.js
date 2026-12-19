@@ -7,7 +7,7 @@ const repoRoot = path.resolve(__dirname, '..')
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname)
 
-// @gym-next/core is a file:../core link; its own dependency (zod) lives in the repo root's
+// @mvpgym/core is a file:../core link; its own dependency (zod) lives in the repo root's
 // node_modules, so run `npm install` at the repo root before bundling.
 config.watchFolders = [path.join(repoRoot, 'core'), path.join(repoRoot, 'node_modules')]
 config.resolver.nodeModulesPaths = [

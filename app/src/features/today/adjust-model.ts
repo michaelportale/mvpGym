@@ -20,7 +20,7 @@ import {
   scheduledOn,
   undoAdjustment,
   weekdayOf,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { DAY_NAME, planOf, type ScheduleWrite, writePlan } from '../plan/schedule-model.ts'
 import { activeWorkoutId, lookupOf, routinesOf, workoutsOf } from '../train/session-model.ts'
 import { type HomeCtx, minutesText } from './today-text.ts'

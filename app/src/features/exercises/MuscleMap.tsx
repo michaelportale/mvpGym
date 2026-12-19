@@ -1,4 +1,4 @@
-import type { Exercise, Muscle } from '@gym-next/core'
+import type { Exercise, Muscle } from '@mvpgym/core'
 import { StyleSheet, View } from 'react-native'
 import Svg, { Ellipse, Rect } from 'react-native-svg'
 import { colors, opacity, sizes, spacing } from '../../theme/tokens.ts'

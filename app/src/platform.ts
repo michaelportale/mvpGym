@@ -1,5 +1,5 @@
 // Native wiring only: nothing here runs under Vitest.
-import { type FetchLike, type ReplicaStorage, uuidv7 } from '@gym-next/core'
+import { type FetchLike, type ReplicaStorage, uuidv7 } from '@mvpgym/core'
 import Constants from 'expo-constants'
 import { deleteItemAsync, getItem, setItemAsync } from 'expo-secure-store'
 import { type Api, type ApiFetch, createApi } from './api/api-client.ts'

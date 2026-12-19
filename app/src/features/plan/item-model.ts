@@ -21,7 +21,7 @@ import {
   type Unit,
   type Workout,
   withRule,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { displayLoad } from '../train/format.ts'
 
 export interface ItemContext {

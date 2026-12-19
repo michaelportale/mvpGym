@@ -1,4 +1,4 @@
-import type { RowReader } from '@gym-next/core'
+import type { RowReader } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { fakeApi } from '../../test-support/fake-api.ts'
 import { agentChangeRows, listAgentMutations, revertAgentMutation } from './review-model.ts'

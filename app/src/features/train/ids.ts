@@ -1,4 +1,4 @@
-import { uuidv7 } from '@gym-next/core'
+import { uuidv7 } from '@mvpgym/core'
 import { randomBytes } from '../../random.ts'
 
 /** A new row id (uuidv7) for anything Train writes, rollbacks included. */

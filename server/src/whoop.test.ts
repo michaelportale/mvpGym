@@ -313,27 +313,22 @@ describe('configuration', () => {
     WHOOP_CLIENT_ID: 'id',
     WHOOP_CLIENT_SECRET: 'secret',
     WHOOP_REDIRECT_URI: 'https://gym.example.test/v1/whoop/callback',
-    GYM_NEXT_VAULT_KEY: KEY_B64,
+    MVPGYM_VAULT_KEY: KEY_B64,
   }
 
   it('is off with the missing names when incomplete, and validated when complete', () => {
     expect(whoopConfigFrom({})).toEqual({
       config: null,
-      missing: [
-        'WHOOP_CLIENT_ID',
-        'WHOOP_CLIENT_SECRET',
-        'WHOOP_REDIRECT_URI',
-        'GYM_NEXT_VAULT_KEY',
-      ],
+      missing: ['WHOOP_CLIENT_ID', 'WHOOP_CLIENT_SECRET', 'WHOOP_REDIRECT_URI', 'MVPGYM_VAULT_KEY'],
     })
-    expect(whoopConfigFrom({ ...env, GYM_NEXT_VAULT_KEY: undefined }).missing).toEqual([
-      'GYM_NEXT_VAULT_KEY',
+    expect(whoopConfigFrom({ ...env, MVPGYM_VAULT_KEY: undefined }).missing).toEqual([
+      'MVPGYM_VAULT_KEY',
     ])
     expect(whoopConfigFrom(env).config).toMatchObject({
       clientId: 'id',
       redirectUri: env.WHOOP_REDIRECT_URI,
     })
-    expect(() => whoopConfigFrom({ ...env, GYM_NEXT_VAULT_KEY: 'short' })).toThrow(RangeError)
+    expect(() => whoopConfigFrom({ ...env, MVPGYM_VAULT_KEY: 'short' })).toThrow(RangeError)
     for (const uri of [
       'http://gym.example.test/v1/whoop/callback',
       'https://gym.example.test/elsewhere',
@@ -353,11 +348,22 @@ describe('configuration', () => {
     expect(config?.clientSecret).toBe('secret')
     expect(config?.vaultKey).toHaveLength(32)
     expect(live).not.toHaveProperty('WHOOP_CLIENT_SECRET')
-    expect(live).not.toHaveProperty('GYM_NEXT_VAULT_KEY')
+    expect(live).not.toHaveProperty('MVPGYM_VAULT_KEY')
     expect(live).toMatchObject({ WHOOP_CLIENT_ID: 'id', OTHER: 'kept' })
     const partial: Record<string, string | undefined> = { WHOOP_CLIENT_SECRET: 'secret' }
     expect(takeWhoopConfig(partial).config).toBeNull()
     expect(partial).not.toHaveProperty('WHOOP_CLIENT_SECRET')
+  })
+
+  it('still reads the vault key under its old name, prefers the new one, and removes both', () => {
+    const { MVPGYM_VAULT_KEY: key, ...rest } = env
+    const legacy = { ...rest, GYM_NEXT_VAULT_KEY: key }
+    expect(Buffer.from(whoopConfigFrom(legacy).config?.vaultKey ?? []).toString('base64')).toBe(key)
+    const other = randomBytes(32).toString('base64')
+    const both: Record<string, string | undefined> = { ...env, GYM_NEXT_VAULT_KEY: other }
+    expect(Buffer.from(takeWhoopConfig(both).config?.vaultKey ?? []).toString('base64')).toBe(key)
+    expect(both).not.toHaveProperty('MVPGYM_VAULT_KEY')
+    expect(both).not.toHaveProperty('GYM_NEXT_VAULT_KEY')
   })
 
   it('reads WHOOP_ALLOWED_LOGINS as a lower-case set; unset or empty allows everyone', () => {

@@ -5,7 +5,7 @@ import {
   type PendingMutation,
   type RowReader,
   type TrainingMutationName,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 
 /** Codes the phone's own replay can give a queued write (besides the store's and server's). */
 export const REPLAY_CODES = ['invalid', 'replay_error'] as const

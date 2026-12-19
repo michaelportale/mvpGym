@@ -1,4 +1,4 @@
-import { CATALOGUE } from '@gym-next/core'
+import { CATALOGUE } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { coreSmoke } from './core-smoke.ts'
 

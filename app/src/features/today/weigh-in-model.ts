@@ -11,7 +11,7 @@ import {
   type Unit,
   WEIGH_IN_INCREMENT,
   weighInRow,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { sessionDate } from '../exercises/exercise-detail-model.ts'
 import { loadText } from '../train/format.ts'
 

@@ -6,7 +6,7 @@ import {
   SYNCED_TABLES,
   type TrainingRow,
   type TrainingTable,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { SqlDb } from './sql-db.ts'
 
 const SCHEMA_VERSION = 1

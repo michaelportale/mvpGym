@@ -8,7 +8,7 @@ import {
   proposalRow,
   type RowReader,
   type SyncEngine,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import type { z } from 'zod'
 import { describeMutation } from '../../sync/failure-text.ts'
 

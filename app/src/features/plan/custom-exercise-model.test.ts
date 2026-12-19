@@ -1,4 +1,4 @@
-import { NO_FILTERS } from '@gym-next/core'
+import { NO_FILTERS } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { exerciseList } from '../exercises/exercises-model.ts'
 import { history, newId, onDb, SQUAT } from '../train/train-fixtures.ts'

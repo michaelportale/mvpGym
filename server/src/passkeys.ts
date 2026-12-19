@@ -171,7 +171,7 @@ export function createPasskeys(
   validateConfig(config)
   const { rpId, origin } = config
   const loginSigningKey = randomBytes(32)
-  const loginContext = `gym-next/passkey-login/v1\0${rpId}\0${origin}\0`
+  const loginContext = `mvpgym/passkey-login/v1\0${rpId}\0${origin}\0`
   let loginTimeOffset = now() - monotonicNow()
   const liveAccount = db.prepare(`
     SELECT users.login, users.display_name FROM users JOIN sessions ON sessions.user_id = users.id

@@ -14,7 +14,7 @@ afterEach(() => {
 })
 
 storeConformance('sqlite', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gym-next-conformance-'))
+  const dir = mkdtempSync(join(tmpdir(), 'mvpgym-conformance-'))
   const db: DatabaseSync = openDatabase(join(dir, 'app.db'))
   cleanups.push(() => {
     db.close()

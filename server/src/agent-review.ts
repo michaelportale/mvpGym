@@ -8,7 +8,7 @@ import {
   supplementNameKey,
   type TrainingEntityTable,
   type TrainingTable,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { recordAudit } from './audit.ts'
 import { type Actor, requireAction } from './auth.ts'
 import { transaction } from './db.ts'

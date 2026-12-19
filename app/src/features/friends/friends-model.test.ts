@@ -1,4 +1,4 @@
-import type { FriendCard, RowReader, TrainingRow, TrainingTable } from '@gym-next/core'
+import type { FriendCard, RowReader, TrainingRow, TrainingTable } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { fakeApi } from '../../test-support/fake-api.ts'
 import {

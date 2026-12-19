@@ -1,6 +1,6 @@
 // Pure navigation model (N0): fixed tab order, built tabs only, the initial tab (D22), notification
 // routing and stack operations. Navigator.tsx renders it.
-import { openWorkoutId, type TrainingRow } from '@gym-next/core'
+import { openWorkoutId, type TrainingRow } from '@mvpgym/core'
 
 export const TAB_ORDER = ['today', 'plan', 'train', 'progress', 'exercises'] as const
 export type TabId = (typeof TAB_ORDER)[number]

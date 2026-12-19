@@ -1,4 +1,4 @@
-import { createTrainingTx, type PendingMutation } from '@gym-next/core'
+import { createTrainingTx, type PendingMutation } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { replicaConformance } from '../../../core/src/testing/replica-conformance.ts'
 import { storeConformance } from '../../../core/src/testing/store-conformance.ts'

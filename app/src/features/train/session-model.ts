@@ -75,7 +75,7 @@ import {
   warmupPromptFor,
   withLoadMeans,
   workoutVolumeKg,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { stationsHere } from '../plan/stations-model.ts'
 import { loadText } from './format.ts'
 import { newRowId } from './ids.ts'

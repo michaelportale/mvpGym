@@ -1,4 +1,4 @@
-import { createMemoryReplicaStorage, type FetchLike } from '@gym-next/core'
+import { createMemoryReplicaStorage, type FetchLike } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { createEngineHost, type TokenStore } from '../../sync/engine-host.ts'
 import { createSessionTokens, originOf } from '../../sync/session-tokens.ts'

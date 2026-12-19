@@ -40,7 +40,7 @@ import {
   weekStartDay,
   weighInRow,
   yourLifts,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { durationLabel, loadWords, repsWords } from '../../a11y/labels.ts'
 import type { DayValue } from '../charts/chart-model.ts'
 import { sessionDate } from '../exercises/exercise-detail-model.ts'

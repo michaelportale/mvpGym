@@ -47,7 +47,7 @@ describe('mcp source', () => {
       )
       for (const specifier of imports) {
         expect(specifier, file).not.toMatch(/^(node:)?(sqlite|fs|fs\/promises)$/)
-        expect(specifier, file).not.toMatch(/^\.{1,2}\/.*server\/|^@gym-next\/server/)
+        expect(specifier, file).not.toMatch(/^\.{1,2}\/.*server\/|^@mvpgym\/server/)
       }
     }
   })
@@ -91,7 +91,7 @@ describe('stdio entry point', () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [MAIN],
-      env: { ...getDefaultEnvironment(), GYM_NEXT_URL: baseUrl, GYM_NEXT_TOKEN: token },
+      env: { ...getDefaultEnvironment(), MVPGYM_URL: baseUrl, MVPGYM_TOKEN: token },
       stderr: 'pipe',
     })
     let stderr = ''
@@ -113,18 +113,34 @@ describe('stdio entry point', () => {
   })
 
   it('exits with a message on stderr when configuration is missing, never echoing the token', async () => {
-    const run = await runMain({ GYM_NEXT_TOKEN: 'gnt_secret-value' })
+    const run = await runMain({ MVPGYM_TOKEN: 'gnt_secret-value' })
     expect(run.status).not.toBe(0)
     expect(run.stdout).toBe('')
-    expect(run.stderr).toContain('GYM_NEXT_URL')
+    expect(run.stderr).toContain('MVPGYM_URL')
     expect(run.stderr).not.toContain('gnt_secret-value')
   })
 
   it('exits on stderr when the server rejects the token', async () => {
-    const run = await runMain({ GYM_NEXT_URL: baseUrl, GYM_NEXT_TOKEN: 'gnt_revoked' })
+    const run = await runMain({ MVPGYM_URL: baseUrl, MVPGYM_TOKEN: 'gnt_revoked' })
     expect(run.status).not.toBe(0)
     expect(run.stdout).toBe('')
     expect(run.stderr).toContain('unauthorized')
     expect(run.stderr).not.toContain('gnt_revoked')
+  })
+
+  it('still reads the GYM_NEXT_ names with a warning, and prefers the MVPGYM_ ones', async () => {
+    const legacy = await runMain({ GYM_NEXT_URL: baseUrl, GYM_NEXT_TOKEN: 'gnt_revoked' })
+    expect(legacy.status).not.toBe(0)
+    expect(legacy.stderr).toContain('GYM_NEXT_URL is deprecated')
+    expect(legacy.stderr).toContain('unauthorized')
+    expect(legacy.stderr).not.toContain('gnt_revoked')
+    const both = await runMain({
+      MVPGYM_URL: baseUrl,
+      MVPGYM_TOKEN: 'gnt_revoked',
+      GYM_NEXT_URL: 'http://127.0.0.1:9',
+      GYM_NEXT_TOKEN: 'gnt_other',
+    })
+    expect(both.stderr).toContain('unauthorized')
+    expect(both.stderr).not.toContain('deprecated')
   })
 })

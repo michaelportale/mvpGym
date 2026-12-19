@@ -7,7 +7,7 @@ import {
   type ReplacementReason,
   type RowReader,
   rankReplacements,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { ownExercises, words } from '../plan/custom-exercise-model.ts'
 import { stationName, stationsHere, stationsOf } from '../plan/stations-model.ts'
 import { lookupOf, workoutsOf } from './session-model.ts'

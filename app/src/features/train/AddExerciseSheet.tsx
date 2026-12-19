@@ -1,4 +1,4 @@
-import type { Exercise } from '@gym-next/core'
+import type { Exercise } from '@mvpgym/core'
 import { useView } from '../../app-context.tsx'
 import { ListRow, Sheet, Text } from '../../ui/index.ts'
 import { ExercisePickerList } from '../exercises/ExerciseSearch.tsx'

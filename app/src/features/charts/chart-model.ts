@@ -1,6 +1,6 @@
 // A small line chart's geometry and its VoiceOver summary, shared by Exercises and Progress.
 // Pure: the SVG component draws what this returns.
-import { dayIndex } from '@gym-next/core'
+import { dayIndex } from '@mvpgym/core'
 
 export interface ChartBox {
   width: number

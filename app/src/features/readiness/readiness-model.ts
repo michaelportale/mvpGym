@@ -1,7 +1,7 @@
 // Readiness on Today: what the last four weeks of WHOOP nights say about a hard run. The nights
 // are read from the server on demand and kept only in the card's state, never stored. The rule
 // and its evidence live in core readiness.ts; this file only words it.
-import { addDays, type HrvBand, hrvBand, runAdvice, shortNight } from '@gym-next/core'
+import { addDays, type HrvBand, hrvBand, runAdvice, shortNight } from '@mvpgym/core'
 import type { WhoopDay } from '../whoop/whoop-model.ts'
 
 /** Days asked for: the server's limit, which covers the 28-day baseline. */

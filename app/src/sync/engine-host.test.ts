@@ -3,7 +3,7 @@ import {
   createMemoryReplicaStorage,
   type FetchLike,
   type ReplicaStorage,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { createDevicePrefs } from '../storage/device-prefs.ts'
 import { nodeSqlDb } from '../storage/node-sql-db.ts'

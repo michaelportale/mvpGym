@@ -1,4 +1,4 @@
-import type { PlausibilityFlag, RuleId, WarmupSet } from '@gym-next/core'
+import type { PlausibilityFlag, RuleId, WarmupSet } from '@mvpgym/core'
 import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { AppState, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native'
 import {

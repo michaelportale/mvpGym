@@ -1,5 +1,5 @@
 // F1 Diagnostics: the status headline in plain words, held-write actions, and the server check.
-import type { FetchLike, SyncEngine } from '@gym-next/core'
+import type { FetchLike, SyncEngine } from '@mvpgym/core'
 import type { SyncStatus } from '../../sync/sync-status.ts'
 
 const MINUTE = 60_000

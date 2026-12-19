@@ -1,4 +1,4 @@
-import { isReminderTime } from '@gym-next/core'
+import { isReminderTime } from '@mvpgym/core'
 import { useState } from 'react'
 import { useAnnouncer } from '../../app-context.tsx'
 import { appNotifications, appReminderStore } from '../../platform.ts'

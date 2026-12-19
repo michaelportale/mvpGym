@@ -1,7 +1,7 @@
 // The exercise media block (plan-and-exercises §5.3): the two stills alternate about once a second,
 // muted. Under Reduce Motion frame 0 shows still and a tap toggles. It takes no space until both
 // frames load; a failure removes it without a spinner or dialog. Custom exercises have no media.
-import type { Exercise } from '@gym-next/core'
+import type { Exercise } from '@mvpgym/core'
 import type { Stills } from './stills-model.ts'
 
 export interface MediaState {

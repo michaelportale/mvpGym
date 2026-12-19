@@ -1,10 +1,5 @@
 import { readFileSync } from 'node:fs'
-import {
-  MAX_REASON_LENGTH,
-  MUTATION_ERRORS,
-  SYNCED_TABLES,
-  trainingMutations,
-} from '@gym-next/core'
+import { MAX_REASON_LENGTH, MUTATION_ERRORS, SYNCED_TABLES, trainingMutations } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { openApi } from './openapi.ts'

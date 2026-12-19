@@ -1,4 +1,4 @@
-import { createMemoryReplicaStorage, createSyncEngine, type SyncTransport } from '@gym-next/core'
+import { createMemoryReplicaStorage, createSyncEngine, type SyncTransport } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import type { SyncStatus } from '../../sync/sync-status.ts'
 import { checkServer, discardHeld, retryHeld, statusHeadline } from './diagnostics-model.ts'

@@ -1,4 +1,4 @@
-import { CATALOGUE, displayNameSchema, uuidv7 } from '@gym-next/core'
+import { CATALOGUE, displayNameSchema, uuidv7 } from '@mvpgym/core'
 import { randomBytes } from './random.ts'
 
 /** Exercises the parts of core most likely to break on Hermes: JSON import, Zod, id minting. */

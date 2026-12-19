@@ -1,10 +1,11 @@
 # mvpGym
 
-mvpGym is a private, iPhone-first strength-training app. This repository keeps its codename,
-`gym-next`, in package names, environment variables and host paths. The server stores training
+mvpGym is a private, iPhone-first strength-training app. The server stores training
 rows in SQLite, authenticates people with password sessions or configured passkeys, and serves
 the exercise catalogue, writes and offline sync over HTTP. The iPhone app is in `app/`, and
 scoped agent tokens with an MCP server are in `mcp/`.
+The iOS bundle ID is still `io.github.michaelportale.opengym` because the app took over that
+TestFlight listing, and the keychain and the phone's data are tied to it.
 See [the architecture and phase plan](docs/ARCHITECTURE.md).
 
 ## Requirements
@@ -30,7 +31,7 @@ For personal testing, bind the server to loopback on the host Mac and proxy it w
 Tailscale Serve. Pick an unused local port and an unused tailnet HTTPS port. For example:
 
 ```sh
-HOST=127.0.0.1 PORT=3100 DATABASE_PATH="$HOME/.gym-next/app.db" npm start -w server
+HOST=127.0.0.1 PORT=3100 DATABASE_PATH="$HOME/.mvpgym/app.db" npm start -w server
 # In a second terminal on the same Mac:
 tailscale serve --bg --https=8443 http://127.0.0.1:3100
 ```
@@ -44,7 +45,7 @@ From the repository root in zsh, enter a password of at least 15 characters at t
 
 ```sh
 read -rs 'gym_password?New mvpGym password: '
-printf '%s\n' "$gym_password" | DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/provision.ts alice "Alice" kg
+printf '%s\n' "$gym_password" | DATABASE_PATH="$HOME/.mvpgym/app.db" node server/src/provision.ts alice "Alice" kg
 unset gym_password
 ```
 
@@ -55,7 +56,7 @@ password. Run it again to replace a lost or expired code. The database must alre
 server creates it), and an account that has a password is never changed:
 
 ```sh
-DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/invite.ts bob "Bob" kg
+DATABASE_PATH="$HOME/.mvpgym/app.db" node server/src/invite.ts bob "Bob" kg
 ```
 
 On the deployed host, run `scripts/deploy/invite.sh bob "Bob" kg` from your own machine: it
@@ -67,7 +68,7 @@ migrates the file; on a backup from before setup codes existed it prints `{"remo
 it refuses a file that is not this app's database:
 
 ```sh
-DATABASE_PATH="$HOME/.gym-next/app.db" node server/src/invite.ts --expire-codes
+DATABASE_PATH="$HOME/.mvpgym/app.db" node server/src/invite.ts --expire-codes
 ```
 
 Then invite again everyone whose account has no password in the restored database, including

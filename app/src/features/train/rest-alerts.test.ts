@@ -1,4 +1,4 @@
-import type { Rest } from '@gym-next/core'
+import type { Rest } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { createFakeNotifications, type ScheduledAlert } from '../../native/notifications.ts'
 import { nodeSqlDb } from '../../storage/node-sql-db.ts'

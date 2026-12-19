@@ -1,7 +1,7 @@
 // The Today agent-change banner: a read-only notice of agent writes the owner has not looked at
 // yet, from the server's change feed (GET /v1/agent-mutations, owner session only). Review and
 // revert come later; "seen" is a device-local mark of the newest change shown.
-import type { FetchLike } from '@gym-next/core'
+import type { FetchLike } from '@mvpgym/core'
 
 export interface AgentChange {
   id: string

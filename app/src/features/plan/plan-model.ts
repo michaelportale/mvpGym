@@ -13,7 +13,7 @@ import {
   reorderPositions,
   type SyncEngine,
   type Unit,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { routinesOf } from '../train/session-model.ts'
 
 export type PlanWrite =

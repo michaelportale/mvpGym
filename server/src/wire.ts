@@ -4,7 +4,7 @@ import {
   mutationReason,
   uuidv7Schema,
   withReadScope,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { z } from 'zod'
 import { TOKEN_SCOPES } from './auth.ts'
 

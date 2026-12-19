@@ -8,7 +8,7 @@ import {
   type FriendCard,
   friendCardWorkouts,
   uuidv7,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { recordAudit } from './audit.ts'
 import { type Actor, can, requireAction } from './auth.ts'
 import { transaction } from './db.ts'

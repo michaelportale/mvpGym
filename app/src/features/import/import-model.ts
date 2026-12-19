@@ -17,7 +17,7 @@ import {
   sha256,
   type Unit,
   uuidv7,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 
 export const IMPORT_SOURCES = [
   { app: 'strong', title: 'Strong' },

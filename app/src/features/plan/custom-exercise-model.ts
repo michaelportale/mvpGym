@@ -15,7 +15,7 @@ import {
   type RowReader,
   type SyncEngine,
   TrainingStoreError,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { planRoutines } from './plan-model.ts'
 
 export interface CustomForm {

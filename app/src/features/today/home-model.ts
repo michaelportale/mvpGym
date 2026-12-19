@@ -19,7 +19,7 @@ import {
   tallyLine,
   todaySummary,
   weekTally,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 import { words } from '../plan/custom-exercise-model.ts'
 import { planOf } from '../plan/schedule-model.ts'
 import { loadText, wallTime } from '../train/format.ts'

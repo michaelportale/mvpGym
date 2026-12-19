@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { changeSchema } from '@gym-next/core'
+import { changeSchema } from '@mvpgym/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { ZodError } from 'zod'
 import { openDatabase } from './db.ts'

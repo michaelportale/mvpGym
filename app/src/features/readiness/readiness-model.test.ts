@@ -1,4 +1,4 @@
-import { addDays } from '@gym-next/core'
+import { addDays } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import type { WhoopDay } from '../whoop/whoop-model.ts'
 import { READINESS_DAYS, readinessFrom, readinessView } from './readiness-model.ts'

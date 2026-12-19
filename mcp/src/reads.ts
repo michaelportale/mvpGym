@@ -36,7 +36,7 @@ import {
   weekStartDay,
   weighInRow,
   workoutIdsOn,
-} from '@gym-next/core'
+} from '@mvpgym/core'
 
 /** The caller's clock: an instant and the local UTC offset (minutes east of UTC). */
 export interface Clock {

@@ -1,7 +1,7 @@
 // Settings > Agent access (F8): the owner's agent tokens over the HTTP API with the session token.
 // A new token's secret exists only in the creation result: it is shown once and never stored,
 // logged or listed on the phone.
-import { READ_SCOPE_OF_WRITE, withReadScope } from '@gym-next/core'
+import { READ_SCOPE_OF_WRITE, withReadScope } from '@mvpgym/core'
 import type { Api } from '../../api/api-client.ts'
 import { failureWords, type Outcome, outcomeOf } from '../../api/api-words.ts'
 
