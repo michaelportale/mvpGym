@@ -1067,8 +1067,10 @@ this repo; personal overrides go in the git-ignored `.claude/settings.local.json
 - **Format on edit.** `PostToolUse` on Edit, Write and MultiEdit runs `.claude/hooks/format.sh`:
   Biome formats the one edited file if it is `.ts`, `.tsx`, `.js` or `.json` inside the repo. It
   never blocks an edit.
-- **Checks on stop.** `Stop` runs `.claude/hooks/stop-checks.sh` on the uncommitted changes
-  (`git diff HEAD` plus untracked files). It typechecks each touched part (`core`, `server`,
+- **Checks on stop.** `Stop` runs `.claude/hooks/stop-checks.sh` on everything the branch changed:
+  `git diff` from the merge base with `origin/main` (commits made during the turn and the working
+  tree) plus untracked files, or from `HEAD` when there is no `origin/main`. Diffing against
+  `HEAD` alone let a commit made before Stop skip every check. It typechecks each touched part (`core`, `server`,
   `scripts`, `mcp`, `app`; a `core` change typechecks every part, since all of them import it)
   and runs `vitest related` on the changed files, with four workers at the root. A failure prints
   the last 40 lines and exits 2, which sends the agent back to fix it. It skips when

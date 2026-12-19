@@ -2,6 +2,11 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-19: Stop checks cover committed changes
+
+- `.claude/hooks/stop-checks.sh` diffs from the merge base with `origin/main` (falling back to `HEAD`) instead of `HEAD`, so a change committed before Stop is still typechecked and tested. A commit before Stop had let a turn end with 5 failing tests.
+- `scripts/stop-checks.test.ts` runs the hook on a throwaway repo with stub tools: a committed failing change exits 2.
+
 ## 2026-12-19: Rest timer defaults to 120 seconds
 
 - The `rest-defaults` register rule now sets `restSeconds: 120` (was 90). It applies when neither the item nor synced training defaults set a rest; the app's training-defaults placeholder follows. The session-length estimate (`isolationRestSeconds: 90`) is unchanged.

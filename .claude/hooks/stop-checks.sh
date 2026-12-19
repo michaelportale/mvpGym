@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stop: typecheck the parts this branch's uncommitted changes touch and run the tests related to
-# the changed files. Exit 2 (with the failure on stderr) sends Claude back to fix it; a missing
+# Stop: typecheck the parts this branch changes touch (committed or not) and run the tests related
+# to the changed files. Exit 2 (with the failure on stderr) sends Claude back to fix it; a missing
 # tool never blocks. The full suite stays in `npm run check` and CI.
 set -u
 
@@ -15,8 +15,11 @@ command -v git >/dev/null 2>&1 || exit 0
 bin="$root/node_modules/.bin"
 [ -x "$bin/tsc" ] && [ -x "$bin/vitest" ] || { echo "stop checks skipped: run npm install in the repo root" >&2; exit 0; }
 
-# Changed code files that still exist: tracked changes against HEAD plus untracked files.
-changed=$( { git diff --name-only HEAD 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null; } |
+# Changed code files that still exist: everything since the branch left origin/main (commits made
+# during the turn and the working tree) plus untracked files. Diffing against HEAD alone would
+# skip a change committed before Stop. Without origin/main, fall back to HEAD.
+base=$(git merge-base HEAD origin/main 2>/dev/null) || base=HEAD
+changed=$( { git diff --name-only "$base" 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null; } |
   grep -E '\.(ts|tsx|js)$' | grep -v '/node_modules/' | sort -u |
   while read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
 [ -n "$changed" ] || exit 0
