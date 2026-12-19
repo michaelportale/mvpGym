@@ -3,18 +3,14 @@
 mvpGym is an iPhone-first strength-training app that you host yourself, with an API and an MCP
 server so AI agents can read your training and help plan it, under scopes you choose.
 
-<!-- Screenshots: add 2-3 simulator captures to docs/screenshots/ and list them here. -->
-| Today        | Logging a session | Progress     |
-| ------------ | ----------------- | ------------ |
-| _screenshot_ | _screenshot_      | _screenshot_ |
-
 ## Why I built it
 
-I kept paying for more fitness subscriptions, and none of them did what I wanted. None of them
-connected to an AI assistant, and none let me change how the app counts, plans or shows my
-training. So I built my own: the data lives on my server, the app works the way I train, and an
-MCP server with scoped agent tokens lets an assistant like Claude read my history and propose
-changes without ever getting more access than I grant.
+I've always enjoyed strength training as a part of playing sports growing up, and keeping track of
+metrics/goals has helped me progress better. I find using my phone is easiest but most fitness
+apps+subscriptions I used met most of my needs but not all of them. Whether it was lacking customization or
+couldn't connect to some of my different AI tools, there was always something. Instead I built my own where my
+data lives on my server, works with how I like training, and an MCP so I can connect my data with my
+preferred tool at the time.
 
 ## Features
 

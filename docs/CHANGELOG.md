@@ -5,7 +5,7 @@ Newest first. Facts only; see git history for detail.
 ## 2026-12-18: Ready to go public
 
 - Licensed MIT (`LICENSE`). The README no longer calls the source private and proprietary.
-- The README now opens with what mvpGym is, why it exists, the features, the architecture in three lines, a quick start on a throwaway database with a synthetic account and CSV, and a screenshot placeholder. It explains why the bundle ID still says `opengym`.
+- The README now opens with what mvpGym is, why it exists, the features, the architecture in three lines and a quick start on a throwaway database with a synthetic account and CSV. It explains why the bundle ID still says `opengym`.
 - Operations (private testing over Tailscale Serve, accounts and invites, the HTTP API, passkeys, the restore drill) moved word for word from the README to `docs/OPERATIONS.md`, which `.gitignore` now allows along with `docs/screenshots/`.
 - `.gitignore` covers `.work/`, `.superpowers/` and Impeccable's runtime state, matching what `guard.sh` blocks, so a fresh clone no longer depends on a global ignore file.
 - A full-history audit before going public (gitleaks on every branch, the personal denylist on every branch, every blob and commit message, every PR body and comment) found nothing to remove, so history is unchanged.
