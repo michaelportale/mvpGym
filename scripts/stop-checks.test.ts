@@ -106,7 +106,9 @@ it('exits 0 when the branch has no changes since origin/main', () => {
 it('falls back to HEAD without origin/main, so only uncommitted changes count', () => {
   writeFileSync(join(dir, 'core/src/rest.test.ts'), broken)
   git('commit', '-q', '-am', 'break it')
-  expect(runHook().status).toBe(0)
+  const r = runHook()
+  expect(r.status).toBe(0)
+  expect(r.stderr).toContain('no origin/main merge base, checking uncommitted changes only')
   writeFileSync(join(dir, 'core/src/other.test.ts'), broken)
   expect(runHook().status).toBe(2)
 })

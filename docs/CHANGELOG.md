@@ -2,6 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-19: Stop checks say when they fall back to HEAD
+
+- Without a merge base with `origin/main`, `.claude/hooks/stop-checks.sh` still checks only uncommitted changes, but now prints `stop checks: no origin/main merge base, checking uncommitted changes only` to stderr so the gap is visible. `scripts/stop-checks.test.ts` asserts the line.
+
 ## 2026-12-19: Stop checks cover committed changes
 
 - `.claude/hooks/stop-checks.sh` diffs from the merge base with `origin/main` (falling back to `HEAD`) instead of `HEAD`, so a change committed before Stop is still typechecked and tested. A commit before Stop had let a turn end with 5 failing tests.

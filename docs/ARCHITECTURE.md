@@ -1069,7 +1069,8 @@ this repo; personal overrides go in the git-ignored `.claude/settings.local.json
   never blocks an edit.
 - **Checks on stop.** `Stop` runs `.claude/hooks/stop-checks.sh` on everything the branch
   changed: `git diff` from the merge base with `origin/main` (commits made during the turn and
-  the working tree) plus untracked files, or from `HEAD` when there is no `origin/main`. Diffing
+  the working tree) plus untracked files, or from `HEAD` when there is no `origin/main` (it then prints a
+  stderr line saying only uncommitted changes are checked). Diffing
   against `HEAD` alone let a commit made before Stop skip every check. It typechecks each touched part (`core`, `server`,
   `scripts`, `mcp`, `app`; a `core` change typechecks every part, since all of them import it)
   and runs `vitest related` on the changed files, with four workers at the root. A failure prints
