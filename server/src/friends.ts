@@ -13,7 +13,7 @@ import { recordAudit } from './audit.ts'
 import { type Actor, can, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
-import { tokenHash } from './secrets.ts'
+import { formatOneTimeCode, newOneTimeCode, normalizeOneTimeCode, tokenHash } from './secrets.ts'
 import { sqliteBackend } from './training-store.ts'
 
 /** A code lives this long, then it is refused. */
@@ -22,24 +22,10 @@ export const FRIEND_CODE_TTL_MS = 15 * 60 * 1000
 const MAX_FAILED_ACCEPTS = 5
 /** A card older than this is rebuilt when read, so the weekly streak never goes stale. */
 const CARD_MAX_AGE_MS = 60 * 60 * 1000
-/** Crockford base32: no I, L, O or U, so a code survives being read aloud or retyped. */
-const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
-const CODE_LENGTH = 10
 /** Rows that feed a card: a change to any of them rebuilds it. */
 const CARD_TABLES = ['workouts', 'sets', 'exercises']
 
 const iso = (ms: number) => new Date(ms).toISOString()
-
-/** 10 symbols from 10 random bytes (256 is a multiple of 32, so no bias): 50 bits. */
-function newCode(): string {
-  return [...randomBytes(CODE_LENGTH)].map((byte) => ALPHABET[byte & 31]).join('')
-}
-
-/** The canonical code, or null: case, spaces, dashes and Crockford look-alikes are forgiven. */
-function normalizeCode(raw: string): string | null {
-  const code = raw.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1')
-  return code.length === CODE_LENGTH && [...code].every((c) => ALPHABET.includes(c)) ? code : null
-}
 
 /**
  * Set rows whose current version an agent token wrote: nobody confirmed them. An owner's undo of
@@ -233,7 +219,7 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
     createCode(actor: Actor): { code: string; expiresAt: string } {
       requireAction(actor, 'friends:manage')
       const t = now()
-      const code = newCode()
+      const code = newOneTimeCode()
       const expiresAt = iso(t + FRIEND_CODE_TTL_MS)
       transaction(db, () => {
         db.prepare(
@@ -243,7 +229,7 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
           'INSERT INTO friend_codes (code_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
         ).run(tokenHash(code), actor.userId, iso(t), expiresAt)
       })
-      return { code: `${code.slice(0, 5)}-${code.slice(5)}`, expiresAt }
+      return { code: formatOneTimeCode(code), expiresAt }
     },
 
     /** Unknown, expired and used codes read alike; wrong guesses lock the account out a while. */
@@ -252,7 +238,7 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
       const userId = actor.userId
       const t = now()
       guard(userId, t)
-      const code = normalizeCode(raw)
+      const code = normalizeOneTimeCode(raw)
       if (code === null) return failed(userId, t)
       return transaction(db, () => {
         const hash = tokenHash(code)

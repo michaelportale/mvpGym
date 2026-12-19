@@ -5,7 +5,16 @@ import {
   type ReplicaStorage,
 } from '@gym-next/core'
 import { describe, expect, it } from 'vitest'
-import { createEngineHost, type LastSyncStore, SYNC_DEBOUNCE_MS } from './engine-host.ts'
+import { createDevicePrefs } from '../storage/device-prefs.ts'
+import { nodeSqlDb } from '../storage/node-sql-db.ts'
+import { createSqliteReplica } from '../storage/sqlite-replica.ts'
+import {
+  createEngineHost,
+  type EngineHost,
+  type LastSyncStore,
+  SYNC_DEBOUNCE_MS,
+} from './engine-host.ts'
+import { createSecureValue, type Keychain } from './secure-value.ts'
 import { createSessionTokens, decodeSession, originOf } from './session-tokens.ts'
 import { syncLabel } from './sync-status.ts'
 
@@ -51,6 +60,13 @@ function fakeServer() {
         ? { status: 200, body: { token: 'tok-1', expiresAt: '2027-01-01T00:00:00Z', userId: USER } }
         : { status: 401, body: { error: 'invalid_credentials' } }
     }
+    if (path === '/v1/auth/setup') {
+      const { code, password } = body as { code: string; password: string }
+      if ([...password].length < 15) return { status: 400, body: { error: 'invalid_input' } }
+      return code === 'GOOD0-C0DE1'
+        ? { status: 200, body: { token: 'tok-2', expiresAt: '2027-01-01T00:00:00Z', userId: USER } }
+        : { status: 401, body: { error: 'invalid_credentials' } }
+    }
     if (path === '/v1/sync/push') {
       const { mutations } = body as { mutations: { id: string; name: string; args: never }[] }
       const receipts = mutations.map((m) => {
@@ -93,21 +109,55 @@ function fakeServer() {
   }
 }
 
+/** A keychain that outlives a host, and remembers every token it was ever asked to hold. */
+function keychain() {
+  let token: string | null = null
+  const everHeld: string[] = []
+  return {
+    get: () => token,
+    set: (t: string | null) => {
+      if (t !== null) everHeld.push(t)
+      token = t
+    },
+    everHeld,
+  }
+}
+
+/** A replica whose owner cannot be read or written while `locked`, as a busy database refuses. */
+function lockable(inner: ReplicaStorage) {
+  const lock = { locked: false }
+  const refuse = () => {
+    if (lock.locked) throw new Error('database is locked')
+  }
+  const storage: ReplicaStorage = {
+    ...inner,
+    userId: () => {
+      refuse()
+      return inner.userId()
+    },
+    setUserId: (id) => {
+      refuse()
+      inner.setUserId(id)
+    },
+  }
+  return { storage, lock }
+}
+
 function setup(
-  opts: { signedIn?: boolean; storage?: ReplicaStorage; lastSync?: LastSyncStore } = {},
+  opts: {
+    signedIn?: boolean
+    storage?: ReplicaStorage
+    lastSync?: LastSyncStore
+    /** The phone's keychain, kept across a relaunch; `signedIn` is then whatever it holds. */
+    tokenStore?: ReturnType<typeof keychain>
+  } = {},
 ) {
   const server = fakeServer()
   const storage = opts.storage ?? createMemoryReplicaStorage()
-  let token: string | null = null
-  if (opts.signedIn ?? true) {
-    token = 'tok-0'
+  const tokenStore = opts.tokenStore ?? keychain()
+  if (opts.tokenStore === undefined && (opts.signedIn ?? true)) {
+    tokenStore.set('tok-0')
     storage.setUserId(USER)
-  }
-  const tokenStore = {
-    get: () => token,
-    set: (t: string | null) => {
-      token = t
-    },
   }
   let now = T0
   let minted = 0
@@ -571,6 +621,133 @@ describe('engine host', () => {
     expect(storage.userId()).toBe('someone-else')
   })
 
+  const NEW_PASSWORD = 'fifteen chars!!'
+
+  it('setUp stores the token, binds the replica and syncs what was queued, as signIn does', async () => {
+    const { host, server, storage, flush, tokenStore } = setup({ signedIn: false })
+    host.engine.mutate('startWorkout', workout(1))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('ok')
+    expect(tokenStore.get()).toBe('tok-2')
+    expect(storage.userId()).toBe(USER)
+    expect(server.calls.map((c) => c.url)).toEqual([`${BASE}/v1/auth/setup`])
+    expect(server.calls[0]?.body).toEqual({
+      login: 'bob',
+      code: 'GOOD0-C0DE1',
+      password: NEW_PASSWORD,
+      device: 'iPhone',
+    })
+    expect(host.status().state).not.toBe('signed_out')
+    await flush()
+    expect(server.pushes()[0]?.auth).toBe('Bearer tok-2')
+    expect(host.status()).toMatchObject({ state: 'idle', pending: 0 })
+  })
+
+  it('setUp tells a refused code, a refused password and too many tries apart', async () => {
+    const { host, server, tokenStore } = setup({ signedIn: false })
+    expect(await host.setUp('bob', 'WRONG-C0DE1', NEW_PASSWORD)).toBe('bad_code')
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', 'fourteen chars')).toBe('bad_password')
+    server.fail(() => ({ status: 429, body: { error: 'too_many_attempts' } }))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('too_many')
+    expect(tokenStore.get()).toBeNull()
+    expect(host.status().state).toBe('signed_out')
+  })
+
+  it('setUp against an unreachable server, or one from before the setup route, returns offline', async () => {
+    const { host, server, tokenStore } = setup({ signedIn: false })
+    server.fail(() => 'network_error')
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('offline')
+    // An older server has no such route: it answers 404 not_found.
+    server.fail(() => ({ status: 404, body: { error: 'not_found' } }))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('offline')
+    server.fail(() => ({ status: 503 }))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('offline')
+    // A 200 that is not a session is not a sign-in either.
+    server.fail(() => ({ status: 200, body: { ok: true } }))
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('offline')
+    expect(tokenStore.get()).toBeNull()
+  })
+
+  it('setUp on a phone that holds another account is refused and keeps that data', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId('someone-else')
+    const { host, tokenStore } = setup({ signedIn: false, storage })
+    expect(await host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD)).toBe('other_account')
+    expect(tokenStore.get()).toBeNull()
+    expect(storage.userId()).toBe('someone-else')
+    expect(host.status().state).toBe('unbound')
+  })
+
+  // The server has issued a session, so only this phone can still refuse it. Both ways in.
+  const WAYS_IN = [
+    ['signIn', (host: EngineHost) => host.signIn('lifter', 'right'), 'tok-1', '/v1/auth/login'],
+    [
+      'setUp',
+      (host: EngineHost) => host.setUp('bob', 'GOOD0-C0DE1', NEW_PASSWORD),
+      'tok-2',
+      '/v1/auth/setup',
+    ],
+  ] as const
+
+  for (const [way, enter, issued] of WAYS_IN) {
+    it(`${way} on a phone that holds another account never stores the new session, even for a moment`, async () => {
+      const storage = createMemoryReplicaStorage()
+      storage.setUserId('someone-else')
+      const tokenStore = keychain()
+      const { host } = setup({ storage, tokenStore })
+      expect(await enter(host)).toBe('other_account')
+      // A crash between storing and checking would leave it for the next launch to trust.
+      expect(tokenStore.everHeld).not.toContain(issued)
+    })
+
+    it(`${way} while the replica cannot be read keeps no session, and a relaunch sends nothing under it`, async () => {
+      // Another account's workout waits in this phone's queue, signed out.
+      const replica = lockable(createMemoryReplicaStorage())
+      replica.storage.setUserId('someone-else')
+      const tokenStore = keychain()
+      const first = setup({ storage: replica.storage, tokenStore })
+      first.host.engine.mutate('startWorkout', workout(1))
+      replica.lock.locked = true
+      expect(await enter(first.host)).toBe('not_saved')
+      expect(tokenStore.get()).toBeNull()
+      expect(tokenStore.everHeld).not.toContain(issued)
+      // The database answers again and the app is opened again.
+      replica.lock.locked = false
+      const relaunched = setup({ storage: replica.storage, tokenStore })
+      expect(relaunched.host.status()).toMatchObject({ state: 'signed_out', pending: 1 })
+      relaunched.host.requestSync()
+      await relaunched.host.syncNow()
+      await relaunched.flush()
+      expect(relaunched.server.calls).toEqual([])
+      expect(replica.storage.userId()).toBe('someone-else')
+    })
+
+    it(`${way} on a new phone whose replica cannot be bound drops the session it had stored`, async () => {
+      const inner = createMemoryReplicaStorage()
+      let locked = false
+      const storage: ReplicaStorage = {
+        ...inner,
+        setUserId: (id) => {
+          if (locked) throw new Error('database is locked')
+          inner.setUserId(id)
+        },
+      }
+      const tokenStore = keychain()
+      const first = setup({ storage, tokenStore })
+      locked = true
+      expect(await enter(first.host)).toBe('not_saved')
+      expect(tokenStore.get()).toBeNull()
+      expect(storage.userId()).toBeNull()
+      expect(first.host.status().state).toBe('signed_out')
+      // Trying again once the database answers works: nothing was left half done.
+      locked = false
+      first.server.fail(null)
+      const again = setup({ storage, tokenStore })
+      expect(await again.host.signIn('lifter', 'right')).toBe('ok')
+      expect(tokenStore.get()).toBe('tok-1')
+      expect(storage.userId()).toBe(USER)
+    })
+  }
+
   it('signOut clears the token only and keeps the replica and queue', async () => {
     const { host, storage, tokenStore } = setup()
     host.engine.mutate('startWorkout', workout(1))
@@ -681,36 +858,464 @@ describe('engine host', () => {
     expect(host.status().lastSyncedAt).toBe('2026-12-01T10:00:00.000Z')
   })
 
-  it('a server change during an in-flight sign-in binds the token to the address the login went to', async () => {
-    const OTHER = 'http://other.test'
-    let url = BASE
-    const raw = {
-      value: null as string | null,
-      get: () => raw.value,
-      set: (v: string | null) => {
-        raw.value = v
+  for (const [way, enter, , route] of WAYS_IN) {
+    it(`a server change during an in-flight ${way} binds the token to the address the request went to`, async () => {
+      const OTHER = 'http://other.test'
+      let url = BASE
+      const raw = {
+        value: null as string | null,
+        get: () => raw.value,
+        set: (v: string | null) => {
+          raw.value = v
+        },
+      }
+      const tokens = createSessionTokens(raw, () => url, BASE)
+      const server = fakeServer()
+      const calls: { url: string; auth: string | undefined }[] = []
+      const host = createEngineHost({
+        storage: createMemoryReplicaStorage(),
+        baseUrl: () => url,
+        tokenStore: tokens,
+        fetch: async (u, init) => {
+          calls.push({ url: u, auth: init.headers.authorization })
+          if (u.endsWith(route)) url = OTHER // the address changes mid-request
+          return server.fetch(u.replace(OTHER, BASE), init)
+        },
+        now: () => T0,
+        random: () => new Uint8Array(10),
+        setTimer: () => {},
+      })
+      expect(await enter(host)).toBe('ok')
+      expect(decodeSession(raw.value, BASE)?.origin).toBe(originOf(BASE))
+      expect(tokens.get()).toBeNull() // bound to the old host, so never used for the new one
+      await host.syncNow()
+      expect(calls.filter((c) => c.url.startsWith(OTHER) && c.auth !== undefined)).toEqual([])
+    })
+  }
+
+  // The phone's own stores, as platform.ts builds them: the keychain value, its pending-delete
+  // flag kept in the local database, and the session tokens over both.
+  function phone(start: { owner: string | null }) {
+    const state = {
+      locked: 'none' as 'none' | 'writes' | 'all',
+      keychainFails: false,
+      /** A sign-out's keychain delete that was recorded and never confirmed. */
+      deletePending: false,
+      /** While set, a keychain call waits for it: the secure store taking its time. */
+      keychainHold: null as Promise<void> | null,
+    }
+    const items = new Map<string, string>()
+    /** Each token that reached the keychain, with the account that owned the phone just then. */
+    const landed: { token: string | undefined; owner: string | null }[] = []
+    const keychain: Keychain = {
+      getItem: (key) => items.get(key) ?? null,
+      async setItemAsync(key, value) {
+        await state.keychainHold
+        if (state.keychainFails) throw new Error('keychain unavailable')
+        items.set(key, value)
+        landed.push({ token: decodeSession(value, BASE)?.token, owner: inner.userId() })
+      },
+      async deleteItemAsync(key) {
+        await state.keychainHold
+        if (state.keychainFails) throw new Error('keychain unavailable')
+        items.delete(key)
       },
     }
-    const tokens = createSessionTokens(raw, () => url, BASE)
-    const server = fakeServer()
-    const calls: { url: string; auth: string | undefined }[] = []
-    const host = createEngineHost({
-      storage: createMemoryReplicaStorage(),
-      baseUrl: () => url,
-      tokenStore: tokens,
-      fetch: async (u, init) => {
-        calls.push({ url: u, auth: init.headers.authorization })
-        if (u.endsWith('/v1/auth/login')) url = OTHER // the address changes mid-login
-        return server.fetch(u.replace(OTHER, BASE), init)
+    const busy = (kind: 'read' | 'write') => {
+      if (state.locked === 'all' || (state.locked === 'writes' && kind === 'write'))
+        throw new Error('database is locked')
+    }
+    const pendingDelete = {
+      get: () => {
+        busy('read')
+        return state.deletePending
       },
-      now: () => T0,
-      random: () => new Uint8Array(10),
-      setTimer: () => {},
+      set: (on: boolean) => {
+        busy('write')
+        state.deletePending = on
+      },
+    }
+    const inner = createMemoryReplicaStorage()
+    if (start.owner !== null) inner.setUserId(start.owner)
+    const storage: ReplicaStorage = {
+      ...inner,
+      userId: () => {
+        busy('read')
+        return inner.userId()
+      },
+      setUserId: (id) => {
+        busy('write')
+        inner.setUserId(id)
+      },
+      pending: () => {
+        busy('read')
+        return inner.pending()
+      },
+    }
+    /** Opens the app: new stores over the same keychain and database, and a new host. */
+    function launch() {
+      const tokens = createSessionTokens(
+        createSecureValue('session_token', keychain, pendingDelete),
+        () => BASE,
+        BASE,
+      )
+      const server = fakeServer()
+      const timers: (() => void)[] = []
+      let minted = 0
+      const host = createEngineHost({
+        storage,
+        baseUrl: BASE,
+        tokenStore: tokens,
+        fetch: server.fetch,
+        now: () => T0,
+        random: () => Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 0, ++minted),
+        setTimer: (fn) => timers.push(fn),
+      })
+      // The sync badge: every announcement reads the status, which reads the database.
+      const seen: string[] = []
+      host.subscribe(() => seen.push(host.status().state))
+      /** Fire every timer the host has set (debounced syncs) and let what they start settle. */
+      async function fire() {
+        for (const fn of timers.splice(0)) fn()
+        await settle()
+      }
+      return { host, tokens, server, seen, fire }
+    }
+    /** Makes keychain writes wait; the returned function lets them through. */
+    function holdKeychain(): () => void {
+      let release = () => {}
+      state.keychainHold = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return () => {
+        state.keychainHold = null
+        release()
+      }
+    }
+    return { state, items, landed, launch, holdKeychain, owner: () => inner.userId() }
+  }
+
+  for (const [way, enter] of WAYS_IN) {
+    it(`${way} answers other_account, not a rejection, when the database cannot be written during the refusal`, async () => {
+      const device = phone({ owner: 'someone-else' })
+      const { host, tokens } = device.launch()
+      device.state.locked = 'writes'
+      await expect(enter(host)).resolves.toBe('other_account')
+      device.state.locked = 'none'
+      expect(tokens.get()).toBeNull()
+      expect(device.items.size).toBe(0)
+      expect(host.status().state).toBe('unbound')
     })
-    await host.signIn('lifter', 'right')
-    expect(decodeSession(raw.value, BASE)?.origin).toBe(originOf(BASE))
-    expect(tokens.get()).toBeNull() // bound to the old host, so never used for the new one
-    await host.syncNow()
-    expect(calls.filter((c) => c.url.startsWith(OTHER) && c.auth !== undefined)).toEqual([])
+
+    it(`${way} answers other_account when SQLite itself refuses the write that records the refusal`, async () => {
+      // The phone's real stores over one SQLite database, as platform.ts wires them: the
+      // replica, and the device preferences that hold the keychain value's pending delete.
+      const db = nodeSqlDb(':memory:')
+      const storage = createSqliteReplica(db)
+      const prefs = createDevicePrefs(db)
+      storage.setUserId('someone-else')
+      const keychain: Keychain = {
+        getItem: () => null,
+        setItemAsync: async () => {},
+        deleteItemAsync: async () => {},
+      }
+      const tokens = createSessionTokens(
+        createSecureValue('session_token', keychain, {
+          get: () => prefs.get('tokenDeletePending') !== null,
+          set: (on) =>
+            on ? prefs.set('tokenDeletePending', '1') : prefs.remove('tokenDeletePending'),
+        }),
+        () => BASE,
+        BASE,
+      )
+      const host = createEngineHost({
+        storage,
+        baseUrl: BASE,
+        tokenStore: tokens,
+        fetch: fakeServer().fetch,
+        now: () => T0,
+        random: () => new Uint8Array(10),
+        setTimer: () => {},
+      })
+      host.subscribe(() => void host.status())
+      // Reads still work and every write fails, as while another connection holds the lock.
+      db.exec('PRAGMA query_only = ON')
+      expect(() => prefs.set('tokenDeletePending', '1')).toThrow()
+      await expect(enter(host)).resolves.toBe('other_account')
+      db.exec('PRAGMA query_only = OFF')
+      expect(tokens.get()).toBeNull()
+      expect(storage.userId()).toBe('someone-else')
+      expect(host.status().state).toBe('unbound')
+    })
+
+    it(`${way} answers not_saved, not a rejection, when the database cannot be read and a screen is watching`, async () => {
+      const device = phone({ owner: 'someone-else' })
+      const { host, tokens } = device.launch()
+      device.state.locked = 'all'
+      await expect(enter(host)).resolves.toBe('not_saved')
+      device.state.locked = 'none'
+      expect(tokens.get()).toBeNull()
+      await settle()
+      expect(device.items.size).toBe(0)
+      expect(device.launch().host.status().state).toBe('signed_out')
+    })
+
+    it(`${way} is not_saved when the keychain refuses the session, and the next launch agrees`, async () => {
+      const device = phone({ owner: null })
+      const { host, tokens } = device.launch()
+      device.state.keychainFails = true
+      await expect(enter(host)).resolves.toBe('not_saved')
+      // Not signed in now, so not "signed in until the app is next opened".
+      expect(tokens.get()).toBeNull()
+      expect(host.status().state).toBe('signed_out')
+      // And the empty phone still belongs to nobody: it was never bound to this account.
+      expect(device.owner()).toBeNull()
+      await settle()
+      device.state.keychainFails = false
+      const relaunched = device.launch()
+      expect(relaunched.tokens.get()).toBeNull()
+      expect(relaunched.host.status().state).toBe('signed_out')
+      // The keychain answers again: signing in works and lasts.
+      expect(await relaunched.host.signIn('lifter', 'right')).toBe('ok')
+      await settle()
+      expect(device.launch().host.status().state).not.toBe('signed_out')
+    })
+
+    it(`${way}: the session is used by nothing until the keychain holds it, and never if that fails`, async () => {
+      // A phone that was signed in and is signed out again, with a workout waiting to be sent.
+      const device = phone({ owner: null })
+      const { host, tokens, server, seen, fire } = device.launch()
+      expect(await host.signIn('lifter', 'right')).toBe('ok')
+      await fire()
+      host.signOut()
+      host.engine.mutate('startWorkout', workout(1))
+      await fire()
+      const before = server.calls.length
+
+      // Entering again, on a phone whose keychain is slow and then says no.
+      const releaseKeychain = device.holdKeychain()
+      const entering = enter(host)
+      await settle()
+      // While the save is out the session does not exist for anything else on the phone.
+      expect(tokens.get()).toBeNull()
+      expect(host.status().state).toBe('signed_out')
+      host.foreground()
+      host.requestSync()
+      await host.syncNow()
+      await fire()
+      expect(server.calls.slice(before).filter((c) => !c.url.includes('/v1/auth/'))).toEqual([])
+      expect(seen.at(-1)).toBe('signed_out')
+
+      device.state.keychainFails = true
+      releaseKeychain()
+      await expect(entering).resolves.toBe('not_saved')
+      await fire()
+      // The answer and the screen agree: the last state any subscriber was given is signed out.
+      expect(seen.at(-1)).toBe('signed_out')
+      expect(host.status().state).toBe('signed_out')
+      expect(tokens.get()).toBeNull()
+      expect(server.calls.slice(before).filter((c) => !c.url.includes('/v1/auth/'))).toEqual([])
+      device.state.keychainFails = false
+      await settle()
+      expect(device.launch().host.status().state).toBe('signed_out')
+    })
+
+    it(`${way}: a sync that ends while the save is still out leaves the screen signed out until it lands`, async () => {
+      const device = phone({ owner: null })
+      const { host, tokens, server, seen } = device.launch()
+      expect(await host.signIn('lifter', 'right')).toBe('ok')
+      host.engine.mutate('startWorkout', workout(1))
+      const releasePush = server.holdNextPush()
+      const oldRun = host.syncNow() // waits on its push, sent under the first session
+      await settle()
+      host.signOut()
+      expect(seen.at(-1)).toBe('signed_out')
+
+      const releaseKeychain = device.holdKeychain()
+      const entering = enter(host)
+      await settle()
+      releasePush()
+      await oldRun
+      await settle()
+      // The old run's last announcement arrives during the save: it must not show a session.
+      expect(seen.at(-1)).toBe('signed_out')
+      expect(tokens.get()).toBeNull()
+
+      device.state.keychainFails = true
+      releaseKeychain()
+      await expect(entering).resolves.toBe('not_saved')
+      expect(seen.at(-1)).toBe('signed_out')
+      expect(host.status().state).toBe('signed_out')
+
+      // The same, with a keychain that says yes: signed in exactly when the save has landed.
+      device.state.keychainFails = false
+      await settle()
+      const releaseSecond = device.holdKeychain()
+      const again = enter(host)
+      await settle()
+      expect(host.status().state).toBe('signed_out')
+      releaseSecond()
+      // (a setup code is spent by now on a real server; this one answers the same either way)
+      await expect(again).resolves.toBe('ok')
+      expect(seen.at(-1)).not.toBe('signed_out')
+      expect(tokens.get()).not.toBeNull()
+      await settle()
+      expect(device.launch().host.status().state).not.toBe('signed_out')
+    })
+
+    it(`${way} on a new phone: a save that lands as the database stops taking writes leaves nothing behind`, async () => {
+      const device = phone({ owner: null })
+      const { host, tokens, seen } = device.launch()
+      const releaseKeychain = device.holdKeychain()
+      const entering = enter(host)
+      await settle()
+      device.state.locked = 'writes' // the bind, and the record of the delete, will both fail
+      releaseKeychain()
+      await expect(entering).resolves.toBe('not_saved')
+      expect(tokens.get()).toBeNull()
+      expect(device.owner()).toBeNull()
+      expect(seen.filter((state) => state !== 'signed_out')).toEqual([])
+      await settle()
+      // The keychain write had succeeded; the cleanup still takes it out.
+      expect(device.items.size).toBe(0)
+      device.state.locked = 'none'
+      expect(device.launch().host.status().state).toBe('signed_out')
+    })
+
+    it(`${way} is not_saved when the record of an earlier sign-out's delete cannot be cleared, and a reopened app agrees`, async () => {
+      // The phone's real stores over one SQLite database, as platform.ts wires them. An earlier
+      // sign-out recorded its keychain delete and never saw it confirmed.
+      const db = nodeSqlDb(':memory:')
+      const storage = createSqliteReplica(db)
+      const prefs = createDevicePrefs(db)
+      storage.setUserId(USER)
+      prefs.set('tokenDeletePending', '1')
+      const items = new Map<string, string>([['session_token', 'left-behind']])
+      let hold: Promise<void> | null = null
+      const keychain: Keychain = {
+        getItem: (key) => items.get(key) ?? null,
+        async setItemAsync(key, value) {
+          await hold
+          items.set(key, value)
+        },
+        async deleteItemAsync(key) {
+          items.delete(key)
+        },
+      }
+      /** Opens the app: new stores and a new host over the same keychain and database. */
+      const open = () => {
+        const tokens = createSessionTokens(
+          createSecureValue('session_token', keychain, {
+            get: () => prefs.get('tokenDeletePending') !== null,
+            set: (on) =>
+              on ? prefs.set('tokenDeletePending', '1') : prefs.remove('tokenDeletePending'),
+          }),
+          () => BASE,
+          BASE,
+        )
+        const host = createEngineHost({
+          storage,
+          baseUrl: BASE,
+          tokenStore: tokens,
+          fetch: fakeServer().fetch,
+          now: () => T0,
+          random: () => new Uint8Array(10),
+          setTimer: () => {},
+        })
+        const seen: string[] = []
+        host.subscribe(() => seen.push(host.status().state))
+        return { host, tokens, seen }
+      }
+      // Every write is refused from the start, so the launch's own delete cannot clear the
+      // record either: it is still there when the new session reaches the keychain.
+      db.exec('PRAGMA query_only = ON')
+      const first = open()
+      await settle()
+      let release = () => {}
+      hold = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const entering = enter(first.host)
+      await settle()
+      hold = null
+      release()
+      await expect(entering).resolves.toBe('not_saved')
+      expect(first.tokens.get()).toBeNull()
+      expect(first.seen.filter((state) => state !== 'signed_out')).toEqual([])
+      await settle()
+      db.exec('PRAGMA query_only = OFF')
+      // What the person was told is what the next launch shows.
+      const reopened = open()
+      expect(reopened.tokens.get()).toBeNull()
+      expect(reopened.host.status().state).toBe('signed_out')
+      // With the database writable the record clears, and a sign-in then lasts.
+      await settle()
+      expect(await reopened.host.signIn('lifter', 'right')).toBe('ok')
+      await settle()
+      expect(prefs.get('tokenDeletePending')).toBeNull()
+      expect(open().host.status().state).not.toBe('signed_out')
+    })
+
+    it(`${way} waiting behind a slow keychain and followed by a sign-out stays signed out`, async () => {
+      const device = phone({ owner: null })
+      const { host, tokens, seen } = device.launch()
+      expect(await host.signIn('lifter', 'right')).toBe('ok')
+      await settle()
+      const before = device.landed.length
+      const release = device.holdKeychain()
+      host.signOut() // its keychain delete is still out
+      const entering = enter(host) // so the new session's save waits behind it
+      await settle()
+      host.signOut() // and the person signs out again before that save has started
+      release()
+      await expect(entering).resolves.toBe('not_saved')
+      expect(tokens.get()).toBeNull()
+      expect(seen.at(-1)).toBe('signed_out')
+      await settle()
+      // The stale session was never sent to the keychain, so there is nothing a launch could find.
+      expect(device.landed.slice(before)).toEqual([])
+      expect(device.items.size).toBe(0)
+      expect(device.launch().host.status().state).toBe('signed_out')
+    })
+  }
+
+  it('two first sign-ins as different accounts, overlapping on a slow keychain: no token is ever kept for an account the phone does not belong to', async () => {
+    const accountOf: Record<string, string> = { 'tok-1': USER, 'tok-b': 'user-b' }
+    for (const firstHasStarted of [true, false]) {
+      const device = phone({ owner: null })
+      const { host, server } = device.launch()
+      const release = device.holdKeychain()
+      // Not started: a delete goes out first, so the first save waits its turn behind it.
+      if (!firstHasStarted) host.signOut()
+      const first = host.signIn('lifter', 'right')
+      await settle()
+      server.fail((url) =>
+        url.endsWith('/v1/auth/login')
+          ? {
+              status: 200,
+              body: { token: 'tok-b', expiresAt: '2027-01-01T00:00:00Z', userId: 'user-b' },
+            }
+          : undefined,
+      )
+      const second = host.signIn('other', 'right')
+      await settle()
+      release()
+      const answers = [await first, await second]
+      await settle()
+      // A launch at any moment trusts the keychain's token as the owner's. So at the moment a
+      // token lands, the phone belongs to that token's account or to nobody (a launch then
+      // drops it).
+      for (const { token, owner } of device.landed)
+        expect(owner === null || owner === accountOf[token ?? ''], `${token} with ${owner}`).toBe(
+          true,
+        )
+      // One of them is in, the other was told it was not, and the phone agrees with itself.
+      expect(answers.filter((answer) => answer === 'ok')).toHaveLength(1)
+      const kept = decodeSession(device.items.get('session_token') ?? null, BASE)?.token
+      expect(accountOf[kept ?? '']).toBe(device.owner())
+      const relaunched = device.launch()
+      expect(relaunched.tokens.get()).toBe(kept)
+      expect(relaunched.host.status().state).not.toBe('signed_out')
+    }
   })
 })

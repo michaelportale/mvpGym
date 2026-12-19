@@ -57,12 +57,15 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v10)
+## Data model (schema v11)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
 agent, audit and vault tables below to the v2 training, body and nutrition tables, v4 the
-three friends tables (contract v3 content), and v5 the nullable `mutations.reason`.
+three friends tables (contract v3 content), and v5 the nullable `mutations.reason`. v11 adds
+`setup_codes` for invited accounts (see Auth and authorization): the table is outside the sync
+feed and writes nothing to `changes`, so no contract changes and no device sees it. A database
+newer than the code is refused, so v11 is undone only by restoring the backup taken before it.
 Contract v6 adds a set's `loadMeans` (`total` or `each`) inside the JSON body, so it needs no
 migration: the app snapshots it whenever it writes a set, and a null (every set logged before v6,
 or a writer that omits it) reads as the exercise's meaning (`setLoadMeans`). A catalogue test pins
@@ -145,6 +148,7 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 | `settings` / `plan` (views)  | per-account synced rows over `users` (settings: week start, rest, bar, plates, nutrition targets)        |
 | `credentials`                | user_id, kind (`passkey`/`password`), public data, created_at                                            |
 | `sessions`                   | token hash, user_id, device name, expires_at, last_used_at (v3)                                          |
+| `setup_codes`                | user_id (one row per account), code hash (SHA-256, unique), created/expires/used_at (v11)                |
 | `api_tokens`                 | id, token hash, user_id, name, scopes (JSON), created/expires/last_used/revoked_at                       |
 | `exercises`                  | id, owner_id (NULL = catalogue), name, equipment, primary/secondary muscles                              |
 | `routines` / `routine_items` | routine, ordered exercises with target sets, rep range, progression rule                                 |
@@ -578,6 +582,30 @@ ID changes, it clears the old base and acknowledgements and pulls from zero. Que
 writes still go through normal validation and sync. Quarantined writes stay available for
 review. A fully acknowledged change made after the backup can be lost on restore.
 
+A snapshot also brings accounts and setup codes back as they were when it was taken. So every
+restore, from the local snapshots or from iCloud, has these steps as well:
+
+1. Before the server starts on the restored file, run
+   `DATABASE_PATH=<restored file> node server/src/invite.ts --expire-codes` from the current
+   release folder. It deletes every setup code not yet used and prints how many: a code that
+   was replaced or used after the snapshot would otherwise work again until its first expiry.
+   The rows are deleted rather than marked expired, so a later clock change cannot bring one
+   back. The command never migrates the file and reads any snapshot up to its own schema. On
+   one from before schema v11 (the backup a deploy takes before that migration) it prints
+   `{"removed":0}`: no codes existed then. A file that is not a snapshot of this app fails
+   with `database_not_recognized` instead, so `{"removed":0}` always means a real snapshot
+   was checked. `restore-check.ts` prints a snapshot's `schemaVersion`.
+2. Start the server, then invite again everyone whose restored account has no password. That
+   includes anyone who finished setup after the snapshot: their password went with it. Their
+   account keeps its ID, so once they set a password again their phone signs in and its queued
+   changes sync.
+3. An account first invited after the snapshot is not in it. Inviting that login again makes a
+   new account with a new ID, and a phone that already holds the old account's data answers
+   `other_account` to setup and to sign-in. That check stays: a phone's queue is never pushed
+   under another account. Leave that phone's data alone and look for a later backup that holds
+   the original account before recreating it. If there is none, the changes that phone had not
+   synced cannot be attached to the new account. That is the limit of this recovery.
+
 An ordinary server restart also triggers a full pull. This trades one rebuild per client
 for automatic restore detection on the single-server deployment, without a database migration.
 Deploy the server update before clients that require the history ID.
@@ -591,6 +619,49 @@ app, the API and the agents cannot drift apart.
   sessions. Passkeys can be enrolled after login when the operator supplies a relying-party ID
   and exact HTTPS origin. Native iOS passkeys also require Associated Domains. The server stores
   only a digest of each session token. The planned iPhone client will keep the token in the keychain.
+- **Adding a person:** there is no open sign-up; an account exists only because the operator
+  made it on the host. `server/src/provision.ts` creates one with a password piped on stdin.
+  `server/src/invite.ts` (`auth.invite`) creates one with no `credentials` row, which no
+  password signs in to, and prints a one-time setup code: 10 Crockford base32 symbols (50
+  random bits, shown as `XXXXX-XXXXX`; the helpers friend codes use), good for 7 days and one
+  use, stored only as a SHA-256 hash in `setup_codes`. Inviting a login that is not set up yet
+  replaces its code and nothing else (a lost or expired code); a login that has a password is
+  409 `login_taken`, so an invite never resets a password. The person enters login, code and
+  a new password of at least 15 characters in the app ("I have a setup code" on the sign-in
+  screen), which posts the public `POST /v1/auth/setup` (`auth.setUp`). A password the server
+  cannot accept is 400, checked before anything is looked up or counted, so it never spends
+  the code or an attempt. Every other
+  refusal is the same 401 `invalid_credentials` a failed login gets: a wrong, expired or used
+  code, an unknown login, an account that already has a password, a disabled account. So the
+  route tells nobody which logins exist or are waiting. A good code is checked again inside
+  the transaction that stores the password, marks the code used and issues the session, so
+  two racing requests set one password. Setup shares login's limit (5 tries a minute per login
+  and client, two password jobs at once); there is no separate lockout. A refused setup does
+  the dummy password check a failed login does, so refusals for made-up logins cannot fill
+  the shared limiter faster than failed logins can. A used or expired code
+  stays in the table until the next invite replaces it. `invite.ts` never creates or migrates
+  a database: it refuses a missing file and a schema version other than its own. Its
+  `--expire-codes` mode deletes every unused code and is the one job it also does on an older
+  snapshot (see Recovery from backup); a file that is not this app's database (empty, or
+  without the account tables) is refused as `database_not_recognized`, so a mistyped path
+  does not read as "no codes to remove". It opens the file once, read/write and never
+  creating it (`openExistingDatabase`), and checks the schema on that handle inside the
+  transaction that writes. The path is resolved as the filesystem resolves it for the server
+  (a symlink is followed before a `..` after it), so both open the same file.
+- **A session on the phone:** the app trusts a stored token at launch as belonging to the
+  account that owns the phone's replica, and syncs the replica's queue under it. So sign-in and
+  setup (`adopt` in `app/src/sync/engine-host.ts`) read the replica's owner first and store a
+  new token only for that account, or for a replica nobody owns yet. Another account's token
+  is never stored. The new token goes to the keychain first and stays private while it does
+  (`prepare` in `secure-value.ts`): no status shows a session, no request carries the token
+  and the replica is not bound. It counts as saved only when the keychain holds it and no
+  recorded sign-out delete is left to wipe it at the next launch. A save is good only while
+  it is the latest request: a sign-out or another save asked for since, even while this one
+  still waits behind a slow keychain call, refuses it before it is written. Then the token is
+  published and the replica bound in one step with nothing awaited between. A save the keychain refused,
+  or a bind that failed (the token is dropped again), is `not_saved`: not a sign-in that is
+  gone at the next launch, and not an empty phone left bound to the account. Once the server
+  has accepted, adoption always answers; it never throws at the form.
 - **Session renewal:** authenticating a session with under 15 days left extends it to 30 days
   from now with one guarded `UPDATE` (an expired or revoked session is never extended) and
   records one `session.renewed` audit event. `last_used_at` is written at most once a minute.
@@ -681,9 +752,10 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
 
 `audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
 else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.revoked`,
-`mutation.reverted`, `account.disabled`, `account.enabled`, `friend.added`, `friend.removed`,
+`mutation.reverted`, `account.disabled`, `account.enabled`, `account.invited`, `account.setup`
+(a failed setup try is `login.failed` with reason `setup`), `friend.added`, `friend.removed`,
 `whoop.connected`, `whoop.connect_failed` (a reason code only), `whoop.disconnected`,
-`whoop.refresh_revoked` and `pruned`. No passwords, login
+`whoop.refresh_revoked` and `pruned`. No passwords, codes, login
 names, IPs, user agents or device labels. Retention: 90 days or the newest 10,000 events,
 checked every 256 events; pruning records a `pruned` event and `seq` never reuses a number.
 People read only their own events (`GET /v1/audit`). The app's Settings → Security lists them
@@ -826,7 +898,19 @@ Operator CLI (no admin screen): `DATABASE_PATH=<file> node scripts/gym-admin.ts`
 `disable <login>` (signs out everywhere and blocks login), `enable <login>`,
 `revoke-tokens <login>`, `audit [count]` and `audit-prune`. It refuses a missing database file
 and prints login names and counts only, never display names, hashes or tokens. Accounts are
-still provisioned with `server/src/provision.ts`.
+still provisioned with `server/src/provision.ts`, or invited with `server/src/invite.ts`. From
+the operator's own machine, `scripts/deploy/invite.sh <login> <display-name> [kg|lb]` runs the
+running release's `invite.ts` on the host over SSH (`DEPLOY_HOST` from `.deploy.env`), on the
+database the server opens. It asks that release's `run-server.sh`, started as launchd starts
+it (the agent's `GYM_NEXT_NODE` and `DATABASE_PATH`, from its `WorkingDirectory`), which path
+the server ends up with: the wrapper loads `secrets.env` as it does for the server, so a path
+set or derived there is followed. `invite.ts` then runs on exactly that path with the agent's
+Node, not through the wrapper a second time. The path is
+resolved as `main.ts` resolves it (`./data/app.db` only when unset). If it is relative and the
+agent has no `WorkingDirectory`, if it is set but empty (the server would then be on a
+temporary database), or if the wrapper refuses `secrets.env`, nothing runs. The database
+used is printed. `scripts/deploy/invite.test.ts` runs a copy of the script against a
+stand-in host (stub `ssh`, temporary `HOME`); it needs zsh.
 
 Backups: a launchd job (03:30, run on wake if missed) runs `scripts/deploy/nightly-backup.sh`
 (installed into the host's `bin/` by each deploy). It takes a `VACUUM INTO` snapshot with
@@ -837,9 +921,24 @@ key is kept off the host. launchd jobs cannot list iCloud folders, so the script
 from its own list of copied names (`backups/icloud-copies.txt`, oldest first), never a glob. After each confirmed iCloud copy it writes `backups/icloud-last-ok`, which the host monitor
 alerts on (Telegram) when it is over 26 hours old. It posts a macOS notification on failure. To restore from iCloud:
 `age -d -i key.txt gym-next-<ts>.db.age > app.db`, then
-`node scripts/restore-check.ts app.db` before stopping the server and swapping the file in. A restore drill (start the
+`node scripts/restore-check.ts app.db` before stopping the server and swapping the file in; then follow the setup-code and re-invite steps under Recovery from backup before starting the server. A restore drill (start the
 server on a copied snapshot, compare row counts with live) is run when the host changes.
 Litestream is a possible later upgrade.
+
+The backup script snapshots the database the server opens, found the way `invite.sh` finds
+it: the agent plist's `DATABASE_PATH`, or the one the release's `run-server.sh` ends up with
+after loading `secrets.env`; `./data/app.db` when none is set; a relative path against the
+plist's `WorkingDirectory`. (An agent that still starts Node directly never loaded
+`secrets.env`, so only the plist is read.) If that cannot be established, or the file is not
+there, the backup fails and notifies; it never falls back to a fixed file, so a deploy stops
+before it migrates. Its first output line, which a deploy prints, names the snapshot and the
+database it came from. A deploy also passes the incoming release's wrapper
+(`INCOMING_WRAPPER`): the backup then goes ahead only if that wrapper, started as the deploy
+will leave the agent, opens the same file the server uses now. The first switch from Node to
+the wrapper starts loading `secrets.env`, which could otherwise send the new release to
+migrate a database that was not the one backed up. `scripts/deploy/nightly-backup.test.ts` runs the script against a
+stand-in host (stub `age`, temporary `HOME` and iCloud folder); like the `invite.sh` test it
+needs zsh.
 
 Shipping: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
 locally (production dependencies), copies it to the host, takes a backup, points the launchd

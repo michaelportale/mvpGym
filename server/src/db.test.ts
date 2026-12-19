@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   assembleWorkouts,
@@ -15,7 +15,14 @@ import {
   stationRow,
 } from '@gym-next/core'
 import { afterEach, expect, it } from 'vitest'
-import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
+import {
+  migrate,
+  openDatabase,
+  openExistingDatabase,
+  SCHEMA_VERSION,
+  schemaVersion,
+  transaction,
+} from './db.ts'
 import { pullChanges, pushMutations } from './sync.ts'
 
 const dirs: string[] = []
@@ -45,6 +52,62 @@ it('upgrades a version-zero database once and preserves its rows on reopen', () 
       db.close()
     }
   }
+})
+it('openExistingDatabase opens the file that is there, for writing, and never makes or migrates one', () => {
+  const missing = path()
+  expect(() => openExistingDatabase(missing)).toThrow(
+    expect.objectContaining({ status: 404, code: 'database_not_found' }),
+  )
+  expect(existsSync(missing)).toBe(false)
+
+  const older = path()
+  const seed = new DatabaseSync(older)
+  transaction(seed, () => migrate(seed, SCHEMA_VERSION - 1))
+  seed.close()
+  const db = openExistingDatabase(older)
+  try {
+    // Left as found: checking the version is the caller's job, on this same handle.
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION - 1)
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
+    expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 })
+    db.exec('BEGIN IMMEDIATE; COMMIT') // a read-only handle refuses this
+  } finally {
+    db.close()
+  }
+  const after = new DatabaseSync(older, { readOnly: true })
+  try {
+    expect(schemaVersion(after)).toBe(SCHEMA_VERSION - 1)
+  } finally {
+    after.close()
+  }
+})
+it('openExistingDatabase opens the file the server would, when a symlink comes before ".."', () => {
+  // alt/current -> ../real/sub, so alt/current/../active.db is real/active.db to the filesystem
+  // (and to the server), though the text of the path reads as alt/active.db.
+  const root = dirname(path())
+  for (const folder of ['real/sub', 'alt']) mkdirSync(join(root, folder), { recursive: true })
+  symlinkSync('../real/sub', join(root, 'alt/current'))
+  for (const file of ['real/active.db', 'alt/active.db']) openDatabase(join(root, file)).close()
+  // Written out, not joined: path.join would fold the ".." away before anything saw it.
+  const asConfigured = `${root}/alt/current/../active.db`
+
+  const server = new DatabaseSync(asConfigured)
+  server.exec('CREATE TABLE opened_by_server (x)')
+  server.close()
+  const operator = openExistingDatabase(asConfigured)
+  try {
+    expect(
+      operator.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'opened_by_%'").all(),
+    ).toEqual([{ name: 'opened_by_server' }])
+  } finally {
+    operator.close()
+  }
+  // A missing file behind the same kind of path is still only "not found", and makes nothing.
+  expect(() => openExistingDatabase(`${root}/alt/current/../typo.db`)).toThrow(
+    expect.objectContaining({ code: 'database_not_found' }),
+  )
+  expect(existsSync(join(root, 'real/typo.db'))).toBe(false)
+  expect(existsSync(join(root, 'alt/typo.db'))).toBe(false)
 })
 it('refuses a database from a newer version', () => {
   const file = path()
@@ -724,8 +787,7 @@ it('migration v9 to v10 adds an empty proposals table and touches nothing else o
 
   const db = openDatabase(file)
   try {
-    expect(SCHEMA_VERSION).toBe(10)
-    expect(schemaVersion(db)).toBe(10)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('SELECT count(*) AS n FROM proposals').get()?.n).toBe(0)
     // No row and no change-feed entry is added or altered, so no device re-pulls anything.
     expect(counts(db)).toEqual(before)
@@ -780,12 +842,94 @@ it('migration v9 to v10 adds an empty proposals table to a database with no trai
 
   const db = openDatabase(file)
   try {
-    expect(schemaVersion(db)).toBe(10)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     expect(db.prepare('SELECT count(*) AS n FROM proposals').get()?.n).toBe(0)
     expect(counts(db)).toEqual(before)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   } finally {
     db.close()
+  }
+})
+
+/** Every table's row count, by name: a migration that only adds a table changes none of them. */
+const allCounts = (db: DatabaseSync) =>
+  Object.fromEntries(
+    db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+      .all()
+      .map(({ name }) => [
+        String(name),
+        Number(db.prepare(`SELECT count(*) AS n FROM "${String(name)}"`).get()?.n),
+      ]),
+  )
+
+it('migration v10 to v11 adds an empty setup codes table and changes no existing row count', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const actor = { kind: 'session' as const, userId: uid(1), sessionHash: 'test' }
+  const v10 = new DatabaseSync(file)
+  v10.exec('PRAGMA foreign_keys = ON')
+  transaction(v10, () => migrate(v10, 10))
+  expect(schemaVersion(v10)).toBe(10)
+  // An account with a password and a session, and a goal, made at v10.
+  v10
+    .prepare('INSERT INTO credentials(user_id,password_hash) VALUES(?,?)')
+    .run(uid(1), 'scrypt-v1$synthetic')
+  v10
+    .prepare(
+      'INSERT INTO sessions(token_hash,user_id,device,expires_at,created_at) VALUES(?,?,?,?,?)',
+    )
+    .run('synthetic-hash', uid(1), 'Phone', '2027-01-01T00:00:00.000Z', T)
+  const goal = { id: uid(50), kind: 'base', ceilingMiles: 25 }
+  pushMutations(v10, actor, [{ id: uid(51), name: 'createGoal', args: goal }])
+  const before = allCounts(v10)
+  expect(before).not.toHaveProperty('setup_codes')
+  expect(before).toMatchObject({ users: 2, credentials: 1, sessions: 1, goals: 1 })
+  const cursor = Number(v10.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)
+  v10.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(SCHEMA_VERSION).toBe(11)
+    expect(schemaVersion(db)).toBe(11)
+    // One new, empty table; every table that existed keeps its row count and nothing enters the
+    // change feed, so no device re-pulls anything.
+    expect(allCounts(db)).toEqual({ ...before, setup_codes: 0 })
+    expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(
+      db
+        .prepare('PRAGMA table_info(setup_codes)')
+        .all()
+        .map((c) => [c.name, c.type, c.notnull, c.pk]),
+    ).toEqual([
+      ['user_id', 'TEXT', 1, 1], // a STRICT table's primary key is NOT NULL
+      ['code_hash', 'TEXT', 1, 0],
+      ['created_at', 'TEXT', 1, 0],
+      ['expires_at', 'TEXT', 1, 0],
+      ['used_at', 'TEXT', 0, 0],
+    ])
+
+    // One code per account, each hash once, and a code goes with its account.
+    const add = db.prepare(
+      'INSERT INTO setup_codes(user_id,code_hash,created_at,expires_at) VALUES(?,?,?,?)',
+    )
+    add.run(uid(2), 'hash-a', T, T)
+    expect(() => add.run(uid(2), 'hash-b', T, T)).toThrow(/UNIQUE/)
+    expect(() => add.run(uid(1), 'hash-a', T, T)).toThrow(/UNIQUE/)
+    expect(() => add.run(uid(99), 'hash-c', T, T)).toThrow(/FOREIGN KEY/)
+    expect(Number(db.prepare('SELECT max(seq) AS seq FROM changes').get()?.seq)).toBe(cursor)
+  } finally {
+    db.close()
+  }
+
+  // Opening it again changes nothing.
+  const again = openDatabase(file)
+  try {
+    expect(schemaVersion(again)).toBe(11)
+    expect(allCounts(again)).toEqual({ ...before, setup_codes: 1 })
+  } finally {
+    again.close()
   }
 })
 

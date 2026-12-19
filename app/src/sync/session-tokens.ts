@@ -42,7 +42,11 @@ export interface SessionTokens extends TokenStore {
 }
 
 export function createSessionTokens(
-  keychain: { get(): string | null; set(value: string | null): void },
+  keychain: {
+    get(): string | null
+    set(value: string | null): void
+    prepare?(value: string): Promise<boolean>
+  },
   currentUrl: () => string,
   legacyUrl: string,
 ): SessionTokens {
@@ -62,5 +66,9 @@ export function createSessionTokens(
         token === null ? null : encodeSession({ token, origin: origin ?? originOf(currentUrl()) }),
       )
     },
+    // The same text `set` writes, so publishing a prepared session writes nothing more. A
+    // keychain that cannot save ahead (tests) is taken to save at once.
+    prepareSession: (token, origin) =>
+      keychain.prepare?.(encodeSession({ token, origin })) ?? Promise.resolve(true),
   }
 }

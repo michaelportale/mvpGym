@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createHttpTransport, type FetchLike, LoginError, login } from './http-transport.ts'
+import {
+  createHttpTransport,
+  type FetchLike,
+  LoginError,
+  login,
+  setUpAccount,
+} from './http-transport.ts'
 
 type Call = { url: string; init: Parameters<FetchLike>[1] }
 
@@ -186,6 +192,67 @@ describe('login', () => {
       constructor: LoginError,
       status: 401,
       code: 'invalid_credentials',
+    })
+  })
+})
+
+describe('setUpAccount', () => {
+  const opts = {
+    baseUrl: 'https://gym.example/',
+    login: 'bob',
+    code: 'ABCDE-12345',
+    password: 'fifteen chars!!',
+    device: 'phone',
+  }
+
+  it('posts the login, code, new password and device, and returns the session', async () => {
+    const session = { token: 't', expiresAt: '2027-01-01T00:00:00.000Z', userId: 'u1' }
+    const f = fakeFetch(200, { ...session, extra: 'ignored' })
+    expect(await setUpAccount({ ...opts, fetch: f.fetch })).toEqual(session)
+    expect(f.calls).toEqual([
+      {
+        url: 'https://gym.example/v1/auth/setup',
+        init: {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            login: 'bob',
+            code: 'ABCDE-12345',
+            password: 'fifteen chars!!',
+            device: 'phone',
+          }),
+        },
+      },
+    ])
+  })
+
+  it('throws LoginError with the status and error code on a refusal', async () => {
+    for (const [status, code] of [
+      [401, 'invalid_credentials'],
+      [400, 'invalid_input'],
+      [429, 'too_many_attempts'],
+      [404, 'not_found'], // a server from before this route
+    ] as const) {
+      const f = fakeFetch(status, { error: code })
+      await expect(setUpAccount({ ...opts, fetch: f.fetch })).rejects.toMatchObject({
+        constructor: LoginError,
+        status,
+        code,
+      })
+    }
+  })
+
+  it('throws LoginError with the status when the refusal has no readable body', async () => {
+    const fetch: FetchLike = async () => ({
+      status: 502,
+      json: async () => {
+        throw new SyntaxError('not json')
+      },
+    })
+    await expect(setUpAccount({ ...opts, fetch })).rejects.toMatchObject({
+      constructor: LoginError,
+      status: 502,
+      code: 'http_502',
     })
   })
 })

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   displayNameSchema,
@@ -12,15 +12,20 @@ import { recordAudit } from './audit.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
 import {
+  formatOneTimeCode,
   hashPassword,
   isApiToken,
   isPasswordInput,
+  newOneTimeCode,
   newSessionToken,
+  normalizeOneTimeCode,
   tokenHash,
   verifyPassword,
 } from './secrets.ts'
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000
+/** A setup code lives this long; a new invite replaces it at any time before it is used. */
+export const SETUP_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /** A session in use with less than this left is extended to a fresh `SESSION_MS`. */
 const RENEW_BELOW_MS = 15 * 24 * 60 * 60 * 1000
 /** `last_used_at` is written at most once per this interval, so reads stay mostly read-only. */
@@ -124,10 +129,20 @@ interface ProvisionInput {
   unit?: Unit
 }
 
+export interface InviteInput {
+  login: string
+  displayName: string
+  unit?: Unit
+}
+
 interface LoginInput {
   login: string
   password: string
   device: string
+}
+
+interface SetUpInput extends LoginInput {
+  code: string
 }
 
 interface Session {
@@ -193,6 +208,22 @@ export function sessionId(sessionHash: string): string {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
+/** The first schema version that has the `setup_codes` table. */
+export const SETUP_CODES_SCHEMA = 11
+
+/**
+ * For the operator, on a database restored from a backup, before the server starts on it: a
+ * snapshot brings setup codes back as they were, so one that was replaced or used since is
+ * good again until its first expiry. This removes every code not yet used; whoever is still
+ * waiting is invited again. The rows are deleted, not marked expired: an expiry is compared
+ * with the clock, and a clock set back later would make the code good again. It needs only the
+ * `setup_codes` table, so it runs on any schema from `SETUP_CODES_SCHEMA` on. Returns how many
+ * codes it removed.
+ */
+export function removeUnusedSetupCodes(db: DatabaseSync): number {
+  return Number(db.prepare('DELETE FROM setup_codes WHERE used_at IS NULL').run().changes)
+}
+
 export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
   const insertUser = db.prepare(`
     INSERT INTO users (id, login, display_name, unit, created_at)
@@ -206,6 +237,19 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
     FROM users LEFT JOIN credentials ON credentials.user_id = users.id
     WHERE users.login = ?
   `)
+  const findSetup = db.prepare(`
+    SELECT users.id, users.disabled_at, setup_codes.code_hash, setup_codes.expires_at,
+      setup_codes.used_at,
+      EXISTS (SELECT 1 FROM credentials WHERE credentials.user_id = users.id) AS has_password
+    FROM users LEFT JOIN setup_codes ON setup_codes.user_id = users.id
+    WHERE users.login = ?
+  `)
+  const putSetupCode = db.prepare(`
+    INSERT INTO setup_codes (user_id, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash,
+      created_at = excluded.created_at, expires_at = excluded.expires_at, used_at = NULL
+  `)
+  const useSetupCode = db.prepare('UPDATE setup_codes SET used_at = ? WHERE user_id = ?')
   const clearExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?')
   const insertSession = db.prepare(`
     INSERT INTO sessions (token_hash, user_id, device, expires_at, created_at) VALUES (?, ?, ?, ?, ?)
@@ -283,32 +327,138 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
     throw new HttpError(401, 'invalid_credentials')
   }
 
+  /** The login, display name and unit of a new account, canonical, or 400. */
+  function accountDetails(login: string, displayName: string, unit: Unit) {
+    const name = canonicalLogin(login)
+    const display = displayNameSchema.safeParse(displayName)
+    if (name === null || !display.success || (unit !== 'kg' && unit !== 'lb')) {
+      throw new HttpError(400, 'invalid_input')
+    }
+    return { name, displayName: display.data, unit }
+  }
+
   async function provision({
     login,
     displayName,
     password,
     unit = 'kg',
   }: ProvisionInput): Promise<{ userId: string }> {
-    const name = canonicalLogin(login)
-    const display = displayNameSchema.safeParse(displayName)
-    if (
-      name === null ||
-      !display.success ||
-      (unit !== 'kg' && unit !== 'lb') ||
-      !isPasswordInput(password) ||
-      [...password].length < MIN_PASSWORD_CODE_POINTS
-    ) {
+    const account = accountDetails(login, displayName, unit)
+    if (!isPasswordInput(password) || [...password].length < MIN_PASSWORD_CODE_POINTS) {
       throw new HttpError(400, 'invalid_input')
     }
     const passwordHash = await hashPassword(password)
     const timestamp = now()
     const userId = uuidv7(timestamp, randomBytes(10))
     return transaction(db, () => {
-      const result = insertUser.run(userId, name, display.data, unit, iso(timestamp))
+      const result = insertUser.run(
+        userId,
+        account.name,
+        account.displayName,
+        account.unit,
+        iso(timestamp),
+      )
       if (result.changes === 0) throw new HttpError(409, 'login_taken')
       insertCredential.run(userId, passwordHash)
       return { userId }
     })
+  }
+
+  /**
+   * The operator's way to add a person without choosing their password: an account with no
+   * password (so nothing signs in to it) and a one-time setup code for `setUp`. Inviting a login
+   * that is not set up yet replaces its code and nothing else, which is how a lost or expired
+   * code is reissued. Only the code's hash is stored; the code is returned once, here.
+   */
+  function invite({ login, displayName, unit = 'kg' }: InviteInput): {
+    userId: string
+    code: string
+    expiresAt: string
+  } {
+    const account = accountDetails(login, displayName, unit)
+    const timestamp = now()
+    const at = iso(timestamp)
+    const expiresAt = iso(timestamp + SETUP_CODE_TTL_MS)
+    const code = newOneTimeCode()
+    return transaction(db, () => {
+      const existing = findSetup.get(account.name)
+      let userId: string
+      if (typeof existing?.id === 'string') {
+        // This never resets a password: an account that has one is simply taken.
+        if (existing.has_password !== 0) throw new HttpError(409, 'login_taken')
+        if (existing.disabled_at !== null) throw new HttpError(409, 'account_disabled')
+        userId = existing.id
+      } else {
+        userId = uuidv7(timestamp, randomBytes(10))
+        insertUser.run(userId, account.name, account.displayName, account.unit, at)
+      }
+      putSetupCode.run(userId, tokenHash(code), at, expiresAt)
+      recordAudit(db, at, userId, 'account.invited')
+      return { userId, code: formatOneTimeCode(code), expiresAt }
+    })
+  }
+
+  /**
+   * An invited person chooses their password with their setup code and is signed in. Every
+   * refusal other than an unusable password is the same 401 as a failed login, so the route
+   * tells nobody which logins exist, which are waiting for setup, or how close a code was.
+   */
+  async function setUp(
+    { login, code, password, device }: SetUpInput,
+    clientKey: string,
+  ): Promise<Session> {
+    const name = canonicalLogin(login)
+    const sessionDevice = label(device, 128)
+    // Before anything is looked up or counted: the answer depends on the request alone, so it
+    // says nothing of the login or the code, spends no code and takes no place in the limiter.
+    if (!isPasswordInput(password) || [...password].length < MIN_PASSWORD_CODE_POINTS) {
+      throw new HttpError(400, 'invalid_input')
+    }
+    if (name === null) throw new HttpError(401, 'invalid_credentials')
+    reserveLogin(name, clientKey)
+    try {
+      const canonical = typeof code === 'string' ? normalizeOneTimeCode(code) : null
+      const offered = canonical === null ? null : Buffer.from(tokenHash(canonical), 'hex')
+      /** The account, and whether the offered code is its live, unused one. */
+      const check = () => {
+        const account = findSetup.get(name)
+        const userId = typeof account?.id === 'string' ? account.id : null
+        const stored = Buffer.from(String(account?.code_hash ?? ''), 'hex')
+        const ready =
+          userId !== null &&
+          offered !== null &&
+          account?.has_password === 0 &&
+          account.disabled_at === null &&
+          account.used_at === null &&
+          stored.length === offered.length &&
+          timingSafeEqual(stored, offered) &&
+          Date.parse(String(account.expires_at)) > now()
+        return { userId, ready }
+      }
+      const found = check()
+      if (!found.ready) {
+        // The password work a failed login does. Every counted attempt then holds one of the
+        // two password jobs for that long, which is what keeps refusals from filling the
+        // limiter and shutting everyone's sign-in out; it also takes as long as a success.
+        await verifyPassword(password, DUMMY_PASSWORD_HASH)
+        return loginFailed(found.userId, { reason: 'setup' })
+      }
+      // The code is checked again once the hash is done: another request may have used it.
+      const passwordHash = await hashPassword(password)
+      const session = transaction(db, () => {
+        const { userId, ready } = check()
+        if (!ready || userId === null) return null
+        const at = iso(now())
+        insertCredential.run(userId, passwordHash)
+        useSetupCode.run(at, userId)
+        recordAudit(db, at, userId, 'account.setup')
+        return issueSession(userId, sessionDevice)
+      })
+      // Outside the transaction, so the failed try is recorded: a racing setup took the code.
+      return session ?? loginFailed(found.userId, { reason: 'setup' })
+    } finally {
+      activePasswordJobs--
+    }
   }
 
   async function login(
@@ -406,5 +556,15 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
     recordAudit(db, iso(now()), current.userId, 'session.revoked', { sessionId: id })
   }
 
-  return { provision, login, authenticate, logout, issueSession, listSessions, revokeSession }
+  return {
+    provision,
+    invite,
+    setUp,
+    login,
+    authenticate,
+    logout,
+    issueSession,
+    listSessions,
+    revokeSession,
+  }
 }

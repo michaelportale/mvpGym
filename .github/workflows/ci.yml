@@ -27,6 +27,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      # scripts/deploy/invite.test.ts runs the zsh deploy helper against a stand-in host.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
       - run: npm test
       # The Expo app is outside the workspaces, with its own lockfile; its lint uses the root Biome.
       - run: npm ci

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { hashPassword, newSessionToken, tokenHash, verifyPassword } from './secrets.ts'
+import {
+  formatOneTimeCode,
+  hashPassword,
+  newOneTimeCode,
+  newSessionToken,
+  normalizeOneTimeCode,
+  tokenHash,
+  verifyPassword,
+} from './secrets.ts'
 
 const password = '  jõu💪訓練  '
 // Generated independently with Python hashlib.scrypt for the v1 parameters.
@@ -69,5 +77,26 @@ describe('session secrets', () => {
     expect(tokenHash('AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8')).toBe(
       'ea866a757e4c38babfa8127cbe9a409d3e1f93a00ff1488ff735fcf917afffd0',
     )
+  })
+})
+
+describe('one-time codes', () => {
+  it('makes 10 Crockford symbols, different each time, shown as two groups of five', () => {
+    const codes = Array.from({ length: 50 }, newOneTimeCode)
+    for (const code of codes) expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{10}$/)
+    expect(new Set(codes).size).toBe(codes.length)
+    expect(formatOneTimeCode('0123456789')).toBe('01234-56789')
+  })
+
+  it('reads a code back whatever its case, spacing, dashes and look-alike letters', () => {
+    const code = 'A0B1C2D3E4'
+    for (const typed of ['A0B1C-2D3E4', 'a0b1c2d3e4', ' a0b1c 2d3e4 ', 'AOBIC-2D3E4', 'aobLc2d3e4'])
+      expect(normalizeOneTimeCode(typed), typed).toBe(code)
+    expect(normalizeOneTimeCode(formatOneTimeCode(code))).toBe(code)
+  })
+
+  it('refuses a code of the wrong length or with a symbol outside the alphabet', () => {
+    for (const typed of ['', 'A0B1C2D3E', 'A0B1C2D3E4F', 'A0B1C2D3EU', 'A0B1C2D3E!'])
+      expect(normalizeOneTimeCode(typed), typed).toBeNull()
   })
 })

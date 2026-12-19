@@ -15,6 +15,7 @@ import {
   maxBatch,
   maxPage,
   mutationId,
+  setupBody,
   verifyLoginBody,
   verifyRegistrationBody,
   whoopCompleteBody,
@@ -298,6 +299,45 @@ describe('OpenAPI', () => {
     })
   })
 
+  it('documents account setup as a public operation with the session and errors of login', () => {
+    const doc = openApi(false)
+    const operation = doc.paths['/v1/auth/setup']?.post
+    expect(operation?.operationId).toBe('setUpAccount')
+    expect(operation?.security).toEqual([])
+    expect(operation?.requestBody?.content[json].schema).toEqual(
+      z.toJSONSchema(setupBody, { io: 'input' }),
+    )
+    const request = operation?.requestBody?.content[json].schema
+    expect([...(request?.required ?? [])].sort()).toEqual(['code', 'device', 'login', 'password'])
+    expect(request).toMatchObject({
+      additionalProperties: false,
+      properties: { code: { type: 'string', minLength: 1, maxLength: 32 } },
+    })
+    expect(operation?.responses[200]?.content?.[json].schema).toEqual({
+      $ref: '#/components/schemas/Session',
+    })
+    for (const status of [400, 401, 429])
+      expect(operation?.responses[status]?.content?.[json].schema, String(status)).toEqual({
+        $ref: '#/components/schemas/Error',
+      })
+    // The password limits are setup's own, not login's: what the server refuses, the schema says.
+    expect(request?.properties?.password).toMatchObject({
+      type: 'string',
+      minLength: 15,
+      maxLength: 1024,
+      description: expect.stringMatching(/1,024 UTF-8 bytes/),
+    })
+    expect(operation?.description).toMatch(/at least 15 characters/)
+    expect(operation?.description).toMatch(/1,024 UTF-8 bytes/)
+    expect(operation?.description).toMatch(/400 invalid_input/)
+    expect(doc.paths['/v1/auth/login']?.post?.requestBody?.content[json].schema).toMatchObject({
+      properties: { password: { minLength: 1, maxLength: 1024 } },
+    })
+    // It says what the code is and that a refusal never tells which part was wrong.
+    expect(operation?.description).toMatch(/setup code/)
+    expect(operation?.description).toMatch(/401/)
+  })
+
   it('includes passkey operations only when configured', () => {
     const off = openApi(false).paths
     expect(Object.keys(off).some((path) => path.startsWith('/v1/auth/passkeys/'))).toBe(false)
@@ -341,6 +381,7 @@ describe('OpenAPI', () => {
         '/openapi.json',
         '/v1/catalogue',
         '/v1/auth/login',
+        '/v1/auth/setup',
         '/v1/auth/logout',
         '/v1/sync/push',
         '/v1/sync/pull',

@@ -7,6 +7,7 @@ import {
   type ReplicaStorage,
   type SyncEngine,
   type SyncTransport,
+  setUpAccount,
 } from '@gym-next/core'
 import { originOf } from './session-tokens.ts'
 import type { SyncStatus } from './sync-status.ts'
@@ -19,6 +20,12 @@ export interface TokenStore {
   set(token: string | null, origin?: string): void
   /** The token for a request to `url` only; stores without it use `get`. */
   tokenFor?(url: string): string | null
+  /**
+   * Saves a token for the next launch without handing it out: `get` and `tokenFor` answer as
+   * before until `set` is called with the same token and origin. True once it is certain to be
+   * there at the next launch. Stores without it are taken to save at once.
+   */
+  prepareSession?(token: string, origin: string): Promise<boolean>
 }
 
 export interface EngineHost {
@@ -40,11 +47,29 @@ export interface EngineHost {
   syncNow(): Promise<void>
   /** The history-reset notice was shown; it is not shown again. */
   acknowledgeHistoryReset(): void
-  /** `other_account`: this phone's data belongs to another login; it is never pushed under this one. */
+  /**
+   * `other_account`: this phone's data belongs to another login; it is never pushed under this
+   * one. `not_saved`: the server accepted, but this phone could not store the session; nothing
+   * is kept and signing in again is safe.
+   */
   signIn(
     login: string,
     password: string,
-  ): Promise<'ok' | 'bad_credentials' | 'offline' | 'other_account'>
+  ): Promise<'ok' | 'bad_credentials' | 'offline' | 'other_account' | 'not_saved'>
+  /**
+   * An invited person's first sign-in: sets their password with the operator's one-time setup
+   * code. A good answer is handled exactly as `signIn` handles one. `bad_code`: the server did
+   * not accept the code for this login (it never says which was wrong). `offline` also covers a
+   * server from before this route. After `other_account` and `not_saved` the password is set
+   * and the code is spent: the way in from there is `signIn`.
+   */
+  setUp(
+    login: string,
+    code: string,
+    password: string,
+  ): Promise<
+    'ok' | 'bad_code' | 'bad_password' | 'too_many' | 'offline' | 'other_account' | 'not_saved'
+  >
   /** Clears the token only, keeps the replica and queue. */
   signOut(): void
 }
@@ -135,7 +160,7 @@ export function createEngineHost(deps: {
     }
   }
 
-  // A stored token is only kept with the account the replica is bound to; signIn guarantees it.
+  // A stored token is only kept with the account the replica is bound to; adopt guarantees it.
   const owner = storage.userId()
   if (tokenStore.get() !== null) {
     if (owner === null) tokenStore.set(null)
@@ -252,6 +277,84 @@ export function createEngineHost(deps: {
     },
   }
 
+  /**
+   * A session the server just issued for a request sent to `url` (a sign-in or a first password
+   * setup): store its token for that address and bind this phone's replica to its account.
+   *
+   * A stored token is trusted at the next launch as the replica owner's, so one is only ever
+   * stored for the account that owns the replica, or for a replica nobody owns yet. Until the
+   * keychain holds the token it exists for nothing else on the phone: no status shows it, no
+   * request carries it and the replica is not bound to its account. `not_saved`: the replica
+   * could not be read or bound, or the keychain did not keep the token; no session is kept.
+   */
+  async function adopt(
+    session: { token: string; userId: string },
+    url: string,
+  ): Promise<'ok' | 'other_account' | 'not_saved'> {
+    // The server has already said yes, so from here on the caller always gets an answer it can
+    // show: nothing below may throw, whatever the local database or the keychain does.
+    const dropToken = () => {
+      try {
+        tokenStore.set(null)
+      } catch {
+        // Recording the delete failed; the delete itself is still tried. What is left can only
+        // be this replica owner's own token, or one for a replica nobody owns, which the next
+        // launch drops.
+      }
+    }
+    const announce = () => {
+      try {
+        notify()
+      } catch {
+        // A subscriber that cannot read the database right now reads it at the next change.
+      }
+    }
+    /** This replica's queue belongs to another account; never push it under this login. */
+    const refuse = () => {
+      unbound = true
+      dropToken()
+      forgetLastSync()
+      announce()
+      return 'other_account' as const
+    }
+    const origin = originOf(url)
+    try {
+      // Read the owner before anything is stored: another account's token is never held, even
+      // for a moment, so neither a failure below nor a crash leaves one for the next launch.
+      const owner = storage.userId()
+      // bindUser answers 'mismatch' for that owner, and leaves the engine bound to no session.
+      if (owner !== null && owner !== session.userId && inner.bindUser(session.userId) !== 'ok')
+        return refuse()
+      // Signed in means still signed in at the next launch, so the keychain comes first. The
+      // token stays out of sight while it does: a sync that ends meanwhile, or a return to the
+      // foreground, finds no session, and a refused save leaves nothing to take back.
+      if (
+        tokenStore.prepareSession !== undefined &&
+        !(await tokenStore.prepareSession(session.token, origin))
+      )
+        return 'not_saved'
+    } catch {
+      // Nothing is announced: subscribers saw no session before and see none now.
+      return 'not_saved'
+    }
+    let bound: 'ok' | 'mismatch'
+    try {
+      // Publish the token and bind the replica in one step, with nothing awaited between: the
+      // transport binds the token current at bindUser time, and no one sees one without the other.
+      tokenStore.set(session.token, origin)
+      bound = inner.bindUser(session.userId)
+    } catch {
+      dropToken()
+      return 'not_saved'
+    }
+    if (bound === 'mismatch') return refuse() // the owner changed while the save was out
+    unbound = false
+    lastOutcome = null
+    announce()
+    requestSync()
+    return 'ok'
+  }
+
   return {
     engine,
     status() {
@@ -319,21 +422,29 @@ export function createEngineHost(deps: {
           error instanceof LoginError && (error.status === 401 || error.status === 400)
         return refused ? 'bad_credentials' : 'offline'
       }
-      // The transport binds the token current at bindUser time, so store it first.
-      tokenStore.set(session.token, originOf(loginUrl))
-      if (inner.bindUser(session.userId) === 'mismatch') {
-        // This replica's queue belongs to another account; never push it under this login.
-        tokenStore.set(null)
-        unbound = true
-        forgetLastSync()
-        notify()
-        return 'other_account'
+      return adopt(session, loginUrl)
+    },
+    async setUp(loginName, code, password) {
+      let session: { token: string; userId: string }
+      const setupUrl = baseUrl() // as in signIn: the token belongs to the address asked
+      try {
+        session = await setUpAccount({
+          baseUrl: setupUrl,
+          fetch: deps.fetch,
+          login: loginName,
+          code,
+          password,
+          device: DEVICE,
+        })
+      } catch (error) {
+        // Anything else is worth retrying later: the network, 5xx, an unreadable body, or the
+        // 404 of a server from before this route.
+        const status = error instanceof LoginError ? error.status : null
+        if (status === 401) return 'bad_code'
+        if (status === 400) return 'bad_password'
+        return status === 429 ? 'too_many' : 'offline'
       }
-      unbound = false
-      lastOutcome = null
-      notify()
-      requestSync()
-      return 'ok'
+      return adopt(session, setupUrl)
     },
     signOut() {
       tokenStore.set(null)

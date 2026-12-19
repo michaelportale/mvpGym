@@ -22,6 +22,7 @@ import {
   mutationEnvelope,
   mutationId,
   pushBody,
+  setupBody,
   verifyLoginBody,
   verifyRegistrationBody,
   whoopCompleteBody,
@@ -392,6 +393,26 @@ export function openApi(passkeysEnabled: boolean) {
         request: inputSchema(loginBody),
         errors: [...jsonErrors, 401, 429],
       }),
+    },
+    '/v1/auth/setup': {
+      post: {
+        ...operation('setUpAccount', response('Password set and session issued', ref('Session')), {
+          public: true,
+          request: inputSchema(setupBody),
+          errors: [...jsonErrors, 401, 429],
+        }),
+        description:
+          'Sets the first password of an account the server operator invited, and signs in. ' +
+          '`code` is the one-time setup code the operator was given for that login: 10 ' +
+          'characters shown as XXXXX-XXXXX (case, spaces and the dash are ignored), good for 7 ' +
+          'days and for one use. `password` needs at least 15 characters and at most 1,024 UTF-8 ' +
+          'bytes (fewer characters when they are not ASCII); one outside that is 400 invalid_input ' +
+          'and does not spend the code. Every other refusal is the same 401 ' +
+          'invalid_credentials as a failed login: a wrong, expired or used code, an unknown ' +
+          'login, an account that already has a password, or a disabled account. Attempts ' +
+          'share the limit of login (429 too_many_attempts). There is no open sign-up: only ' +
+          'the operator creates accounts.',
+      },
     },
     '/v1/auth/logout': {
       post: operation('logout', response('Session revoked'), { status: 204, errors: [401, 403] }),

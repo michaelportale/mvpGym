@@ -31,19 +31,25 @@ const TITLES: Readonly<Record<string, string>> = {
   'mutation.reverted': 'Agent change undone',
   'account.disabled': 'Account disabled',
   'account.enabled': 'Account enabled',
+  'account.invited': 'Account invited',
+  'account.setup': 'Password set',
   'friend.added': 'Friend added',
   'friend.removed': 'Friend removed',
 }
 
 function detailWords(kind: string, detail: Record<string, unknown>): string | null {
-  if (kind === 'login.failed')
-    return detail.reason === 'disabled' ? 'The account was disabled' : 'The password did not match'
+  if (kind === 'login.failed') {
+    if (detail.reason === 'disabled') return 'The account was disabled'
+    if (detail.reason === 'setup') return 'A setup code was not accepted'
+    return 'The password did not match'
+  }
   if (kind === 'token.created' && Array.isArray(detail.scopes)) {
     const scopes = detail.scopes.filter((s): s is string => typeof s === 'string')
     return scopes.length === 0 ? null : `Access: ${scopes.join(', ')}`
   }
   if (kind === 'token.revoked' && detail.by === 'operator') return 'By the server operator'
-  if (kind === 'account.disabled') return 'By the server operator'
+  if (kind === 'account.disabled' || kind === 'account.invited') return 'By the server operator'
+  if (kind === 'account.setup') return 'With a setup code'
   return null
 }
 
