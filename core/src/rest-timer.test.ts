@@ -94,7 +94,7 @@ describe('rest timer', () => {
     expect(restSecondsFor({ restSeconds: 60 }, [{ restSeconds: 120 }, { restSeconds: null }])).toBe(
       120,
     )
-    expect(restSecondsFor({ restSeconds: 60 }, [{ restSeconds: 0 }])).toBe(90)
+    expect(restSecondsFor({ restSeconds: 60 }, [{ restSeconds: 0 }])).toBe(120)
     const member = (id: string, exerciseId: string, completedAt: string | null = null) => ({
       id,
       exerciseId,
@@ -107,10 +107,10 @@ describe('rest timer', () => {
     expect(restsAfterSet(sets, 'b1')).toBe(true)
   })
 
-  it('an item rest of 0 or null uses the 90 s default from the register', () => {
-    expect(restSecondsFor({ restSeconds: 0 })).toBe(90)
-    expect(restSecondsFor({ restSeconds: null })).toBe(90)
-    expect(restSecondsFor(null)).toBe(90)
+  it('an item rest of 0 or null uses the 120 s default from the register', () => {
+    expect(restSecondsFor({ restSeconds: 0 })).toBe(120)
+    expect(restSecondsFor({ restSeconds: null })).toBe(120)
+    expect(restSecondsFor(null)).toBe(120)
     expect(restSecondsFor({ restSeconds: 45 })).toBe(45)
     const register = stubRegister('rest-defaults', 'restSeconds', 120)
     expect(restSecondsFor(null, [], register)).toBe(120)
@@ -121,7 +121,7 @@ describe('rest timer', () => {
     expect(restSecondsFor(null, [], undefined, 150)).toBe(150)
     expect(restSecondsFor({ restSeconds: 0 }, [], undefined, 150)).toBe(150)
     expect(restSecondsFor({ restSeconds: 45 }, [], undefined, 150)).toBe(45)
-    expect(restSecondsFor({ restSeconds: null }, [], undefined, null)).toBe(90)
+    expect(restSecondsFor({ restSeconds: null }, [], undefined, null)).toBe(120)
   })
 
   it('a clock jump backward never makes remaining negative', () => {

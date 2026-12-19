@@ -15,7 +15,7 @@ describe('training defaults (D4)', () => {
     expect(defaultsDraftOf([{ id: 'u1', unit: 'kg' }], 'kg')).toEqual(blank)
     expect(defaultsDraftOf([], 'kg')).toEqual(blank)
     expect(defaultsPlaceholders('kg')).toEqual({
-      rest: '90',
+      rest: '120',
       burstRest: '15',
       bar: '20',
       plates: '25, 20, 15, 10, 5, 2.5, 1.25',
