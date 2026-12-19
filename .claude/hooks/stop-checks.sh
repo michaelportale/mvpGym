@@ -17,8 +17,12 @@ bin="$root/node_modules/.bin"
 
 # Changed code files that still exist: everything since the branch left origin/main (commits made
 # during the turn and the working tree) plus untracked files. Diffing against HEAD alone would
-# skip a change committed before Stop. Without origin/main, fall back to HEAD.
-base=$(git merge-base HEAD origin/main 2>/dev/null) || base=HEAD
+# skip a change committed before Stop. Without origin/main, fall back to HEAD and say so, since
+# commits made during the turn then go unchecked.
+if ! base=$(git merge-base HEAD origin/main 2>/dev/null); then
+  base=HEAD
+  echo "stop checks: no origin/main merge base, checking uncommitted changes only" >&2
+fi
 changed=$( { git diff --name-only "$base" 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null; } |
   grep -E '\.(ts|tsx|js)$' | grep -v '/node_modules/' | sort -u |
   while read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
