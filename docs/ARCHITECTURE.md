@@ -1082,8 +1082,11 @@ this repo; personal overrides go in the git-ignored `.claude/settings.local.json
   pass on `Stop` after the checks pass (chained in one command, because hooks for one event
   otherwise run in parallel). Each entry does nothing when the skill is not installed.
 - **Permissions.** Allowed without a prompt: the check, typecheck, test and Biome commands, git
-  status, diff, log, add, commit, `switch -c` and non-force push, and `gh pr` create, view,
-  checks and squash merge. Denied: reading `.env*`, `.deploy.env`, `*.db` (health data), `*.p8`
-  and `.work/ops/`; `git add -f`; force pushes; the deploy scripts, SSH, launchd and Tailscale;
+  status, diff, log, commit, `switch -c` and non-force push, `git add` only as `-A`, `-u`, `.`
+  or `-- <paths>`, and `gh pr` create, view, checks and squash merge. Denied: reading `.env*`,
+  `.deploy.env`, `*.db` (health data), `*.p8` and `.work/ops/`; `git add -f` and `--force` (and
+  its abbreviations such as `--fo`); force pushes; the deploy scripts, SSH, launchd and Tailscale;
   `gh workflow run` and `gh secret`; anything that names `/v1/tokens`, an agent token variable or
-  the host's data folders.
+  the host's data folders. A deny rule matches text, not parsed options, so `git add -Af .env`
+  slips past it; that is why `git add` is allowed only in the four forms above, and every other
+  form prompts. CI runs shellcheck on `.claude/hooks/*.sh`.
