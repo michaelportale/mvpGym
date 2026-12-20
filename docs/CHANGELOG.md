@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-20: Tighter `git add` for agents; shellcheck for the hooks
+
+- `.claude/settings.json` allowed every `git add` and denied `-f` by text, so `git add -Af .env`, `-vf` and the abbreviation `--fo` staged an ignored file without a prompt. Agents now get `git add -A`, `-u`, `.` and `-- <paths>` without a prompt; other forms prompt. `--f*` abbreviations are denied.
+- `.gitignore` ignores `.env*` (was `.env`), so `.env.local` and similar are never staged.
+- CI runs `shellcheck` on `.claude/hooks/*.sh`.
+
 ## 2026-12-19: Stop checks say when they fall back to HEAD
 
 - Without a merge base with `origin/main`, `.claude/hooks/stop-checks.sh` still checks only uncommitted changes, but now prints `stop checks: no origin/main merge base, checking uncommitted changes only` to stderr so the gap is visible. `scripts/stop-checks.test.ts` asserts the line.

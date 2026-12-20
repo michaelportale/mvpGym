@@ -24,6 +24,8 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             app/package-lock.json
+      # The agent hook scripts; shellcheck ships on the ubuntu runner image.
+      - run: shellcheck --version && shellcheck .claude/hooks/*.sh
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
