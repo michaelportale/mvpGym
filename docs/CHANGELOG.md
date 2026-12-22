@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-22: Stop hook warnings
+
+- Why: a live test showed two silent gaps. After blocking once, the Stop hook skipped its checks on the next stop, and a missing tool or environment skipped them with no visible message.
+- The next stop now runs the checks again. It never blocks twice in a row, so it cannot loop, but the user sees a warning if a check still fails or was skipped.
+- The Stop command merges the warning with Impeccable's output, because a hook may print only one JSON object.
+
 ## 2026-12-22: Codex follows the Claude rules
 
 - Why: Codex could read `.deploy.env` and had none of this repository's own deny rules.

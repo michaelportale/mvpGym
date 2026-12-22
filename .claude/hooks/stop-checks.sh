@@ -5,15 +5,20 @@
 set -u
 
 root=${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}
-command -v jq >/dev/null 2>&1 || { echo "stop checks skipped: install jq (brew install jq)" >&2; exit 0; }
+command -v jq >/dev/null 2>&1 || { echo '{"systemMessage":"Stop checks skipped: install jq (brew install jq)"}'; exit 0; }
 
-input=$(cat)
-[ "$(printf '%s' "$input" | jq -r '.stop_hook_active // false' 2>/dev/null)" = "true" ] && exit 0
+active=$(jq -r '.stop_hook_active // false' 2>/dev/null)
+
+# A failure blocks once per turn. The next stop checks again but only warns, so this cannot loop.
+# finish shows the user what still fails or was skipped: stderr stays hidden when a hook exits 0.
+warning=""
+warn() { echo "$1" >&2; warning="$warning${warning:+; }$1"; }
+finish() { [ -z "$warning" ] || jq -cn --arg m "Stop checks: $warning" '{systemMessage: $m}'; exit 0; }
 
 cd "$root" || exit 0
-command -v git >/dev/null 2>&1 || exit 0
+command -v git >/dev/null 2>&1 || { warn "all checks skipped: git is missing"; finish; }
 bin="$root/node_modules/.bin"
-[ -x "$bin/tsc" ] && [ -x "$bin/vitest" ] || { echo "stop checks skipped: run npm install in the repo root" >&2; exit 0; }
+[ -x "$bin/tsc" ] && [ -x "$bin/vitest" ] || { warn "all checks skipped: run npm install in the repo root"; finish; }
 
 # Changed code files that still exist: everything since the branch left origin/main (commits made
 # during the turn and the working tree) plus untracked files. Diffing against HEAD alone would
@@ -21,12 +26,12 @@ bin="$root/node_modules/.bin"
 # commits made during the turn then go unchecked.
 if ! base=$(git merge-base HEAD origin/main 2>/dev/null); then
   base=HEAD
-  echo "stop checks: no origin/main merge base, checking uncommitted changes only" >&2
+  warn "no origin/main merge base, checking uncommitted changes only"
 fi
 changed=$( { git diff --name-only "$base" 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null; } |
   grep -E '\.(ts|tsx|js)$' | grep -v '/node_modules/' | sort -u |
   while read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
-[ -n "$changed" ] || exit 0
+[ -n "$changed" ] || finish
 
 root_parts=""   # tsc projects at the root: core server scripts mcp
 root_files=""   # files for the root vitest
@@ -65,7 +70,9 @@ step() { # step <label> <dir> <command...>
       echo "Stop check failed: $label ($(elapsed "$start" "$end")s). Last 40 lines:"
       tail -n 40 "$log"
     } >&2
-    exit 2
+    [ "$active" = true ] || exit 2
+    warn "$label still failing, and Claude stopped anyway. Any later checks did not run"
+    finish
   fi
 }
 
@@ -74,7 +81,7 @@ if [ "$app_tsc" = 1 ]; then
   if [ -x "$root/app/node_modules/.bin/tsc" ]; then
     step "tsc app" "$root/app" ./node_modules/.bin/tsc --noEmit
   else
-    echo "app typecheck skipped: run npm install in app/" >&2
+    warn "app typecheck skipped: run npm install in app/"
   fi
 fi
 # shellcheck disable=SC2086 # word splitting is the point: one argument per file
@@ -84,9 +91,9 @@ if [ -n "$app_files" ]; then
     # shellcheck disable=SC2086
     step "vitest related (app)" "$root/app" ./node_modules/.bin/vitest related --run $app_files
   else
-    echo "app tests skipped: run npm install in app/" >&2
+    warn "app tests skipped: run npm install in app/"
   fi
 fi
 
 echo "stop checks passed:$summary" >&2
-exit 0
+finish

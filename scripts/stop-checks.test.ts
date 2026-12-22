@@ -113,8 +113,22 @@ it('falls back to HEAD without origin/main, so only uncommitted changes count', 
   expect(runHook().status).toBe(2)
 })
 
-it('skips everything when stop_hook_active is set', () => {
+it('checks again on a second stop, but warns instead of blocking', () => {
   pretendPushed()
   writeFileSync(join(dir, 'core/src/rest.test.ts'), broken)
-  expect(runHook(true).status).toBe(0)
+  const r = runHook(true)
+  expect(r.status).toBe(0)
+  expect(JSON.parse(r.stdout).systemMessage).toContain('vitest related still failing')
+  writeFileSync(join(dir, 'core/src/rest.test.ts'), 'expect(90).toBe(120)\n')
+  // The stub repo has no app tools, so a passing core change still reports the skipped app typecheck.
+  const { systemMessage } = JSON.parse(runHook(true).stdout)
+  expect(systemMessage).toBe('Stop checks: app typecheck skipped: run npm install in app/')
+})
+
+it('warns when the tools are not installed', () => {
+  pretendPushed()
+  rmSync(join(dir, 'node_modules'), { recursive: true })
+  const r = runHook()
+  expect(r.status).toBe(0)
+  expect(JSON.parse(r.stdout).systemMessage).toContain('all checks skipped: run npm install')
 })
