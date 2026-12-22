@@ -400,8 +400,8 @@ export function sendPage(
 
 const PAGES = {
   handoff: 'Finishing in mvpGym. If it does not open, tap the link below.',
-  denied: 'WHOOP was not connected — return to mvpGym to try again.',
-  invalid: 'This WHOOP link has expired or was already used — return to mvpGym to try again.',
+  denied: 'WHOOP was not connected. Return to mvpGym to try again.',
+  invalid: 'This WHOOP link has expired or was already used. Return to mvpGym to try again.',
   unconfigured: 'WHOOP is not set up on this server.',
 } as const
 
