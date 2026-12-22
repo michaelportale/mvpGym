@@ -103,7 +103,7 @@ function targetName(view: RowReader, id: unknown): string | null {
   return null
 }
 
-/** "Routine edit: Legs · name: Legs A" — what the change is, what it touches, and its values. */
+/** "Routine edit: Legs · name: Legs A": what the change is, what it touches, and its values. */
 function changeLine(change: Proposal['changes'][number], view: RowReader): string {
   const args = change.args
   // A name this build does not know is worded as "A change".
