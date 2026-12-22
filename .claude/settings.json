@@ -113,7 +113,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "in=$(cat); printf %s \"$in\" | \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-checks.sh || exit $?; printf %s \"$in\" | { [ ! -f \"$HOME/.claude/skills/impeccable/scripts/impeccable\" ] || \"$HOME/.claude/skills/impeccable/scripts/impeccable\" hook; }",
+            "command": "in=$(cat); out=$(printf %s \"$in\" | \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-checks.sh) || exit $?; i=\"$HOME/.claude/skills/impeccable/scripts/impeccable\"; [ -f \"$i\" ] || { printf %s \"$out\"; exit 0; }; [ -n \"$out\" ] || { printf %s \"$in\" | \"$i\" hook; exit $?; }; d=$(printf %s \"$in\" | \"$i\" hook) || { r=$?; printf %s \"$d\"; exit \"$r\"; }; printf '%s\\n%s' \"$d\" \"$out\" | jq -cs add",
             "timeout": 150,
             "statusMessage": "Typecheck and related tests, then design deep pass"
           }

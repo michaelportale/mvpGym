@@ -1069,13 +1069,14 @@ this repo; personal overrides go in the git-ignored `.claude/settings.local.json
   never blocks an edit.
 - **Checks on stop.** `Stop` runs `.claude/hooks/stop-checks.sh` on everything the branch
   changed: `git diff` from the merge base with `origin/main` (commits made during the turn and
-  the working tree) plus untracked files, or from `HEAD` when there is no `origin/main` (it then prints a
-  stderr line saying only uncommitted changes are checked). Diffing
+  the working tree) plus untracked files, or from `HEAD` when there is no `origin/main` (it then
+  warns that only uncommitted changes are checked). Diffing
   against `HEAD` alone let a commit made before Stop skip every check. It typechecks each touched part (`core`, `server`,
   `scripts`, `mcp`, `app`; a `core` change typechecks every part, since all of them import it)
   and runs `vitest related` on the changed files, with four workers at the root. A failure prints
-  the last 40 lines and exits 2, which sends the agent back to fix it. It skips when
-  `stop_hook_active` is set and when a tool is not installed. Measured on 2026-12-19: about 1s
+  the last 40 lines and exits 2, which sends the agent back to fix it. It blocks once per turn: the
+  next stop (`stop_hook_active`) checks again, and the user sees a warning if a check still fails.
+  A check whose tool is not installed also shows a warning. Measured on 2026-12-19: about 1s
   for a server edit, 5s for an app edit, 28s for a `core` edit (the worst case, 67 related test
   files). The full suite stays in `npm run check` and CI.
 - **Impeccable.** The design detector runs on `SessionStart`, after Edit and Write, and as a deep
