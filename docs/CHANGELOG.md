@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-22: 899e412 deployed; TestFlight checks the Apple sign-in first
+
+- The private host runs `899e412` (schema 11, no migration). Its data matched the copy pinned before the deploy. Details and rollback: `docs/plans/2026-12-22-deploy-899e412.md`.
+- TestFlight build `202612230230` is uploaded. The one before it, `202612230221`, was archived but not uploaded because Xcode's Apple sign-in had expired, which showed only after the archive.
+- `build-testflight.sh` now checks that sign-in before it builds anything and prints the steps to fix it. The check starts an upload of an empty stand-in archive that cannot be signed, and stops it once App Store Connect answers. Tried against Xcode 27.3: refused in 2 seconds with no usable account, accepted in 3 when signed in. Only a refused sign-in stops the build. API key uploads (CI) and `--no-upload` skip it.
+- Fixed: Ctrl-C during a build left the server address in the tracked `app/app.json`. The file is now put back.
+- `docs/OPERATIONS.md` has the steps to invite someone to the app. `.gitignore` covers `CLAUDE.local.md`.
+
 ## 2026-12-22: Two people on one server, checked route by route
 
 - Why: before a second person joins, one test should show that an account cannot reach another's data through any route.
