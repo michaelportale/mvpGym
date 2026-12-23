@@ -2,6 +2,12 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-22: Codex runs the shared Stop checks directly
+
+- Why: in a live Codex session the local wrapper around the Stop checks said "Stop retry skipped" when the checks had run again and still failed, so the real warning never showed.
+- `.codex/config.toml` now runs `stop-checks.sh` itself, so Codex shows the same warnings as Claude. The hook needs approval in Codex once.
+- `.gitignore` now covers personal agent files itself, instead of relying on a global ignore file.
+
 ## 2026-12-22: Two people on one server, checked route by route
 
 - Why: before a second person joins, one test should show that an account cannot reach another's data through any route.

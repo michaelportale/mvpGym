@@ -1079,6 +1079,9 @@ this repo; personal overrides go in the git-ignored `.claude/settings.local.json
   A check whose tool is not installed also shows a warning. Measured on 2026-12-19: about 1s
   for a server edit, 5s for an app edit, 28s for a `core` edit (the worst case, 67 related test
   files). The full suite stays in `npm run check` and CI.
+- **Codex.** `.codex/config.toml` runs the same deny list and the same Stop checks, once the folder
+  is trusted and each hook is approved in Codex. The format hook stays in the git-ignored
+  `.codex/hooks.json`; a `Stop` entry left there runs the checks a second time.
 - **Impeccable.** The design detector runs on `SessionStart`, after Edit and Write, and as a deep
   pass on `Stop` after the checks pass (chained in one command, because hooks for one event
   otherwise run in parallel). Each entry does nothing when the skill is not installed.
