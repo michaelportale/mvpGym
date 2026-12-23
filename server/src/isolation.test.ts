@@ -21,6 +21,8 @@ const PRIVATE = 'ALICE-PRIVATE'
 const id = (n: number) => `019adc55-abcd-7abc-8def-${n.toString(16).padStart(12, '0')}`
 const [aliceId, bobId, carolId] = [id(1), id(2), id(3)]
 const CATALOGUE_ID = '3_4_Sit-Up'
+const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
+const PASSKEY = `${PRIVATE}-id`
 const day = '2026-12-01'
 const at = '2026-12-01T14:00:00Z'
 
@@ -134,7 +136,8 @@ const row = {
   supplement: id(24),
 }
 
-const hersNumbers = { weight: 71.7, waist: 31.3, kcal: 2718 }
+// Above 60, so none can turn up in the seconds of a timestamp.
+const hersNumbers = { weight: 71.7, waist: 83.3, kcal: 2718 }
 const hisNumbers = { weight: 90, waist: 36, kcal: 3000 }
 /** Valid arguments for every create, all naming the ids above; `text` fills the free text. */
 const creates = (text: string, body = hisNumbers): [string, object][] => [
@@ -303,6 +306,22 @@ async function seedAlice(): Promise<Seeded> {
       patch: { goalWeight: { value: 68.3, unit: 'kg' } },
     }),
   )
+  // A finished workout with a main lift, so her friend card has something on it.
+  await ok(
+    mutate(alice, 'logSet', {
+      id: id(30),
+      workoutId: row.workout,
+      exerciseId: BENCH,
+      position: 1,
+      kind: 'working',
+      load: { value: 100, unit: 'kg' },
+      reps: 5,
+      rir: null,
+      completedAt: at,
+    }),
+  )
+  const endedAt = '2026-12-01T14:30:00Z'
+  await ok(mutate(alice, 'updateWorkout', { id: row.workout, patch: { endedAt } }))
   const token = await ok(
     call(alice, 'POST', '/v1/tokens', { name: PRIVATE, scopes: [...TOKEN_SCOPES] }),
   )
@@ -318,7 +337,7 @@ async function seedAlice(): Promise<Seeded> {
   await ok(call(alice, 'POST', '/v1/whoop/complete', { code: 'good', state: await connect() }))
   db.prepare(
     "INSERT INTO passkeys (credential_id, user_id, public_key, counter, transports, created_at) VALUES (?, ?, ?, 0, '[]', ?)",
-  ).run(PRIVATE, aliceId, randomBytes(32), at)
+  ).run(PASSKEY, aliceId, randomBytes(32), at)
   const ceremony = await ok(call(alice, 'POST', '/v1/auth/passkeys/register/options'))
   return {
     tokenId: token.id,
@@ -363,13 +382,11 @@ it('no route or mutation lets a second user read or write the first one’s data
   expect(unseeded.map(([name]) => name).sort()).toEqual(['credentials', 'setup_codes'])
   whoopCalls = []
 
-  const responses: string[] = []
   async function attempt(expected: number, ...request: Parameters<typeof call>) {
     const res = await call(...request)
     expect(res.status, `${request[1]} ${request[2]} ${res.text}`).toBe(expected)
     expect(res.text, `${request[1]} ${request[2]}`).not.toContain(PRIVATE)
     expect(res.text, `${request[1]} ${request[2]}`).not.toContain(aliceId)
-    responses.push(res.text)
     return res.body
   }
 
@@ -477,7 +494,11 @@ it('no route or mutation lets a second user read or write the first one’s data
     'POST /v1/friends/accept': () =>
       attempt(404, bob, 'POST', '/v1/friends/accept', { code: 'AAAAA-AAAAA' }),
     'GET /v1/friends/cards': async () =>
-      expect((await attempt(200, bob, 'GET', '/v1/friends/cards')).friends).toEqual([]),
+      // Bob has no finished workout, so anything on his own card would be Alice's.
+      expect(await attempt(200, bob, 'GET', '/v1/friends/cards')).toMatchObject({
+        friends: [],
+        own: { mainLifts: [], recentPrs: [], totalWorkouts: 0 },
+      }),
     'DELETE /v1/friends/{id}': () =>
       attempt(404, bob, 'DELETE', `/v1/friends/${hers.friendshipId}`),
     'GET /v1/whoop/status': async () =>
@@ -510,10 +531,23 @@ it('no route or mutation lets a second user read or write the first one’s data
     'POST /v1/auth/passkeys/login/options': () =>
       attempt(200, null, 'POST', '/v1/auth/passkeys/login/options'),
     'POST /v1/auth/passkeys/login/verify': async () => {
-      const body = { ceremonyId: hers.ceremonyId, response: fakeAssertion, device: 'x' }
-      const res = await call(null, 'POST', '/v1/auth/passkeys/login/verify', body)
-      expect(res.status, res.text).toBeGreaterThanOrEqual(400)
-      expect(res.status, res.text).toBeLessThan(500)
+      // A live ceremony naming her passkey and her user id, without her key's signature.
+      const { ceremonyId } = (await call(null, 'POST', '/v1/auth/passkeys/login/options')).body
+      const encoded = (text: string) => Buffer.from(text).toString('base64url')
+      const response = {
+        id: PASSKEY,
+        rawId: PASSKEY,
+        type: 'public-key',
+        clientExtensionResults: {},
+        response: {
+          authenticatorData: encoded('x'.repeat(37)),
+          clientDataJSON: encoded('{}'),
+          signature: encoded('forged'),
+          userHandle: encoded(aliceId),
+        },
+      }
+      const body = { ceremonyId, response, device: 'x' }
+      await attempt(401, null, 'POST', '/v1/auth/passkeys/login/verify', body)
     },
     // A wrong guess at her login is refused; the server notes it in her own audit log.
     'POST /v1/auth/login': () =>
@@ -561,7 +595,10 @@ it('a friend sees a name and the card, and nothing else', async () => {
       "weeklyStreak",
     ]
   `)
+  // The bench press is there; the custom exercise from the same workout is not.
+  expect(friend.card).toMatchObject({ totalWorkouts: 1, mainLifts: [{ exerciseId: BENCH }] })
   expect(res.text).not.toContain(PRIVATE)
+  expect(res.text).not.toContain(row.exercise)
   expect(res.text).not.toContain(aliceId)
   const pulled = await call(bob, 'GET', '/v1/sync/pull')
   expect(pulled.body.changes.map((c: { id: string }) => c.id)).toEqual([bobId, bobId])

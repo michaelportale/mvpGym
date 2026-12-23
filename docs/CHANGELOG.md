@@ -2,10 +2,10 @@
 
 Newest first. Facts only; see git history for detail.
 
-## 2026-12-22: Two people on one server, proved route by route
+## 2026-12-22: Two people on one server, checked route by route
 
 - Why: before a second person joins, one test should show that an account cannot reach another's data through any route.
-- `server/src/isolation.test.ts` seeds one account with a row of every kind, then has a second account try every route in the OpenAPI document and all 43 mutations with the first account's ids. Nothing comes back, and every stored row of the first account is unchanged. A route or mutation added later without an attempt there fails the test.
+- `server/src/isolation.test.ts` seeds one account with a row of every kind, then has a second account try every route in the OpenAPI document and all 43 mutations with the first account's ids. None of the first account's data comes back, and every stored row of it is unchanged. A documented route or a mutation added later without an attempt there fails the test.
 - Checked by breaking it: removing the owner condition from eleven queries, one at a time, failed the test each time.
 - By design, a friend sees a display name and the precomputed card (main lifts, recent PRs, workout totals, weekly streak), only after one gives the other a code. Backups hold every account, so whoever runs the server can read them.
 - No server behaviour changed. `docs/plans/2026-12-22-deploy-899e412.md` has the steps for the next deploy and its rollback; the deploy has not been run.
