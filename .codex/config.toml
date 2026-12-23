@@ -1,6 +1,6 @@
 # Codex loads this once you trust the folder and approve its hooks. The deny rules live in
-# .claude/settings.json; codex-guard.py applies the same list here. The Stop and format hooks are in the
-# local .codex/hooks.json.
+# .claude/settings.json; codex-guard.py applies the same list here. The format hook is in the local
+# .codex/hooks.json.
 [[hooks.PreToolUse]]
 matcher = "^(Bash|apply_patch)$"
 
@@ -9,6 +9,14 @@ type = "command"
 command = '/usr/bin/python3 -IBS "$(git rev-parse --show-toplevel)/.claude/hooks/codex-guard.py"'
 timeout = 10
 statusMessage = "Checking the repository's deny rules"
+
+[[hooks.Stop]]
+
+[[hooks.Stop.hooks]]
+type = "command"
+command = 'root=$(git rev-parse --show-toplevel) && CLAUDE_PROJECT_DIR="$root" "$root/.claude/hooks/stop-checks.sh"'
+timeout = 120
+statusMessage = "Typechecking and testing what changed"
 
 # Sandbox denies for secret files, for a user profile named protected-workspace.
 [permissions.protected-workspace.filesystem]
