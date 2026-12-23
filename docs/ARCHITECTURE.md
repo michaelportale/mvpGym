@@ -954,7 +954,9 @@ deploys never touch it) when present and execs Node. On failure it restores the 
 says to restore the backup if a migration ran. It keeps three releases.
 `scripts/deploy/build-testflight.sh [--no-upload]` archives the app with the server address and a
 UTC-time build number written into `app/app.json` for the build only, checks both in the archive,
-and uploads with the Xcode account. Both read host, address and team from the git-ignored
+and uploads with the Xcode account. Before an upload with that account it checks Xcode's App Store
+Connect sign-in with an empty stand-in archive that cannot be signed, so an expired sign-in fails in seconds and not after the
+archive; the check stops Xcode before the step that would create an upload record at Apple. Both read host, address and team from the git-ignored
 `.deploy.env`; `build-testflight.sh` falls back to the environment when the file is absent and,
 when `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` are set, signs and uploads with that App
 Store Connect API key instead of the Xcode account. There is no public deployment. GitHub
