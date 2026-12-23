@@ -263,7 +263,8 @@ describe('F8 scoped agent tokens', () => {
     const plain = await pull(['training:read'])
     expect(tables(plain)).not.toContain('weigh_ins')
     expect(tables(plain)).not.toContain('supplements')
-    expect(JSON.stringify(plain)).not.toContain('2900')
+    // The colon matters: a random row id can contain 2900.
+    expect(JSON.stringify(plain)).not.toContain(':2900')
     expect(plain.find((c) => c.table === 'settings')?.row).toMatchObject({ displayName: 'Alice' })
 
     const body = await pull(['training:read', 'body:read'])
@@ -272,7 +273,7 @@ describe('F8 scoped agent tokens', () => {
     const food = await pull(['training:read', 'nutrition:read'])
     expect(tables(food)).toContain('supplements')
     expect(tables(food)).not.toContain('weigh_ins')
-    expect(JSON.stringify(food)).toContain('2900')
+    expect(JSON.stringify(food)).toContain(':2900')
     // The owner's own session still sees everything.
     const own = await call('GET', '/v1/sync/pull?limit=250', alice)
     expect(tables(own.body.changes)).toContain('weigh_ins')
