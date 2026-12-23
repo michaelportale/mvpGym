@@ -27,12 +27,13 @@ app/dist/
 # Local deploy settings (host, server address, team): never committed
 .deploy.env
 
-# Personal agent instructions (AGENTS.md: never committed)
-CLAUDE.local.md
-
 # Agent scrap and tool state (guard.sh blocks committing these). Impeccable's shared config
 # stays committable; its runtime cache does not.
 .work/
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+.claude/launch.json
 .superpowers/
 .impeccable/*
 !.impeccable/config.json

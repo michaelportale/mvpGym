@@ -8,7 +8,13 @@ Newest first. Facts only; see git history for detail.
 - TestFlight build `202612230230` is uploaded. The one before it, `202612230221`, was archived but not uploaded because Xcode's Apple sign-in had expired, which showed only after the archive.
 - `build-testflight.sh` now checks that sign-in before it builds anything and prints the steps to fix it. The check starts an upload of an empty stand-in archive that cannot be signed, and stops it once App Store Connect answers. Tried against Xcode 27.3: refused in 2 seconds with no usable account, accepted in 3 when signed in. Only a refused sign-in stops the build. API key uploads (CI) and `--no-upload` skip it.
 - Fixed: Ctrl-C during a build left the server address in the tracked `app/app.json`. The file is now put back.
-- `docs/OPERATIONS.md` has the steps to invite someone to the app. `.gitignore` covers `CLAUDE.local.md`.
+- `docs/OPERATIONS.md` has the steps to invite someone to the app.
+
+## 2026-12-22: Codex runs the shared Stop checks directly
+
+- Why: in a live Codex session the local wrapper around the Stop checks said "Stop retry skipped" when the checks had run again and still failed, so the real warning never showed.
+- `.codex/config.toml` now runs `stop-checks.sh` itself, so Codex shows the same warnings as Claude. The hook needs approval in Codex once.
+- `.gitignore` now covers personal agent files itself, instead of relying on a global ignore file.
 
 ## 2026-12-22: Two people on one server, checked route by route
 
