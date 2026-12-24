@@ -52,9 +52,9 @@ export function storageLimit(db: DatabaseSync, userId: string, fallback = ACCOUN
 
 /**
  * Call at the end of the transaction that wrote `bytes` of JSON and text, and `entries` changes
- * and mutations: throws 507 when the account is over its
- * budget, which rolls the write back. The phone treats a 5xx as "try later", so what it could
- * not send stays queued on it. Returns what to call once the transaction has committed.
+ * and mutations: throws 507 when the account is over its budget, which rolls the write back. The
+ * phone knows that answer: it keeps what it could not send and stops resending it by itself.
+ * Returns what to call once the transaction has committed.
  */
 export function chargeStorage(
   db: DatabaseSync,

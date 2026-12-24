@@ -3,7 +3,7 @@ import { changeSchema } from '@mvpgym/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { ZodError } from 'zod'
 import { openDatabase } from './db.ts'
-import { pullChanges, pushMutations } from './sync.ts'
+import { MAX_PUSH_CHANGES, pullChanges, pushMutations } from './sync.ts'
 
 let db: DatabaseSync
 const time = '2026-11-30T12:00:00Z'
@@ -445,4 +445,44 @@ it('rules that check a whole table see the writes made earlier in the same batch
   ])
   const live = db.prepare('SELECT 1 FROM exercises WHERE id = ? AND deleted_at IS NULL')
   expect(live.get(id(901))).toBeUndefined()
+})
+
+it('a push that would change too many rows is refused whole, and works in halves', () => {
+  const half = MAX_PUSH_CHANGES / 2
+  const [one, two] = [id(950), id(951)]
+  for (const workoutId of [one, two])
+    pushMutations(db, alice, [
+      op(workoutId === one ? 952 : 953, 'startWorkout', {
+        id: workoutId,
+        routineId: null,
+        startedAt: '2026-11-30T12:00:00Z',
+        endedAt: null,
+        name: null,
+        note: null,
+        rpe: null,
+      }),
+    ])
+  const insert = db.prepare('INSERT INTO sets(owner_id,id,body) VALUES(?,?,?)')
+  db.exec('BEGIN')
+  for (let n = 0; n < 2 * half; n++) {
+    const setId = id(100_000 + n)
+    const workoutId = n < half ? one : two
+    insert.run(
+      alice.userId,
+      setId,
+      JSON.stringify({ id: setId, workoutId, exerciseId: 'x', position: n }),
+    )
+  }
+  db.exec('COMMIT')
+  const live = db.prepare(
+    'SELECT count(*) AS n FROM sets WHERE workout_id = ? AND deleted_at IS NULL',
+  )
+  const deletes = [op(954, 'deleteWorkout', { id: one }), op(955, 'deleteWorkout', { id: two })]
+  expect(() => pushMutations(db, alice, deletes)).toThrow(
+    expect.objectContaining({ status: 413, code: 'payload_too_large' }),
+  )
+  expect(live.get(one)?.n).toBe(half)
+  for (const single of deletes) pushMutations(db, alice, [single])
+  expect(live.get(one)?.n).toBe(0)
+  expect(live.get(two)?.n).toBe(0)
 })

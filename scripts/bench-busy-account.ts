@@ -16,8 +16,11 @@ import { pushMutations } from '../server/src/sync.ts'
 const seconds = Number(process.argv[2] ?? 300)
 const trials = Number(process.argv[3] ?? 3)
 const HEAP_MB = 1024
-const FILL_BYTES = 98 * 1024 * 1024
+// So full that deleting the huge workout is done, refused for its size and rolled back: the most
+// work one request can ask for, and it can be asked again.
+const FILL_BYTES = 99 * 1024 * 1024
 const BUSY_LOOPS = 12
+const HUGE_SETS = 9_900
 const T = '2026-11-30T12:00:00Z'
 const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
 
@@ -65,6 +68,15 @@ async function seed(file: string) {
   const friends = createFriends(db)
   friends.accept(ordinary.actor, friends.createCode(busy.actor).code)
   const workouts: string[] = []
+  // One workout with about as many sets as one push may change: deleting it changes them all.
+  const huge = id()
+  pushMutations(db, busy.actor, [workout(huge)])
+  for (let position = 0; position < HUGE_SETS; position += 100)
+    pushMutations(
+      db,
+      busy.actor,
+      Array.from({ length: 100 }, (_, n) => set(huge, position + n)),
+    )
   while (storageUsed(db, busy.actor.userId) < FILL_BYTES) {
     const batch = []
     for (let n = 0; n < 40; n++) {
@@ -78,7 +90,7 @@ async function seed(file: string) {
   }
   const used = storageUsed(db, busy.actor.userId)
   db.close()
-  return { busy: busy.token, ordinary: ordinary.token, workouts, used }
+  return { busy: busy.token, ordinary: ordinary.token, workouts, huge, used }
 }
 
 async function start(file: string): Promise<{ child: ChildProcess; base: string }> {
@@ -159,8 +171,9 @@ async function ordinaryTrial(base: string, token: string, cycles: number) {
 }
 
 /** Expensive work a real client could ask for, as fast as the server answers it. */
-function keepBusy(base: string, token: string, workouts: string[]) {
+function keepBusy(base: string, token: string, workouts: string[], huge: string) {
   const answers: Record<string, number> = {}
+  let slowest = 0
   let stopped = false
   const jobs = [
     () => call(base, token, '203.0.113.7', '/v1/friends/cards'),
@@ -173,13 +186,15 @@ function keepBusy(base: string, token: string, workouts: string[]) {
     },
     () =>
       call(base, token, '203.0.113.7', '/v1/sync/push', {
-        mutations: [op('deleteWorkout', { id: workouts.pop() })],
+        mutations: [op('deleteWorkout', { id: huge })],
       }),
     () => call(base, token, '203.0.113.7', '/v1/agent-mutations?limit=100'),
   ]
   const loops = Array.from({ length: BUSY_LOOPS }, async (_, loop) => {
     for (let n = loop; !stopped; n++) {
+      const began = performance.now()
       const { status } = await (jobs[n % jobs.length] as (typeof jobs)[number])()
+      slowest = Math.max(slowest, Math.round(performance.now() - began))
       answers[status] = (answers[status] ?? 0) + 1
       if (status !== 200) await sleep(20)
     }
@@ -187,14 +202,14 @@ function keepBusy(base: string, token: string, workouts: string[]) {
   return async () => {
     stopped = true
     await Promise.all(loops)
-    return answers
+    return { answers, slowest }
   }
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'gym-bench-'))
 try {
   const file = join(dir, 'bench.db')
-  const { busy, ordinary, workouts, used } = await seed(file)
+  const { busy, ordinary, workouts, huge, used } = await seed(file)
   console.log(
     JSON.stringify({
       node: process.version,
@@ -210,9 +225,9 @@ try {
   try {
     console.log('idle ', JSON.stringify(await ordinaryTrial(base, ordinary, Math.min(20, seconds))))
     for (let trial = 1; trial <= trials; trial++) {
-      const stop = keepBusy(base, busy, workouts)
+      const stop = keepBusy(base, busy, workouts, huge)
       const result = await ordinaryTrial(base, ordinary, seconds)
-      const answers = await stop()
+      const { answers, slowest } = await stop()
       const passed =
         result.failures === 0 &&
         result.throttles === 0 &&
@@ -226,7 +241,7 @@ try {
       const recovered = (await call(base, busy, '203.0.113.7', '/v1/friends/cards')).status === 200
       console.log(
         `trial ${trial}`,
-        JSON.stringify({ ...result, busyAnswers: answers, recovered }),
+        JSON.stringify({ ...result, busyAnswers: answers, busySlowestMs: slowest, recovered }),
         passed && recovered ? 'PASS' : 'FAIL',
       )
       if (!passed || !recovered) process.exitCode = 1

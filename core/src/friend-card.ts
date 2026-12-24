@@ -23,6 +23,8 @@ export function friendCardWorkouts(
   lookup: ExerciseLookup,
 ): Workout[] {
   const kept: Workout[] = []
+  // Per exercise, the kept workouts that have it, newest first and with only its sets.
+  const histories = new Map<string, Workout[]>()
   for (const workout of [...workouts].filter(isFinished).sort(compareWorkouts)) {
     const sets = workout.sets.filter(
       (set) =>
@@ -32,7 +34,8 @@ export function friendCardWorkouts(
           isUnconfirmed(set.id) &&
           checkSet(set, {
             prescribed: null,
-            workouts: kept,
+            workouts: histories.get(set.exerciseId) ?? [],
+            newestFirst: true,
             exercise: lookup(set.exerciseId),
             // Nobody confirmed it, so even its load meaning may be the mistake.
             baseline: 'any',
@@ -40,6 +43,11 @@ export function friendCardWorkouts(
         ),
     )
     kept.push({ ...workout, sets })
+    for (const exerciseId of new Set(sets.map((set) => set.exerciseId))) {
+      const history = histories.get(exerciseId) ?? []
+      history.unshift({ ...workout, sets: sets.filter((set) => set.exerciseId === exerciseId) })
+      histories.set(exerciseId, history)
+    }
   }
   return kept
 }

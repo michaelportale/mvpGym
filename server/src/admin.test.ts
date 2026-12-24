@@ -107,8 +107,10 @@ it('raises one account’s storage limit when the disk has room for every copy',
     ['first', 200],
     ['second', 100],
   ])
-  // 100 MB more in the database and 30 snapshots, plus 2 GB to spare.
-  const needed = (31 * 100 + 2 * 1024) * MB
+  // What both accounts could still store (300 and 100 MB, less what they hold), in the database,
+  // 30 snapshots and 30 encrypted copies, plus 2 GB to spare.
+  const held = listStorage(db).reduce((total, { used }) => total + used, 0)
+  const needed = 61 * (400 * MB - held) + 2 * 1024 * MB
   expect(() => setStorageLimit(db, 'first', 300, needed - 1)).toThrow(
     expect.objectContaining({ code: 'not_enough_disk' }),
   )

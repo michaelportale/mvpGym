@@ -65,8 +65,19 @@ function capturing(backend: RowBackend, effects: () => Map<string, Effect> | nul
   }
 }
 
-/** Reports the size of every row written, for the account's storage budget. */
+/**
+ * Rows one push may change. Deleting a workout or a routine changes every row in it, and nobody
+ * else is served meanwhile. The largest real push, 100 whole workouts deleted, is a few thousand.
+ * The phone answers a 413 by sending the batch in halves.
+ */
+export const MAX_PUSH_CHANGES = 10_000
+
+/**
+ * Reports the size of every row written, for the account's storage budget, and stops a push that
+ * changes too many rows.
+ */
 function measuring(backend: RowBackend, wrote: (bytes: number) => void): RowBackend {
+  let changes = 0
   const measure = (row: unknown) => wrote(Buffer.byteLength(JSON.stringify(row)))
   return {
     ...backend,
@@ -77,6 +88,10 @@ function measuring(backend: RowBackend, wrote: (bytes: number) => void): RowBack
     write(table, row) {
       measure(row)
       backend.write(table, row)
+    },
+    recordChange(table, id, op) {
+      if (++changes > MAX_PUSH_CHANGES) throw new HttpError(413, 'payload_too_large')
+      backend.recordChange(table, id, op)
     },
   }
 }

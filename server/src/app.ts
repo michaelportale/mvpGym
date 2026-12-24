@@ -11,7 +11,7 @@ import { createAuth, OWNER_ACTIONS, requireAction } from './auth.ts'
 import { createCardBuilder } from './card-builder.ts'
 import { clientKey } from './client-key.ts'
 import { createFriends } from './friends.ts'
-import { HttpError, readJson, sendJson } from './http.ts'
+import { HttpError, readJson, sendJson, sendJsonBytes } from './http.ts'
 import { openApi } from './openapi.ts'
 import { createPasskeys } from './passkeys.ts'
 import { stillFile } from './stills.ts'
@@ -44,6 +44,8 @@ export interface AppOptions {
   signupAccountLimit?: number | undefined
   /** WHOOP settings and transport; absent or null config means WHOOP routes answer 503. */
   whoop?: WhoopOptions
+  /** Each account's share of the server's time; given only by tests. */
+  accountTime?: ReturnType<typeof createAccountTime>
 }
 
 /** The one ID segment of `/v1/<collection>/<id>[/<action>]`, or null when the path differs. */
@@ -79,6 +81,8 @@ export const MAX_OPEN_REQUESTS = 32
 /** Beyond this many connections new ones are dropped, whoever they are from. */
 const MAX_CONNECTIONS = 2048
 
+const jsonBytes = (body: unknown) => Buffer.from(JSON.stringify(body))
+
 async function sendStill(res: http.ServerResponse, file: string | null): Promise<void> {
   let body: Buffer
   try {
@@ -100,18 +104,19 @@ export function createApp({
   stillsDir,
   whoop: whoopOptions,
   signupAccountLimit,
+  accountTime: timed = createAccountTime(),
 }: AppOptions): http.Server {
   const historyId = randomUUID()
-  const timed = createAccountTime()
   const auth = createAuth(db, Date.now, { signupAccountLimit })
   const tokens = createTokens(db)
   const review = createAgentReview(db)
-  const cardBuilder = createCardBuilder(db)
-  const friends = createFriends(db, Date.now, cardBuilder.build, timed.charge)
+  const cardBuilder = createCardBuilder(db, timed.charge)
+  const friends = createFriends(db, Date.now, cardBuilder.build)
   const passkeys = config && createPasskeys(db, auth, config)
   const whoop = createWhoop(db, whoopOptions ?? { config: null })
   // Built once: every reader shares these bytes, however many ask at the same time.
-  const spec = Buffer.from(JSON.stringify(openApi(Boolean(passkeys))))
+  const spec = jsonBytes(openApi(Boolean(passkeys)))
+  const catalogue = jsonBytes({ exercises: CATALOGUE })
   const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
   function actorFor(req: IncomingMessage, action?: string) {
     const bearer = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? null
@@ -136,12 +141,10 @@ export function createApp({
         }
         return sendJson(res, 200, { ok: true, version, db: 'ok', unit: DEFAULT_UNIT })
       case 'GET /openapi.json':
-        res.writeHead(200, { 'content-type': 'application/json', 'content-length': spec.length })
-        res.end(spec)
-        return
+        return sendJsonBytes(res, spec)
       case 'GET /v1/catalogue':
         actorFor(req, 'training:read')
-        return sendJson(res, 200, { exercises: CATALOGUE })
+        return sendJsonBytes(res, catalogue)
       case 'POST /v1/auth/login': {
         const body = loginBody.parse(await readJson(req))
         return sendJson(res, 200, await auth.login(body, clientOf(req)))
@@ -164,8 +167,10 @@ export function createApp({
           throw new HttpError(400, 'invalid_cursor_or_limit')
         const cursor = pageNumber(searchParams, 'cursor', 0)
         const limit = pageNumber(searchParams, 'limit', defaultPage)
-        const page = timed(actor.userId, () => pullChanges(db, actor, cursor, limit))
-        return sendJson(res, 200, { historyId, ...page })
+        const page = timed(actor.userId, () =>
+          jsonBytes({ historyId, ...pullChanges(db, actor, cursor, limit) }),
+        )
+        return sendJsonBytes(res, page)
       }
       case 'POST /v1/sync/push': {
         actorFor(req)
@@ -217,11 +222,19 @@ export function createApp({
       case 'GET /v1/agent-mutations': {
         const actor = actorFor(req, 'agents:review')
         const limit = pageLimit(searchParams, 50, auditPageLimit)
-        const mutations = timed(actor.userId, () => review.list(actor, limit))
-        return sendJson(res, 200, { mutations })
+        const listed = timed(actor.userId, () =>
+          jsonBytes({ mutations: review.list(actor, limit) }),
+        )
+        return sendJsonBytes(res, listed)
       }
-      case 'POST /v1/friends/codes':
-        return sendJson(res, 201, friends.createCode(actorFor(req, 'friends:manage')))
+      case 'POST /v1/friends/codes': {
+        const actor = actorFor(req, 'friends:manage')
+        return sendJson(
+          res,
+          201,
+          timed(actor.userId, () => friends.createCode(actor)),
+        )
+      }
       case 'POST /v1/friends/accept': {
         actorFor(req, 'friends:manage')
         const { code } = acceptFriendBody.parse(await readJson(req))
@@ -236,6 +249,7 @@ export function createApp({
         const actor = actorFor(req, 'friends:manage')
         timed(actor.userId, () => {}) // refused here, before any building, while over its share
         const [cards, own] = await Promise.all([friends.cards(actor), friends.ownCard(actor)])
+        actorFor(req, 'friends:manage') // still signed in after the wait
         return sendJson(res, 200, { friends: cards, own })
       }
       case 'GET /v1/audit': {

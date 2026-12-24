@@ -160,6 +160,21 @@ describe('http transport', () => {
     }
   })
 
+  it('push maps only an exact 507 storage_full to full', async () => {
+    const full = fakeFetch(507, { error: 'storage_full' })
+    expect(await transport(full.fetch).push(batch)).toEqual({ kind: 'full' })
+    for (const [status, body] of [
+      [507, { error: 'other' }],
+      [507, null],
+      [507, 'storage_full'],
+      [503, { error: 'storage_full' }],
+      [500, { error: 'storage_full' }],
+    ] as const)
+      expect(await transport(fakeFetch(status, body).fetch).push(batch), `${status}`).toEqual({
+        kind: 'unavailable',
+      })
+  })
+
   it('without a token it reports unauthorized and sends nothing', async () => {
     const f = fakeFetch(200, {})
     expect(await transport(f.fetch, null).push(batch)).toEqual({ kind: 'unauthorized' })

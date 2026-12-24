@@ -2,6 +2,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import { type BuildCard, type BuiltCard, buildCardNow } from './friends.ts'
 
+/** A build is stopped after this long. The largest ordinary account takes a fraction of a second. */
+const BUILD_MS = 5_000
+
 interface Job {
   userId: string
   nowMs: number
@@ -13,25 +16,50 @@ interface Job {
 /**
  * Builds friend cards in a worker thread. A card reads every workout of an account, which for a
  * large one takes a good part of a second: on the main thread nobody else is served meanwhile.
- * One card is built at a time and an account waits in line at most once, so the queue is never
- * longer than the number of accounts. A database in memory has no file for a second connection,
- * so its cards are built in place.
+ * One card is built at a time, for at most `buildMs`, and an account waits in line at most once, so
+ * the queue is never longer than the number of accounts. `spent` is told how long each build took,
+ * finished or not, for the share of the account whose card it is. A database in memory has no file
+ * for a second connection, so its cards are built in place.
  */
-export function createCardBuilder(db: DatabaseSync): { build: BuildCard; close(): void } {
+export function createCardBuilder(
+  db: DatabaseSync,
+  spent: (userId: string, ms: number) => void = () => {},
+  buildMs = BUILD_MS,
+): { build: BuildCard; close(): void } {
   const file = db.location()
   if (file === null)
-    return { build: async (userId, nowMs) => buildCardNow(db, userId, nowMs), close() {} }
+    return {
+      async build(userId, nowMs) {
+        const started = performance.now()
+        try {
+          return buildCardNow(db, userId, nowMs)
+        } finally {
+          spent(userId, performance.now() - started)
+        }
+      },
+      close() {},
+    }
 
   let worker: Worker | null = null
-  let running: Job | null = null
+  let running: { job: Job; started: number; timer: NodeJS.Timeout } | null = null
   const queue: Job[] = []
 
   function finish(built: BuiltCard | null) {
-    const job = running
+    if (running === null) return
+    const { job, started, timer } = running
     running = null
-    if (built === null) job?.reject(new Error('A friend card could not be built'))
-    else job?.resolve(built)
+    clearTimeout(timer)
+    spent(job.userId, performance.now() - started)
+    if (built === null) job.reject(new Error('A friend card could not be built'))
+    else job.resolve(built)
     next()
+  }
+
+  /** Ends the worker; the next build starts another. */
+  function drop() {
+    const stopped = worker
+    worker = null
+    void stopped?.terminate()
   }
 
   function start(): Worker {
@@ -41,12 +69,14 @@ export function createCardBuilder(db: DatabaseSync): { build: BuildCard; close()
       resourceLimits: { maxOldGenerationSizeMb: 1024 },
     })
     started.unref()
-    started.on('message', ({ built }: { built: BuiltCard | null }) => finish(built))
+    started.on('message', ({ built }: { built: BuiltCard | null }) => {
+      if (worker === started) finish(built)
+    })
     started.on('error', () => console.error('mvpGym restarts its friend card worker'))
     started.on('exit', () => {
       if (worker !== started) return
       worker = null
-      if (running !== null) finish(null)
+      finish(null)
     })
     return started
   }
@@ -55,7 +85,12 @@ export function createCardBuilder(db: DatabaseSync): { build: BuildCard; close()
     if (running !== null) return
     const job = queue.shift()
     if (job === undefined) return
-    running = job
+    const timer = setTimeout(() => {
+      drop()
+      finish(null)
+    }, buildMs)
+    timer.unref()
+    running = { job, started: performance.now(), timer }
     worker ??= start()
     worker.postMessage({ userId: job.userId, nowMs: job.nowMs })
   }
@@ -71,11 +106,10 @@ export function createCardBuilder(db: DatabaseSync): { build: BuildCard; close()
       return promise
     },
     close() {
-      const stopped = worker
-      worker = null
-      for (const job of [running, ...queue.splice(0)]) job?.reject(new Error('Server closed'))
-      running = null
-      void stopped?.terminate()
+      drop()
+      const waiting = queue.splice(0)
+      finish(null)
+      for (const job of waiting) job.reject(new Error('Server closed'))
     },
   }
 }

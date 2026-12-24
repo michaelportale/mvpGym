@@ -28,6 +28,13 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(JSON.stringify(body))
 }
 
+/** For an answer that is already JSON text. */
+export function sendJsonBytes(res: ServerResponse, body: Buffer): void {
+  if (res.destroyed) return
+  res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length })
+  res.end(body)
+}
+
 function requireJsonContentType(value: string | undefined): void {
   let mediaType: MIMEType
   try {

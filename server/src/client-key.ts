@@ -32,7 +32,8 @@ export function clientKey(
   forwardedFor: string | string[] | undefined,
 ): string {
   if (peer === undefined) return 'local'
-  if (!LOOPBACK.has(peer) || forwardedFor === undefined) return peer
+  if (!LOOPBACK.has(peer)) return visitor(peer) ?? peer
+  if (forwardedFor === undefined) return peer
   const last = String(forwardedFor).split(',').at(-1)?.trim() ?? ''
   return visitor(last) ?? peer
 }

@@ -36,6 +36,9 @@ function isConstraintError(error: unknown): error is Error {
   )
 }
 
+/** One listing stops here, however many were asked for: a mutation can be 256 KB on its own. */
+const LIST_BYTES = 1024 * 1024
+
 /**
  * Owner review of agent (token) writes. A revert restores the before-values captured when the
  * agent's mutation ran and appends them to the change feed, so every client pulls the result.
@@ -70,20 +73,28 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
 
   function list(actor: Actor, limit: number) {
     requireAction(actor, 'agents:review')
-    return listMutations.all(actor.userId, limit).map((row) => ({
-      id: String(row.id),
-      name: String(row.name),
-      args: JSON.parse(String(row.args)),
-      tokenId: String(row.token_id),
-      tokenName: row.token_name === null ? null : String(row.token_name),
-      appliedAt: row.applied_at === null ? null : String(row.applied_at),
-      appliedSeq: Number(row.applied_seq),
-      revertedAt: row.reverted_at === null ? null : String(row.reverted_at),
-      reason: row.reason === null ? null : String(row.reason),
-      rows: effectsOf
-        .all(actor.userId, String(row.id))
-        .map((effect) => ({ table: String(effect.table_name), id: String(effect.row_id) })),
-    }))
+    const listed = []
+    let bytes = 0
+    for (const row of listMutations.iterate(actor.userId, limit)) {
+      const mutation = {
+        id: String(row.id),
+        name: String(row.name),
+        args: JSON.parse(String(row.args)),
+        tokenId: String(row.token_id),
+        tokenName: row.token_name === null ? null : String(row.token_name),
+        appliedAt: row.applied_at === null ? null : String(row.applied_at),
+        appliedSeq: Number(row.applied_seq),
+        revertedAt: row.reverted_at === null ? null : String(row.reverted_at),
+        reason: row.reason === null ? null : String(row.reason),
+        rows: effectsOf
+          .all(actor.userId, String(row.id))
+          .map((effect) => ({ table: String(effect.table_name), id: String(effect.row_id) })),
+      }
+      bytes += Buffer.byteLength(JSON.stringify(mutation))
+      if (listed.length > 0 && bytes > LIST_BYTES) break
+      listed.push(mutation)
+    }
+    return listed
   }
 
   /**

@@ -123,20 +123,14 @@ export interface BuiltCard {
   card: FriendCard
   /** The account's newest change when the card was read. */
   seq: number
-  /** How long it took, for the account's share of the server's time. */
-  ms: number
 }
 export type BuildCard = (userId: string, nowMs: number) => Promise<BuiltCard>
 
 /** Reads and builds a card in one snapshot. Slow for a large account: see `card-builder.ts`. */
 export function buildCardNow(db: DatabaseSync, userId: string, nowMs: number): BuiltCard {
-  const started = performance.now()
   return transaction(
     db,
-    () => {
-      const seq = highSeq(db, userId)
-      return { card: buildCard(db, userId, nowMs), seq, ms: performance.now() - started }
-    },
+    () => ({ seq: highSeq(db, userId), card: buildCard(db, userId, nowMs) }),
     'read',
   )
 }
@@ -224,8 +218,6 @@ export function createFriends(
   db: DatabaseSync,
   now: () => number = Date.now,
   build: BuildCard = async (userId, nowMs) => buildCardNow(db, userId, nowMs),
-  /** Told how long building an account's own card took. */
-  spent: (userId: string, ms: number) => void = () => {},
 ) {
   const failures = new Map<string, { count: number; until: number }>()
 
@@ -249,6 +241,16 @@ export function createFriends(
         "SELECT id, user_a, user_b FROM friendships WHERE id = ? AND status = 'accepted' AND (user_a = ? OR user_b = ?)",
       )
       .get(id, userId, userId)
+  }
+
+  /** Leaves the last card, or none, in place as if it were built at `nowMs`. */
+  function keepCard(userId: string, nowMs: number): void {
+    try {
+      db.prepare(`
+        INSERT INTO friend_cards (user_id, card, computed_at) VALUES (?, '{}', ?)
+        ON CONFLICT(user_id) DO UPDATE SET computed_at = excluded.computed_at
+      `).run(userId, iso(nowMs))
+    } catch {} // the card stays stale, so the next read tries again
   }
 
   /** The people whose card this actor may read. */
@@ -371,9 +373,7 @@ export function createFriends(
      */
     async ownCard(actor: Actor): Promise<FriendCard> {
       requireAction(actor, 'friends:manage')
-      const { card, ms } = await build(actor.userId, now())
-      spent(actor.userId, ms)
-      return card
+      return (await build(actor.userId, now())).card
     },
 
     /** Your friends, each with their card, rebuilt first when it is stale or older than an hour. */
@@ -391,6 +391,8 @@ export function createFriends(
             refreshFriendCard(db, friendId, t, await build(friendId, t))
           } catch {
             console.error('mvpGym could not rebuild a friend card; the last one is shown')
+            // Not tried again on every read: after the next write, or in an hour.
+            keepCard(friendId, t)
           }
         }),
       )

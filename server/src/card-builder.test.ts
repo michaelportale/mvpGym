@@ -79,6 +79,23 @@ it('a failed build is an error, not a hang, and the next one works', async () =>
   expect((await builder.build(actor.userId, NOW)).card.totalWorkouts).toBe(1)
 })
 
+it('stops a build that takes too long, charges for it, and builds the next one', async () => {
+  builder.close()
+  const spent: [string, number][] = []
+  // One millisecond is less than a worker needs to start.
+  builder = createCardBuilder(db, (userId, ms) => spent.push([userId, ms]), 1)
+  await expect(builder.build(actor.userId, NOW)).rejects.toThrow('could not be built')
+  expect(spent).toEqual([[actor.userId, expect.any(Number)]])
+  builder.close()
+  spent.length = 0
+  builder = createCardBuilder(db, (userId, ms) => spent.push([userId, ms]))
+  const running = builder.build(actor.userId, NOW)
+  const shared = Array.from({ length: 30 }, () => builder.build(actor.userId, NOW))
+  await Promise.all([running, ...shared])
+  // Thirty requests that shared one build pay for it once.
+  expect(spent).toHaveLength(2)
+})
+
 it('closing answers whoever is still waiting', async () => {
   const both = [builder.build(actor.userId, NOW), builder.build(actor.userId, NOW)]
   const settled = Promise.allSettled(both)

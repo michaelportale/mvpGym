@@ -88,8 +88,8 @@ export function revokeAllTokens(db: DatabaseSync, login: string, now = Date.now(
 const MB = 1024 * 1024
 /** Counting what an account stores holds up everybody, about 25 ms for each 100 MB. */
 export const MAX_LIMIT_MB = 500
-/** The live database and the 30 nightly snapshots each hold what an account stores. */
-const COPIES = 31
+/** The live database, 30 nightly snapshots and 30 encrypted ones iCloud may keep on this disk. */
+const COPIES = 61
 /** Room left over for a restore, the write-ahead log and everything else on the disk. */
 const RESERVE_BYTES = 2 * 1024 * MB
 
@@ -122,7 +122,11 @@ export function setStorageLimit(
     const userId = userIdFor(db, login)
     const before = storageLimit(db, userId)
     const limit = megabytes === null ? ACCOUNT_BYTES : megabytes * MB
-    if (limit > before && freeBytes < (limit - before) * COPIES + RESERVE_BYTES)
+    // Everything every account may still store, so one raise cannot be promised another's room.
+    const unused = listStorage(db)
+      .map((account) => (account.login === login ? limit : account.limit) - account.used)
+      .reduce((total, bytes) => total + Math.max(0, bytes), 0)
+    if (limit > before && freeBytes < unused * COPIES + RESERVE_BYTES)
       throw new HttpError(507, 'not_enough_disk')
     db.prepare('UPDATE users SET storage_limit_bytes = ? WHERE id = ?').run(
       megabytes === null ? null : limit,

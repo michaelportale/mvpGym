@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createAuth, type SessionActor } from './auth.ts'
+import { createAgentReview } from './agent-review.ts'
+import { createAuth, type SessionActor, TOKEN_SCOPES } from './auth.ts'
 import { openDatabase } from './db.ts'
-import { chargeStorage } from './storage-budget.ts'
+import { chargeStorage, storageUsed } from './storage-budget.ts'
 import { pullChanges, pushMutations } from './sync.ts'
+import { createTokens } from './tokens.ts'
 
 const id = (n: number) => `019adc44-0000-7000-8000-${String(n).padStart(12, '0')}`
 const BUDGET = 300_000
@@ -75,7 +77,10 @@ describe('the storage budget of an account', () => {
       sum('SELECT sum(octet_length(body)) AS n FROM workouts WHERE owner_id = ?') +
       sum('SELECT octet_length(body) AS n FROM settings WHERE owner_id = ?') +
       sum('SELECT octet_length(body) AS n FROM plan WHERE owner_id = ?') +
+      sum('SELECT sum(octet_length(body)) AS n FROM sets WHERE owner_id = ?') +
       sum('SELECT sum(octet_length(args)) AS n FROM mutations WHERE user_id = ?') +
+      sum('SELECT sum(octet_length(reason)) AS n FROM mutations WHERE user_id = ?') +
+      sum('SELECT sum(octet_length(before_body)) AS n FROM mutation_effects WHERE user_id = ?') +
       512 * sum('SELECT count(*) AS n FROM mutations WHERE user_id = ?') +
       512 * sum('SELECT count(*) AS n FROM changes WHERE user_id = ?')
     )
@@ -94,6 +99,30 @@ describe('the storage budget of an account', () => {
     })
     expect(() => chargeStorage(reopened, first.userId, 0, 0, total)).not.toThrow()
     expect(() => chargeStorage(reopened, first.userId, 0, 0, total - 1)).toThrow(full)
+  })
+
+  it('bills an agent write, its reason, its before-values and its undo', () => {
+    push(first, start(1, 'before'))
+    const auth = createAuth(db)
+    const { token } = createTokens(db).create(first, {
+      name: 'coach',
+      scopes: [...TOKEN_SCOPES],
+      expiresInDays: 30,
+    })
+    const edit = {
+      id: id(5000),
+      name: 'updateWorkout',
+      args: { id: id(1), patch: { note: 'é'.repeat(500) } },
+      reason: 'ü'.repeat(50),
+    }
+    pushMutations(db, auth.authenticate(token), [edit], BUDGET)
+    expect(storageUsed(db, first.userId)).toBe(billed(first))
+    const edited = billed(first)
+    createAgentReview(db).revert(first, edit.id)
+    expect(storageUsed(db, first.userId)).toBe(billed(first))
+    // The row is short again and one change longer.
+    expect(billed(first)).toBeLessThan(edited)
+    expect(billed(first)).toBeGreaterThan(edited - 1_000)
   })
 
   it('takes an exact fit and refuses one byte less, whole', () => {

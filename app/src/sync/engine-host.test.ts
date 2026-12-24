@@ -720,6 +720,23 @@ describe('engine host', () => {
     expect(tokenStore.get()).toBeNull()
   })
 
+  it('signUp says busy or too many tries, and sends the password once', async () => {
+    for (const [error, result] of [
+      ['too_many_requests', 'busy'],
+      ['too_many_attempts', 'too_many'],
+    ] as const) {
+      const { host, server, timers } = setup({ signedIn: false })
+      let sent = 0
+      server.fail(() => {
+        sent++
+        return { status: 429, body: { error } }
+      })
+      expect(await host.signUp(NEW_ACCOUNT), error).toBe(result)
+      expect(sent, error).toBe(1)
+      expect(timers, error).toHaveLength(0)
+    }
+  })
+
   it('signUp tells each refusal apart and stores nothing', async () => {
     const { host, server, tokenStore } = setup({ signedIn: false })
     for (const [status, error, result] of [

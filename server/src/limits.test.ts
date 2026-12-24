@@ -3,6 +3,7 @@ import { type AddressInfo, connect, type Socket } from 'node:net'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, MAX_OPEN_REQUESTS } from './app.ts'
 import { openDatabase } from './db.ts'
+import { openApi } from './openapi.ts'
 
 const db = openDatabase(':memory:')
 let server: Server
@@ -47,6 +48,24 @@ it('a visitor holding many requests open is refused more, and nobody else is', a
   // Letting go gives the places back.
   for (const socket of sockets) socket.destroy()
   await vi.waitFor(async () => expect((await health('203.0.113.7')).status).toBe(200))
+})
+
+it('answers every published operation with the documented 429 while a visitor is over it', async () => {
+  await Promise.all(Array.from({ length: MAX_OPEN_REQUESTS }, () => stall('203.0.113.7')))
+  await vi.waitFor(async () => expect((await health('203.0.113.7')).status).toBe(429))
+  const operations = Object.entries(openApi(true).paths).flatMap(([path, methods]) =>
+    Object.keys(methods).map((method) => ({ method: method.toUpperCase(), path })),
+  )
+  expect(operations.length).toBeGreaterThan(70)
+  for (const { method, path } of operations) {
+    const res = await fetch(`http://127.0.0.1:${port}${path.replace(/\{[^}]+\}/g, 'x')}`, {
+      method,
+      headers: { 'x-forwarded-for': '203.0.113.7' },
+    })
+    expect(res.status, `${method} ${path}`).toBe(429)
+    expect(res.headers.get('content-type'), path).toMatch(/^application\/json/)
+    expect(await res.json()).toEqual({ error: 'too_many_requests' })
+  }
 })
 
 it('cuts off clients that send or read too slowly, and caps connections', () => {

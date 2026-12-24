@@ -8,6 +8,16 @@ describe('clientKey', () => {
     expect(clientKey(undefined, undefined)).toBe('local')
   })
 
+  it('a direct connection is grouped the same way as one through the proxy', () => {
+    for (const address of ['::ffff:192.0.2.1', '2001:db8:1:2:aaaa::1', '192.0.2.1'])
+      expect(clientKey(address, undefined)).toBe(clientKey('127.0.0.1', address))
+  })
+
+  it('without a forwarded address the machine itself is the visitor', () => {
+    for (const loopback of ['127.0.0.1', '::1'])
+      expect(clientKey(loopback, undefined)).toBe(loopback)
+  })
+
   it('behind the proxy on this machine it is the visitor the proxy named', () => {
     for (const loopback of ['127.0.0.1', '::1', '::ffff:127.0.0.1'])
       expect(clientKey(loopback, '203.0.113.7')).toBe('203.0.113.7')
