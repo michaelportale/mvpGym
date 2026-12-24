@@ -23,6 +23,7 @@ Newest first. Facts only; see git history for detail.
 
   Idle, the slowest was 29 ms. The goal was 250 ms for 95%, 500 ms for 99% and never over a second. Not measured on the host itself.
 - Release drill on throwaway databases, from packaged releases: upgrade from `899e412`, block and unblock an account, recover a full one, close sign-up, back up, restore, and go back to `899e412` with the backup from before. `899e412` refuses the upgraded database.
+- Run in the iPhone simulator on this code, against a local server: a fresh install, a mismatched password refused, sign-up in kilograms, the first sync, a logged weight, a third account refused, and a full account that kept its queue across a relaunch and sent it once after the limit was raised. iOS's strong-password suggestion did not run properly there, so check it on a real iPhone.
 - Known limit: someone whose own friend card takes over 5 seconds to build gets an error on the Friends screen. That needs an extremely large account.
 - The app and the agent server say "busy", "too many tries" or "storage is full" where they said the server could not be reached. The API document lists 429 on every operation and 507 on every write that is counted, and a test compares it with the real answers.
 - Visitors who connect without the proxy are now counted the same way as those behind it.
