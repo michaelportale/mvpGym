@@ -73,7 +73,8 @@ export interface EngineHost {
   >
   /**
    * Makes a new account on the server and signs in to it, handling a good answer exactly as
-   * `signIn` does. `closed`: the operator is not taking accounts. After `other_account` and
+   * `signIn` does. `closed`: the operator is not taking accounts.
+   * `phone_in_use`: this phone holds an account's training, so nothing was sent. After `other_account` and
    * `not_saved` the account exists: the way in from there is `signIn`.
    */
   signUp(account: {
@@ -86,6 +87,7 @@ export interface EngineHost {
     | 'closed'
     | 'login_taken'
     | 'bad_details'
+    | 'phone_in_use'
     | 'too_many'
     | 'offline'
     | 'other_account'
@@ -468,6 +470,12 @@ export function createEngineHost(deps: {
       return adopt(session, setupUrl)
     },
     async signUp(account) {
+      // Its session could not be kept here, so the account would be made for nothing.
+      try {
+        if (storage.userId() !== null) return 'phone_in_use'
+      } catch {
+        return 'offline' // The phone could not tell, so nothing was sent: worth trying again.
+      }
       let session: { token: string; userId: string }
       const signupUrl = baseUrl() // as in signIn: the token belongs to the address asked
       try {

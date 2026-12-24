@@ -7,16 +7,17 @@ function visitor(text: string): string | null {
   const address = text.replace(/^::ffff:(?=\d+\.)/i, '')
   const version = isIP(address)
   if (version !== 6) return version === 4 ? address : null
-  // One person usually holds a whole /64, so they are counted by it, not by single addresses.
+  // One person can hold a whole /48 (65,536 networks), so they are counted by it. Neighbours who
+  // share one also share a limit, which at worst makes them wait a minute to sign in.
   const [head = '', tail] = address.toLowerCase().split('%', 1)[0]?.split('::') ?? []
   const before = head === '' ? [] : head.split(':')
   const after = tail ? tail.split(':') : []
   const zeros = tail === undefined ? 0 : Math.max(0, 8 - before.length - after.length)
   const groups = [...before, ...Array<string>(zeros).fill('0'), ...after]
   return `${groups
-    .slice(0, 4)
+    .slice(0, 3)
     .map((group) => group.replace(/^0+(?=.)/, ''))
-    .join(':')}::/64`
+    .join(':')}::/48`
 }
 
 /**

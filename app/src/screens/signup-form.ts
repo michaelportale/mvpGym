@@ -36,6 +36,8 @@ export const SIGNUP_ERRORS = {
   login_taken:
     'That username is taken. Choose another, or go back and sign in if you already created your account.',
   bad_details: 'Those details were not accepted. Check them and try again.',
+  phone_in_use:
+    'This phone already holds an account’s training. Go back and sign in as that account.',
   too_many: SETUP_ERRORS.too_many,
   other_account:
     'Your account is created, but this phone holds another account’s training. Sign in on it as that account.',

@@ -629,9 +629,14 @@ app, the API and the agents cannot drift apart.
   says nothing about which logins exist; an open one has to answer 409 `login_taken`.
 - **Who an attempt is counted against** (`client-key.ts`): the network peer, or on a loopback
   connection the last address in `X-Forwarded-For`, which Tailscale Serve and Funnel overwrite
-  with the real visitor. An IPv6 visitor is their /64. The limit is 5 a minute per login and
+  with the real visitor. An IPv6 visitor is their /48. The limit is 5 a minute per login and
   client and 20 a minute per client, so a stranger cannot lock someone else's login out or fill
   the limiter alone. Two password jobs at once is still a server-wide limit.
+- **Limits on everyone** (`app.ts`, `storage-budget.ts`): a visitor can have 32 requests open (then
+  429 `too_many_requests`), the server takes 512 connections, a request must arrive within 30
+  seconds and a connection may sit idle for 60. An account can store 100 MB, counting its rows,
+  mutations, before-values and changes; past that a push is rolled back whole with 507
+  `storage_full`. The phone treats any 5xx as "try later", so its queue is kept.
 - **Adding a person by hand:** the operator makes the account on the host. `server/src/provision.ts` creates one with a password piped on stdin.
   `server/src/invite.ts` (`auth.invite`) creates one with no `credentials` row, which no
   password signs in to, and prints a one-time setup code: 10 Crockford base32 symbols (50

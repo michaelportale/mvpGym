@@ -8,6 +8,8 @@ Newest first. Facts only; see git history for detail.
 - App: the sign-in screen has "Create account": name, username, new password twice, pounds or kilograms. "Login" now reads "Username" on every form, and an unreachable server no longer mentions Tailscale.
 - Server: `POST /v1/auth/signup`, closed unless `SIGNUP_MAX_ACCOUNTS` is set, and closed again at that many accounts. New audit event `account.signup`. No migration.
 - Sign-in limits now count each visitor separately behind Tailscale. Before, all of them looked like the same one, so a stranger's wrong guesses could lock the owner's login. One visitor also gets at most 20 attempts a minute across all logins.
+- A security review before going public reproduced two ways to overload the host, both fixed: one visitor holding thousands of connections open, and one account storing gigabytes, which then crashed the server when a friend card read them. There are now limits on open requests, slow connections and stored bytes per account (100 MB, 507 `storage_full`).
+- Also from the review: a malformed address is 400 instead of a logged 500; failed sign-ins can no longer push an account's other security events out; sign-up on a phone that already holds a training log sends nothing; `gym-admin.ts` ships with each release.
 - `docs/OPERATIONS.md` has the steps for Funnel, sign-up and the TestFlight link. They replace sharing the host over Tailscale.
 - Considered and not done: a key built into the TestFlight app that sign-up would require (owner's decision). Whoever reaches the server first while sign-up is open can take the free place.
 

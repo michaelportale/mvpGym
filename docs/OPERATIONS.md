@@ -87,43 +87,69 @@ domain before enrolling production devices because passkeys are tied to the rely
 So that someone can use the app without Tailscale, Tailscale Funnel can put the server on the public
 internet, and the app's **Create account** can be opened. Both are off until you turn them on.
 
-**Open sign-up.** `SIGNUP_MAX_ACCOUNTS` is the number of accounts at which sign-up closes, counting
-yours and any disabled or not yet set up ones. With one account now, `2` lets one more person in.
-Unset, empty or `0` is closed; anything that is not a whole number stops the server from starting.
-On the deployed host add this line to `secrets.env`, a file you own with mode 600, and restart the
-server:
+### Turn Funnel on
+
+Use the port the app already uses, so its address stays the same: the one in `SERVER_URL`, or 443
+without one. Only 443, 8443 and 10000 can be public. A port is either private (Serve) or public
+(Funnel), whichever was set last.
+
+Funnel makes everything on that port public. So first, on the host, look at what is there. This app
+must be the only thing listed under that port; move anything else to another port:
+
+```sh
+tailscale serve status
+tailscale funnel --bg --https=<port> http://127.0.0.1:<PORT>
+tailscale funnel status
+```
+
+`tailscale funnel --https=<port> off` stops it. Then set up Serve for that port again to make it
+private.
+
+Check it from a phone with Wi-Fi and Tailscale off: `<SERVER_URL>/health` should load.
+
+Anyone can then reach the sign-in, sign-up and setup routes, passkey sign-in if you set it up,
+`/health`, `/openapi.json` and the WHOOP callback. Everything else needs a session or token.
+
+- Sign-in attempts are limited to 5 a minute for one login and 20 in all, per visitor (an IPv6
+  visitor is their /48). One visitor can have 32 requests open at once.
+- Tailscale names the visitor in `X-Forwarded-For`, which the server believes only from a connection
+  on the same machine. So put nothing in front of it that passes a visitor's own header through, such
+  as a plain TCP forward.
+- An account can store 100 MB. Past that its writes get 507 `storage_full`, and the phone keeps them.
+- A large flood can still keep new sign-ins out while it lasts. Phones already signed in keep working
+  unless the flood fills the connection itself.
+
+### Open sign-up
+
+`SIGNUP_MAX_ACCOUNTS` is the number of accounts at which sign-up closes, counting yours and any
+disabled or not yet set up ones. With one account now, `2` lets one more person in. Unset, empty or
+`0` is closed; anything that is not a whole number stops the server from starting. On the deployed
+host add this line to `secrets.env`, a file you own with mode 600:
 
 ```sh
 export SIGNUP_MAX_ACCOUNTS=2
 ```
 
-While it is open, anyone who can reach the server can take the place. If the person you invited is
-told the server is not taking accounts, run `scripts/gym-admin.ts users` to see who did. Remove the
-line once they are in.
-
-**Turn Funnel on** for the port the app already uses, so its address stays the same. A port is either
-private (Serve) or public (Funnel), whichever was set last, and only 443, 8443 and 10000 can be
-public. On the host:
+Then restart the server there. Do the same after removing the line to close sign-up:
 
 ```sh
-tailscale funnel --bg --https=<port in SERVER_URL, or 443> http://127.0.0.1:<PORT>
+launchctl kickstart -k "gui/$(id -u)/dev.gym-next.server"
 ```
 
-Undo it by running the same command with `serve` instead of `funnel`.
+While it is open, anyone who can reach the server can take the place. If the person you invited is
+told the server is not taking new accounts, see who is on it from the running release's folder on the
+host, and block a stranger. A blocked account still counts, so raise the limit by one:
 
-Anyone can then reach the sign-in, sign-up and setup routes, `/health`, `/openapi.json` and the WHOOP
-callback. Everything else needs a session or token. Attempts are limited to 5 a minute for one login
-and 20 in all, per visitor (an IPv6 visitor is their /64). Tailscale names the visitor in
-`X-Forwarded-For`, which the server believes only from a connection on the same machine. So put
-nothing in front of it that passes a visitor's own header through, such as a plain TCP forward. A
-large flood can still keep new sign-ins out while it lasts; phones already signed in keep working.
+```sh
+DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts users
+DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts disable <login>
+```
 
 ## Invite someone to the app
 
 For one person on their own iPhone. Replace every `<...>`, and never commit the filled-in values.
 
-**1. Open the server** as above: sign-up and Funnel. Check it from a phone with Wi-Fi and Tailscale
-off: `<SERVER_URL>/health` should load.
+**1. Turn Funnel on** as above. Leave sign-up closed for now.
 
 **2. Make a TestFlight link.** [App Store Connect](https://appstoreconnect.apple.com) > the app >
 **TestFlight**:
@@ -139,7 +165,9 @@ reps, and finish it. Close the app and open it again to check that everything is
 rest timer starts at 2 minutes. Tell me about anything confusing, slow or wrong. Screenshots help.
 ```
 
-**3. Send them the link and these steps:**
+**3. Open sign-up** as above, once Apple has approved the build and the link works.
+
+**4. Send them the link and these steps:**
 
 ```text
 1. Open the link on your iPhone. Install TestFlight if it asks, then install mvpGym.
@@ -148,7 +176,7 @@ rest timer starts at 2 minutes. Tell me about anything confusing, slow or wrong.
    kilograms. Let your iPhone save the password: there is no way to reset it in the app.
 ```
 
-**4. Close sign-up** once they are in: remove `SIGNUP_MAX_ACCOUNTS` and restart the server.
+**5. Close sign-up** once they are in.
 
 They see none of your data. After one of you gives the other a friend code, each sees the other's
 display name, main lifts, recent PRs, workout total, sessions per week and weekly streak. Whoever

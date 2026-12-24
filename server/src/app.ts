@@ -72,6 +72,11 @@ function clientOf(req: IncomingMessage): string {
   return clientKey(req.socket.remoteAddress, req.headers['x-forwarded-for'])
 }
 
+/** Requests one visitor may have open at once. The phone app needs a few, plus exercise stills. */
+export const MAX_OPEN_REQUESTS = 32
+/** Beyond this many connections new ones are dropped, whoever they are from. */
+const MAX_CONNECTIONS = 512
+
 async function sendStill(res: http.ServerResponse, file: string | null): Promise<void> {
   let body: Buffer
   try {
@@ -101,7 +106,8 @@ export function createApp({
   const friends = createFriends(db)
   const passkeys = config && createPasskeys(db, auth, config)
   const whoop = createWhoop(db, whoopOptions ?? { config: null })
-  const spec = openApi(Boolean(passkeys))
+  // Built once: every reader shares these bytes, however many ask at the same time.
+  const spec = Buffer.from(JSON.stringify(openApi(Boolean(passkeys))))
   const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
   function actorFor(req: IncomingMessage, action?: string) {
     const bearer = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? null
@@ -113,7 +119,9 @@ export function createApp({
   async function route(req: IncomingMessage, res: http.ServerResponse) {
     const target = req.url ?? '/'
     if (!target.startsWith('/') || target.startsWith('//')) throw new HttpError(400, 'invalid_url')
-    const { pathname, searchParams } = new URL(target, 'http://localhost')
+    const parsed = URL.parse(target, 'http://localhost')
+    if (parsed === null) throw new HttpError(400, 'invalid_url')
+    const { pathname, searchParams } = parsed
     const path = `${req.method} ${pathname}`
     switch (path) {
       case 'GET /health':
@@ -124,7 +132,9 @@ export function createApp({
         }
         return sendJson(res, 200, { ok: true, version, db: 'ok', unit: DEFAULT_UNIT })
       case 'GET /openapi.json':
-        return sendJson(res, 200, spec)
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': spec.length })
+        res.end(spec)
+        return
       case 'GET /v1/catalogue':
         actorFor(req, 'training:read')
         return sendJson(res, 200, { exercises: CATALOGUE })
@@ -312,8 +322,24 @@ export function createApp({
     throw new HttpError(404, 'not_found')
   }
 
-  return http.createServer((req, res) => {
+  const open = new Map<string, number>()
+  /** Counts a request against its visitor until its connection is done with it. */
+  function admit(req: IncomingMessage, res: http.ServerResponse): boolean {
+    const client = clientOf(req)
+    const count = open.get(client) ?? 0
+    if (count >= MAX_OPEN_REQUESTS) return false
+    open.set(client, count + 1)
+    res.once('close', () => {
+      const left = (open.get(client) ?? 1) - 1
+      if (left > 0) open.set(client, left)
+      else open.delete(client)
+    })
+    return true
+  }
+
+  const server = http.createServer((req, res) => {
     res.setHeader('cache-control', 'no-store')
+    if (!admit(req, res)) return sendJson(res, 429, { error: 'too_many_requests' })
     void route(req, res).catch((error: unknown) => {
       if (error instanceof HttpError) {
         const body =
@@ -327,4 +353,11 @@ export function createApp({
       return sendJson(res, 500, { error: 'internal_error' })
     })
   })
+  // A client that sends or reads too slowly is cut off, so it cannot hold memory for nothing. The
+  // idle time is well above the slowest thing a request waits for (WHOOP, 10 seconds a call).
+  server.maxConnections = MAX_CONNECTIONS
+  server.headersTimeout = 15_000
+  server.requestTimeout = 30_000
+  server.setTimeout(60_000)
+  return server
 }

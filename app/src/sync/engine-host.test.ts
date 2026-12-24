@@ -703,6 +703,19 @@ describe('engine host', () => {
     expect(server.pushes()[0]?.auth).toBe('Bearer tok-3')
   })
 
+  it('signUp on a phone that holds a training log sends nothing, so no account is made', async () => {
+    const storage = createMemoryReplicaStorage()
+    storage.setUserId('someone-else')
+    const { host, server, tokenStore } = setup({ signedIn: false, storage })
+    expect(await host.signUp(NEW_ACCOUNT)).toBe('phone_in_use')
+    storage.userId = () => {
+      throw new Error('database is locked')
+    }
+    expect(await host.signUp(NEW_ACCOUNT)).toBe('offline')
+    expect(server.calls).toEqual([])
+    expect(tokenStore.get()).toBeNull()
+  })
+
   it('signUp tells each refusal apart and stores nothing', async () => {
     const { host, server, tokenStore } = setup({ signedIn: false })
     for (const [status, error, result] of [
@@ -721,7 +734,7 @@ describe('engine host', () => {
     expect(tokenStore.get()).toBeNull()
   })
 
-  // The server has issued a session, so only this phone can still refuse it. Every way in.
+  // The server has issued a session, so only this phone can still refuse it. Both ways in.
   const WAYS_IN = [
     ['signIn', (host: EngineHost) => host.signIn('lifter', 'right'), 'tok-1', '/v1/auth/login'],
     [
@@ -730,7 +743,6 @@ describe('engine host', () => {
       'tok-2',
       '/v1/auth/setup',
     ],
-    ['signUp', (host: EngineHost) => host.signUp(NEW_ACCOUNT), 'tok-3', '/v1/auth/signup'],
   ] as const
 
   for (const [way, enter, issued] of WAYS_IN) {

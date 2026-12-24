@@ -52,12 +52,13 @@ const errorDescriptions = {
   409: 'Conflict with an existing mutation or resource',
   413: 'Request body exceeds the size limit',
   415: 'Unsupported request body format or encoding',
-  429: 'Too many attempts',
+  429: 'Too many attempts, or too many requests at once',
   500: 'Internal error',
   502: 'WHOOP could not be reached or answered unexpectedly (whoop_unavailable)',
   503:
     'WHOOP is not set up on this server (whoop_not_configured), or WHOOP refused its client ' +
     'credentials (whoop_misconfigured)',
+  507: 'The account has reached its storage limit (storage_full); nothing was written',
 }
 type ErrorStatus = keyof typeof errorDescriptions
 
@@ -69,7 +70,7 @@ const ERROR_CODES =
   'spaces) or goal_exists (a live body-composition or base goal already exists; edit it ' +
   'instead); or 413 payload_too_large'
 const jsonErrors = [400, 413, 415] as const
-const writeErrors = [...jsonErrors, 401, 403, 404, 409] as const
+const writeErrors = [...jsonErrors, 401, 403, 404, 409, 507] as const
 const noStore = { 'Cache-Control': { schema: { type: 'string', const: 'no-store' } } } as const
 const string = { type: 'string' } as const
 const dateTime = { type: 'string', format: 'date-time' } as const

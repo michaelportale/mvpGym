@@ -55,7 +55,8 @@ export function recordAudit(
 /**
  * Drops events older than `maxAgeDays` or beyond the newest `maxEvents` of their account, then
  * records how many went. The cap is per account (events with no account share one), so failed
- * logins for unknown names cannot push anyone's history out. `seq` is AUTOINCREMENT, so numbers
+ * logins for unknown names cannot push anyone's history out. Failed sign-ins are capped apart
+ * from the rest, because anyone who knows a login can cause them. `seq` is AUTOINCREMENT, so numbers
  * are never reused and the gap stays visible.
  */
 export function pruneAudit(db: DatabaseSync, at: string, retention = AUDIT_RETENTION): number {
@@ -64,7 +65,7 @@ export function pruneAudit(db: DatabaseSync, at: string, retention = AUDIT_RETEN
     .prepare(`
       DELETE FROM audit_events WHERE at < ? OR seq IN (
         SELECT seq FROM (
-          SELECT seq, row_number() OVER (PARTITION BY user_id ORDER BY seq DESC) AS n
+          SELECT seq, row_number() OVER (PARTITION BY user_id, kind = 'login.failed' ORDER BY seq DESC) AS n
           FROM audit_events
         ) WHERE n > ?
       )`)

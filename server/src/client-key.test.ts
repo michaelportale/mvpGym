@@ -23,10 +23,10 @@ describe('clientKey', () => {
       expect(clientKey('127.0.0.1', bad)).toBe('127.0.0.1')
   })
 
-  it('an IPv6 visitor is their /64, which one person can hold all of', () => {
+  it('an IPv6 visitor is their /48, which one person can hold all of', () => {
     const key = clientKey('127.0.0.1', '2001:db8:1:2:aaaa::1')
-    expect(clientKey('127.0.0.1', '2001:DB8:1:2:bbbb:cccc:dddd:2')).toBe(key)
-    expect(clientKey('127.0.0.1', '2001:db8:1:3::1')).not.toBe(key)
+    expect(clientKey('127.0.0.1', '2001:DB8:1:ffff:bbbb:cccc:dddd:2')).toBe(key)
+    expect(clientKey('127.0.0.1', '2001:db8:2:2::1')).not.toBe(key)
     expect(clientKey('127.0.0.1', '2001:db8::1')).toBe(clientKey('127.0.0.1', '2001:db8:0:0:9::'))
     expect(clientKey('127.0.0.1', '::ffff:203.0.113.7')).toBe('203.0.113.7')
   })
