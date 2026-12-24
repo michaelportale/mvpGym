@@ -7,8 +7,8 @@ import { HttpError } from './http.ts'
  * account filling the host's disk, or its memory when a friend card reads every workout.
  */
 export const ACCOUNT_BYTES = 100 * 1024 * 1024
-/** Roughly what a change costs in rows and indexes beside its JSON. */
-const CHANGE_BYTES = 512
+/** Roughly what a change, or a mutation, costs in rows and indexes beside its JSON. */
+const ENTRY_BYTES = 512
 
 /**
  * Bytes per account, counted once and then added to, so a push does not scan the account. The sum
@@ -31,14 +31,18 @@ function count(db: DatabaseSync, userId: string): number {
   )
   return (
     rows.reduce((total, bytes) => total + bytes, 0) +
-    sum('SELECT sum(octet_length(args)) AS n FROM mutations WHERE user_id = ?') +
+    sum(`
+      SELECT sum(octet_length(args) + coalesce(octet_length(reason), 0)) AS n
+      FROM mutations WHERE user_id = ?`) +
     sum('SELECT sum(octet_length(before_body)) AS n FROM mutation_effects WHERE user_id = ?') +
-    CHANGE_BYTES * sum('SELECT count(*) AS n FROM changes WHERE user_id = ?')
+    ENTRY_BYTES * sum('SELECT count(*) AS n FROM mutations WHERE user_id = ?') +
+    ENTRY_BYTES * sum('SELECT count(*) AS n FROM changes WHERE user_id = ?')
   )
 }
 
 /**
- * Call at the end of the transaction that wrote `bytes`: throws 507 when the account is over its
+ * Call at the end of the transaction that wrote `bytes` of JSON and text, and `entries` changes
+ * and mutations: throws 507 when the account is over its
  * budget, which rolls the write back. The phone treats a 5xx as "try later", so what it could
  * not send stays queued on it. Returns what to call once the transaction has committed.
  */
@@ -46,13 +50,13 @@ export function chargeStorage(
   db: DatabaseSync,
   userId: string,
   bytes: number,
-  changes: number,
+  entries: number,
   budget = ACCOUNT_BYTES,
 ): () => void {
   const totals = counted.get(db) ?? new Map<string, number>()
   counted.set(db, totals)
   const known = totals.get(userId)
-  let total = known === undefined ? count(db, userId) : known + bytes + CHANGE_BYTES * changes
+  let total = known === undefined ? count(db, userId) : known + bytes + ENTRY_BYTES * entries
   if (total > budget && known !== undefined) total = count(db, userId)
   if (total > budget) throw new HttpError(507, 'storage_full')
   return () => totals.set(userId, total)

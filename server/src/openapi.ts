@@ -477,7 +477,7 @@ export function openApi(passkeysEnabled: boolean) {
     post: operation('createToken', response('Token created', ref('CreatedToken')), {
       status: 201,
       request: inputSchema(createTokenBody),
-      errors: [...jsonErrors, ...ownerOnly, 409],
+      errors: [...jsonErrors, ...ownerOnly, 409, 429],
     }),
     get: operation(
       'listTokens',

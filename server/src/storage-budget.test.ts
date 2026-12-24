@@ -54,6 +54,19 @@ describe('the storage budget of an account', () => {
     expect(workouts()).toBe(3)
   })
 
+  it('counts mutations that change nothing, with their reasons', () => {
+    const nothing = (n: number) => ({
+      id: id(3000 + n),
+      name: 'removeWeighIn',
+      args: { day: '2026-11-30' },
+      reason: 'x'.repeat(200),
+    })
+    expect(() => {
+      for (let n = 0; n < 1_000; n++) push(first, nothing(n))
+    }).toThrow(full)
+    expect(Number(db.prepare('SELECT count(*) AS n FROM mutations').get()?.n)).toBeLessThan(500)
+  })
+
   it('counts what is stored, not every rewrite of the same row', () => {
     push(first, start(1, 'x'.repeat(60_000)))
     const rename = (n: number) => ({

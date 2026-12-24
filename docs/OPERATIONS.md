@@ -116,8 +116,9 @@ Anyone can then reach the sign-in, sign-up and setup routes, passkey sign-in if 
   on the same machine. So put nothing in front of it that passes a visitor's own header through, such
   as a plain TCP forward.
 - An account can store 100 MB. Past that its writes get 507 `storage_full`, and the phone keeps them.
-- A large flood can still keep new sign-ins out while it lasts. Phones already signed in keep working
-  unless the flood fills the connection itself.
+- About 64 addresses working together can fill every connection. While that lasts nobody reaches the
+  server, phones already signed in included; they keep logging and sync afterwards. A smaller flood
+  can keep new sign-ins out. Switching the port back to private ends either.
 
 ### Open sign-up
 

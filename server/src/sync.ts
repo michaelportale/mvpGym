@@ -91,6 +91,7 @@ export function pushMutations(
   let committed = () => {}
   const applied = transaction(db, () => {
     let bytes = 0
+    let saved = 0
     const now = new Date().toISOString()
     const tokenId = actor.kind === 'token' ? actor.tokenId : null
     // Agent writes keep before-values; the owner's own writes need none.
@@ -157,7 +158,9 @@ export function pushMutations(
         now,
         reason ?? null,
       )
-      bytes += Buffer.byteLength(argsJson)
+      // A mutation that changed nothing is still stored, with its reason.
+      saved++
+      bytes += Buffer.byteLength(argsJson) + Buffer.byteLength(reason ?? '')
       let ord = 0
       for (const effect of effects?.values() ?? []) {
         bytes += Buffer.byteLength(effect.before ?? '')
@@ -177,8 +180,8 @@ export function pushMutations(
     refreshFriendCardAfter(db, actor.userId, startSeq, Date.parse(now))
     // A retry of writes already applied stores nothing, so it is answered even at the limit.
     const changes = highSeq(db, actor.userId) - startSeq
-    if (bytes > 0 || changes > 0)
-      committed = chargeStorage(db, actor.userId, bytes, changes, storageBudget)
+    if (saved > 0)
+      committed = chargeStorage(db, actor.userId, bytes, saved + changes, storageBudget)
     return receipts
   })
   committed()

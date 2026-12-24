@@ -12,6 +12,8 @@ import type { createTokenBody } from './wire.ts'
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Live (unrevoked, unexpired) tokens per account. */
 const MAX_LIVE_TOKENS = 20
+/** Revoked tokens stay on record, so how many are made is limited too. */
+const MAX_TOKENS_PER_DAY = 100
 
 export interface TokenSummary {
   id: string
@@ -44,6 +46,9 @@ export function createTokens(db: DatabaseSync, now: () => number = Date.now) {
   const countLive = db.prepare(
     'SELECT count(*) AS n FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?',
   )
+  const countSince = db.prepare(
+    'SELECT count(*) AS n FROM api_tokens WHERE user_id = ? AND created_at > ?',
+  )
   const list = db.prepare(`
     SELECT id, name, scopes, created_at, expires_at, last_used_at, revoked_at FROM api_tokens
     WHERE user_id = ? ORDER BY created_at DESC, id DESC
@@ -67,6 +72,9 @@ export function createTokens(db: DatabaseSync, now: () => number = Date.now) {
       return transaction(db, () => {
         if (Number(countLive.get(actor.userId, createdAt)?.n) >= MAX_LIVE_TOKENS)
           throw new HttpError(409, 'too_many_tokens')
+        const dayAgo = new Date(timestamp - DAY_MS).toISOString()
+        if (Number(countSince.get(actor.userId, dayAgo)?.n) >= MAX_TOKENS_PER_DAY)
+          throw new HttpError(429, 'too_many_attempts')
         insert.run(
           id,
           tokenHash(token),

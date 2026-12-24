@@ -4,6 +4,7 @@ import http, { type IncomingMessage } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import { CATALOGUE, trainingMutations, type Unit } from '@mvpgym/core'
 import { z } from 'zod'
+import { createAccountTime } from './account-time.ts'
 import { createAgentReview } from './agent-review.ts'
 import { listAudit } from './audit.ts'
 import { createAuth, OWNER_ACTIONS, requireAction } from './auth.ts'
@@ -75,7 +76,7 @@ function clientOf(req: IncomingMessage): string {
 /** Requests one visitor may have open at once. The phone app needs a few, plus exercise stills. */
 export const MAX_OPEN_REQUESTS = 32
 /** Beyond this many connections new ones are dropped, whoever they are from. */
-const MAX_CONNECTIONS = 512
+const MAX_CONNECTIONS = 2048
 
 async function sendStill(res: http.ServerResponse, file: string | null): Promise<void> {
   let body: Buffer
@@ -100,6 +101,7 @@ export function createApp({
   signupAccountLimit,
 }: AppOptions): http.Server {
   const historyId = randomUUID()
+  const timed = createAccountTime()
   const auth = createAuth(db, Date.now, { signupAccountLimit })
   const tokens = createTokens(db)
   const review = createAgentReview(db)
@@ -158,21 +160,17 @@ export function createApp({
         const actor = actorFor(req)
         if ([...searchParams.keys()].some((k) => k !== 'cursor' && k !== 'limit'))
           throw new HttpError(400, 'invalid_cursor_or_limit')
-        const page = pullChanges(
-          db,
-          actor,
-          pageNumber(searchParams, 'cursor', 0),
-          pageNumber(searchParams, 'limit', defaultPage),
-        )
+        const cursor = pageNumber(searchParams, 'cursor', 0)
+        const limit = pageNumber(searchParams, 'limit', defaultPage)
+        const page = timed(actor.userId, () => pullChanges(db, actor, cursor, limit))
         return sendJson(res, 200, { historyId, ...page })
       }
       case 'POST /v1/sync/push': {
         actorFor(req)
         const { mutations } = pushBody.parse(await readJson(req))
-        return sendJson(res, 200, {
-          historyId,
-          receipts: pushMutations(db, actorFor(req), mutations),
-        })
+        const actor = actorFor(req)
+        const receipts = timed(actor.userId, () => pushMutations(db, actor, mutations))
+        return sendJson(res, 200, { historyId, receipts })
       }
     }
     if (req.method === 'POST' && pathname.startsWith('/v1/mutations/')) {
@@ -180,7 +178,8 @@ export function createApp({
       if (!knownMutations.has(name)) throw new HttpError(404, 'not_found')
       actorFor(req)
       const body = mutationBody.parse(await readJson(req))
-      const [receipt] = pushMutations(db, actorFor(req), [{ ...body, name }])
+      const actor = actorFor(req)
+      const [receipt] = timed(actor.userId, () => pushMutations(db, actor, [{ ...body, name }]))
       return sendJson(res, 200, receipt)
     }
     if (req.method === 'GET' && pathname.startsWith('/v1/exercise-images/')) {
@@ -216,18 +215,28 @@ export function createApp({
       case 'GET /v1/agent-mutations': {
         const actor = actorFor(req, 'agents:review')
         const limit = pageLimit(searchParams, 50, auditPageLimit)
-        return sendJson(res, 200, { mutations: review.list(actor, limit) })
+        const mutations = timed(actor.userId, () => review.list(actor, limit))
+        return sendJson(res, 200, { mutations })
       }
       case 'POST /v1/friends/codes':
         return sendJson(res, 201, friends.createCode(actorFor(req, 'friends:manage')))
       case 'POST /v1/friends/accept': {
         actorFor(req, 'friends:manage')
         const { code } = acceptFriendBody.parse(await readJson(req))
-        return sendJson(res, 200, friends.accept(actorFor(req, 'friends:manage'), code))
+        const actor = actorFor(req, 'friends:manage')
+        return sendJson(
+          res,
+          200,
+          timed(actor.userId, () => friends.accept(actor, code)),
+        )
       }
       case 'GET /v1/friends/cards': {
         const actor = actorFor(req, 'friends:manage')
-        return sendJson(res, 200, { friends: friends.cards(actor), own: friends.ownCard(actor) })
+        const cards = timed(actor.userId, () => ({
+          friends: friends.cards(actor),
+          own: friends.ownCard(actor),
+        }))
+        return sendJson(res, 200, cards)
       }
       case 'GET /v1/audit': {
         const actor = actorFor(req, 'audit:read')
@@ -292,7 +301,11 @@ export function createApp({
       const actor = actorFor(req, 'agents:review')
       const id = pathId(pathname, 'agent-mutations', '/revert')
       if (id === null) throw new HttpError(404, 'not_found')
-      return sendJson(res, 200, review.revert(actor, id))
+      return sendJson(
+        res,
+        200,
+        timed(actor.userId, () => review.revert(actor, id)),
+      )
     }
     if (passkeys) {
       switch (path) {
@@ -354,10 +367,10 @@ export function createApp({
     })
   })
   // A client that sends or reads too slowly is cut off, so it cannot hold memory for nothing. The
-  // idle time is well above the slowest thing a request waits for (WHOOP, 10 seconds a call).
+  // idle time leaves room for a WHOOP request, which makes several calls of up to 10 seconds.
   server.maxConnections = MAX_CONNECTIONS
   server.headersTimeout = 15_000
   server.requestTimeout = 30_000
-  server.setTimeout(60_000)
+  server.setTimeout(120_000)
   return server
 }

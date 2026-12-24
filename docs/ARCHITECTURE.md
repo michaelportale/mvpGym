@@ -633,9 +633,11 @@ app, the API and the agents cannot drift apart.
   client and 20 a minute per client, so a stranger cannot lock someone else's login out or fill
   the limiter alone. Two password jobs at once is still a server-wide limit.
 - **Limits on everyone** (`app.ts`, `storage-budget.ts`): a visitor can have 32 requests open (then
-  429 `too_many_requests`), the server takes 512 connections, a request must arrive within 30
-  seconds and a connection may sit idle for 60. An account can store 100 MB, counting its rows,
-  mutations, before-values and changes; past that a push is rolled back whole with 507
+  429 `too_many_requests`), the server takes 2,048 connections, a request must arrive within 30
+  seconds and a connection may sit idle for 120. An account that keeps the server busy gets 429
+  once it has used 5 seconds, then at most a quarter of its time (`account-time.ts`). It can make
+  100 agent tokens a day. It can store 100 MB, counting its rows, mutations with their reasons,
+  before-values and changes; past that a push is rolled back whole with 507
   `storage_full`. The phone treats any 5xx as "try later", so its queue is kept.
 - **Adding a person by hand:** the operator makes the account on the host. `server/src/provision.ts` creates one with a password piped on stdin.
   `server/src/invite.ts` (`auth.invite`) creates one with no `credentials` row, which no

@@ -8,7 +8,7 @@ function visitor(text: string): string | null {
   const version = isIP(address)
   if (version !== 6) return version === 4 ? address : null
   // One person can hold a whole /48 (65,536 networks), so they are counted by it. Neighbours who
-  // share one also share a limit, which at worst makes them wait a minute to sign in.
+  // share one also share its limits, on sign-ins and on open requests.
   const [head = '', tail] = address.toLowerCase().split('%', 1)[0]?.split('::') ?? []
   const before = head === '' ? [] : head.split(':')
   const after = tail ? tail.split(':') : []

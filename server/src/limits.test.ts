@@ -51,7 +51,7 @@ it('a visitor holding many requests open is refused more, and nobody else is', a
 
 it('cuts off clients that send or read too slowly, and caps connections', () => {
   expect(server.maxConnections).toBeGreaterThan(MAX_OPEN_REQUESTS)
-  expect(server.maxConnections).toBeLessThanOrEqual(512)
+  expect(server.maxConnections).toBeLessThanOrEqual(2048)
   expect(server.headersTimeout).toBeLessThanOrEqual(server.requestTimeout)
   expect(server.requestTimeout).toBeLessThanOrEqual(30_000)
   expect(server.timeout).toBeGreaterThan(0)
