@@ -181,6 +181,24 @@ export async function login(opts: {
 }
 
 /**
+ * Makes an account and signs in (`POST /v1/auth/signup`). Throws `LoginError` like `login`: 403
+ * while sign-up is closed, 409 for a login already in use, 400 for details the server does not
+ * accept, 429 for too many tries.
+ */
+export async function signUp(opts: {
+  baseUrl: string
+  fetch: FetchLike
+  login: string
+  displayName: string
+  unit: 'kg' | 'lb'
+  password: string
+  device: string
+}): Promise<Session> {
+  const { login, displayName, unit, password, device } = opts
+  return requestSession(opts, '/v1/auth/signup', { login, displayName, unit, password, device })
+}
+
+/**
  * An invited person sets their first password with the operator's one-time setup code and is
  * signed in (`POST /v1/auth/setup`). Throws `LoginError` like `login`: 401 for a code or login
  * the server does not accept, 400 for a password it does not accept, 429 for too many tries.

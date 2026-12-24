@@ -67,6 +67,11 @@ function fakeServer() {
         ? { status: 200, body: { token: 'tok-2', expiresAt: '2027-01-01T00:00:00Z', userId: USER } }
         : { status: 401, body: { error: 'invalid_credentials' } }
     }
+    if (path === '/v1/auth/signup')
+      return {
+        status: 200,
+        body: { token: 'tok-3', expiresAt: '2027-01-01T00:00:00Z', userId: USER },
+      }
     if (path === '/v1/sync/push') {
       const { mutations } = body as { mutations: { id: string; name: string; args: never }[] }
       const receipts = mutations.map((m) => {
@@ -677,7 +682,46 @@ describe('engine host', () => {
     expect(host.status().state).toBe('unbound')
   })
 
-  // The server has issued a session, so only this phone can still refuse it. Both ways in.
+  const NEW_ACCOUNT = {
+    login: 'bea',
+    displayName: 'Bea',
+    unit: 'lb',
+    password: NEW_PASSWORD,
+  } as const
+
+  it('signUp stores the token, binds the replica and syncs what was queued', async () => {
+    const { host, server, storage, flush, tokenStore } = setup({ signedIn: false })
+    host.engine.mutate('startWorkout', workout(1))
+    expect(await host.signUp(NEW_ACCOUNT)).toBe('ok')
+    expect(tokenStore.get()).toBe('tok-3')
+    expect(storage.userId()).toBe(USER)
+    expect(server.calls[0]).toMatchObject({
+      url: `${BASE}/v1/auth/signup`,
+      body: { ...NEW_ACCOUNT, device: 'iPhone' },
+    })
+    await flush()
+    expect(server.pushes()[0]?.auth).toBe('Bearer tok-3')
+  })
+
+  it('signUp tells each refusal apart and stores nothing', async () => {
+    const { host, server, tokenStore } = setup({ signedIn: false })
+    for (const [status, error, result] of [
+      [403, 'signup_closed', 'closed'],
+      [409, 'login_taken', 'login_taken'],
+      [400, 'invalid_input', 'bad_details'],
+      [429, 'too_many_attempts', 'too_many'],
+      [404, 'not_found', 'offline'], // a server from before this route
+      [503, 'unavailable', 'offline'],
+    ] as const) {
+      server.fail(() => ({ status, body: { error } }))
+      expect(await host.signUp(NEW_ACCOUNT), error).toBe(result)
+    }
+    server.fail(() => 'network_error')
+    expect(await host.signUp(NEW_ACCOUNT)).toBe('offline')
+    expect(tokenStore.get()).toBeNull()
+  })
+
+  // The server has issued a session, so only this phone can still refuse it. Every way in.
   const WAYS_IN = [
     ['signIn', (host: EngineHost) => host.signIn('lifter', 'right'), 'tok-1', '/v1/auth/login'],
     [
@@ -686,6 +730,7 @@ describe('engine host', () => {
       'tok-2',
       '/v1/auth/setup',
     ],
+    ['signUp', (host: EngineHost) => host.signUp(NEW_ACCOUNT), 'tok-3', '/v1/auth/signup'],
   ] as const
 
   for (const [way, enter, issued] of WAYS_IN) {

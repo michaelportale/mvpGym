@@ -33,6 +33,7 @@ const TITLES: Readonly<Record<string, string>> = {
   'account.enabled': 'Account enabled',
   'account.invited': 'Account invited',
   'account.setup': 'Password set',
+  'account.signup': 'Account created',
   'friend.added': 'Friend added',
   'friend.removed': 'Friend removed',
 }
@@ -50,6 +51,7 @@ function detailWords(kind: string, detail: Record<string, unknown>): string | nu
   if (kind === 'token.revoked' && detail.by === 'operator') return 'By the server operator'
   if (kind === 'account.disabled' || kind === 'account.invited') return 'By the server operator'
   if (kind === 'account.setup') return 'With a setup code'
+  if (kind === 'account.signup') return 'In the app'
   return null
 }
 

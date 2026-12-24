@@ -8,6 +8,7 @@ import {
   type SyncEngine,
   type SyncTransport,
   setUpAccount,
+  signUp,
 } from '@mvpgym/core'
 import { originOf } from './session-tokens.ts'
 import type { SyncStatus } from './sync-status.ts'
@@ -69,6 +70,26 @@ export interface EngineHost {
     password: string,
   ): Promise<
     'ok' | 'bad_code' | 'bad_password' | 'too_many' | 'offline' | 'other_account' | 'not_saved'
+  >
+  /**
+   * Makes a new account on the server and signs in to it, handling a good answer exactly as
+   * `signIn` does. `closed`: the operator is not taking accounts. After `other_account` and
+   * `not_saved` the account exists: the way in from there is `signIn`.
+   */
+  signUp(account: {
+    login: string
+    displayName: string
+    unit: 'kg' | 'lb'
+    password: string
+  }): Promise<
+    | 'ok'
+    | 'closed'
+    | 'login_taken'
+    | 'bad_details'
+    | 'too_many'
+    | 'offline'
+    | 'other_account'
+    | 'not_saved'
   >
   /** Clears the token only, keeps the replica and queue. */
   signOut(): void
@@ -445,6 +466,25 @@ export function createEngineHost(deps: {
         return status === 429 ? 'too_many' : 'offline'
       }
       return adopt(session, setupUrl)
+    },
+    async signUp(account) {
+      let session: { token: string; userId: string }
+      const signupUrl = baseUrl() // as in signIn: the token belongs to the address asked
+      try {
+        session = await signUp({
+          ...account,
+          baseUrl: signupUrl,
+          fetch: deps.fetch,
+          device: DEVICE,
+        })
+      } catch (error) {
+        const code = error instanceof LoginError ? error.code : null
+        if (code === 'signup_closed') return 'closed'
+        if (code === 'login_taken') return 'login_taken'
+        if (code === 'invalid_input') return 'bad_details'
+        return code === 'too_many_attempts' ? 'too_many' : 'offline'
+      }
+      return adopt(session, signupUrl)
     },
     signOut() {
       tokenStore.set(null)

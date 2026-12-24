@@ -2,6 +2,15 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-24: Create an account in the app
+
+- Why: a new person should only need the TestFlight link, without Tailscale or a setup code. That needs a server on the public internet and a sign-up form.
+- App: the sign-in screen has "Create account": name, username, new password twice, pounds or kilograms. "Login" now reads "Username" on every form, and an unreachable server no longer mentions Tailscale.
+- Server: `POST /v1/auth/signup`, closed unless `SIGNUP_MAX_ACCOUNTS` is set, and closed again at that many accounts. New audit event `account.signup`. No migration.
+- Sign-in limits now count each visitor separately behind Tailscale. Before, all of them looked like the same one, so a stranger's wrong guesses could lock the owner's login. One visitor also gets at most 20 attempts a minute across all logins.
+- `docs/OPERATIONS.md` has the steps for Funnel, sign-up and the TestFlight link. They replace sharing the host over Tailscale.
+- Considered and not done: a key built into the TestFlight app that sign-up would require (owner's decision). Whoever reaches the server first while sign-up is open can take the free place.
+
 ## 2026-12-22: 899e412 deployed; TestFlight checks the Apple sign-in first
 
 - The private host runs `899e412` (schema 11, no migration). Its data matched the copy pinned before the deploy. Details and rollback: `docs/plans/2026-12-22-deploy-899e412.md`.

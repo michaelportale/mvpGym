@@ -1,4 +1,5 @@
 import {
+  displayNameSchema,
   MAX_PULL_PAGE,
   MAX_PUSH_BATCH,
   mutationReason,
@@ -40,6 +41,12 @@ export const setupBody = loginBody.extend({
     .min(15)
     .max(1024)
     .describe('The new password: at least 15 characters and at most 1,024 UTF-8 bytes.'),
+})
+/** A new account made in the app: login's fields, a name, a unit and setup's password rule. */
+export const signupBody = loginBody.extend({
+  displayName: displayNameSchema,
+  unit: z.enum(['kg', 'lb']),
+  password: setupBody.shape.password,
 })
 export const verifyRegistrationBody = z.strictObject({
   ceremonyId: z.string().min(1).max(128),

@@ -5,6 +5,7 @@ import {
   LoginError,
   login,
   setUpAccount,
+  signUp,
 } from './http-transport.ts'
 
 type Call = { url: string; init: Parameters<FetchLike>[1] }
@@ -192,6 +193,34 @@ describe('login', () => {
       constructor: LoginError,
       status: 401,
       code: 'invalid_credentials',
+    })
+  })
+})
+
+describe('signUp', () => {
+  const details = {
+    login: 'bea',
+    displayName: 'Bea',
+    unit: 'lb',
+    password: 'fifteen chars!!',
+    device: 'phone',
+  } as const
+  const opts = { baseUrl: 'https://gym.example/', ...details }
+
+  it('posts the new account and returns the session', async () => {
+    const session = { token: 't', expiresAt: '2027-01-01T00:00:00.000Z', userId: 'u1' }
+    const f = fakeFetch(200, session)
+    expect(await signUp({ ...opts, fetch: f.fetch })).toEqual(session)
+    expect(f.calls[0]?.url).toBe('https://gym.example/v1/auth/signup')
+    expect(JSON.parse(String(f.calls[0]?.init?.body))).toEqual(details)
+  })
+
+  it('throws LoginError with the status and code on a refusal', async () => {
+    const f = fakeFetch(403, { error: 'signup_closed' })
+    await expect(signUp({ ...opts, fetch: f.fetch })).rejects.toMatchObject({
+      constructor: LoginError,
+      status: 403,
+      code: 'signup_closed',
     })
   })
 })

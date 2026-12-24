@@ -23,6 +23,7 @@ import {
   mutationId,
   pushBody,
   setupBody,
+  signupBody,
   verifyLoginBody,
   verifyRegistrationBody,
   whoopCompleteBody,
@@ -410,8 +411,23 @@ export function openApi(passkeysEnabled: boolean) {
           'and does not spend the code. Every other refusal is the same 401 ' +
           'invalid_credentials as a failed login: a wrong, expired or used code, an unknown ' +
           'login, an account that already has a password, or a disabled account. Attempts ' +
-          'share the limit of login (429 too_many_attempts). There is no open sign-up: only ' +
-          'the operator creates accounts.',
+          'share the limit of login (429 too_many_attempts).',
+      },
+    },
+    '/v1/auth/signup': {
+      post: {
+        ...operation('signUp', response('Account created and session issued', ref('Session')), {
+          public: true,
+          request: inputSchema(signupBody),
+          errors: [...jsonErrors, 403, 409, 429],
+        }),
+        description:
+          'Creates an account and signs in. Closed unless the server operator opened it: 403 ' +
+          'signup_closed, also once the server holds as many accounts as the operator allows. ' +
+          '`login` is letters, digits, dots, underscores and hyphens, starts with a letter or ' +
+          'digit and ignores case; one already in use is 409 login_taken. `password` follows ' +
+          'the rule of account setup. Attempts share the limit of login (429 ' +
+          'too_many_attempts).',
       },
     },
     '/v1/auth/logout': {

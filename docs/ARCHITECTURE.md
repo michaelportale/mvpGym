@@ -19,7 +19,7 @@ friends), with a public API and MCP server that AI agents use the same way the a
 2. **One way to change data.** The app, the HTTP API and AI agents (including MCP write tools)
    all go through the same validated mutations. There is no second write path to keep in sync.
 3. **Private by construction.** A friend can only ever read a precomputed card, never your rows.
-4. **Boring to run.** One process, one SQLite file, private host behind Tailscale Serve, nightly snapshot backups.
+4. **Boring to run.** One process, one SQLite file, private host behind Tailscale Serve (or public through Funnel, by choice), nightly snapshot backups.
 
 Non-goals for v1: web client, horizontal scaling, agent access to WHOOP data, synced
 progress photos. Nutrition logging, body weight and measurements, and Triple, Greyskull and
@@ -621,8 +621,18 @@ app, the API and the agents cannot drift apart.
   sessions. Passkeys can be enrolled after login when the operator supplies a relying-party ID
   and exact HTTPS origin. Native iOS passkeys also require Associated Domains. The server stores
   only a digest of each session token. The planned iPhone client will keep the token in the keychain.
-- **Adding a person:** there is no open sign-up; an account exists only because the operator
-  made it on the host. `server/src/provision.ts` creates one with a password piped on stdin.
+- **In-app sign-up:** closed unless the operator sets `SIGNUP_MAX_ACCOUNTS`. The public
+  `POST /v1/auth/signup` (`auth.signUp`) then creates an account and signs it in while the server
+  holds fewer accounts than that, disabled and not yet set up ones included. The count is checked
+  again in the transaction that stores the account, so two racing requests cannot both take the
+  last place. A closed server answers 403 `signup_closed` before looking at anything else, so it
+  says nothing about which logins exist; an open one has to answer 409 `login_taken`.
+- **Who an attempt is counted against** (`client-key.ts`): the network peer, or on a loopback
+  connection the last address in `X-Forwarded-For`, which Tailscale Serve and Funnel overwrite
+  with the real visitor. An IPv6 visitor is their /64. The limit is 5 a minute per login and
+  client and 20 a minute per client, so a stranger cannot lock someone else's login out or fill
+  the limiter alone. Two password jobs at once is still a server-wide limit.
+- **Adding a person by hand:** the operator makes the account on the host. `server/src/provision.ts` creates one with a password piped on stdin.
   `server/src/invite.ts` (`auth.invite`) creates one with no `credentials` row, which no
   password signs in to, and prints a one-time setup code: 10 Crockford base32 symbols (50
   random bits, shown as `XXXXX-XXXXX`; the helpers friend codes use), good for 7 days and one
@@ -637,8 +647,7 @@ app, the API and the agents cannot drift apart.
   code, an unknown login, an account that already has a password, a disabled account. So the
   route tells nobody which logins exist or are waiting. A good code is checked again inside
   the transaction that stores the password, marks the code used and issues the session, so
-  two racing requests set one password. Setup shares login's limit (5 tries a minute per login
-  and client, two password jobs at once); there is no separate lockout. A refused setup does
+  two racing requests set one password. Setup shares login's limit; there is no separate lockout. A refused setup does
   the dummy password check a failed login does, so refusals for made-up logins cannot fill
   the shared limiter faster than failed logins can. A used or expired code
   stays in the table until the next invite replaces it. `invite.ts` never creates or migrates
@@ -755,7 +764,7 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
 
 `audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
 else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.revoked`,
-`mutation.reverted`, `account.disabled`, `account.enabled`, `account.invited`, `account.setup`
+`mutation.reverted`, `account.disabled`, `account.enabled`, `account.invited`, `account.setup`, `account.signup`
 (a failed setup try is `login.failed` with reason `setup`), `friend.added`, `friend.removed`,
 `whoop.connected`, `whoop.connect_failed` (a reason code only), `whoop.disconnected`,
 `whoop.refresh_revoked` and `pruned`. No passwords, codes, login

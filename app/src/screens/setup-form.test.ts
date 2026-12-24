@@ -16,12 +16,12 @@ describe('setup form', () => {
 
   it('names the first empty field, top to bottom', () => {
     const empty = { login: '', code: '', password: '', repeat: '' }
-    expect(setupProblem(empty)).toBe('Enter your login.')
+    expect(setupProblem(empty)).toBe('Enter your username.')
     expect(setupProblem({ ...empty, login: 'bob' })).toBe('Enter your setup code.')
     expect(setupProblem({ ...good, password: '', repeat: '' })).toBe('Choose a password.')
     expect(setupProblem({ ...good, repeat: '' })).toBe('Type the password again.')
     // A login or code of only spaces is empty; a password of spaces is a password.
-    expect(setupProblem({ ...good, login: '   ' })).toBe('Enter your login.')
+    expect(setupProblem({ ...good, login: '   ' })).toBe('Enter your username.')
     expect(setupProblem({ ...good, code: ' \t' })).toBe('Enter your setup code.')
     const spaces = ' '.repeat(15)
     expect(setupProblem({ ...good, password: spaces, repeat: spaces })).toBeNull()
@@ -48,7 +48,7 @@ describe('setup form', () => {
     expect(setupProblem({ ...good, login: 'b'.repeat(64) })).toBeNull()
     expect(setupProblem({ ...good, login: ` ${'b'.repeat(64)} ` })).toBeNull()
     expect(setupProblem({ ...good, login: 'b'.repeat(65) })).toBe(
-      'That login is too long. Check it.',
+      'That username is too long. Check it.',
     )
   })
 
@@ -103,7 +103,7 @@ describe('setup form', () => {
     expect(SETUP_ERRORS).toEqual({
       // Also what a second try gets when the first one worked but its answer was lost.
       bad_code:
-        'That code is not valid for this login. Check both, or ask for a new code. If you already created your password, go back and sign in with it.',
+        'That code is not valid for this username. Check both, or ask for a new code. If you already created your password, go back and sign in with it.',
       bad_password: 'That password was not accepted. Use at least 15 characters.',
       too_many: 'Too many tries. Wait a minute and try again.',
       // The server has already set the password and spent the code by the time the phone refuses.

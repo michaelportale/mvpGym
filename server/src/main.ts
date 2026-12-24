@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createApp } from './app.ts'
+import { signupLimitFrom } from './auth.ts'
 import { openDatabase } from './db.ts'
 import { stillsDirFrom } from './stills.ts'
 import { takeWhoopConfig } from './whoop.ts'
@@ -26,6 +27,7 @@ const whoop = takeWhoopConfig(process.env)
 if (whoop.config === null && whoop.missing.length < 4) {
   console.warn(`WHOOP is off: set ${whoop.missing.join(', ')}`)
 }
+const signupAccountLimit = signupLimitFrom(process.env)
 const db = openDatabase(databasePath)
 const server = createApp({
   db,
@@ -33,6 +35,7 @@ const server = createApp({
   passkeys: rpId && origin ? { rpId, origin } : undefined,
   stillsDir: stillsDirFrom(process.env),
   whoop: { config: whoop.config },
+  signupAccountLimit,
 })
 
 server.listen({ port, host }, () => {

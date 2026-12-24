@@ -17,6 +17,7 @@ export type AuditKind =
   | 'account.enabled'
   | 'account.invited'
   | 'account.setup'
+  | 'account.signup'
   | 'friend.added'
   | 'friend.removed'
   | 'whoop.connected'

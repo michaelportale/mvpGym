@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { createAgentReview } from './agent-review.ts'
 import { listAudit } from './audit.ts'
 import { createAuth, OWNER_ACTIONS, requireAction } from './auth.ts'
+import { clientKey } from './client-key.ts'
 import { createFriends } from './friends.ts'
 import { HttpError, readJson, sendJson } from './http.ts'
 import { openApi } from './openapi.ts'
@@ -24,6 +25,7 @@ import {
   mutationBody,
   pushBody,
   setupBody,
+  signupBody,
   verifyLoginBody,
   verifyRegistrationBody,
   whoopCompleteBody,
@@ -36,6 +38,8 @@ export interface AppOptions {
   passkeys?: { rpId: string; origin: string }
   /** Where scripts/fetch-stills.ts put the exercise stills; absent means none are served. */
   stillsDir?: string
+  /** In-app sign-up is open below this many accounts; absent means closed. */
+  signupAccountLimit?: number | undefined
   /** WHOOP settings and transport; absent or null config means WHOOP routes answer 503. */
   whoop?: WhoopOptions
 }
@@ -64,6 +68,10 @@ function pageNumber(params: URLSearchParams, name: string, fallback: number): nu
   return Number(values[0])
 }
 
+function clientOf(req: IncomingMessage): string {
+  return clientKey(req.socket.remoteAddress, req.headers['x-forwarded-for'])
+}
+
 async function sendStill(res: http.ServerResponse, file: string | null): Promise<void> {
   let body: Buffer
   try {
@@ -84,9 +92,10 @@ export function createApp({
   passkeys: config,
   stillsDir,
   whoop: whoopOptions,
+  signupAccountLimit,
 }: AppOptions): http.Server {
   const historyId = randomUUID()
-  const auth = createAuth(db)
+  const auth = createAuth(db, Date.now, { signupAccountLimit })
   const tokens = createTokens(db)
   const review = createAgentReview(db)
   const friends = createFriends(db)
@@ -121,11 +130,15 @@ export function createApp({
         return sendJson(res, 200, { exercises: CATALOGUE })
       case 'POST /v1/auth/login': {
         const body = loginBody.parse(await readJson(req))
-        return sendJson(res, 200, await auth.login(body, req.socket.remoteAddress ?? 'local'))
+        return sendJson(res, 200, await auth.login(body, clientOf(req)))
       }
       case 'POST /v1/auth/setup': {
         const body = setupBody.parse(await readJson(req))
-        return sendJson(res, 200, await auth.setUp(body, req.socket.remoteAddress ?? 'local'))
+        return sendJson(res, 200, await auth.setUp(body, clientOf(req)))
+      }
+      case 'POST /v1/auth/signup': {
+        const body = signupBody.parse(await readJson(req))
+        return sendJson(res, 200, await auth.signUp(body, clientOf(req)))
       }
       case 'POST /v1/auth/logout':
         auth.logout(actorFor(req, 'session:manage'))

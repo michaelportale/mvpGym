@@ -294,6 +294,21 @@ describe('OpenAPI', () => {
     })
   })
 
+  it('documents sign-up as public, closed by default, with its own refusals', () => {
+    const operation = openApi(false).paths['/v1/auth/signup']?.post
+    expect(operation?.security).toEqual([])
+    const request = operation?.requestBody?.content[json].schema
+    expect([...(request?.required ?? [])].sort()).toEqual(
+      ['device', 'displayName', 'login', 'password', 'unit'].sort(),
+    )
+    expect(request?.properties?.password).toMatchObject({ minLength: 15, maxLength: 1024 })
+    for (const status of [400, 403, 409, 429])
+      expect(operation?.responses[status]?.content?.[json].schema, String(status)).toEqual({
+        $ref: '#/components/schemas/Error',
+      })
+    expect(operation?.description).toMatch(/403 signup_closed/)
+  })
+
   it('documents account setup as a public operation with the session and errors of login', () => {
     const doc = openApi(false)
     const operation = doc.paths['/v1/auth/setup']?.post
@@ -377,6 +392,7 @@ describe('OpenAPI', () => {
         '/v1/catalogue',
         '/v1/auth/login',
         '/v1/auth/setup',
+        '/v1/auth/signup',
         '/v1/auth/logout',
         '/v1/sync/push',
         '/v1/sync/pull',

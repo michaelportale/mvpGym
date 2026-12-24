@@ -58,6 +58,7 @@ beforeEach(async () => {
   server = createApp({
     db,
     version: 'test',
+    signupAccountLimit: 10,
     passkeys: { rpId: 'gym.example.test', origin: 'https://gym.example.test' },
     whoop: {
       config: {
@@ -558,6 +559,15 @@ it('no route or mutation lets a second user read or write the first one’s data
         password: 'a synthetic password',
         device: 'x',
         code: 'AAAAA-AAAAA',
+      }),
+    // Sign-up is open here: naming her login must be refused, and must not reach her account.
+    'POST /v1/auth/signup': () =>
+      attempt(409, null, 'POST', '/v1/auth/signup', {
+        login: 'ALICE',
+        displayName: 'Mallory',
+        unit: 'kg',
+        password: 'a synthetic password',
+        device: 'x',
       }),
     'POST /v1/auth/logout': () => attempt(204, bob, 'POST', '/v1/auth/logout'), // last: ends Bob's
   }
