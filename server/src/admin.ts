@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { recordAudit } from './audit.ts'
 import { transaction } from './db.ts'
 import { HttpError } from './http.ts'
+import { ACCOUNT_BYTES, storageLimit, storageUsed } from './storage-budget.ts'
 
 /** Operator actions for `scripts/gym-admin.ts`. There is no admin HTTP surface. */
 
@@ -81,5 +82,51 @@ export function revokeAllTokens(db: DatabaseSync, login: string, now = Date.now(
       recordAudit(db, at, userId, 'token.revoked', { tokenId: id, by: 'operator' })
     }
     return ids.length
+  })
+}
+
+const MB = 1024 * 1024
+export const MAX_LIMIT_MB = 1000
+/** The live database and the 30 nightly snapshots each hold what an account stores. */
+const COPIES = 31
+/** Room left over for a restore, the write-ahead log and everything else on the disk. */
+const RESERVE_BYTES = 2 * 1024 * MB
+
+/** What each account stores and may store, in bytes. */
+export function listStorage(db: DatabaseSync) {
+  return listUsers(db).map(({ id, login }) => ({
+    login,
+    used: storageUsed(db, id),
+    limit: storageLimit(db, id),
+  }))
+}
+
+/**
+ * Sets one account's storage limit, or with null returns it to the default. Raising it is
+ * refused unless the disk has room for the extra in every copy kept. Lowering it removes nothing:
+ * the account can still read, and writes again once it is under the limit or the limit is raised.
+ */
+export function setStorageLimit(
+  db: DatabaseSync,
+  login: string,
+  megabytes: number | null,
+  freeBytes: number,
+) {
+  if (
+    megabytes !== null &&
+    !(Number.isInteger(megabytes) && megabytes >= 1 && megabytes <= MAX_LIMIT_MB)
+  )
+    throw new HttpError(400, 'invalid_limit')
+  return transaction(db, () => {
+    const userId = userIdFor(db, login)
+    const before = storageLimit(db, userId)
+    const limit = megabytes === null ? ACCOUNT_BYTES : megabytes * MB
+    if (limit > before && freeBytes < (limit - before) * COPIES + RESERVE_BYTES)
+      throw new HttpError(507, 'not_enough_disk')
+    db.prepare('UPDATE users SET storage_limit_bytes = ? WHERE id = ?').run(
+      megabytes === null ? null : limit,
+      userId,
+    )
+    return { before, limit, used: storageUsed(db, userId) }
   })
 }

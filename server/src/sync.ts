@@ -16,7 +16,7 @@ import { type Actor, can, mutationActions, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
 import { highSeq, refreshFriendCardAfter } from './friends.ts'
 import { HttpError } from './http.ts'
-import { chargeStorage } from './storage-budget.ts'
+import { changesSince, chargeStorage } from './storage-budget.ts'
 import { sqliteBackend } from './training-store.ts'
 import { maxPage, pushBody } from './wire.ts'
 
@@ -180,12 +180,7 @@ export function pushMutations(
     refreshFriendCardAfter(db, actor.userId, startSeq, Date.parse(now))
     // A retry of writes already applied stores nothing, so it is answered even at the limit.
     if (saved > 0) {
-      // Counted, not subtracted: the sequence is shared, so a gap in it is other accounts' work.
-      const changes = Number(
-        db
-          .prepare('SELECT count(*) AS n FROM changes WHERE user_id = ? AND seq > ?')
-          .get(actor.userId, startSeq)?.n,
-      )
+      const changes = changesSince(db, actor.userId, startSeq)
       committed = chargeStorage(db, actor.userId, bytes, saved + changes, storageBudget)
     }
     return receipts

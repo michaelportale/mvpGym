@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createAuth, type SessionActor } from './auth.ts'
 import { openDatabase } from './db.ts'
 import { chargeStorage } from './storage-budget.ts'
-import { pushMutations } from './sync.ts'
+import { pullChanges, pushMutations } from './sync.ts'
 
 const id = (n: number) => `019adc44-0000-7000-8000-${String(n).padStart(12, '0')}`
 const BUDGET = 300_000
@@ -108,6 +108,21 @@ describe('the storage budget of an account', () => {
     expect(billed(second)).toBeLessThan(needs)
     pushMutations(db, second, [start(2, 'x'.repeat(500))], needs)
     expect(billed(second)).toBe(needs)
+  })
+
+  it('follows a limit changed by the operator at once, and keeps what is stored', () => {
+    const limit = (bytes: number | null) =>
+      db.prepare('UPDATE users SET storage_limit_bytes = ? WHERE id = ?').run(bytes, first.userId)
+    push(first, start(1, 'x'.repeat(1_000)))
+    limit(1)
+    expect(() => push(first, start(2, null))).toThrow(full)
+    // What was applied is still answered, still there and still readable.
+    expect(push(first, start(1, 'x'.repeat(1_000)))).toHaveLength(1)
+    expect(pullChanges(db, first, 0, 100).changes.map(({ table }) => table)).toContain('workouts')
+    push(second, start(2, null))
+    limit(null)
+    push(first, start(2, null))
+    expect(workouts()).toBe(3)
   })
 
   it('does not bill an account for changes other accounts made in between', () => {

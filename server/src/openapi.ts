@@ -52,7 +52,9 @@ const errorDescriptions = {
   409: 'Conflict with an existing mutation or resource',
   413: 'Request body exceeds the size limit',
   415: 'Unsupported request body format or encoding',
-  429: 'Too many attempts, or too many requests at once',
+  429:
+    'Try again later. too_many_requests: too many requests open at once, or the account has kept ' +
+    'the server busy. too_many_attempts: too many sign-in tries, friend codes or new agent tokens',
   500: 'Internal error',
   502: 'WHOOP could not be reached or answered unexpectedly (whoop_unavailable)',
   503:
@@ -123,7 +125,8 @@ function operation(
     errors?: readonly ErrorStatus[]
   } = {},
 ): Operation {
-  const errors: ErrorStatus[] = [...(opts.errors ?? []), 500]
+  // Any request can meet the limit on open requests, so every operation can answer 429.
+  const errors: ErrorStatus[] = [...(opts.errors ?? []), 429, 500]
   const responses = Object.fromEntries(
     errors.map((status) => [status, response(errorDescriptions[status], ref('Error'))]),
   )
@@ -537,7 +540,7 @@ export function openApi(passkeysEnabled: boolean) {
           'Prior values restored and appended to the change feed',
           object({ id, revertedAt: dateTime, appliedSeq: cursor }),
         ),
-        { errors: [...ownerOnly, 404, 409] },
+        { errors: [...ownerOnly, 404, 409, 507] },
       ),
       parameters: pathId('Mutation ID'),
     },
@@ -711,6 +714,7 @@ export function openApi(passkeysEnabled: boolean) {
       responses: {
         200: page('Hands the code and state back to the app'),
         400: page('Denied, a malformed code, or an unknown, used or expired state'),
+        429: response(errorDescriptions[429], ref('Error')),
         500: page('Internal error'),
         503: page('WHOOP is not set up on this server'),
       },

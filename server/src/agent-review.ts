@@ -14,6 +14,7 @@ import { type Actor, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
 import { refreshFriendCardAfter } from './friends.ts'
 import { HttpError } from './http.ts'
+import { changesSince, chargeStorage } from './storage-budget.ts'
 import { sqliteBackend } from './training-store.ts'
 
 const SINGLETONS: ReadonlySet<string> = new Set(['settings', 'plan'])
@@ -160,7 +161,9 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
   function revert(actor: Actor, id: string) {
     requireAction(actor, 'agents:review')
     const userId = actor.userId
-    return transaction(db, () => {
+    let committed = () => {}
+    const reverted = transaction(db, () => {
+      const startSeq = Number(highSeq.get(userId)?.seq)
       const mutation = findMutation.get(userId, id)
       if (!mutation) throw new HttpError(404, 'not_found')
       if (mutation.reverted_at !== null) throw new HttpError(409, 'already_reverted')
@@ -209,8 +212,17 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
         mutationId: id,
         name: String(mutation.name),
       })
+      // The rows it brought back, and its changes, count like any write. Over the limit nothing
+      // is undone, and it can be tried again once there is room.
+      const bytes = effects.reduce(
+        (sum, { before_body }) => sum + Buffer.byteLength(String(before_body ?? '')),
+        0,
+      )
+      committed = chargeStorage(db, userId, bytes, changesSince(db, userId, startSeq))
       return { id, revertedAt: at, appliedSeq: Number(highSeq.get(userId)?.seq) }
     })
+    committed()
+    return reverted
   }
 
   return { list, revert }

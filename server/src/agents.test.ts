@@ -9,6 +9,7 @@ import { createApp } from './app.ts'
 import { TOKEN_SCOPES } from './auth.ts'
 import { openDatabase } from './db.ts'
 import { tokenHash } from './secrets.ts'
+import { storageUsed } from './storage-budget.ts'
 
 const T = '2026-12-01T12:00:00.000Z'
 const uid = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
@@ -1121,6 +1122,43 @@ describe('F10 agent review and revert', () => {
       200,
     )
     expect(bodyOf('routines', lone)?.deletedAt).toEqual(expect.any(String))
+  })
+
+  it('an undo over the storage limit changes nothing, and works once there is room', async () => {
+    const agent = await mintToken(alice, ['workouts:write'])
+    const workoutId = newId()
+    const note = 'x'.repeat(2_000)
+    await mutate(alice, 'startWorkout', { ...workoutArgs(workoutId), note })
+    const edit = newId()
+    await mutate(agent.token, 'updateWorkout', { id: workoutId, patch: { note: null } }, edit)
+    const state = () => ({
+      row: bodyOf('workouts', workoutId),
+      changes: db.prepare('SELECT max(seq) AS n FROM changes WHERE user_id = ?').get(aliceId),
+      audit: db.prepare('SELECT count(*) AS n FROM audit_events WHERE user_id = ?').get(aliceId),
+      reverted: db.prepare('SELECT reverted_at FROM mutations WHERE id = ?').get(edit),
+    })
+    const limit = (bytes: number | null) =>
+      db.prepare('UPDATE users SET storage_limit_bytes = ? WHERE id = ?').run(bytes, aliceId)
+    const before = state()
+    const used = storageUsed(db, aliceId)
+    try {
+      limit(used + 1_000)
+      expect(await call('POST', `/v1/agent-mutations/${edit}/revert`, alice)).toEqual({
+        status: 507,
+        body: { error: 'storage_full' },
+      })
+      expect(state()).toEqual(before)
+      expect(storageUsed(db, aliceId)).toBe(used)
+      // Reading and other accounts go on as usual.
+      expect((await call('GET', '/v1/sync/pull', alice)).status).toBe(200)
+      limit(used + 3_000)
+      expect((await call('POST', `/v1/agent-mutations/${edit}/revert`, alice)).status).toBe(200)
+      expect(bodyOf('workouts', workoutId)).toMatchObject({ note })
+      expect(storageUsed(db, aliceId)).toBeGreaterThan(used + 2_000)
+    } finally {
+      limit(null)
+      await call('DELETE', `/v1/tokens/${agent.id}`, alice)
+    }
   })
 
   it('refuses to revert session mutations, unknown ids and other users’ agent changes', async () => {
