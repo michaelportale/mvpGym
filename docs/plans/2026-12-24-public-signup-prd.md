@@ -99,14 +99,14 @@ difference used in `server/src/sync.ts` includes unrelated accounts' activity.
 
 ### Acceptance tests
 
-| Case | Required result |
-| --- | --- |
-| Exact fit, then one byte over | First commit succeeds. Second rolls back entirely. |
-| Settings, plan, multibyte text and rewrites | Independent SQL total agrees after reopening. No double billing. |
-| Two accounts alternate writes | Each pays only its own changes. Sequence gaps cause no recount. |
-| Agent edit and undo at the limit | Row, feed, audit, cache and marker agree after refusal and successful retry. |
-| No-op with reason, duplicate receipt and failed commit | Stored text counts once. Replay and failure add nothing. |
-| Account already above a lowered limit | Reads and replay work. No rows are removed. R1 recovery succeeds. |
+| Case                                                   | Required result                                                              |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Exact fit, then one byte over                          | First commit succeeds. Second rolls back entirely.                           |
+| Settings, plan, multibyte text and rewrites            | Independent SQL total agrees after reopening. No double billing.             |
+| Two accounts alternate writes                          | Each pays only its own changes. Sequence gaps cause no recount.              |
+| Agent edit and undo at the limit                       | Row, feed, audit, cache and marker agree after refusal and successful retry. |
+| No-op with reason, duplicate receipt and failed commit | Stored text counts once. Replay and failure add nothing.                     |
+| Account already above a lowered limit                  | Reads and replay work. No rows are removed. R1 recovery succeeds.            |
 
 Extend `server/src/storage-budget.test.ts`, `server/src/agents.test.ts` and HTTP tests.
 Compare against independently calculated fixture totals with warm and cold caches.
@@ -157,12 +157,12 @@ product decision before changing it. Never run this benchmark on a shared host.
 
 ## R4. Clients and the published API agree about limits
 
-| Response | Required behavior |
-| --- | --- |
-| `429 too_many_requests` | Say the server is busy. Preserve sessions and pending work. Use bounded backoff for background sync. |
-| `429 too_many_attempts` | Explain the relevant wait. Distinguish sign-in throttling from the rolling daily token limit. |
-| `507 storage_full` | Follow R1 for queued work. Explain refused writes and undo without claiming success. |
-| Unexpected response or lost connection | Keep the safe fallback. Never assume success. |
+| Response                               | Required behavior                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `429 too_many_requests`                | Say the server is busy. Preserve sessions and pending work. Use bounded backoff for background sync. |
+| `429 too_many_attempts`                | Explain the relevant wait. Distinguish sign-in throttling from the rolling daily token limit.        |
+| `507 storage_full`                     | Follow R1 for queued work. Explain refused writes and undo without claiming success.                 |
+| Unexpected response or lost connection | Keep the safe fallback. Never assume success.                                                        |
 
 - In `server/src/openapi.ts`, document JSON 429 on every operation, including health,
   sync, generated mutations, images and the separately defined WHOOP callback.
@@ -225,17 +225,17 @@ candidate. Update `docs/ARCHITECTURE.md`, `docs/OPERATIONS.md` and the dated
 changelog when the fixes land. Attach results to the exact revision and package
 tested. Repeat affected checks after any relevant change.
 
-| Evidence | Owner | Status |
-| --- | --- | --- |
-| R1 recovery, restart, account and history changes | Core and app | Pending |
-| R2 independent totals, rollback and undo tests | Server | Pending |
-| R3 budget tests and all three latency trials | Server | Pending |
-| R4 OpenAPI coverage and client error matrix | Server, app and MCP | Pending |
-| G1 proxy identity, visitor isolation and private rollback | Operator | Pending |
-| G2 explicit WHOOP policy and provider-stub results | Operator and server | Pending |
-| G3 packaged admin, capacity recovery, restore and rollback drill | Release owner | Pending |
-| Node 24 root and app checks on final revision | Release owner | Pending |
-| Fresh iPhone signup, chosen units, first sync and relaunch on final build | App | Pending |
+| Evidence                                                                  | Owner               | Status  |
+| ------------------------------------------------------------------------- | ------------------- | ------- |
+| R1 recovery, restart, account and history changes                         | Core and app        | Pending |
+| R2 independent totals, rollback and undo tests                            | Server              | Pending |
+| R3 budget tests and all three latency trials                              | Server              | Pending |
+| R4 OpenAPI coverage and client error matrix                               | Server, app and MCP | Pending |
+| G1 proxy identity, visitor isolation and private rollback                 | Operator            | Pending |
+| G2 explicit WHOOP policy and provider-stub results                        | Operator and server | Pending |
+| G3 packaged admin, capacity recovery, restore and rollback drill          | Release owner       | Pending |
+| Node 24 root and app checks on final revision                             | Release owner       | Pending |
+| Fresh iPhone signup, chosen units, first sync and relaunch on final build | App                 | Pending |
 
 Run `npm run check` and `npm --prefix app run check` on the candidate. Retain
 regression coverage for the last-slot race, duplicate and invited names, failed
