@@ -58,6 +58,7 @@ beforeEach(async () => {
   server = createApp({
     db,
     version: 'test',
+    signupAccountLimit: 10,
     passkeys: { rpId: 'gym.example.test', origin: 'https://gym.example.test' },
     whoop: {
       config: {
@@ -93,6 +94,23 @@ afterEach(async () => {
   db.close()
 })
 
+const contract = Object.entries(
+  openApi(true).paths as Record<string, Record<string, { responses: Record<string, unknown> }>>,
+).map(([path, operations]) => ({
+  matches: new RegExp(`^${path.replace(/\{[^}]+\}/g, '[^/]+')}$`),
+  operations,
+}))
+
+/** What the server answered must be an answer the published contract lists for that operation. */
+function expectDocumented(method: string, path: string, status: number, text: string) {
+  const { pathname } = new URL(path, base)
+  const verb = method.toLowerCase()
+  const responses = contract.find(
+    ({ matches, operations }) => matches.test(pathname) && operations[verb] !== undefined,
+  )?.operations[verb]?.responses
+  expect(Object.keys(responses ?? {}), `${method} ${pathname} ${text}`).toContain(String(status))
+}
+
 async function call(token: string | null, method: string, path: string, body?: unknown) {
   const res = await fetch(`${base}${path}`, {
     method,
@@ -103,6 +121,7 @@ async function call(token: string | null, method: string, path: string, body?: u
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
+  expectDocumented(method, path, res.status, text)
   const json = res.headers.get('content-type')?.startsWith('application/json')
   return { status: res.status, text, body: json ? JSON.parse(text) : null }
 }
@@ -558,6 +577,15 @@ it('no route or mutation lets a second user read or write the first one’s data
         password: 'a synthetic password',
         device: 'x',
         code: 'AAAAA-AAAAA',
+      }),
+    // Sign-up is open here: naming her login must be refused, and must not reach her account.
+    'POST /v1/auth/signup': () =>
+      attempt(409, null, 'POST', '/v1/auth/signup', {
+        login: 'ALICE',
+        displayName: 'Mallory',
+        unit: 'kg',
+        password: 'a synthetic password',
+        device: 'x',
       }),
     'POST /v1/auth/logout': () => attempt(204, bob, 'POST', '/v1/auth/logout'), // last: ends Bob's
   }

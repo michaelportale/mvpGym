@@ -14,6 +14,13 @@ function ago(iso: string, nowMs: number): string {
   return `${Math.floor(minutes / (60 * 24))}d ago`
 }
 
+/** What to do about a full server account, shown until its changes are in; else null. */
+export function storageWarning(status: SyncStatus): string | null {
+  if (!status.storageFull || status.state === 'unbound') return null
+  const waiting = status.pending === 0 ? '' : ` ${changes(status.pending)} waiting.`
+  return `Server storage is full. Your changes are saved on this phone.${waiting} Ask the server operator for more space, then tap Sync now.`
+}
+
 /** "Is my data safe off this phone?" in one line: synced, syncing, offline, signed out, attention. */
 export function statusHeadline(status: SyncStatus, nowMs: number): string {
   if (status.state === 'unbound') return "This phone holds another account's data"
@@ -24,10 +31,11 @@ export function statusHeadline(status: SyncStatus, nowMs: number): string {
       ? 'Signed out. Nothing is waiting on this phone.'
       : `Signed out. ${changes(status.pending)} ${status.pending === 1 ? 'waits' : 'wait'} on this phone until you sign in.`
   if (status.state === 'syncing') return 'Syncing'
+  const why = status.busy ? 'Server is busy' : 'Server not reachable'
   if (status.state === 'offline')
     return status.pending === 0
-      ? 'Server not reachable. Nothing is waiting on this phone.'
-      : `Server not reachable. ${changes(status.pending)} ${status.pending === 1 ? 'is' : 'are'} safe on this phone and will sync later.`
+      ? `${why}. Nothing is waiting on this phone.`
+      : `${why}. ${changes(status.pending)} ${status.pending === 1 ? 'is' : 'are'} safe on this phone and will sync later.`
   if (status.pending > 0) return `${changes(status.pending)} waiting to sync`
   return status.lastSyncedAt === null
     ? 'Not synced yet'

@@ -3,7 +3,7 @@ import { changeSchema } from '@mvpgym/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { ZodError } from 'zod'
 import { openDatabase } from './db.ts'
-import { pullChanges, pushMutations } from './sync.ts'
+import { MAX_PUSH_CHANGES, MAX_PUSH_SCAN, pullChanges, pushMutations } from './sync.ts'
 
 let db: DatabaseSync
 const time = '2026-11-30T12:00:00Z'
@@ -400,4 +400,110 @@ it('requires archived rows for exercise tombstones', () => {
   expect(() =>
     changeSchema.parse({ table: 'exercises', id: id(3), op: 'delete', deletedAt: time }),
   ).toThrow()
+})
+
+it('rules that check a whole table see the writes made earlier in the same batch', () => {
+  const exercise = (n: number) => ({
+    id: id(n),
+    name: `Custom ${n}`,
+    equipment: 'dumbbell',
+    primary: ['glutes'],
+    secondary: [],
+    mechanic: null,
+    loadKind: 'external',
+    perSide: false,
+    instructions: [],
+    images: [],
+  })
+  const item = {
+    id: id(903),
+    routineId: id(902),
+    position: 0,
+    exerciseId: id(901),
+    targetSets: 3,
+    reps: { min: 5, max: 8 },
+    targetRir: null,
+    restSeconds: null,
+    progression: { kind: 'none' },
+    note: null,
+  }
+  const inUse = expect.objectContaining({ status: 409, code: 'in_use' })
+  const setup = [
+    op(910, 'createExercise', exercise(900)),
+    op(911, 'createExercise', exercise(901)),
+    op(912, 'createRoutine', { id: id(902), name: 'R', note: null }),
+    op(913, 'deleteExercise', { id: id(900) }), // reads the items while there are none
+    op(914, 'addRoutineItem', item),
+  ]
+  expect(() =>
+    pushMutations(db, alice, [...setup, op(915, 'deleteExercise', { id: id(901) })]),
+  ).toThrow(inUse)
+  pushMutations(db, alice, [
+    ...setup,
+    op(916, 'deleteRoutineItem', { id: id(903) }),
+    op(917, 'deleteExercise', { id: id(901) }),
+  ])
+  const live = db.prepare('SELECT 1 FROM exercises WHERE id = ? AND deleted_at IS NULL')
+  expect(live.get(id(901))).toBeUndefined()
+})
+
+it('a push that would change too many rows is refused whole, and works in halves', () => {
+  const half = MAX_PUSH_CHANGES / 2
+  const [one, two] = [id(950), id(951)]
+  for (const workoutId of [one, two])
+    pushMutations(db, alice, [
+      op(workoutId === one ? 952 : 953, 'startWorkout', {
+        id: workoutId,
+        routineId: null,
+        startedAt: '2026-11-30T12:00:00Z',
+        endedAt: null,
+        name: null,
+        note: null,
+        rpe: null,
+      }),
+    ])
+  const insert = db.prepare('INSERT INTO sets(owner_id,id,body) VALUES(?,?,?)')
+  db.exec('BEGIN')
+  for (let n = 0; n < 2 * half; n++) {
+    const setId = id(100_000 + n)
+    const workoutId = n < half ? one : two
+    insert.run(
+      alice.userId,
+      setId,
+      JSON.stringify({ id: setId, workoutId, exerciseId: 'x', position: n }),
+    )
+  }
+  db.exec('COMMIT')
+  const live = db.prepare(
+    'SELECT count(*) AS n FROM sets WHERE workout_id = ? AND deleted_at IS NULL',
+  )
+  const deletes = [op(954, 'deleteWorkout', { id: one }), op(955, 'deleteWorkout', { id: two })]
+  expect(() => pushMutations(db, alice, deletes)).toThrow(
+    expect.objectContaining({ status: 413, code: 'payload_too_large' }),
+  )
+  expect(live.get(one)?.n).toBe(half)
+  for (const single of deletes) pushMutations(db, alice, [single])
+  expect(live.get(one)?.n).toBe(0)
+  expect(live.get(two)?.n).toBe(0)
+})
+
+it('a push that would check too many rows is refused whole, but one mutation always may', () => {
+  const insert = db.prepare('INSERT INTO supplements(owner_id,id,body) VALUES(?,?,?)')
+  db.exec('BEGIN')
+  const many = MAX_PUSH_SCAN / 50
+  for (let n = 0; n < many; n++) {
+    const rowId = id(200_000 + n)
+    insert.run(alice.userId, rowId, JSON.stringify({ id: rowId, name: `S${n}` }))
+  }
+  db.exec('COMMIT')
+  const add = (n: number) =>
+    op(970 + n, 'createSupplement', { id: id(300_000 + n), name: `New ${n}` })
+  const batch = Array.from({ length: 100 }, (_, n) => ({ ...add(n), id: id(400_000 + n) }))
+  const count = () => Number(db.prepare('SELECT count(*) AS n FROM supplements').get()?.n)
+  expect(() => pushMutations(db, alice, batch)).toThrow(
+    expect.objectContaining({ status: 413, code: 'payload_too_large' }),
+  )
+  expect(count()).toBe(many)
+  pushMutations(db, alice, batch.slice(0, 1))
+  expect(count()).toBe(many + 1)
 })

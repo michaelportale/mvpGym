@@ -19,6 +19,10 @@ export interface SyncStatus {
   historyId: string | null
   /** Set once when the server's history changed (restored); cleared when acknowledged. */
   historyResetAt: string | null
+  /** The server had no room for this account's writes, so they wait here until someone asks. */
+  storageFull: boolean
+  /** `offline`, but because the server answered that it is busy; it is tried again later. */
+  busy: boolean
 }
 
 const MINUTE = 60_000
@@ -39,7 +43,10 @@ export function syncLabel(status: SyncStatus, nowMs: number): string {
   const parts: string[] = []
   if (status.state === 'unbound') return "This phone holds another account's data"
   if (status.state !== 'idle')
-    parts.push(status.state === 'signed_out' ? 'signed out' : status.state)
+    parts.push(
+      status.state === 'signed_out' ? 'signed out' : status.busy ? 'server busy' : status.state,
+    )
+  if (status.storageFull) parts.push('server storage full')
   if (status.pending > 0) parts.push(`${status.pending} pending`)
   parts.push(ago(status.lastSyncedAt, nowMs))
   return parts.join(' · ')

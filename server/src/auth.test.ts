@@ -46,6 +46,7 @@ describe('account provisioning', () => {
       preferences: '{}',
       plan_body: '{}',
       disabled_at: null,
+      storage_limit_bytes: null,
     })
     expect(db.prepare('SELECT unit FROM users WHERE id = ?').get(bobId)).toEqual({ unit: 'lb' })
     expect(credential).toEqual({

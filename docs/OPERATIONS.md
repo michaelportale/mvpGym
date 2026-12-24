@@ -1,7 +1,7 @@
 # Operations
 
 Running your own mvpGym server: private testing, accounts, inviting someone to the app, the HTTP
-API, passkeys and the backup restore drill. The design and the recovery steps are in [ARCHITECTURE.md](ARCHITECTURE.md).
+API, passkeys, public access and the backup restore drill. The design and the recovery steps are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Private testing
 
@@ -82,68 +82,162 @@ user can enroll a discoverable passkey. Enrollment and login each use an options
 followed by a verification endpoint. See the generated contract for their paths. Choose a stable
 domain before enrolling production devices because passkeys are tied to the relying-party ID.
 
+## Public access and in-app sign-up
+
+So that someone can use the app without Tailscale, Tailscale Funnel can put the server on the public
+internet, and the app's **Create account** can be opened. Both are off until you turn them on.
+
+### Turn Funnel on
+
+Use the port the app already uses, so its address stays the same: the one in `SERVER_URL`, or 443
+without one. Only 443, 8443 and 10000 can be public. A port is either private (Serve) or public
+(Funnel), whichever was set last.
+
+Funnel makes everything on that port public. So first, on the host, look at what is there. This app
+must be the only thing listed under that port; move anything else to another port:
+
+```sh
+tailscale serve status
+tailscale funnel --bg --https=<port> http://127.0.0.1:<PORT>
+tailscale funnel status
+```
+
+`tailscale funnel --https=<port> off` stops it. Then set up Serve for that port again to make it
+private.
+
+Check it from a phone with Wi-Fi and Tailscale off: `<SERVER_URL>/health` should load.
+
+Anyone can then reach the sign-in, sign-up and setup routes, passkey sign-in if you set it up,
+`/health`, `/openapi.json` and the WHOOP callback. Everything else needs a session or token.
+
+- Sign-in attempts are limited to 5 a minute for one login and 20 in all, per visitor (an IPv6
+  visitor is their /48). One visitor can have 32 requests open at once.
+- Tailscale names the visitor in `X-Forwarded-For`, which the server believes only from a connection
+  on the same machine. So put nothing in front of it that passes a visitor's own header through, such
+  as a plain TCP forward.
+- An account can store 100 MB. Past that its writes get 507 `storage_full`, and the phone keeps them.
+  See [When an account's storage is full](#when-an-accounts-storage-is-full).
+- About 64 addresses working together can fill every connection. While that lasts nobody reaches the
+  server, phones already signed in included; they keep logging and sync afterwards. A smaller flood
+  can keep new sign-ins out. Switching the port back to private ends either.
+
+### Open sign-up
+
+`SIGNUP_MAX_ACCOUNTS` is the number of accounts at which sign-up closes, counting yours and any
+disabled or not yet set up ones. With one account now, `2` lets one more person in. Unset, empty or
+`0` is closed; anything that is not a whole number stops the server from starting. On the deployed
+host add this line to `secrets.env`, a file you own with mode 600:
+
+```sh
+export SIGNUP_MAX_ACCOUNTS=2
+```
+
+Then restart the server there. Do the same after removing the line to close sign-up:
+
+```sh
+launchctl kickstart -k "gui/$(id -u)/dev.gym-next.server"
+```
+
+While it is open, anyone who can reach the server can take the place. If the person you invited is
+told the server is not taking new accounts, see who is on it from the running release's folder on the
+host, and block a stranger. A blocked account still counts, so raise the limit by one:
+
+```sh
+DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts users
+DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts disable <login>
+```
+
+### Go back to private
+
+If anything looks wrong, make the port private first, then look:
+
+```sh
+tailscale funnel --https=<port> off
+tailscale serve --bg --https=<port> http://127.0.0.1:<PORT>
+tailscale funnel status
+```
+
+Then close sign-up as above. Phones that lose the connection keep logging and sync when they can
+reach the server again. Accounts and sessions are not affected.
+
+### Before the first person joins: WHOOP
+
+If the server has WHOOP settings and `WHOOP_ALLOWED_LOGINS` is not set, every new account can
+connect its own WHOOP. To limit it, list only logins that already exist, in `secrets.env`, and
+restart. Someone could sign up under a listed name that nobody has yet.
+
+```sh
+export WHOOP_ALLOWED_LOGINS=<your login>
+```
+
+## When an account's storage is full
+
+The phone shows "Server storage is full" in the sync badge and in Diagnostics. Nothing is lost: the
+unsent changes stay on the phone, and it still receives changes. Run these on the host, from the
+running release's folder. The server keeps running.
+
+1. See what each account stores and may store:
+
+   ```sh
+   DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts storage
+   ```
+
+2. Raise that account's limit, in MB, up to 500:
+
+   ```sh
+   DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts storage-limit <login> 200
+   ```
+
+   `not_enough_disk` means the disk has no room for it: see below.
+3. Have the person tap **Sync now**. The warning goes away once everything is sent.
+4. To undo it, use `storage-limit <login> default`. Lowering a limit deletes nothing. If the account
+   is already over it, it can read but not write.
+
+Deleting workouts frees no space: deleted rows and the history of changes are kept.
+
+### How much disk it takes
+
+An account can be on the disk 61 times: in the live database, in 30 nightly snapshots, and in 30
+encrypted copies if iCloud keeps them on this Mac. `storage-limit` refuses a raise unless the disk
+has room for everything all accounts may still store, times 61, plus 2 GB for a restore, the
+write-ahead log, sign-ins, the audit log and everything else.
+
+The limit counts text, not the file with its indexes: in a test, 98 MB of sets took 101 MB on disk.
+So before you raise `SIGNUP_MAX_ACCOUNTS`, have about 7 GB free for each new account (100 MB x 61,
+and a tenth more), in case they fill it. Real use is far smaller: `storage` shows it.
+
 ## Invite someone to the app
 
 For one person on their own iPhone. Replace every `<...>`, and never commit the filled-in values.
-Do the steps in this order: the setup code lasts 7 days, and Apple may review the build first.
 
-**1. Limit what a shared user can reach.** In the Tailscale admin console, open **Machines** and note
-the host's `100.x` address. Then open the policy under **Access controls** and keep a copy of it
-before you edit. A source of `*` covers shared users too, so in every rule that has `"src": ["*"]`
-change it to `"src": ["autogroup:member"]`. That also drops tagged devices and subnet routes: add
-any that you use to the same `src`. Then add:
+**1. Turn Funnel on** as above. Leave sign-up closed for now.
 
-```json
-{ "src": ["autogroup:shared"], "dst": ["<host 100.x address>"], "ip": ["tcp:443"] }
-```
-
-to `"grants"`. Use the port in `SERVER_URL` if it names one; without one it is 443. Save, then check
-that the app on your own phone still syncs and that `ssh` from your Mac to the host still works. If
-either fails, put the copy back.
-
-**2. Share the host.** **Machines** > the host's menu > **Share** > **Share by email**, enter
-`<THEIR_EMAIL>`, **Share**. The link works once and expires after 30 days if unused. Share only this
-machine.
-
-**3. Add the tester.** [App Store Connect](https://appstoreconnect.apple.com) > the app > **TestFlight**:
+**2. Make a TestFlight link.** [App Store Connect](https://appstoreconnect.apple.com) > the app >
+**TestFlight**:
 
 - Create a group under **External Testing** (Apple asks for an internal group first).
 - **Add Builds**, choose the newest processed build and paste the notes below into **What to Test**.
 - Submit it if Apple asks for a review. The first build of a version gets one.
-- In the group, **Testers** > **+**, and add `<THEIR_EMAIL>`.
-
-An internal tester skips the review but must be a user of your App Store Connect team.
+- In the group, create a **Public Link** and limit it to 1 tester.
 
 ```text
-Welcome to mvpGym! Set up your account with the code you were sent, then log a workout: add an
-exercise, enter your weights and reps, and finish it. Close the app and open it again to check that
-everything is still there. The rest timer starts at 2 minutes. Tell me about anything confusing,
-slow or wrong. Screenshots help.
+Welcome to mvpGym! Create your account, then log a workout: add an exercise, enter your weights and
+reps, and finish it. Close the app and open it again to check that everything is still there. The
+rest timer starts at 2 minutes. Tell me about anything confusing, slow or wrong. Screenshots help.
 ```
 
-**4. Create the account** once the build is ready to install. The login is a short name, not an
-email (letters, digits, `.`, `_` and `-`). Use `kg` instead of `lb` if that is what they lift in:
+**3. Open sign-up** as above, once Apple has approved the build and the link works.
 
-```sh
-scripts/deploy/invite.sh <their-login> "<Their Name>" lb
-```
-
-It sends nothing. It prints one line with `code`; send that and the login privately. Run it again
-to replace a lost or expired code.
-
-**5. Send these steps:**
+**4. Send them the link and these steps:**
 
 ```text
-1. Install Tailscale from the App Store and sign in with your own account. Open the share link I
-   sent you, accept it, and leave Tailscale switched on.
-2. Install TestFlight from the App Store, open the invite email on your phone and install mvpGym.
-3. Open mvpGym and tap "I have a setup code".
-4. Enter the login and the setup code I sent you, choose a password of at least 15 characters, and
-   tap "Create password".
+1. Open the link on your iPhone. Install TestFlight if it asks, then install mvpGym.
+2. Open mvpGym and tap "Create account".
+3. Enter your name, a username and a password of at least 15 characters, and pick pounds or
+   kilograms. Let your iPhone save the password: there is no way to reset it in the app.
 ```
 
-They need to be an owner or admin of their own Tailscale network to accept, which a new personal
-account is. If the app cannot connect, check first that Tailscale is on.
+**5. Close sign-up** once they are in.
 
 They see none of your data. After one of you gives the other a friend code, each sees the other's
 display name, main lifts, recent PRs, workout total, sessions per week and weekly streak. Whoever
@@ -165,7 +259,7 @@ clipboard and the decrypted copy are cleared however it ends. Good output is exa
 
 ```text
   "integrity": "ok",
-  "schemaVersion": 11,
+  "schemaVersion": 12,
 ```
 
 with the server's current schema version. Anything else, or `decrypt failed`, means the

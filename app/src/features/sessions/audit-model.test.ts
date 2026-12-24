@@ -52,6 +52,7 @@ describe('security events (F12)', () => {
             event(2, 'login.failed', { reason: 'setup' }),
             event(3, 'account.setup'),
             event(4, 'login.ok'),
+            event(5, 'account.signup'),
           ],
         },
       },
@@ -59,6 +60,7 @@ describe('security events (F12)', () => {
     const listed = await listSecurityEvents(api)
     if (listed.kind !== 'ok') throw new Error('not listed')
     expect(listed.events.map((e) => [e.seq, e.title, e.detail, e.warning])).toEqual([
+      [5, 'Account created', 'In the app', false],
       [4, 'Signed in', null, false],
       [3, 'Password set', 'With a setup code', false],
       [2, 'Failed sign-in', 'A setup code was not accepted', true],

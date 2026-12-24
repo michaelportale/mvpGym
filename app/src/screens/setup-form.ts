@@ -18,7 +18,7 @@ function utf8Bytes(text: string): number {
 }
 
 /** The longest login the server reads (wire.ts loginBody), in the units it counts. */
-const MAX_LOGIN_LENGTH = 64
+export const MAX_LOGIN_LENGTH = 64
 
 /** A setup code is ten letters and digits, shown in two groups of five. */
 const CODE_SHAPE = /^[A-Za-z0-9]{10}$/
@@ -48,11 +48,16 @@ export function compactCode(code: string): string {
  * is the same 400 it gives a password it will not take.
  */
 export function setupProblem({ login, code, password, repeat }: SetupForm): string | null {
-  if (login.trim() === '') return 'Enter your login.'
-  if (login.trim().length > MAX_LOGIN_LENGTH) return 'That login is too long. Check it.'
+  if (login.trim() === '') return 'Enter your username.'
+  if (login.trim().length > MAX_LOGIN_LENGTH) return 'That username is too long. Check it.'
   if (code.trim() === '') return 'Enter your setup code.'
   if (!CODE_SHAPE.test(compactCode(code)))
     return 'A setup code has 10 characters, like ABCDE-12345.'
+  return passwordProblem(password, repeat)
+}
+
+/** The first problem with a new password typed twice, or null when the server would take it. */
+export function passwordProblem(password: string, repeat: string): string | null {
   if (password === '') return 'Choose a password.'
   if ([...password].length < MIN_PASSWORD_CHARACTERS)
     return `Use at least ${MIN_PASSWORD_CHARACTERS} characters for the password.`
@@ -73,9 +78,10 @@ export function setupProblem({ login, code, password, repeat }: SetupForm): stri
  */
 export const SETUP_ERRORS = {
   bad_code:
-    'That code is not valid for this login. Check both, or ask for a new code. If you already created your password, go back and sign in with it.',
+    'That code is not valid for this username. Check both, or ask for a new code. If you already created your password, go back and sign in with it.',
   bad_password: `That password was not accepted. Use at least ${MIN_PASSWORD_CHARACTERS} characters.`,
   too_many: 'Too many tries. Wait a minute and try again.',
+  busy: 'The server is busy. Wait a moment and try again.',
   other_account:
     'Your password is set, but this phone holds another account’s training. Sign in on it as that account.',
   not_saved:

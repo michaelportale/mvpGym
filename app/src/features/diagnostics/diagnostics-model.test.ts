@@ -1,7 +1,13 @@
 import { createMemoryReplicaStorage, createSyncEngine, type SyncTransport } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import type { SyncStatus } from '../../sync/sync-status.ts'
-import { checkServer, discardHeld, retryHeld, statusHeadline } from './diagnostics-model.ts'
+import {
+  checkServer,
+  discardHeld,
+  retryHeld,
+  statusHeadline,
+  storageWarning,
+} from './diagnostics-model.ts'
 
 const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
 const status = (over: Partial<SyncStatus>): SyncStatus => ({
@@ -15,11 +21,28 @@ const status = (over: Partial<SyncStatus>): SyncStatus => ({
   lastAttemptAt: null,
   historyId: 'h1',
   historyResetAt: null,
+  storageFull: false,
+  busy: false,
   ...over,
 })
 const NOW = Date.parse('2026-12-05T12:00:00Z')
 
 describe('diagnostics', () => {
+  it('says the server is busy when it answered so', () => {
+    expect(statusHeadline(status({ state: 'offline', busy: true, pending: 1 }), NOW)).toBe(
+      'Server is busy. 1 change is safe on this phone and will sync later.',
+    )
+  })
+
+  it('says what to do about a full server account, whatever else is going on', () => {
+    expect(storageWarning(status({}))).toBeNull()
+    for (const state of ['idle', 'offline', 'syncing', 'signed_out'] as const)
+      expect(storageWarning(status({ state, storageFull: true, pending: 3 }))).toBe(
+        'Server storage is full. Your changes are saved on this phone. 3 changes waiting. Ask the server operator for more space, then tap Sync now.',
+      )
+    expect(storageWarning(status({ state: 'unbound', storageFull: true }))).toBeNull()
+  })
+
   it('retry moves quarantined to queued; discard requires confirmation flag', async () => {
     const refuse: SyncTransport = {
       push: async () => ({ kind: 'rejected', status: 409, code: 'id_taken' }),

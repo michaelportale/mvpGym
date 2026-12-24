@@ -336,6 +336,14 @@ function migrateToV11(db: DatabaseSync): void {
   `)
 }
 
+/**
+ * A storage limit the operator set for one account; null means the server's default
+ * (`storage-budget.ts`). Additive: devices never see it.
+ */
+function migrateToV12(db: DatabaseSync): void {
+  db.exec('ALTER TABLE users ADD COLUMN storage_limit_bytes INTEGER CHECK(storage_limit_bytes > 0)')
+}
+
 const MIGRATIONS = [
   migrateToV1,
   migrateToV2,
@@ -348,6 +356,7 @@ const MIGRATIONS = [
   migrateToV9,
   migrateToV10,
   migrateToV11,
+  migrateToV12,
 ]
 export const SCHEMA_VERSION = MIGRATIONS.length
 

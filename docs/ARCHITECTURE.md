@@ -19,7 +19,7 @@ friends), with a public API and MCP server that AI agents use the same way the a
 2. **One way to change data.** The app, the HTTP API and AI agents (including MCP write tools)
    all go through the same validated mutations. There is no second write path to keep in sync.
 3. **Private by construction.** A friend can only ever read a precomputed card, never your rows.
-4. **Boring to run.** One process, one SQLite file, private host behind Tailscale Serve, nightly snapshot backups.
+4. **Boring to run.** One process, one SQLite file, private host behind Tailscale Serve (or public through Funnel, by choice), nightly snapshot backups.
 
 Non-goals for v1: web client, horizontal scaling, agent access to WHOOP data, synced
 progress photos. Nutrition logging, body weight and measurements, and Triple, Greyskull and
@@ -59,7 +59,7 @@ TypeScript rules: `strict`, `erasableSyntaxOnly` (no enums, namespaces or parame
 properties, so Node can strip types without a build), relative imports carry `.ts`.
 `tsc --noEmit` is the type check; nothing is compiled for the server.
 
-## Data model (schema v11)
+## Data model (schema v12)
 
 All ids are client-generated (UUIDv7) so the phone can create rows offline. The server
 migrates stepwise (`MIGRATIONS` in `server/src/db.ts`, `PRAGMA user_version`); v3 adds the
@@ -68,6 +68,8 @@ three friends tables (contract v3 content), and v5 the nullable `mutations.reaso
 `setup_codes` for invited accounts (see Auth and authorization): the table is outside the sync
 feed and writes nothing to `changes`, so no contract changes and no device sees it. A database
 newer than the code is refused, so v11 is undone only by restoring the backup taken before it.
+v12 adds the nullable `users.storage_limit_bytes`, one account's own storage limit (see Limits on
+everyone); it is not synced and is undone the same way.
 Contract v6 adds a set's `loadMeans` (`total` or `each`) inside the JSON body, so it needs no
 migration: the app snapshots it whenever it writes a set, and a null (every set logged before v6,
 or a writer that omits it) reads as the exercise's meaning (`setLoadMeans`). A catalogue test pins
@@ -621,8 +623,60 @@ app, the API and the agents cannot drift apart.
   sessions. Passkeys can be enrolled after login when the operator supplies a relying-party ID
   and exact HTTPS origin. Native iOS passkeys also require Associated Domains. The server stores
   only a digest of each session token. The planned iPhone client will keep the token in the keychain.
-- **Adding a person:** there is no open sign-up; an account exists only because the operator
-  made it on the host. `server/src/provision.ts` creates one with a password piped on stdin.
+- **In-app sign-up:** closed unless the operator sets `SIGNUP_MAX_ACCOUNTS`. The public
+  `POST /v1/auth/signup` (`auth.signUp`) then creates an account and signs it in while the server
+  holds fewer accounts than that, disabled and not yet set up ones included. The count is checked
+  again in the transaction that stores the account, so two racing requests cannot both take the
+  last place. A closed server answers 403 `signup_closed` before looking at anything else, so it
+  says nothing about which logins exist; an open one has to answer 409 `login_taken`.
+- **Who an attempt is counted against** (`client-key.ts`): the network peer, or on a loopback
+  connection the last address in `X-Forwarded-For`, which Tailscale Serve and Funnel overwrite
+  with the real visitor. An IPv6 visitor is their /48. The limit is 5 a minute per login and
+  client and 20 a minute per client, so a stranger cannot lock someone else's login out or fill
+  the limiter alone. Two password jobs at once is still a server-wide limit.
+- **Limits on everyone** (`app.ts`, `storage-budget.ts`): a visitor can have 32 requests open (then
+  429 `too_many_requests`), the server takes 2,048 connections, a request must arrive within 30
+  seconds and a connection may sit idle for 120. An account can make 100 agent tokens in any 24
+  hours.
+- **An account's share of the server's time** (`account-time.ts`): the database work done for an
+  account, over all its sessions, devices and tokens, adds up as a debt that drains by 250 ms every
+  second. At 5 seconds of debt it gets 429 `too_many_requests` before any more work is done, until
+  the debt is under 5 seconds again. So it can run 5 seconds ahead and then gets a quarter of the
+  time. Work that fails counts too. After work of 10 ms or more the account also rests for as long
+  as that work took, so its waiting requests never run back to back ahead of other people's. At most 8 may wait;
+  more get 429.
+- **An account's storage** (`storage-budget.ts`): 100 MB unless the operator gave it another limit
+  (`gym-admin.ts storage-limit`, read on every write, so no restart). It is a logical total: the
+  UTF-8 bytes of its synced rows (deleted ones, settings and the plan included), of its stored
+  mutations with their reasons, and of the before-values kept for undo, plus 512 bytes for each
+  mutation and change. Every push, single mutation and undo is charged in its own transaction. Over
+  the limit it is rolled back whole with 507 `storage_full`; reads and repeats of accepted
+  mutations still work.
+- **What the phone does when storage is full** (`sync-engine.ts`, `engine-host.ts`): only a 507
+  that says `storage_full` counts; any other 5xx is "try later". The queue stays as it was, with the
+  same ids in the same order, and pulls go on. The phone stops sending by itself, also after a
+  relaunch, and the sync badge and Diagnostics say why. **Sync now** tries again, and
+  it is back to normal once the whole queue is accepted.
+
+What each route costs the one thread that serves everybody:
+
+| Work                                             | Route                        | Held to                                                                                                                 |
+| ------------------------------------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Validating a body                                | every POST                   | 256 KB a body, 32 open requests a visitor                                                                               |
+| Writing, and recounting storage before a refusal | push, single mutations, undo | time share, 100 mutations, 5,000 changed rows and 500,000 checked rows a push (413 `payload_too_large`)                 |
+| Reading changes and turning them into JSON       | pull                         | time share, 1 MB a page                                                                                                 |
+| Agent changes for review                         | `GET /v1/agent-mutations`    | time share, 200 changes with long text and lists shortened                                                              |
+| Friend cards                                     | `GET /v1/friends/cards`      | built in a worker thread, one at a time, for at most 5 seconds; counts toward the share of the account whose card it is |
+| Password checks                                  | login, setup, sign-up        | two at once, attempts per visitor and login                                                                             |
+| The API document and the exercise catalogue      | their own routes             | built once at startup                                                                                                   |
+| Sessions, tokens, audit, account                 | the rest                     | small indexed reads and writes, not charged                                                                             |
+| WHOOP                                            | `/v1/whoop/*`                | waits on WHOOP without holding the thread                                                                               |
+
+Signing out, revoking a session or token, and ending a friendship are never charged, so they work
+while an account is over its share. `scripts/bench-busy-account.ts` measures how long an ordinary
+account waits while another keeps the server busy.
+
+- **Adding a person by hand:** the operator makes the account on the host. `server/src/provision.ts` creates one with a password piped on stdin.
   `server/src/invite.ts` (`auth.invite`) creates one with no `credentials` row, which no
   password signs in to, and prints a one-time setup code: 10 Crockford base32 symbols (50
   random bits, shown as `XXXXX-XXXXX`; the helpers friend codes use), good for 7 days and one
@@ -637,8 +691,7 @@ app, the API and the agents cannot drift apart.
   code, an unknown login, an account that already has a password, a disabled account. So the
   route tells nobody which logins exist or are waiting. A good code is checked again inside
   the transaction that stores the password, marks the code used and issues the session, so
-  two racing requests set one password. Setup shares login's limit (5 tries a minute per login
-  and client, two password jobs at once); there is no separate lockout. A refused setup does
+  two racing requests set one password. Setup shares login's limit; there is no separate lockout. A refused setup does
   the dummy password check a failed login does, so refusals for made-up logins cannot fill
   the shared limiter faster than failed logins can. A used or expired code
   stays in the table until the next invite replaces it. `invite.ts` never creates or migrates
@@ -755,7 +808,7 @@ imports). At start it calls `GET /v1/me` and offers only what the token allows:
 
 `audit_events` records `login.ok`, `login.failed` (account ID when the login exists, nothing
 else), `logout`, `session.renewed`, `session.revoked`, `token.created`, `token.revoked`,
-`mutation.reverted`, `account.disabled`, `account.enabled`, `account.invited`, `account.setup`
+`mutation.reverted`, `account.disabled`, `account.enabled`, `account.invited`, `account.setup`, `account.signup`
 (a failed setup try is `login.failed` with reason `setup`), `friend.added`, `friend.removed`,
 `whoop.connected`, `whoop.connect_failed` (a reason code only), `whoop.disconnected`,
 `whoop.refresh_revoked` and `pruned`. No passwords, codes, login
@@ -768,8 +821,11 @@ newest first, beside each agent token's last use from `GET /v1/tokens` (token us
 ## Friends
 
 Mutual and opt-in: one person makes a short-lived code, the other accepts, either can end it.
-After every mutation that touches workouts, the server recomputes that user's `friend_cards`
-row with `core/` (main-lift e1RM, recent PRs, weekly streak, sessions per week). Friends can
+A write that touches workouts marks that user's `friend_cards` row stale. The next friend to
+open it has it rebuilt first, with `core/` (main-lift e1RM, recent PRs, weekly streak, sessions per
+week). A card reads every workout, so `card-builder.ts` builds it in a worker thread on its own
+read-only connection, one card at a time. If a build fails or takes over 5 seconds, the last card is shown
+and it is tried again after the next write, or in an hour. Friends can
 read cards and nothing else; `can()` has no path from a friendship to `workouts` or `sets`.
 
 PR metrics (`core/src/prs.ts`): `e1rm`, `load`, `assistance`, `reps`, `volume`; a card keeps one

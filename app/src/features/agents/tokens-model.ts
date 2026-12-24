@@ -119,6 +119,11 @@ export async function createToken(
     scopes: [...form.scopes],
     expiresInDays: form.expiresInDays,
   })
+  if (result.kind === 'refused' && result.code === 'too_many_attempts')
+    return {
+      kind: 'failed',
+      message: 'You have made 100 tokens in the last 24 hours. Try again tomorrow.',
+    }
   if (result.kind !== 'ok') return { kind: 'failed', message: failureWords(result) }
   const token = summaryOf(result.body)
   const secret = (result.body as { token?: unknown } | null)?.token

@@ -12,8 +12,9 @@ import {
 import { recordAudit } from './audit.ts'
 import { type Actor, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
-import { refreshFriendCardAfter } from './friends.ts'
+import { staleFriendCardAfter } from './friends.ts'
 import { HttpError } from './http.ts'
+import { changesSince, chargeStorage } from './storage-budget.ts'
 import { sqliteBackend } from './training-store.ts'
 
 const SINGLETONS: ReadonlySet<string> = new Set(['settings', 'plan'])
@@ -33,6 +34,23 @@ function isConstraintError(error: unknown): error is Error {
     (error as { code?: unknown }).code === 'ERR_SQLITE_ERROR' &&
     /constraint failed/i.test(error.message)
   )
+}
+
+/** One listing stops here, however many were asked for. Shortened as below, 200 fit. */
+const LIST_BYTES = 4 * 1024 * 1024
+const LIST_TEXT = 1_000
+const LIST_ITEMS = 100
+
+/**
+ * A mutation's args for reading in a list, with long text and long arrays cut. In full they can be
+ * 256 KB each, and a few of those would push the agent's other changes off the list.
+ */
+function shortened(value: unknown): unknown {
+  if (typeof value === 'string')
+    return value.length > LIST_TEXT ? `${value.slice(0, LIST_TEXT)}...` : value
+  if (Array.isArray(value)) return value.slice(0, LIST_ITEMS).map(shortened)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, shortened(field)]))
 }
 
 /**
@@ -58,6 +76,10 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
     SELECT name, applied_seq, reverted_at FROM mutations
     WHERE user_id = ? AND id = ? AND actor_kind = 'token'
   `)
+  const listedRows = db.prepare(`
+    SELECT table_name, row_id FROM mutation_effects
+    WHERE user_id = ? AND mutation_id = ? ORDER BY ord LIMIT ?
+  `)
   const laterChange = db.prepare(`
     SELECT 1 AS later FROM changes
     WHERE user_id = ? AND table_name = ? AND row_id = ? AND seq > ? LIMIT 1
@@ -69,20 +91,28 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
 
   function list(actor: Actor, limit: number) {
     requireAction(actor, 'agents:review')
-    return listMutations.all(actor.userId, limit).map((row) => ({
-      id: String(row.id),
-      name: String(row.name),
-      args: JSON.parse(String(row.args)),
-      tokenId: String(row.token_id),
-      tokenName: row.token_name === null ? null : String(row.token_name),
-      appliedAt: row.applied_at === null ? null : String(row.applied_at),
-      appliedSeq: Number(row.applied_seq),
-      revertedAt: row.reverted_at === null ? null : String(row.reverted_at),
-      reason: row.reason === null ? null : String(row.reason),
-      rows: effectsOf
-        .all(actor.userId, String(row.id))
-        .map((effect) => ({ table: String(effect.table_name), id: String(effect.row_id) })),
-    }))
+    const listed = []
+    let bytes = 0
+    for (const row of listMutations.iterate(actor.userId, limit)) {
+      const mutation = {
+        id: String(row.id),
+        name: String(row.name),
+        args: shortened(JSON.parse(String(row.args))),
+        tokenId: String(row.token_id),
+        tokenName: row.token_name === null ? null : String(row.token_name),
+        appliedAt: row.applied_at === null ? null : String(row.applied_at),
+        appliedSeq: Number(row.applied_seq),
+        revertedAt: row.reverted_at === null ? null : String(row.reverted_at),
+        reason: row.reason === null ? null : String(row.reason),
+        rows: listedRows
+          .all(actor.userId, String(row.id), LIST_ITEMS)
+          .map((effect) => ({ table: String(effect.table_name), id: String(effect.row_id) })),
+      }
+      bytes += Buffer.byteLength(JSON.stringify(mutation))
+      if (listed.length > 0 && bytes > LIST_BYTES) break
+      listed.push(mutation)
+    }
+    return listed
   }
 
   /**
@@ -160,7 +190,9 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
   function revert(actor: Actor, id: string) {
     requireAction(actor, 'agents:review')
     const userId = actor.userId
-    return transaction(db, () => {
+    let committed = () => {}
+    const reverted = transaction(db, () => {
+      const startSeq = Number(highSeq.get(userId)?.seq)
       const mutation = findMutation.get(userId, id)
       if (!mutation) throw new HttpError(404, 'not_found')
       if (mutation.reverted_at !== null) throw new HttpError(409, 'already_reverted')
@@ -204,13 +236,22 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
         throw error
       }
       markReverted.run(at, userId, id)
-      refreshFriendCardAfter(db, userId, Number(mutation.applied_seq), Date.parse(at))
+      staleFriendCardAfter(db, userId, Number(mutation.applied_seq))
       recordAudit(db, at, userId, 'mutation.reverted', {
         mutationId: id,
         name: String(mutation.name),
       })
+      // The rows it brought back, and its changes, count like any write. Over the limit nothing
+      // is undone, and it can be tried again once there is room.
+      const bytes = effects.reduce(
+        (sum, { before_body }) => sum + Buffer.byteLength(String(before_body ?? '')),
+        0,
+      )
+      committed = chargeStorage(db, userId, bytes, changesSince(db, userId, startSeq))
       return { id, revertedAt: at, appliedSeq: Number(highSeq.get(userId)?.seq) }
     })
+    committed()
+    return reverted
   }
 
   return { list, revert }

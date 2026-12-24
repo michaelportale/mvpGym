@@ -54,6 +54,15 @@ it('a flood of failed logins with no account cannot push an account’s events o
   expect(failed).toHaveLength(5)
 })
 
+it('failed logins against an account cannot push its other events out', () => {
+  recordAudit(db, iso(NOW), uid(1), 'token.created')
+  for (let i = 0; i < 20; i++) recordAudit(db, iso(NOW + i), uid(1), 'login.failed')
+  pruneAudit(db, iso(NOW + DAY), { maxAgeDays: 90, maxEvents: 5 })
+  const kinds = listAudit(db, uid(1), 100).map(({ kind }) => kind)
+  expect(kinds).toContain('token.created')
+  expect(kinds.filter((kind) => kind === 'login.failed')).toHaveLength(5)
+})
+
 it('applies retention on its own as events accumulate', () => {
   for (let i = 0; i < 255; i++) recordAudit(db, iso(NOW - 200 * DAY), null, 'login.failed')
   expect(seqs()).toHaveLength(255)

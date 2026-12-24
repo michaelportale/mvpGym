@@ -23,6 +23,7 @@ import {
   mutationId,
   pushBody,
   setupBody,
+  signupBody,
   verifyLoginBody,
   verifyRegistrationBody,
   whoopCompleteBody,
@@ -49,14 +50,17 @@ const errorDescriptions = {
   403: 'Permission denied',
   404: 'Resource unavailable',
   409: 'Conflict with an existing mutation or resource',
-  413: 'Request body exceeds the size limit',
+  413: 'Request body exceeds the size limit, or the writes in it would change over 5,000 rows or check too many',
   415: 'Unsupported request body format or encoding',
-  429: 'Too many attempts',
+  429:
+    'Try again later. too_many_requests: too many requests open at once, or the account has kept ' +
+    'the server busy. too_many_attempts: too many sign-in tries, friend codes or new agent tokens',
   500: 'Internal error',
   502: 'WHOOP could not be reached or answered unexpectedly (whoop_unavailable)',
   503:
     'WHOOP is not set up on this server (whoop_not_configured), or WHOOP refused its client ' +
     'credentials (whoop_misconfigured)',
+  507: 'The account has reached its storage limit (storage_full); nothing was written',
 }
 type ErrorStatus = keyof typeof errorDescriptions
 
@@ -68,7 +72,7 @@ const ERROR_CODES =
   'spaces) or goal_exists (a live body-composition or base goal already exists; edit it ' +
   'instead); or 413 payload_too_large'
 const jsonErrors = [400, 413, 415] as const
-const writeErrors = [...jsonErrors, 401, 403, 404, 409] as const
+const writeErrors = [...jsonErrors, 401, 403, 404, 409, 507] as const
 const noStore = { 'Cache-Control': { schema: { type: 'string', const: 'no-store' } } } as const
 const string = { type: 'string' } as const
 const dateTime = { type: 'string', format: 'date-time' } as const
@@ -121,7 +125,8 @@ function operation(
     errors?: readonly ErrorStatus[]
   } = {},
 ): Operation {
-  const errors: ErrorStatus[] = [...(opts.errors ?? []), 500]
+  // Any request can meet the limit on open requests, so every operation can answer 429.
+  const errors: ErrorStatus[] = [...(opts.errors ?? []), 429, 500]
   const responses = Object.fromEntries(
     errors.map((status) => [status, response(errorDescriptions[status], ref('Error'))]),
   )
@@ -410,8 +415,23 @@ export function openApi(passkeysEnabled: boolean) {
           'and does not spend the code. Every other refusal is the same 401 ' +
           'invalid_credentials as a failed login: a wrong, expired or used code, an unknown ' +
           'login, an account that already has a password, or a disabled account. Attempts ' +
-          'share the limit of login (429 too_many_attempts). There is no open sign-up: only ' +
-          'the operator creates accounts.',
+          'share the limit of login (429 too_many_attempts).',
+      },
+    },
+    '/v1/auth/signup': {
+      post: {
+        ...operation('signUp', response('Account created and session issued', ref('Session')), {
+          public: true,
+          request: inputSchema(signupBody),
+          errors: [...jsonErrors, 403, 409, 429],
+        }),
+        description:
+          'Creates an account and signs in. Closed unless the server operator opened it: 403 ' +
+          'signup_closed, also once the server holds as many accounts as the operator allows. ' +
+          '`login` is letters, digits, dots, underscores and hyphens, starts with a letter or ' +
+          'digit and ignores case; one already in use is 409 login_taken. `password` follows ' +
+          'the rule of account setup. Attempts share the limit of login (429 ' +
+          'too_many_attempts).',
       },
     },
     '/v1/auth/logout': {
@@ -460,7 +480,7 @@ export function openApi(passkeysEnabled: boolean) {
     post: operation('createToken', response('Token created', ref('CreatedToken')), {
       status: 201,
       request: inputSchema(createTokenBody),
-      errors: [...jsonErrors, ...ownerOnly, 409],
+      errors: [...jsonErrors, ...ownerOnly, 409, 429],
     }),
     get: operation(
       'listTokens',
@@ -504,7 +524,8 @@ export function openApi(passkeysEnabled: boolean) {
       ...operation(
         'listAgentMutations',
         response(
-          'Mutations made with your agent tokens, newest first',
+          'Mutations made with your agent tokens, newest first. Text over 1,000 characters ends in ' +
+            '"...", and lists stop at 100 entries',
           object({ mutations: { type: 'array', items: ref('AgentMutation') } }),
         ),
         { errors: [400, ...ownerOnly] },
@@ -520,7 +541,7 @@ export function openApi(passkeysEnabled: boolean) {
           'Prior values restored and appended to the change feed',
           object({ id, revertedAt: dateTime, appliedSeq: cursor }),
         ),
-        { errors: [...ownerOnly, 404, 409] },
+        { errors: [...ownerOnly, 404, 409, 507] },
       ),
       parameters: pathId('Mutation ID'),
     },
@@ -694,6 +715,7 @@ export function openApi(passkeysEnabled: boolean) {
       responses: {
         200: page('Hands the code and state back to the app'),
         400: page('Denied, a malformed code, or an unknown, used or expired state'),
+        429: response(errorDescriptions[429], ref('Error')),
         500: page('Internal error'),
         503: page('WHOOP is not set up on this server'),
       },

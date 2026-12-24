@@ -5,6 +5,7 @@ import {
   LoginError,
   login,
   setUpAccount,
+  signUp,
 } from './http-transport.ts'
 
 type Call = { url: string; init: Parameters<FetchLike>[1] }
@@ -159,6 +160,21 @@ describe('http transport', () => {
     }
   })
 
+  it('push maps only an exact 507 storage_full to full', async () => {
+    const full = fakeFetch(507, { error: 'storage_full' })
+    expect(await transport(full.fetch).push(batch)).toEqual({ kind: 'full' })
+    for (const [status, body] of [
+      [507, { error: 'other' }],
+      [507, null],
+      [507, 'storage_full'],
+      [503, { error: 'storage_full' }],
+      [500, { error: 'storage_full' }],
+    ] as const)
+      expect(await transport(fakeFetch(status, body).fetch).push(batch), `${status}`).toEqual({
+        kind: 'unavailable',
+      })
+  })
+
   it('without a token it reports unauthorized and sends nothing', async () => {
     const f = fakeFetch(200, {})
     expect(await transport(f.fetch, null).push(batch)).toEqual({ kind: 'unauthorized' })
@@ -192,6 +208,34 @@ describe('login', () => {
       constructor: LoginError,
       status: 401,
       code: 'invalid_credentials',
+    })
+  })
+})
+
+describe('signUp', () => {
+  const details = {
+    login: 'bea',
+    displayName: 'Bea',
+    unit: 'lb',
+    password: 'fifteen chars!!',
+    device: 'phone',
+  } as const
+  const opts = { baseUrl: 'https://gym.example/', ...details }
+
+  it('posts the new account and returns the session', async () => {
+    const session = { token: 't', expiresAt: '2027-01-01T00:00:00.000Z', userId: 'u1' }
+    const f = fakeFetch(200, session)
+    expect(await signUp({ ...opts, fetch: f.fetch })).toEqual(session)
+    expect(f.calls[0]?.url).toBe('https://gym.example/v1/auth/signup')
+    expect(JSON.parse(String(f.calls[0]?.init?.body))).toEqual(details)
+  })
+
+  it('throws LoginError with the status and code on a refusal', async () => {
+    const f = fakeFetch(403, { error: 'signup_closed' })
+    await expect(signUp({ ...opts, fetch: f.fetch })).rejects.toMatchObject({
+      constructor: LoginError,
+      status: 403,
+      code: 'signup_closed',
     })
   })
 })

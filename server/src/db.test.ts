@@ -890,8 +890,7 @@ it('migration v10 to v11 adds an empty setup codes table and changes no existing
 
   const db = openDatabase(file)
   try {
-    expect(SCHEMA_VERSION).toBe(11)
-    expect(schemaVersion(db)).toBe(11)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     // One new, empty table; every table that existed keeps its row count and nothing enters the
     // change feed, so no device re-pulls anything.
     expect(allCounts(db)).toEqual({ ...before, setup_codes: 0 })
@@ -926,10 +925,34 @@ it('migration v10 to v11 adds an empty setup codes table and changes no existing
   // Opening it again changes nothing.
   const again = openDatabase(file)
   try {
-    expect(schemaVersion(again)).toBe(11)
+    expect(schemaVersion(again)).toBe(SCHEMA_VERSION)
     expect(allCounts(again)).toEqual({ ...before, setup_codes: 1 })
   } finally {
     again.close()
+  }
+})
+
+it('migration v11 to v12 adds an unset storage limit and changes nothing else', () => {
+  const file = path()
+  seedV5WithStations(file)
+  const v11 = new DatabaseSync(file)
+  v11.exec('PRAGMA foreign_keys = ON')
+  transaction(v11, () => migrate(v11, 11))
+  const before = allCounts(v11)
+  const users = v11.prepare('SELECT * FROM users ORDER BY id').all()
+  v11.close()
+
+  const db = openDatabase(file)
+  try {
+    expect(schemaVersion(db)).toBe(12)
+    expect(allCounts(db)).toEqual(before)
+    expect(db.prepare('SELECT * FROM users ORDER BY id').all()).toEqual(
+      users.map((user) => ({ ...user, storage_limit_bytes: null })),
+    )
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(() => db.exec('UPDATE users SET storage_limit_bytes = 0')).toThrow(/CHECK/)
+  } finally {
+    db.close()
   }
 })
 

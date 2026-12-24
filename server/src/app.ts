@@ -4,11 +4,14 @@ import http, { type IncomingMessage } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import { CATALOGUE, trainingMutations, type Unit } from '@mvpgym/core'
 import { z } from 'zod'
+import { createAccountTime } from './account-time.ts'
 import { createAgentReview } from './agent-review.ts'
 import { listAudit } from './audit.ts'
 import { createAuth, OWNER_ACTIONS, requireAction } from './auth.ts'
+import { createCardBuilder } from './card-builder.ts'
+import { clientKey } from './client-key.ts'
 import { createFriends } from './friends.ts'
-import { HttpError, readJson, sendJson } from './http.ts'
+import { HttpError, readJson, sendJson, sendJsonBytes } from './http.ts'
 import { openApi } from './openapi.ts'
 import { createPasskeys } from './passkeys.ts'
 import { stillFile } from './stills.ts'
@@ -24,6 +27,7 @@ import {
   mutationBody,
   pushBody,
   setupBody,
+  signupBody,
   verifyLoginBody,
   verifyRegistrationBody,
   whoopCompleteBody,
@@ -36,8 +40,12 @@ export interface AppOptions {
   passkeys?: { rpId: string; origin: string }
   /** Where scripts/fetch-stills.ts put the exercise stills; absent means none are served. */
   stillsDir?: string
+  /** In-app sign-up is open below this many accounts; absent means closed. */
+  signupAccountLimit?: number | undefined
   /** WHOOP settings and transport; absent or null config means WHOOP routes answer 503. */
   whoop?: WhoopOptions
+  /** Each account's share of the server's time; given only by tests. */
+  accountTime?: ReturnType<typeof createAccountTime>
 }
 
 /** The one ID segment of `/v1/<collection>/<id>[/<action>]`, or null when the path differs. */
@@ -64,6 +72,17 @@ function pageNumber(params: URLSearchParams, name: string, fallback: number): nu
   return Number(values[0])
 }
 
+function clientOf(req: IncomingMessage): string {
+  return clientKey(req.socket.remoteAddress, req.headers['x-forwarded-for'])
+}
+
+/** Requests one visitor may have open at once. The phone app needs a few, plus exercise stills. */
+export const MAX_OPEN_REQUESTS = 32
+/** Beyond this many connections new ones are dropped, whoever they are from. */
+const MAX_CONNECTIONS = 2048
+
+const jsonBytes = (body: unknown) => Buffer.from(JSON.stringify(body))
+
 async function sendStill(res: http.ServerResponse, file: string | null): Promise<void> {
   let body: Buffer
   try {
@@ -84,16 +103,28 @@ export function createApp({
   passkeys: config,
   stillsDir,
   whoop: whoopOptions,
+  signupAccountLimit,
+  accountTime: timed = createAccountTime(),
 }: AppOptions): http.Server {
   const historyId = randomUUID()
-  const auth = createAuth(db)
+  const auth = createAuth(db, Date.now, { signupAccountLimit })
   const tokens = createTokens(db)
   const review = createAgentReview(db)
-  const friends = createFriends(db)
+  const cardBuilder = createCardBuilder(db, timed.charge)
+  const friends = createFriends(db, Date.now, cardBuilder.build)
   const passkeys = config && createPasskeys(db, auth, config)
   const whoop = createWhoop(db, whoopOptions ?? { config: null })
-  const spec = openApi(Boolean(passkeys))
+  // Built once: every reader shares these bytes, however many ask at the same time.
+  const spec = jsonBytes(openApi(Boolean(passkeys)))
+  const catalogue = jsonBytes({ exercises: CATALOGUE })
   const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
+  /** The actor of a request that may take long, once it is the account's turn: checked again after. */
+  async function actorInTurn(req: IncomingMessage, action?: string) {
+    await timed.turn(actorFor(req, action).userId)
+    // The client gave up while it waited: nothing is done for an answer nobody reads.
+    if (req.socket.destroyed) throw new HttpError(429, 'too_many_requests')
+    return actorFor(req, action)
+  }
   function actorFor(req: IncomingMessage, action?: string) {
     const bearer = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? null
     const actor = auth.authenticate(bearer)
@@ -104,7 +135,9 @@ export function createApp({
   async function route(req: IncomingMessage, res: http.ServerResponse) {
     const target = req.url ?? '/'
     if (!target.startsWith('/') || target.startsWith('//')) throw new HttpError(400, 'invalid_url')
-    const { pathname, searchParams } = new URL(target, 'http://localhost')
+    const parsed = URL.parse(target, 'http://localhost')
+    if (parsed === null) throw new HttpError(400, 'invalid_url')
+    const { pathname, searchParams } = parsed
     const path = `${req.method} ${pathname}`
     switch (path) {
       case 'GET /health':
@@ -115,41 +148,43 @@ export function createApp({
         }
         return sendJson(res, 200, { ok: true, version, db: 'ok', unit: DEFAULT_UNIT })
       case 'GET /openapi.json':
-        return sendJson(res, 200, spec)
+        return sendJsonBytes(res, spec)
       case 'GET /v1/catalogue':
         actorFor(req, 'training:read')
-        return sendJson(res, 200, { exercises: CATALOGUE })
+        return sendJsonBytes(res, catalogue)
       case 'POST /v1/auth/login': {
         const body = loginBody.parse(await readJson(req))
-        return sendJson(res, 200, await auth.login(body, req.socket.remoteAddress ?? 'local'))
+        return sendJson(res, 200, await auth.login(body, clientOf(req)))
       }
       case 'POST /v1/auth/setup': {
         const body = setupBody.parse(await readJson(req))
-        return sendJson(res, 200, await auth.setUp(body, req.socket.remoteAddress ?? 'local'))
+        return sendJson(res, 200, await auth.setUp(body, clientOf(req)))
+      }
+      case 'POST /v1/auth/signup': {
+        const body = signupBody.parse(await readJson(req))
+        return sendJson(res, 200, await auth.signUp(body, clientOf(req)))
       }
       case 'POST /v1/auth/logout':
         auth.logout(actorFor(req, 'session:manage'))
         res.writeHead(204).end()
         return
       case 'GET /v1/sync/pull': {
-        const actor = actorFor(req)
+        const actor = await actorInTurn(req)
         if ([...searchParams.keys()].some((k) => k !== 'cursor' && k !== 'limit'))
           throw new HttpError(400, 'invalid_cursor_or_limit')
-        const page = pullChanges(
-          db,
-          actor,
-          pageNumber(searchParams, 'cursor', 0),
-          pageNumber(searchParams, 'limit', defaultPage),
+        const cursor = pageNumber(searchParams, 'cursor', 0)
+        const limit = pageNumber(searchParams, 'limit', defaultPage)
+        const page = timed(actor.userId, () =>
+          jsonBytes({ historyId, ...pullChanges(db, actor, cursor, limit) }),
         )
-        return sendJson(res, 200, { historyId, ...page })
+        return sendJsonBytes(res, page)
       }
       case 'POST /v1/sync/push': {
         actorFor(req)
         const { mutations } = pushBody.parse(await readJson(req))
-        return sendJson(res, 200, {
-          historyId,
-          receipts: pushMutations(db, actorFor(req), mutations),
-        })
+        const actor = await actorInTurn(req)
+        const receipts = timed(actor.userId, () => pushMutations(db, actor, mutations))
+        return sendJson(res, 200, { historyId, receipts })
       }
     }
     if (req.method === 'POST' && pathname.startsWith('/v1/mutations/')) {
@@ -157,7 +192,8 @@ export function createApp({
       if (!knownMutations.has(name)) throw new HttpError(404, 'not_found')
       actorFor(req)
       const body = mutationBody.parse(await readJson(req))
-      const [receipt] = pushMutations(db, actorFor(req), [{ ...body, name }])
+      const actor = await actorInTurn(req)
+      const [receipt] = timed(actor.userId, () => pushMutations(db, actor, [{ ...body, name }]))
       return sendJson(res, 200, receipt)
     }
     if (req.method === 'GET' && pathname.startsWith('/v1/exercise-images/')) {
@@ -191,20 +227,37 @@ export function createApp({
       case 'GET /v1/sessions':
         return sendJson(res, 200, { sessions: auth.listSessions(actorFor(req, 'session:manage')) })
       case 'GET /v1/agent-mutations': {
-        const actor = actorFor(req, 'agents:review')
+        const actor = await actorInTurn(req, 'agents:review')
         const limit = pageLimit(searchParams, 50, auditPageLimit)
-        return sendJson(res, 200, { mutations: review.list(actor, limit) })
+        const listed = timed(actor.userId, () =>
+          jsonBytes({ mutations: review.list(actor, limit) }),
+        )
+        return sendJsonBytes(res, listed)
       }
-      case 'POST /v1/friends/codes':
-        return sendJson(res, 201, friends.createCode(actorFor(req, 'friends:manage')))
+      case 'POST /v1/friends/codes': {
+        const actor = actorFor(req, 'friends:manage')
+        return sendJson(
+          res,
+          201,
+          timed(actor.userId, () => friends.createCode(actor)),
+        )
+      }
       case 'POST /v1/friends/accept': {
         actorFor(req, 'friends:manage')
         const { code } = acceptFriendBody.parse(await readJson(req))
-        return sendJson(res, 200, friends.accept(actorFor(req, 'friends:manage'), code))
+        const actor = actorFor(req, 'friends:manage')
+        return sendJson(
+          res,
+          200,
+          timed(actor.userId, () => friends.accept(actor, code)),
+        )
       }
       case 'GET /v1/friends/cards': {
         const actor = actorFor(req, 'friends:manage')
-        return sendJson(res, 200, { friends: friends.cards(actor), own: friends.ownCard(actor) })
+        timed(actor.userId, () => {}) // refused here, before any building, while over its share
+        const [cards, own] = await Promise.all([friends.cards(actor), friends.ownCard(actor)])
+        actorFor(req, 'friends:manage') // still signed in after the wait
+        return sendJson(res, 200, { friends: cards, own })
       }
       case 'GET /v1/audit': {
         const actor = actorFor(req, 'audit:read')
@@ -266,10 +319,14 @@ export function createApp({
       return
     }
     if (req.method === 'POST' && pathname.startsWith('/v1/agent-mutations/')) {
-      const actor = actorFor(req, 'agents:review')
+      const actor = await actorInTurn(req, 'agents:review')
       const id = pathId(pathname, 'agent-mutations', '/revert')
       if (id === null) throw new HttpError(404, 'not_found')
-      return sendJson(res, 200, review.revert(actor, id))
+      return sendJson(
+        res,
+        200,
+        timed(actor.userId, () => review.revert(actor, id)),
+      )
     }
     if (passkeys) {
       switch (path) {
@@ -299,8 +356,24 @@ export function createApp({
     throw new HttpError(404, 'not_found')
   }
 
-  return http.createServer((req, res) => {
+  const open = new Map<string, number>()
+  /** Counts a request against its visitor until its connection is done with it. */
+  function admit(req: IncomingMessage, res: http.ServerResponse): boolean {
+    const client = clientOf(req)
+    const count = open.get(client) ?? 0
+    if (count >= MAX_OPEN_REQUESTS) return false
+    open.set(client, count + 1)
+    res.once('close', () => {
+      const left = (open.get(client) ?? 1) - 1
+      if (left > 0) open.set(client, left)
+      else open.delete(client)
+    })
+    return true
+  }
+
+  const server = http.createServer({ connectionsCheckingInterval: 5_000 }, (req, res) => {
     res.setHeader('cache-control', 'no-store')
+    if (!admit(req, res)) return sendJson(res, 429, { error: 'too_many_requests' })
     void route(req, res).catch((error: unknown) => {
       if (error instanceof HttpError) {
         const body =
@@ -314,4 +387,12 @@ export function createApp({
       return sendJson(res, 500, { error: 'internal_error' })
     })
   })
+  // A client that sends or reads too slowly is cut off, so it cannot hold memory for nothing. The
+  // idle time leaves room for a WHOOP request, which makes several calls of up to 10 seconds.
+  server.maxConnections = MAX_CONNECTIONS
+  server.headersTimeout = 15_000
+  server.requestTimeout = 30_000
+  server.setTimeout(120_000)
+  server.on('close', () => cardBuilder.close())
+  return server
 }

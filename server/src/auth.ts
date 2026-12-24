@@ -32,6 +32,8 @@ const RENEW_BELOW_MS = 15 * 24 * 60 * 60 * 1000
 const TOUCH_MS = 60_000
 const LOGIN_WINDOW_MS = 60_000
 const LOGIN_ATTEMPTS = 5
+/** Across every login, so one client cannot fill the limiter and shut everyone else out. */
+const CLIENT_ATTEMPTS = 20
 const MAX_LOGIN_KEYS = 1024
 const MAX_PASSWORD_JOBS = 2
 const MIN_PASSWORD_CODE_POINTS = 15
@@ -141,6 +143,11 @@ interface LoginInput {
   device: string
 }
 
+interface SignUpInput extends ProvisionInput {
+  unit: Unit
+  device: string
+}
+
 interface SetUpInput extends LoginInput {
   code: string
 }
@@ -224,11 +231,37 @@ export function removeUnusedSetupCodes(db: DatabaseSync): number {
   return Number(db.prepare('DELETE FROM setup_codes WHERE used_at IS NULL').run().changes)
 }
 
-export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
+const MAX_SIGNUP_ACCOUNTS = 1000
+
+/**
+ * How many accounts the server may hold before in-app sign-up closes, from
+ * `SIGNUP_MAX_ACCOUNTS`. Unset or empty means sign-up is off. Anything else that is not a whole
+ * number stops startup, so a typo never opens the server wider than meant.
+ */
+export function signupLimitFrom(env: NodeJS.ProcessEnv): number | undefined {
+  const value = env.SIGNUP_MAX_ACCOUNTS
+  if (value === undefined || value === '') return undefined
+  if (!/^\d{1,4}$/.test(value) || Number(value) > MAX_SIGNUP_ACCOUNTS) {
+    throw new Error(`SIGNUP_MAX_ACCOUNTS must be a whole number from 0 to ${MAX_SIGNUP_ACCOUNTS}`)
+  }
+  return Number(value)
+}
+
+export interface AuthOptions {
+  /** Sign-up is open while the server holds fewer accounts than this; absent means closed. */
+  signupAccountLimit?: number | undefined
+}
+
+export function createAuth(
+  db: DatabaseSync,
+  now: () => number = Date.now,
+  { signupAccountLimit = 0 }: AuthOptions = {},
+) {
   const insertUser = db.prepare(`
     INSERT INTO users (id, login, display_name, unit, created_at)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT(login) DO NOTHING
   `)
+  const countUsers = db.prepare('SELECT count(*) AS n FROM users')
   const insertCredential = db.prepare(
     'INSERT INTO credentials (user_id, password_hash) VALUES (?, ?)',
   )
@@ -284,6 +317,7 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
   `)
 
   const loginAttempts = new Map<string, number>()
+  const clientAttempts = new Map<string, number>()
   let windowEndsAt = -Infinity
   let activePasswordJobs = 0
 
@@ -294,15 +328,23 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
     const timestamp = now()
     if (timestamp >= windowEndsAt) {
       loginAttempts.clear()
+      clientAttempts.clear()
       windowEndsAt = timestamp + LOGIN_WINDOW_MS
     }
-    // The transport supplies its network peer, not a client-controlled forwarding header.
-    const key = `${clientKey.length <= 128 ? clientKey : ''}:${login}`
+    // The transport works out who the client is (client-key.ts), never from what a client claims.
+    const client = clientKey.length <= 128 ? clientKey : ''
+    const clientCount = clientAttempts.get(client) ?? 0
+    const key = `${client}:${login}`
     const count = loginAttempts.get(key)
-    if (count === LOGIN_ATTEMPTS || (count === undefined && loginAttempts.size >= MAX_LOGIN_KEYS)) {
+    if (
+      count === LOGIN_ATTEMPTS ||
+      clientCount >= CLIENT_ATTEMPTS ||
+      (count === undefined && loginAttempts.size >= MAX_LOGIN_KEYS)
+    ) {
       throw new HttpError(429, 'too_many_attempts')
     }
     loginAttempts.set(key, (count ?? 0) + 1)
+    clientAttempts.set(client, clientCount + 1)
     activePasswordJobs++
   }
 
@@ -362,6 +404,54 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
       insertCredential.run(userId, passwordHash)
       return { userId }
     })
+  }
+
+  /** Every account counts, disabled and not yet set up ones too. */
+  function requireSignupOpen(): void {
+    if (Number(countUsers.get()?.n) >= signupAccountLimit) {
+      throw new HttpError(403, 'signup_closed')
+    }
+  }
+
+  /**
+   * A person makes their own account in the app and is signed in, while the operator has sign-up
+   * open. Whether it is open is answered before anything else, so a closed server says nothing
+   * about which logins exist. An open one has to say when a login is taken.
+   */
+  async function signUp(
+    { login, displayName, unit, password, device }: SignUpInput,
+    clientKey: string,
+  ): Promise<Session> {
+    requireSignupOpen()
+    const account = accountDetails(login, displayName, unit)
+    const sessionDevice = label(device, 128)
+    if (!isPasswordInput(password) || [...password].length < MIN_PASSWORD_CODE_POINTS) {
+      throw new HttpError(400, 'invalid_input')
+    }
+    reserveLogin(account.name, clientKey)
+    try {
+      const passwordHash = await hashPassword(password)
+      const timestamp = now()
+      const at = iso(timestamp)
+      const userId = uuidv7(timestamp, randomBytes(10))
+      return transaction(db, () => {
+        // Again, once the hash is done: another sign-up may have taken the last place.
+        requireSignupOpen()
+        const { changes } = insertUser.run(
+          userId,
+          account.name,
+          account.displayName,
+          account.unit,
+          at,
+        )
+        if (changes === 0) throw new HttpError(409, 'login_taken')
+        insertCredential.run(userId, passwordHash)
+        recordAudit(db, at, userId, 'account.signup')
+        return issueSession(userId, sessionDevice)
+      })
+    } finally {
+      activePasswordJobs--
+    }
   }
 
   /**
@@ -558,6 +648,7 @@ export function createAuth(db: DatabaseSync, now: () => number = Date.now) {
 
   return {
     provision,
+    signUp,
     invite,
     setUp,
     login,

@@ -68,7 +68,8 @@ async function request<T>(
   try {
     const res = await fetch(url, init)
     if (res.status === 401) return { kind: 'unauthorized' }
-    if (res.status >= 400 && res.status < 500)
+    // 507 is read like a refusal: only its exact code tells a full account from a broken server.
+    if ((res.status >= 400 && res.status < 500) || res.status === 507)
       return { kind: 'failed', status: res.status, error: await readError(res) }
     if (res.status < 200 || res.status >= 300) return { kind: 'unavailable' }
     const parsed = schema.safeParse(await res.json())
@@ -112,6 +113,7 @@ export function createHttpTransport(opts: {
       if (res.kind === 'failed') {
         const { status } = res
         const code = res.error?.error
+        if (status === 507 && code === 'storage_full') return { kind: 'full' }
         return code !== undefined && MUTATION_ERRORS[status]?.includes(code)
           ? { kind: 'rejected', status, code }
           : { kind: 'unavailable' }
@@ -178,6 +180,24 @@ export async function login(opts: {
 }): Promise<Session> {
   const { login, password, device } = opts
   return requestSession(opts, '/v1/auth/login', { login, password, device })
+}
+
+/**
+ * Makes an account and signs in (`POST /v1/auth/signup`). Throws `LoginError` like `login`: 403
+ * while sign-up is closed, 409 for a login already in use, 400 for details the server does not
+ * accept, 429 for too many tries.
+ */
+export async function signUp(opts: {
+  baseUrl: string
+  fetch: FetchLike
+  login: string
+  displayName: string
+  unit: 'kg' | 'lb'
+  password: string
+  device: string
+}): Promise<Session> {
+  const { login, displayName, unit, password, device } = opts
+  return requestSession(opts, '/v1/auth/signup', { login, displayName, unit, password, device })
 }
 
 /**

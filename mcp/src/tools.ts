@@ -80,6 +80,17 @@ const UNAUTHORIZED = {
   error: 'unauthorized',
   message: 'mvpGym rejected the token: it was revoked or expired, or the account is disabled.',
 }
+const BUSY = {
+  error: 'too_many_requests',
+  message: 'The mvpGym server is busy. Wait a minute before trying again.',
+}
+/** What a refusal the agent cannot fix by changing its arguments means. */
+const REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  too_many_requests: BUSY.message,
+  storage_full:
+    'Nothing was written: the account has no storage left on the server. The operator must raise ' +
+    'its limit; retrying will not help.',
+}
 const UNAVAILABLE = { error: 'unavailable', message: 'The mvpGym server could not be reached.' }
 
 const json = (data: unknown): CallToolResult => ({
@@ -317,8 +328,13 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
   const log = options.log ?? (() => {})
   const auth = { authorization: `Bearer ${options.token}` }
 
-  const timedFetch: FetchLike = (url, init) =>
-    rawFetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+  /** The last sync request was answered 429. */
+  let busy = false
+  const timedFetch: FetchLike = async (url, init) => {
+    const res = await rawFetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+    busy = res.status === 429
+    return res
+  }
 
   async function getMe(): Promise<{ userId: string; scopes: string[] }> {
     let res: Response
@@ -331,6 +347,7 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
       throw new ToolError(UNAVAILABLE)
     }
     if (res.status === 401) throw new ToolError(UNAUTHORIZED)
+    if (res.status === 429) throw new ToolError(BUSY)
     if (res.status !== 200) throw new ToolError({ ...UNAVAILABLE, status: res.status })
     const me = z
       .looseObject({ userId: z.string(), scopes: z.array(z.string()) })
@@ -364,9 +381,10 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
 
   /** Pulls what changed since the last read, so every read sees the server's current rows. */
   async function freshView(): Promise<RowReader> {
+    busy = false
     const report = await engine.sync()
     if (report.outcome === 'unauthorized') throw new ToolError(UNAUTHORIZED)
-    if (report.outcome !== 'synced') throw new ToolError(UNAVAILABLE)
+    if (report.outcome !== 'synced') throw new ToolError(busy ? BUSY : UNAVAILABLE)
     return engine.view()
   }
 
@@ -459,6 +477,8 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
     if (res.status !== 200) {
       const error = typeof body?.error === 'string' ? body.error : `http_${res.status}`
       const detail: Record<string, unknown> = { ...body, error, status: res.status, mutationId }
+      const words = REFUSAL_WORDS[error]
+      if (words !== undefined) detail.message = words
       if (error === 'invalid_input' || error === 'invalid_json') {
         const local = mutation.args.safeParse(mutationArgs)
         if (!local.success) detail.issues = z.prettifyError(local.error)

@@ -14,8 +14,9 @@ import {
 } from '@mvpgym/core'
 import { type Actor, can, mutationActions, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
-import { highSeq, refreshFriendCardAfter } from './friends.ts'
+import { highSeq, staleFriendCardAfter } from './friends.ts'
 import { HttpError } from './http.ts'
+import { changesSince, chargeStorage } from './storage-budget.ts'
 import { sqliteBackend } from './training-store.ts'
 import { maxPage, pushBody } from './wire.ts'
 
@@ -64,14 +65,68 @@ function capturing(backend: RowBackend, effects: () => Map<string, Effect> | nul
   }
 }
 
-export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown): Receipt[] {
+/**
+ * Rows one push may change. Deleting a workout or a routine changes every row in it, and nobody
+ * else is served meanwhile. The largest real push, 100 whole workouts deleted, is about 3,000.
+ * The phone answers a 413 by sending the batch in halves.
+ */
+export const MAX_PUSH_CHANGES = 5_000
+/**
+ * Rows one push may look through. Some mutations check a whole table, such as a new supplement
+ * whose name must be free. Real tables hold at most a few hundred such rows. One mutation is
+ * always allowed its own scan.
+ */
+export const MAX_PUSH_SCAN = 500_000
+
+/**
+ * Reports the size of every row written, for the account's storage budget, and stops a push that
+ * changes or scans too many rows.
+ */
+function measuring(backend: RowBackend, wrote: (bytes: number) => void): RowBackend {
+  let changes = 0
+  let scanned = 0
+  const measure = (row: unknown) => wrote(Buffer.byteLength(JSON.stringify(row)))
+  return {
+    ...backend,
+    insert(table, row) {
+      measure(row)
+      backend.insert(table, row)
+    },
+    write(table, row) {
+      measure(row)
+      backend.write(table, row)
+    },
+    list(table) {
+      if (scanned > MAX_PUSH_SCAN) throw new HttpError(413, 'payload_too_large')
+      const rows = backend.list(table)
+      scanned += rows.length
+      return rows
+    },
+    recordChange(table, id, op) {
+      if (++changes > MAX_PUSH_CHANGES) throw new HttpError(413, 'payload_too_large')
+      backend.recordChange(table, id, op)
+    },
+  }
+}
+
+export function pushMutations(
+  db: DatabaseSync,
+  actor: Actor,
+  incoming: unknown,
+  storageBudget?: number,
+): Receipt[] {
   const { mutations } = pushBody.parse({ mutations: incoming })
-  return transaction(db, () => {
+  let committed = () => {}
+  const applied = transaction(db, () => {
+    let bytes = 0
+    let saved = 0
     const now = new Date().toISOString()
     const tokenId = actor.kind === 'token' ? actor.tokenId : null
     // Agent writes keep before-values; the owner's own writes need none.
     let effects: Map<string, Effect> | null = null
-    const backend = sqliteBackend(db, actor.userId)
+    const backend = measuring(sqliteBackend(db, actor.userId, { keepLists: true }), (written) => {
+      bytes += written
+    })
     const store = createTrainingTx(tokenId ? capturing(backend, () => effects) : backend, now)
     const lookup = db.prepare(
       'SELECT name,args,result,applied_seq FROM mutations WHERE user_id=? AND id=?',
@@ -131,8 +186,12 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
         now,
         reason ?? null,
       )
+      // A mutation that changed nothing is still stored, with its reason.
+      saved++
+      bytes += Buffer.byteLength(argsJson) + Buffer.byteLength(reason ?? '')
       let ord = 0
-      for (const effect of effects?.values() ?? [])
+      for (const effect of effects?.values() ?? []) {
+        bytes += Buffer.byteLength(effect.before ?? '')
         saveEffect.run(
           actor.userId,
           id,
@@ -142,12 +201,20 @@ export function pushMutations(db: DatabaseSync, actor: Actor, incoming: unknown)
           effect.before,
           effect.deletedAt,
         )
+      }
       return { id, appliedSeq, result: result as { id: string | null } }
     })
     // F13: the friend card follows every write that touches workouts, sets or exercises.
-    refreshFriendCardAfter(db, actor.userId, startSeq, Date.parse(now))
+    staleFriendCardAfter(db, actor.userId, startSeq)
+    // A retry of writes already applied stores nothing, so it is answered even at the limit.
+    if (saved > 0) {
+      const changes = changesSince(db, actor.userId, startSeq)
+      committed = chargeStorage(db, actor.userId, bytes, saved + changes, storageBudget)
+    }
     return receipts
   })
+  committed()
+  return applied
 }
 
 const maxChangeBytes = 1024 * 1024

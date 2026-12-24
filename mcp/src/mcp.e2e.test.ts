@@ -387,6 +387,46 @@ describe('write tools', () => {
   })
 })
 
+describe('limits', () => {
+  it('says the server is busy or full, writes nothing, and never as an outage', async () => {
+    let refusal: { status: number; error: string } | null = null
+    const { client, tokenId } = await connect(TOKEN_SCOPES, {
+      fetch: async (url, init) =>
+        refusal === null
+          ? fetch(url, init)
+          : Response.json({ error: refusal.error }, { status: refusal.status }),
+    })
+    const write = () =>
+      client.callTool({
+        name: 'createRoutine',
+        arguments: { id: newId(), name: 'Agent', note: null },
+      })
+    refusal = { status: 429, error: 'too_many_requests' }
+    expect(payload(await write())).toMatchObject({
+      error: 'too_many_requests',
+      message: expect.stringContaining('busy'),
+      mutationId: expect.any(String),
+    })
+    const readTool = (await client.listTools()).tools.find(
+      ({ annotations, inputSchema, name }) =>
+        annotations?.readOnlyHint === true &&
+        name !== 'new_ids' &&
+        (inputSchema.required ?? []).length === 0,
+    )
+    const busyRead = await client.callTool({ name: String(readTool?.name), arguments: {} })
+    expect(payload(busyRead)).toMatchObject({ error: 'too_many_requests' })
+    refusal = { status: 507, error: 'storage_full' }
+    expect(payload(await write())).toMatchObject({
+      error: 'storage_full',
+      status: 507,
+      message: expect.stringContaining('Nothing was written'),
+    })
+    refusal = null
+    expect((await write()).isError).toBeFalsy()
+    expect((await call('DELETE', `/v1/tokens/${tokenId}`, owner)).status).toBe(204)
+  })
+})
+
 describe('read tools', () => {
   it('preview_next_session matches planSession for the same view', async () => {
     const routineId = newId()

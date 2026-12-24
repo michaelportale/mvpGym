@@ -13,6 +13,8 @@ const status = (over: Partial<SyncStatus>): SyncStatus => ({
   lastAttemptAt: null,
   historyId: null,
   historyResetAt: null,
+  storageFull: false,
+  busy: false,
   ...over,
 })
 
@@ -36,4 +38,10 @@ describe('syncLabel', () => {
     )
     expect(syncLabel(status({ state: 'signed_out' }), NOW)).toBe('signed out · never synced')
   })
+})
+
+it('names a full server account beside what waits', () => {
+  expect(
+    syncLabel(status({ storageFull: true, pending: 2, lastSyncedAt: '2026-12-03T11:55:00Z' }), NOW),
+  ).toBe('server storage full · 2 pending · synced 5m ago')
 })

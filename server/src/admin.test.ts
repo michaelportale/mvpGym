@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
-import { listUsers, revokeAllTokens, setDisabled } from './admin.ts'
+import { listStorage, listUsers, revokeAllTokens, setDisabled, setStorageLimit } from './admin.ts'
 import { createAuth } from './auth.ts'
 import { migrate } from './db.ts'
 import { createTokens } from './tokens.ts'
@@ -93,4 +93,36 @@ it('lists accounts without secrets or display names', () => {
   })
   const text = JSON.stringify(users)
   expect(text).not.toMatch(/scrypt|First|Second/)
+})
+
+it('raises one account’s storage limit when the disk has room for every copy', () => {
+  const MB = 1024 * 1024
+  const plenty = 1024 * 1024 * MB
+  const limits = () => listStorage(db).map(({ login, limit }) => [login, limit / MB])
+  expect(setStorageLimit(db, 'first', 200, plenty)).toMatchObject({
+    before: 100 * MB,
+    limit: 200 * MB,
+  })
+  expect(limits()).toEqual([
+    ['first', 200],
+    ['second', 100],
+  ])
+  // What both accounts could still store (300 and 100 MB, less what they hold), in the database,
+  // 30 snapshots and 30 encrypted copies, plus 2 GB to spare.
+  const held = listStorage(db).reduce((total, { used }) => total + used, 0)
+  const needed = 61 * (400 * MB - held) + 2 * 1024 * MB
+  expect(() => setStorageLimit(db, 'first', 300, needed - 1)).toThrow(
+    expect.objectContaining({ code: 'not_enough_disk' }),
+  )
+  setStorageLimit(db, 'first', 300, needed)
+  for (const bad of [0, -1, 1.5, 501, Number.NaN])
+    expect(() => setStorageLimit(db, 'first', bad, plenty)).toThrow(
+      expect.objectContaining({ code: 'invalid_limit' }),
+    )
+  expect(() => setStorageLimit(db, 'nobody', 200, plenty)).toThrow(
+    expect.objectContaining({ code: 'unknown_login' }),
+  )
+  // Lowering needs no disk, and null returns to the default.
+  expect(setStorageLimit(db, 'first', 1, 0).limit).toBe(MB)
+  expect(setStorageLimit(db, 'first', null, plenty).limit).toBe(100 * MB)
 })

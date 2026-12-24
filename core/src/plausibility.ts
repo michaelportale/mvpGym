@@ -51,9 +51,10 @@ function recentBestKg(
   recentWorkouts: number,
   counts: SetFilter,
 ): number | null {
-  const bests: { workout: Workout; best: number }[] = []
+  const bests: number[] = []
+  // `workouts` is newest first, so the older ones need no look once enough have a load.
   for (const workout of workouts) {
-    if (!isFinished(workout)) continue
+    if (bests.length === recentWorkouts) break
     let best: number | null = null
     for (const set of workout.sets) {
       if (set.exerciseId !== exerciseId || set.kind !== 'working' || !isDone(set)) continue
@@ -61,11 +62,9 @@ function recentBestKg(
       const kg = loadKg(set.load)
       if (kg !== null && (best === null || kg > best)) best = kg
     }
-    if (best !== null) bests.push({ workout, best })
+    if (best !== null) bests.push(best)
   }
-  if (bests.length === 0) return null
-  bests.sort((a, b) => compareWorkouts(b.workout, a.workout))
-  return Math.max(...bests.slice(0, recentWorkouts).map((entry) => entry.best))
+  return bests.length === 0 ? null : Math.max(...bests)
 }
 
 export function checkSet(
@@ -77,6 +76,8 @@ export function checkSet(
     exercise: PlausibilityExercise | undefined
     /** `any`: with nothing comparable, judge on the exercise's whole history. */
     baseline?: 'comparable' | 'any'
+    /** The workouts are all finished and newest first already: for many checks on one history. */
+    newestFirst?: boolean
   },
   register: Register = REGISTER,
 ): PlausibilityFlag[] {
@@ -86,14 +87,16 @@ export function checkSet(
   const mixupTolerance = value('mixupTolerancePercent') / 100
   const repsJumpRatio = value('repsJumpRatio')
   const flags: PlausibilityFlag[] = []
-  const best =
-    entry.load === null
-      ? null
-      : (baselines(entry, context.exercise, context.baseline === 'any')
-          .map((counts) =>
-            recentBestKg(entry.exerciseId, context.workouts, value('recentWorkouts'), counts),
-          )
-          .find((kg) => kg !== null) ?? null)
+  let best: number | null = null
+  if (entry.load !== null) {
+    const history = context.newestFirst
+      ? context.workouts
+      : context.workouts.filter(isFinished).sort((a, b) => compareWorkouts(b, a))
+    for (const counts of baselines(entry, context.exercise, context.baseline === 'any')) {
+      best = recentBestKg(entry.exerciseId, history, value('recentWorkouts'), counts)
+      if (best !== null) break
+    }
+  }
   if (entry.load !== null && best !== null && best > 0) {
     const asEntered = toKg(entry.load.value, entry.load.unit)
     const swapped = toKg(entry.load.value, entry.load.unit === 'kg' ? 'lb' : 'kg')

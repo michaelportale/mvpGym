@@ -19,8 +19,9 @@ import { type TrainingTable, type TrainingTx, trainingMutations } from './traini
 export type PushResult =
   | { kind: 'ok'; historyId: string; receipts: { id: string; appliedSeq: number }[] }
   | { kind: 'rejected'; status: number; code: string } // 400, 404, 409, 413, 422
+  | { kind: 'full' } // 507 storage_full: the account has no room, and nothing was written
   | { kind: 'unauthorized' } // 401
-  | { kind: 'unavailable' } // network, 5xx and any other status
+  | { kind: 'unavailable' } // network, other 5xx and any other status
 
 export type PullResult =
   | { kind: 'ok'; historyId: string; cursor: number; hasMore: boolean; changes: Change[] }
@@ -37,8 +38,13 @@ export interface SyncTransport {
 }
 
 export interface SyncReport {
-  /** 'unbound': the binding was missing or changed during sync. */
-  outcome: 'synced' | 'offline' | 'unauthorized' | 'unbound'
+  /**
+   * 'full': everything was pulled, but queued writes stay on this device because the server has
+   * no room for them. 'unbound': the binding was missing or changed during sync.
+   */
+  outcome: 'synced' | 'full' | 'offline' | 'unauthorized' | 'unbound'
+  /** Set when the server refused a push for lack of room, whatever became of the pull after it. */
+  storageFull?: true
   pushed: number
   pulled: number
   quarantined: string[]
@@ -72,8 +78,11 @@ export interface SyncEngine {
    * Each bind invalidates in-flight syncs; bind again after replacing a credential.
    */
   bindUser(userId: string): 'ok' | 'mismatch'
-  /** Concurrent calls on the same binding share the in-flight sync. */
-  sync(): Promise<SyncReport>
+  /**
+   * Concurrent calls on the same binding share the in-flight sync. `push: false` only pulls: for
+   * an account known to be full, where pushing again would only be refused again.
+   */
+  sync(options?: { push?: boolean }): Promise<SyncReport>
 }
 
 type Outcome = SyncReport['outcome']
@@ -144,7 +153,7 @@ export function createSyncEngine(deps: {
     invalidate()
   }
 
-  async function runSync(): Promise<SyncReport> {
+  async function runSync(mayPush: boolean): Promise<SyncReport> {
     const report: SyncReport = {
       outcome: 'synced',
       pushed: 0,
@@ -197,6 +206,8 @@ export function createSyncEngine(deps: {
           const mid = Math.floor(batch.length / 2)
           return (await push(batch.slice(0, mid), poison)) ?? (await push(batch.slice(mid), poison))
         }
+        case 'full':
+          return 'full'
         case 'unauthorized':
           return 'unauthorized'
         case 'unavailable':
@@ -277,9 +288,11 @@ export function createSyncEngine(deps: {
     let resets = 0
     let requeued = false
     for (;;) {
-      const pushStop = await pushQueued()
+      // Once refused for lack of room, nothing more is pushed in this sync, but it still pulls.
+      const pushStop = mayPush && !report.storageFull ? await pushQueued() : null
       if (!active() || pushStop === 'unbound') return finish('unbound')
       if (pushStop === 'unauthorized') return finish(pushStop)
+      if (pushStop === 'full') report.storageFull = true
       if (pushStop === 'offline') {
         report.outcome = 'offline'
         break
@@ -353,6 +366,9 @@ export function createSyncEngine(deps: {
     // Failed replays left no writes in the overlay, so quarantining them does not change it: the
     // sweep's view becomes the cache instead of being rebuilt on the next read.
     cache = { overlay: built.overlay, reader: built.view }
+    // Writes held back for lack of room are not synced, however complete the pull.
+    const held = storage.pending().some((m) => m.state === 'queued')
+    if (report.storageFull || (!mayPush && held)) return finish('full')
     // After a brake trip, entries the sweep did not quarantine are still unpushed: say so.
     const done = finish()
     return done.blocked.length > 0 ? { ...done, outcome: 'offline' } : done
@@ -423,9 +439,9 @@ export function createSyncEngine(deps: {
       bound = { owner: userId, transport: transport.bindSession?.() ?? transport }
       return 'ok'
     },
-    sync() {
+    sync(options) {
       if (!inFlight) {
-        const run = runSync().finally(() => {
+        const run = runSync(options?.push ?? true).finally(() => {
           if (inFlight === run) inFlight = null
         })
         inFlight = run

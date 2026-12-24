@@ -637,6 +637,29 @@ describe('WHOOP routes', () => {
     })
   })
 
+  it('an account created by sign-up gets no WHOOP while the list names someone else', async () => {
+    await restart({ ...CONFIG, allowedLogins: new Set(['alice']) })
+    const auth = createAuth(db, Date.now, { signupAccountLimit: 100 })
+    const { token } = await auth.signUp(
+      {
+        login: 'newcomer',
+        displayName: 'Newcomer',
+        unit: 'kg',
+        password: 'a long synthetic password',
+        device: 'Phone',
+      },
+      'client',
+    )
+    expect((await call('GET', '/v1/whoop/status', token)).body).toMatchObject({ allowed: false })
+    for (const [method, path, body] of [
+      ['POST', '/v1/whoop/connect', undefined],
+      ['POST', '/v1/whoop/complete', { code: 'good-code', state: 'x'.repeat(43) }],
+      ['GET', DAYS, undefined],
+    ] as const)
+      expect((await call(method, path, token, body)).status, path).toBe(403)
+    expect(whoop.state.calls).toEqual([])
+  })
+
   it('reports tokens kept after an account leaves the allowlist, and lets it disconnect', async () => {
     await connect()
     await restart({ ...CONFIG, allowedLogins: new Set(['bob']) })

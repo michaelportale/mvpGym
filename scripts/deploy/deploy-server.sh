@@ -33,7 +33,7 @@ say "deploying $(git log -1 --format='%h %s' "$SHA")"
 STAGE=$(mktemp -d)
 trap 'rm -rf -- "$STAGE"' EXIT
 git archive "$SHA" core server mcp package.json package-lock.json scripts/backup.ts \
-  scripts/restore-check.ts scripts/deploy/run-server.sh scripts/deploy/nightly-backup.sh | tar -x -C "$STAGE"
+  scripts/restore-check.ts scripts/gym-admin.ts scripts/deploy/run-server.sh scripts/deploy/nightly-backup.sh | tar -x -C "$STAGE"
 (cd "$STAGE" && npm ci --omit=dev --silent --no-audit --no-fund)
 
 # 2. Copy it to the host. A release folder is never changed after it is copied.

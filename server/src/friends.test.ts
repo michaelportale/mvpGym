@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createApp } from './app.ts'
 import { type Actor, can, createAuth, TOKEN_SCOPES } from './auth.ts'
 import { openDatabase } from './db.ts'
-import { createFriends, FRIEND_CODE_TTL_MS, refreshFriendCard } from './friends.ts'
+import { buildCardNow, createFriends, FRIEND_CODE_TTL_MS, refreshFriendCard } from './friends.ts'
 import { tokenHash } from './secrets.ts'
 
 const uid = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
@@ -192,7 +192,7 @@ describe('F13 friends', () => {
     expect((await call('DELETE', `/v1/friends/${id}`, alice)).status).toBe(404)
   })
 
-  it('code expires', () => {
+  it('code expires', async () => {
     let time = Date.parse('2026-12-01T12:00:00.000Z')
     const friends = createFriends(db, () => time)
     const actor: Actor = { kind: 'session', userId: aliceId, sessionHash: 'x' }
@@ -203,7 +203,7 @@ describe('F13 friends', () => {
     expect(() => friends.accept(other, code)).toThrow(
       expect.objectContaining({ status: 404, code: 'invalid_code' }),
     )
-    expect(friends.cards(other)).toEqual([])
+    expect(await friends.cards(other)).toEqual([])
   })
 
   it('code single use', async () => {
@@ -307,6 +307,77 @@ describe('F13 friends', () => {
       logged.mockRestore()
       db.exec('DROP TRIGGER card_insert_fails; DROP TRIGGER card_update_fails;')
     }
+  })
+
+  it('a write during a build leaves the card stale, and an ended friendship hides it', async () => {
+    await befriend(alice, bob)
+    await workout(alice, [{ load: 100 }])
+    const bobActor: Actor = { kind: 'session', userId: bobId, sessionHash: 'y' }
+    let during = async () => {}
+    const friends = createFriends(db, Date.now, async (userId, nowMs) => {
+      const built = buildCardNow(db, userId, nowMs)
+      await during()
+      return built
+    })
+    during = async () => {
+      await workout(alice, [{ load: 110 }], Date.now() - 2 * DAY)
+    }
+    const total = async () => (await friends.cards(bobActor)).map(({ card }) => card?.totalWorkouts)
+    expect(await total()).toEqual([1])
+    during = async () => {}
+    expect(await total()).toEqual([2])
+
+    await workout(alice, [{ load: 120 }], Date.now() - 3 * DAY)
+    during = async () => {
+      db.exec('DELETE FROM friendships')
+    }
+    expect(await friends.cards(bobActor)).toEqual([])
+  })
+
+  it('a card that cannot be built shows the last one, and is not tried on every read', async () => {
+    await befriend(alice, bob)
+    await workout(alice, [{ load: 100 }])
+    expect((await cardsOf(bob))[0]?.card?.totalWorkouts).toBe(1)
+    await workout(alice, [{ load: 110 }], Date.now() - 2 * DAY)
+    let builds = 0
+    let time = Date.now()
+    const friends = createFriends(
+      db,
+      () => time,
+      async () => {
+        builds++
+        throw new Error('synthetic')
+      },
+    )
+    const bobActor: Actor = { kind: 'session', userId: bobId, sessionHash: 'y' }
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (let n = 0; n < 3; n++)
+        expect((await friends.cards(bobActor))[0]?.card?.totalWorkouts).toBe(1)
+      expect(builds).toBe(1)
+      time += 61 * 60_000
+      await friends.cards(bobActor)
+      expect(builds).toBe(2)
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  it('a write during a failed build is not forgotten', async () => {
+    await befriend(alice, bob)
+    await workout(alice, [{ load: 100 }])
+    const bobActor: Actor = { kind: 'session', userId: bobId, sessionHash: 'y' }
+    const failing = createFriends(db, Date.now, async () => {
+      await workout(alice, [{ load: 110 }], Date.now() - 2 * DAY)
+      throw new Error('synthetic')
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await failing.cards(bobActor)
+    } finally {
+      logged.mockRestore()
+    }
+    expect((await cardsOf(bob))[0]?.card?.totalWorkouts).toBe(2)
   })
 
   it('card excludes warm-ups and unconfirmed implausible sets', async () => {

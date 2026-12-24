@@ -36,6 +36,26 @@ describe('OpenAPI', () => {
     }
   })
 
+  it('documents a JSON 429 on every operation, and 507 on every write that is billed', () => {
+    for (const passkeys of [true, false]) {
+      const { paths } = openApi(passkeys)
+      const error = { $ref: '#/components/schemas/Error' }
+      for (const [path, item] of Object.entries(paths))
+        for (const [method, { responses }] of Object.entries(item))
+          expect(responses[429]?.content?.[json]?.schema, `${method} ${path}`).toEqual(error)
+      const billed = Object.entries(paths)
+        .filter(([, item]) => item.post?.responses[507] !== undefined)
+        .map(([path]) => path)
+      expect(billed.sort()).toEqual(
+        [
+          '/v1/agent-mutations/{id}/revert',
+          '/v1/sync/push',
+          ...trainingMutations.map(({ name }) => `/v1/mutations/${name}`),
+        ].sort(),
+      )
+    }
+  })
+
   it('describes protected and public operations with unique operation IDs', () => {
     const doc = openApi(false)
     expect(doc.openapi).toMatch(/^3\.1\./)
@@ -294,6 +314,21 @@ describe('OpenAPI', () => {
     })
   })
 
+  it('documents sign-up as public, closed by default, with its own refusals', () => {
+    const operation = openApi(false).paths['/v1/auth/signup']?.post
+    expect(operation?.security).toEqual([])
+    const request = operation?.requestBody?.content[json].schema
+    expect([...(request?.required ?? [])].sort()).toEqual(
+      ['device', 'displayName', 'login', 'password', 'unit'].sort(),
+    )
+    expect(request?.properties?.password).toMatchObject({ minLength: 15, maxLength: 1024 })
+    for (const status of [400, 403, 409, 429])
+      expect(operation?.responses[status]?.content?.[json].schema, String(status)).toEqual({
+        $ref: '#/components/schemas/Error',
+      })
+    expect(operation?.description).toMatch(/403 signup_closed/)
+  })
+
   it('documents account setup as a public operation with the session and errors of login', () => {
     const doc = openApi(false)
     const operation = doc.paths['/v1/auth/setup']?.post
@@ -377,6 +412,7 @@ describe('OpenAPI', () => {
         '/v1/catalogue',
         '/v1/auth/login',
         '/v1/auth/setup',
+        '/v1/auth/signup',
         '/v1/auth/logout',
         '/v1/sync/push',
         '/v1/sync/pull',

@@ -9,7 +9,10 @@ const REFUSED: Readonly<Record<string, string>> = {
     'Not undone: you or another change edited this since the agent did, so undoing it would lose that work.',
   already_reverted: 'This change was already undone.',
   not_found: 'That is no longer on the server.',
-  rate_limited: 'Too many tries. Wait a minute and try again.',
+  too_many_requests: 'Not done: the server is busy. Wait a moment and try again.',
+  too_many_attempts: 'Not done: too many tries. Wait a while and try again.',
+  storage_full:
+    'Not done: server storage is full. Ask the server operator for more space, then try again.',
 }
 
 export function failureWords(result: Exclude<ApiResult, { kind: 'ok' }>): string {
