@@ -179,9 +179,15 @@ export function pushMutations(
     // F13: the friend card follows every write that touches workouts, sets or exercises.
     refreshFriendCardAfter(db, actor.userId, startSeq, Date.parse(now))
     // A retry of writes already applied stores nothing, so it is answered even at the limit.
-    const changes = highSeq(db, actor.userId) - startSeq
-    if (saved > 0)
+    if (saved > 0) {
+      // Counted, not subtracted: the sequence is shared, so a gap in it is other accounts' work.
+      const changes = Number(
+        db
+          .prepare('SELECT count(*) AS n FROM changes WHERE user_id = ? AND seq > ?')
+          .get(actor.userId, startSeq)?.n,
+      )
       committed = chargeStorage(db, actor.userId, bytes, saved + changes, storageBudget)
+    }
     return receipts
   })
   committed()

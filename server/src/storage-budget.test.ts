@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createAuth, type SessionActor } from './auth.ts'
 import { openDatabase } from './db.ts'
+import { chargeStorage } from './storage-budget.ts'
 import { pushMutations } from './sync.ts'
 
 const id = (n: number) => `019adc44-0000-7000-8000-${String(n).padStart(12, '0')}`
@@ -65,6 +66,74 @@ describe('the storage budget of an account', () => {
       for (let n = 0; n < 1_000; n++) push(first, nothing(n))
     }).toThrow(full)
     expect(Number(db.prepare('SELECT count(*) AS n FROM mutations').get()?.n)).toBeLessThan(500)
+  })
+
+  /** The bytes an account is billed for, added up here without the code under test. */
+  function billed(actor: SessionActor): number {
+    const sum = (sql: string) => Number(db.prepare(sql).get(actor.userId)?.n ?? 0)
+    return (
+      sum('SELECT sum(octet_length(body)) AS n FROM workouts WHERE owner_id = ?') +
+      sum('SELECT octet_length(body) AS n FROM settings WHERE owner_id = ?') +
+      sum('SELECT octet_length(body) AS n FROM plan WHERE owner_id = ?') +
+      sum('SELECT sum(octet_length(args)) AS n FROM mutations WHERE user_id = ?') +
+      512 * sum('SELECT count(*) AS n FROM mutations WHERE user_id = ?') +
+      512 * sum('SELECT count(*) AS n FROM changes WHERE user_id = ?')
+    )
+  }
+
+  it('bills settings, the plan and multibyte text once, to the byte', () => {
+    push(first, start(1, 'é'.repeat(1_000)))
+    push(first, { id: id(4000), name: 'deleteWorkout', args: { id: id(1) } })
+    const total = billed(first)
+    // Forget the running total, as a restart does.
+    const reopened = new Proxy(db, {
+      get: (target, key) => {
+        const value = Reflect.get(target, key)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    expect(() => chargeStorage(reopened, first.userId, 0, 0, total)).not.toThrow()
+    expect(() => chargeStorage(reopened, first.userId, 0, 0, total - 1)).toThrow(full)
+  })
+
+  it('takes an exact fit and refuses one byte less, whole', () => {
+    push(first, start(1, null))
+    push(second, start(1, null))
+    push(first, start(2, 'x'.repeat(500)))
+    const fits = billed(first)
+    // The same login length and writes, so the second account needs the same bytes, but for its name.
+    const names = 2 * (Buffer.byteLength('second') - Buffer.byteLength('first'))
+    const needs = fits + names / 2
+    expect(() => pushMutations(db, second, [start(2, 'x'.repeat(500))], needs - 1)).toThrow(full)
+    expect(billed(second)).toBeLessThan(needs)
+    pushMutations(db, second, [start(2, 'x'.repeat(500))], needs)
+    expect(billed(second)).toBe(needs)
+  })
+
+  it('does not bill an account for changes other accounts made in between', () => {
+    push(first, start(1, null))
+    // Enough of them that billing the gap would pass the budget and force a recount.
+    pushMutations(db, second, [start(1, null)])
+    for (let n = 0; n < 700; n++)
+      pushMutations(db, second, [
+        {
+          id: id(5000 + n),
+          name: 'updateWorkout',
+          args: { id: id(1), patch: { name: `Day ${n}` } },
+        },
+      ])
+    const before = billed(first)
+    const prepared: string[] = []
+    const prepare = db.prepare.bind(db)
+    db.prepare = (sql: string) => {
+      prepared.push(sql)
+      return prepare(sql)
+    }
+    push(first, start(2, null))
+    db.prepare = prepare
+    expect(billed(first) - before).toBeLessThan(5_000)
+    // The running total was enough: nothing was counted afresh.
+    expect(prepared.filter((sql) => sql.includes('sqlite_master'))).toEqual([])
   })
 
   it('counts what is stored, not every rewrite of the same row', () => {

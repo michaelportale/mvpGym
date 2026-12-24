@@ -20,9 +20,10 @@ const counted = new WeakMap<DatabaseSync, Map<string, number>>()
 function count(db: DatabaseSync, userId: string): number {
   const sum = (sql: string) => Number(db.prepare(sql).get(userId)?.n ?? 0)
   // A database from before a table existed holds nothing in it.
+  // Settings and the plan are views over the account's own row.
   const tables = new Set(
     db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
       .all()
       .map(({ name }) => name),
   )
