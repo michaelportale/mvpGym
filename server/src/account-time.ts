@@ -4,6 +4,8 @@ import { HttpError } from './http.ts'
 const BURST_MS = 5_000
 /** The share of the server's time one account gets once the burst is spent. */
 const SHARE = 0.25
+/** Work shorter than this needs no rest after it: ordinary requests take less. */
+const SHORT_MS = 10
 
 /**
  * Database work runs on the one thread that serves everybody, so an account that keeps asking for
@@ -13,6 +15,7 @@ const SHARE = 0.25
  */
 export function createAccountTime(clock: () => number = () => performance.now()) {
   const tallies = new Map<string, { owed: number; at: number }>()
+  const restUntil = new Map<string, number>()
 
   function owedAt(userId: string, at: number): number {
     const last = tallies.get(userId)
@@ -27,7 +30,23 @@ export function createAccountTime(clock: () => number = () => performance.now())
       return work()
     } finally {
       // Draining from `start`, so the time the work itself takes counts toward the share too.
-      tallies.set(userId, { owed: owed + (clock() - start), at: start })
+      const end = clock()
+      tallies.set(userId, { owed: owed + (end - start), at: start })
+      if (end - start >= SHORT_MS) restUntil.set(userId, end + (end - start))
+    }
+  }
+  /**
+   * Await right before `timed`. After slow work the account rests for as long as that work took,
+   * so a pile of its requests cannot run back to back while everybody else waits behind them.
+   */
+  timed.turn = async (userId: string): Promise<void> => {
+    // Checked again after each wait: of several requests waiting, the first to wake goes.
+    for (;;) {
+      const now = clock()
+      const rest = (restUntil.get(userId) ?? 0) - now
+      // Over its share it is refused, which takes no turn.
+      if (rest <= 0 || owedAt(userId, now) >= BURST_MS) return
+      await new Promise((resolve) => setTimeout(resolve, Math.ceil(rest)))
     }
   }
   /** Adds time spent for the account off this thread. */

@@ -118,6 +118,11 @@ export function createApp({
   const spec = jsonBytes(openApi(Boolean(passkeys)))
   const catalogue = jsonBytes({ exercises: CATALOGUE })
   const knownMutations = new Set<string>(trainingMutations.map((m) => m.name))
+  /** The actor of a request that may take long, once it is the account's turn: checked again after. */
+  async function actorInTurn(req: IncomingMessage, action?: string) {
+    await timed.turn(actorFor(req, action).userId)
+    return actorFor(req, action)
+  }
   function actorFor(req: IncomingMessage, action?: string) {
     const bearer = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? null
     const actor = auth.authenticate(bearer)
@@ -162,7 +167,7 @@ export function createApp({
         res.writeHead(204).end()
         return
       case 'GET /v1/sync/pull': {
-        const actor = actorFor(req)
+        const actor = await actorInTurn(req)
         if ([...searchParams.keys()].some((k) => k !== 'cursor' && k !== 'limit'))
           throw new HttpError(400, 'invalid_cursor_or_limit')
         const cursor = pageNumber(searchParams, 'cursor', 0)
@@ -175,7 +180,7 @@ export function createApp({
       case 'POST /v1/sync/push': {
         actorFor(req)
         const { mutations } = pushBody.parse(await readJson(req))
-        const actor = actorFor(req)
+        const actor = await actorInTurn(req)
         const receipts = timed(actor.userId, () => pushMutations(db, actor, mutations))
         return sendJson(res, 200, { historyId, receipts })
       }
@@ -185,7 +190,7 @@ export function createApp({
       if (!knownMutations.has(name)) throw new HttpError(404, 'not_found')
       actorFor(req)
       const body = mutationBody.parse(await readJson(req))
-      const actor = actorFor(req)
+      const actor = await actorInTurn(req)
       const [receipt] = timed(actor.userId, () => pushMutations(db, actor, [{ ...body, name }]))
       return sendJson(res, 200, receipt)
     }
@@ -220,7 +225,7 @@ export function createApp({
       case 'GET /v1/sessions':
         return sendJson(res, 200, { sessions: auth.listSessions(actorFor(req, 'session:manage')) })
       case 'GET /v1/agent-mutations': {
-        const actor = actorFor(req, 'agents:review')
+        const actor = await actorInTurn(req, 'agents:review')
         const limit = pageLimit(searchParams, 50, auditPageLimit)
         const listed = timed(actor.userId, () =>
           jsonBytes({ mutations: review.list(actor, limit) }),
@@ -312,7 +317,7 @@ export function createApp({
       return
     }
     if (req.method === 'POST' && pathname.startsWith('/v1/agent-mutations/')) {
-      const actor = actorFor(req, 'agents:review')
+      const actor = await actorInTurn(req, 'agents:review')
       const id = pathId(pathname, 'agent-mutations', '/revert')
       if (id === null) throw new HttpError(404, 'not_found')
       return sendJson(
@@ -364,7 +369,7 @@ export function createApp({
     return true
   }
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer({ connectionsCheckingInterval: 5_000 }, (req, res) => {
     res.setHeader('cache-control', 'no-store')
     if (!admit(req, res)) return sendJson(res, 429, { error: 'too_many_requests' })
     void route(req, res).catch((error: unknown) => {

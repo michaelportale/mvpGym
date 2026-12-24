@@ -67,10 +67,10 @@ function capturing(backend: RowBackend, effects: () => Map<string, Effect> | nul
 
 /**
  * Rows one push may change. Deleting a workout or a routine changes every row in it, and nobody
- * else is served meanwhile. The largest real push, 100 whole workouts deleted, is a few thousand.
+ * else is served meanwhile. The largest real push, 100 whole workouts deleted, is about 3,000.
  * The phone answers a 413 by sending the batch in halves.
  */
-export const MAX_PUSH_CHANGES = 10_000
+export const MAX_PUSH_CHANGES = 5_000
 
 /**
  * Reports the size of every row written, for the account's storage budget, and stops a push that

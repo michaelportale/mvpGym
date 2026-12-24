@@ -48,3 +48,35 @@ it('counts time spent for an account elsewhere toward the same share', () => {
   now += 4_001 // drains a quarter of that
   expect(() => timed('busy', () => {})).not.toThrow()
 })
+
+it('rests after slow work for as long as it took, one request at a time', async () => {
+  const timed = createAccountTime()
+  const block = (ms: number) => {
+    const end = performance.now() + ms
+    while (performance.now() < end);
+  }
+  timed('busy', () => block(40))
+  timed('busy', () => {}) // quick work does not cut the rest short
+  const ran: number[] = []
+  let others = 0
+  const other = setInterval(() => others++, 5)
+  const began = performance.now()
+  await Promise.all(
+    [1, 2, 3].map(async (n) => {
+      await timed.turn('busy')
+      timed('busy', () => block(40))
+      ran.push(n)
+    }),
+  )
+  clearInterval(other)
+  expect(ran).toHaveLength(3)
+  // Three rests of 40 ms and three pieces of work, with room for others in every rest.
+  expect(performance.now() - began).toBeGreaterThanOrEqual(235)
+  expect(others).toBeGreaterThanOrEqual(6)
+  // Short work needs no rest, and nobody else ever waits for it.
+  timed('quick', () => {})
+  const free = performance.now()
+  await timed.turn('quick')
+  await timed.turn('other')
+  expect(performance.now() - free).toBeLessThan(20)
+})

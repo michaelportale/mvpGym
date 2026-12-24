@@ -20,7 +20,7 @@ const HEAP_MB = 1024
 // work one request can ask for, and it can be asked again.
 const FILL_BYTES = 99 * 1024 * 1024
 const BUSY_LOOPS = 12
-const HUGE_SETS = 9_900
+const HUGE_SETS = 4_900
 const T = '2026-11-30T12:00:00Z'
 const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
 
