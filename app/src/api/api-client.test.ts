@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type ApiFetch, createApi } from './api-client.ts'
+import { outcomeOf } from './api-words.ts'
 
 type Call = { url: string; method: string; auth: string | undefined; body: unknown }
 
@@ -61,6 +62,27 @@ describe('createApi', () => {
     expect(await api.get('/c')).toEqual({ kind: 'offline' })
     expect(await api.post('/d')).toEqual({ kind: 'refused', status: 409, code: 'revert_conflict' })
     expect(await api.del('/e')).toEqual({ kind: 'ok', status: 204, body: null })
+  })
+
+  it('names a full account to every caller, and nothing else that answers 507', async () => {
+    let body: unknown = { error: 'storage_full' }
+    const { fetch } = fake(() => ({ status: 507, body }))
+    const api = createApi({ baseUrl: 'http://s.test', token: () => 't', fetch })
+    const full = await api.post('/x')
+    expect(full).toEqual({ kind: 'refused', status: 507, code: 'storage_full' })
+    expect(outcomeOf(full)).toEqual({
+      kind: 'failed',
+      message:
+        'Not done: server storage is full. Ask the server operator for more space, then try again.',
+    })
+    for (body of [{ error: 'other' }, null, 'storage_full'])
+      expect(await api.post('/x')).toEqual({ kind: 'offline' })
+  })
+
+  it('says a busy server is busy', () => {
+    expect(outcomeOf({ kind: 'refused', status: 429, code: 'too_many_requests' })).toMatchObject({
+      message: expect.stringContaining('the server is busy'),
+    })
   })
 
   it('passes a 5xx error code through only when the caller opts in', async () => {

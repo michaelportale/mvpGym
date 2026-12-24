@@ -15,7 +15,7 @@ export function SyncBadge() {
   const now = useNow(30_000)
   const held = status.quarantined.length + status.blocked
   const label = `${syncLabel(status, now)}${held > 0 ? ` · ${held} held` : ''}`
-  const attention = held > 0 || status.state === 'unbound'
+  const attention = held > 0 || status.state === 'unbound' || status.storageFull
 
   return (
     <Tap

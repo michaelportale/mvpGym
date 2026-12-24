@@ -1,9 +1,14 @@
 // Settings that belong to this phone only (never synced, so no contract change): the server
-// address override (D23), local reminders (D24), the last successful sync time (the badge) and
-// whether a sign-out's keychain delete is still unconfirmed.
+// address override (D23), local reminders (D24), the last successful sync time (the badge), a full
+// server account (the warning) and whether a sign-out's keychain delete is still unconfirmed.
 import type { SqlDb } from './sql-db.ts'
 
-export type DevicePrefKey = 'serverUrl' | 'reminders' | 'lastSyncedAt' | 'tokenDeletePending'
+export type DevicePrefKey =
+  | 'serverUrl'
+  | 'reminders'
+  | 'lastSyncedAt'
+  | 'storageFull'
+  | 'tokenDeletePending'
 
 export interface DevicePrefs {
   get(key: DevicePrefKey): string | null

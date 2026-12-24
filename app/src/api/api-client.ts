@@ -27,7 +27,8 @@ export function createApi(deps: {
   fetch: ApiFetch
   /**
    * Opt-in (the WHOOP cards): a 5xx that carries an `error` code is `refused` with that code
-   * instead of `offline`, so the caller can name the failing upstream. Off for everyone else.
+   * instead of `offline`, so the caller can name the failing upstream. Off for everyone else,
+   * except for a 507 `storage_full`, which is always `refused`.
    */
   serverErrors?: boolean
 }): Api {
@@ -68,9 +69,11 @@ export function createApi(deps: {
       const error = ((await read()) as { error?: unknown } | null)?.error
       return { kind: 'refused', status: res.status, code: typeof error === 'string' ? error : null }
     }
-    if (deps.serverErrors === true && res.status >= 500) {
+    // A full account is an answer about this account, not an outage, so every caller hears it.
+    if (res.status === 507 || (deps.serverErrors === true && res.status >= 500)) {
       const error = ((await read()) as { error?: unknown } | null)?.error
-      if (typeof error === 'string') return { kind: 'refused', status: res.status, code: error }
+      if (error === 'storage_full' || (deps.serverErrors === true && typeof error === 'string'))
+        return { kind: 'refused', status: res.status, code: error }
     }
     return { kind: 'offline' }
   }

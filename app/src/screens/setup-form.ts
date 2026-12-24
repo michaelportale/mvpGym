@@ -81,6 +81,7 @@ export const SETUP_ERRORS = {
     'That code is not valid for this username. Check both, or ask for a new code. If you already created your password, go back and sign in with it.',
   bad_password: `That password was not accepted. Use at least ${MIN_PASSWORD_CHARACTERS} characters.`,
   too_many: 'Too many tries. Wait a minute and try again.',
+  busy: 'The server is busy. Wait a moment and try again.',
   other_account:
     'Your password is set, but this phone holds another account’s training. Sign in on it as that account.',
   not_saved:

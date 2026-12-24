@@ -12,6 +12,7 @@ import {
   createEngineHost,
   type EngineHost,
   type LastSyncStore,
+  type StorageFullStore,
   SYNC_DEBOUNCE_MS,
 } from './engine-host.ts'
 import { createSecureValue, type Keychain } from './secure-value.ts'
@@ -153,6 +154,8 @@ function setup(
     signedIn?: boolean
     storage?: ReplicaStorage
     lastSync?: LastSyncStore
+    storageFull?: StorageFullStore
+    baseUrl?: string
     /** The phone's keychain, kept across a relaunch; `signedIn` is then whatever it holds. */
     tokenStore?: ReturnType<typeof keychain>
   } = {},
@@ -171,12 +174,13 @@ function setup(
   const timers: { fn: () => void; ms: number }[] = []
   const host = createEngineHost({
     storage,
-    baseUrl: BASE,
+    baseUrl: opts.baseUrl ?? BASE,
     tokenStore,
     fetch: server.fetch,
     now: () => now,
     random,
     setTimer: (fn, ms) => timers.push({ fn, ms }),
+    ...(opts.storageFull ? { storageFull: opts.storageFull } : {}),
     ...(opts.lastSync ? { lastSync: opts.lastSync } : {}),
   })
   /** Fire every debounce timer and let the sync it starts finish; offline retries stay queued. */
@@ -723,6 +727,7 @@ describe('engine host', () => {
       [409, 'login_taken', 'login_taken'],
       [400, 'invalid_input', 'bad_details'],
       [429, 'too_many_attempts', 'too_many'],
+      [429, 'too_many_requests', 'busy'],
       [404, 'not_found', 'offline'], // a server from before this route
       [503, 'unavailable', 'offline'],
     ] as const) {
@@ -1374,5 +1379,177 @@ describe('engine host', () => {
       expect(relaunched.tokens.get()).toBe(kept)
       expect(relaunched.host.status().state).not.toBe('signed_out')
     }
+  })
+})
+
+describe('a busy server', () => {
+  it('is named, keeps the session and the queue, and is tried again later', async () => {
+    const { host, server, timers, flush, retry } = setup()
+    server.fail(() => ({ status: 429, body: { error: 'too_many_requests' } }))
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(host.status()).toMatchObject({ state: 'offline', busy: true, queued: 1 })
+    expect(timers).toHaveLength(1)
+    server.fail(() => 'network_error')
+    await retry()
+    expect(host.status()).toMatchObject({ state: 'offline', busy: false, queued: 1 })
+    server.fail(null)
+    await retry()
+    expect(host.status()).toMatchObject({ state: 'idle', busy: false, pending: 0 })
+  })
+
+  it('tells too many sign-in tries from a busy server', async () => {
+    const { host, server } = setup({ signedIn: false })
+    server.fail(() => ({ status: 429, body: { error: 'too_many_attempts' } }))
+    expect(await host.signIn('a', 'right')).toBe('too_many')
+    expect(await host.setUp('a', 'GOOD0-C0DE1', 'long enough password')).toBe('too_many')
+    server.fail(() => ({ status: 429, body: { error: 'too_many_requests' } }))
+    expect(await host.signIn('a', 'right')).toBe('busy')
+    expect(await host.setUp('a', 'GOOD0-C0DE1', 'long enough password')).toBe('busy')
+  })
+})
+
+describe('a full server account', () => {
+  const FULL = { status: 507, body: { error: 'storage_full' } }
+  const refusePushes = (url: string) => (url.endsWith('/v1/sync/push') ? FULL : undefined)
+  function kept() {
+    let value: string | null = null
+    return {
+      get: () => value,
+      set: (next: string) => {
+        value = next
+      },
+      clear: () => {
+        value = null
+      },
+    }
+  }
+
+  it('warns, stops pushing by itself across edits and a relaunch, and recovers on Sync now', async () => {
+    const storage = createMemoryReplicaStorage()
+    const storageFull = kept()
+    const tokenStore = keychain()
+    tokenStore.set('tok-0')
+    storage.setUserId(USER)
+    const first = setup({ storage, storageFull, tokenStore })
+    await first.host.syncNow()
+    const syncedAt = first.host.status().lastSyncedAt
+    expect(syncedAt).not.toBeNull()
+
+    first.advance(60_000)
+    first.server.fail(refusePushes)
+    first.host.engine.mutate('startWorkout', workout(1))
+    await first.flush()
+    expect(first.host.status()).toMatchObject({
+      state: 'idle',
+      storageFull: true,
+      queued: 1,
+      lastSyncedAt: syncedAt,
+      quarantined: [],
+    })
+    expect(first.timers).toEqual([]) // no retry timer
+    // Another edit still pulls, but does not push.
+    const pulls = () => first.server.calls.filter((c) => c.url.includes('/v1/sync/pull')).length
+    const before = pulls()
+    first.host.engine.mutate('startWorkout', workout(2))
+    await first.flush()
+    expect(first.server.pushes()).toHaveLength(1)
+    expect(pulls()).toBe(before + 1)
+
+    // Relaunched: the warning is still there, and still nothing is pushed.
+    const second = setup({ storage, storageFull, tokenStore })
+    expect(second.host.status()).toMatchObject({ storageFull: true, queued: 2 })
+    second.server.fail(refusePushes)
+    second.host.foreground()
+    await second.flush()
+    second.advance(24 * 3_600_000)
+    second.host.foreground()
+    await second.flush()
+    expect(second.server.pushes()).toHaveLength(0)
+
+    // A manual try that fails keeps the warning, whether refused or offline.
+    await second.host.syncNow()
+    expect(second.server.pushes()).toHaveLength(1)
+    second.server.fail(() => 'network_error')
+    await second.host.syncNow()
+    expect(second.host.status()).toMatchObject({ state: 'offline', storageFull: true, queued: 2 })
+    expect(second.timers).toEqual([])
+
+    second.server.fail(null)
+    await second.host.syncNow()
+    expect(second.host.status()).toMatchObject({ state: 'idle', storageFull: false, pending: 0 })
+    expect(storageFull.get()).toBeNull()
+    // Normal scheduling is back.
+    second.host.engine.mutate('startWorkout', workout(3))
+    await second.flush()
+    expect(second.host.status().pending).toBe(0)
+  })
+
+  it('a manual sync asked for while another runs still pushes', async () => {
+    const storageFull = kept()
+    const { host, server, flush } = setup({ storageFull })
+    server.fail(refusePushes)
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    server.fail(null)
+    host.requestSync()
+    const running = flush()
+    void host.syncNow()
+    await running
+    await flush()
+    expect(host.status()).toMatchObject({ storageFull: false, pending: 0 })
+  })
+
+  it('is about one account on one server only, and any other 5xx is an outage', async () => {
+    const storageFull = kept()
+    const { host, server, flush } = setup({ storageFull })
+    server.fail(refusePushes)
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(storageFull.get()).not.toBeNull()
+
+    const other = createMemoryReplicaStorage()
+    other.setUserId('user-b')
+    const tokenStore = keychain()
+    tokenStore.set('tok-b')
+    expect(setup({ storage: other, storageFull, tokenStore }).host.status().storageFull).toBe(false)
+    const mine = createMemoryReplicaStorage()
+    mine.setUserId(USER)
+    const elsewhere = { storage: mine, storageFull, tokenStore, baseUrl: 'http://other.test' }
+    expect(setup(elsewhere).host.status().storageFull).toBe(false)
+
+    for (const reply of [
+      { status: 507, body: { error: 'something_else' } },
+      { status: 507, body: undefined },
+      { status: 500, body: { error: 'storage_full' } },
+    ]) {
+      const broken = setup()
+      broken.server.fail(() => reply)
+      broken.host.engine.mutate('startWorkout', workout(1))
+      await broken.flush()
+      expect(broken.host.status()).toMatchObject({ state: 'offline', storageFull: false })
+      expect(broken.timers).toHaveLength(1)
+    }
+  })
+
+  it('survives a sign-out and a restored server without losing or repeating a write', async () => {
+    const storageFull = kept()
+    const { host, server, flush } = setup({ storageFull })
+    server.fail(refusePushes)
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    host.signOut()
+    expect(await host.signIn('a', 'right')).toBe('ok')
+    await flush()
+    expect(host.status()).toMatchObject({ storageFull: true, queued: 1 })
+    server.restore()
+    host.requestSync()
+    await flush()
+    expect(server.pushes()).toHaveLength(1)
+    server.fail(null)
+    await host.syncNow()
+    expect(host.status()).toMatchObject({ storageFull: false, pending: 0 })
+    expect(host.engine.view().list('workouts')).toHaveLength(1)
+    expect(server.pushes()).toHaveLength(2)
   })
 })

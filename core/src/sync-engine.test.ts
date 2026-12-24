@@ -1229,3 +1229,63 @@ describe('sync engine', () => {
     expect(t.pulls).toEqual([])
   })
 })
+
+describe('a server with no room for the account', () => {
+  const page = (cursor: number): PullResult => ({
+    kind: 'ok',
+    historyId: 'history-a',
+    cursor,
+    hasMore: false,
+    changes: [],
+  })
+
+  it('still pulls, keeps the queue as it was, and pushes no later chunk', async () => {
+    const t = fakeTransport({ push: () => ({ kind: 'full' }), pull: () => page(0) })
+    const { engine } = engineWith(t.transport, knownHistoryStorage())
+    engine.mutate('startWorkout', workoutArgs)
+    for (let n = 2; n < 150; n++) engine.mutate('logSet', setArgs(n))
+    const before = engine.pending()
+    expect(await engine.sync()).toMatchObject({
+      outcome: 'full',
+      storageFull: true,
+      quarantined: [],
+      blocked: [],
+    })
+    expect(t.pushes).toHaveLength(1)
+    expect(t.pulls).toHaveLength(1)
+    expect(engine.pending()).toEqual(before)
+  })
+
+  it('says so even when the pull after it fails', async () => {
+    const t = fakeTransport({
+      push: () => ({ kind: 'full' }),
+      pull: () => ({ kind: 'unavailable' }),
+    })
+    const { engine } = engineWith(t.transport, knownHistoryStorage())
+    engine.mutate('startWorkout', workoutArgs)
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline', storageFull: true })
+  })
+
+  it('a history reset in the same sync does not push again', async () => {
+    let first = true
+    const t = fakeTransport({
+      push: () => ({ kind: 'full' }),
+      pull: () => {
+        if (!first) return { ...page(0), historyId: 'history-b' } as PullResult
+        first = false
+        return { kind: 'reset', historyId: 'history-b' }
+      },
+    })
+    const { engine } = engineWith(t.transport, knownHistoryStorage())
+    engine.mutate('startWorkout', workoutArgs)
+    expect(await engine.sync()).toMatchObject({ outcome: 'full', storageFull: true })
+    expect(t.pushes).toHaveLength(1)
+    expect(engine.pending()).toHaveLength(1)
+  })
+
+  it('a pull-only sync with nothing queued is synced', async () => {
+    const t = fakeTransport({ pull: () => page(0) })
+    const { engine } = engineWith(t.transport, knownHistoryStorage())
+    expect((await engine.sync({ push: false })).outcome).toBe('synced')
+  })
+})

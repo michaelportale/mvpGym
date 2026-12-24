@@ -106,6 +106,7 @@ describe('setup form', () => {
         'That code is not valid for this username. Check both, or ask for a new code. If you already created your password, go back and sign in with it.',
       bad_password: 'That password was not accepted. Use at least 15 characters.',
       too_many: 'Too many tries. Wait a minute and try again.',
+      busy: 'The server is busy. Wait a moment and try again.',
       // The server has already set the password and spent the code by the time the phone refuses.
       other_account:
         'Your password is set, but this phone holds another account’s training. Sign in on it as that account.',

@@ -68,7 +68,8 @@ async function request<T>(
   try {
     const res = await fetch(url, init)
     if (res.status === 401) return { kind: 'unauthorized' }
-    if (res.status >= 400 && res.status < 500)
+    // 507 is read like a refusal: only its exact code tells a full account from a broken server.
+    if ((res.status >= 400 && res.status < 500) || res.status === 507)
       return { kind: 'failed', status: res.status, error: await readError(res) }
     if (res.status < 200 || res.status >= 300) return { kind: 'unavailable' }
     const parsed = schema.safeParse(await res.json())
@@ -112,6 +113,7 @@ export function createHttpTransport(opts: {
       if (res.kind === 'failed') {
         const { status } = res
         const code = res.error?.error
+        if (status === 507 && code === 'storage_full') return { kind: 'full' }
         return code !== undefined && MUTATION_ERRORS[status]?.includes(code)
           ? { kind: 'rejected', status, code }
           : { kind: 'unavailable' }

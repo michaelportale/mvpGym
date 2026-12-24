@@ -39,6 +39,7 @@ export const SIGNUP_ERRORS = {
   phone_in_use:
     'This phone already holds an account’s training. Go back and sign in as that account.',
   too_many: SETUP_ERRORS.too_many,
+  busy: SETUP_ERRORS.busy,
   other_account:
     'Your account is created, but this phone holds another account’s training. Sign in on it as that account.',
   not_saved:

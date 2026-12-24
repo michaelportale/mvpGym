@@ -56,7 +56,9 @@ export interface EngineHost {
   signIn(
     login: string,
     password: string,
-  ): Promise<'ok' | 'bad_credentials' | 'offline' | 'other_account' | 'not_saved'>
+  ): Promise<
+    'ok' | 'bad_credentials' | 'too_many' | 'busy' | 'offline' | 'other_account' | 'not_saved'
+  >
   /**
    * An invited person's first sign-in: sets their password with the operator's one-time setup
    * code. A good answer is handled exactly as `signIn` handles one. `bad_code`: the server did
@@ -69,7 +71,14 @@ export interface EngineHost {
     code: string,
     password: string,
   ): Promise<
-    'ok' | 'bad_code' | 'bad_password' | 'too_many' | 'offline' | 'other_account' | 'not_saved'
+    | 'ok'
+    | 'bad_code'
+    | 'bad_password'
+    | 'too_many'
+    | 'busy'
+    | 'offline'
+    | 'other_account'
+    | 'not_saved'
   >
   /**
    * Makes a new account on the server and signs in to it, handling a good answer exactly as
@@ -89,6 +98,7 @@ export interface EngineHost {
     | 'bad_details'
     | 'phone_in_use'
     | 'too_many'
+    | 'busy'
     | 'offline'
     | 'other_account'
     | 'not_saved'
@@ -105,6 +115,16 @@ export interface LastSyncStore {
   get(): string | null
   set(iso: string): void
   /** Sign-out or another account: the stored time belongs to a session that is gone. */
+  clear(): void
+}
+
+/**
+ * Keeps, across a relaunch, that the server had no room for this account's writes. Opaque text;
+ * the host records whose account and which server it was about, and ignores it for any other.
+ */
+export interface StorageFullStore {
+  get(): string | null
+  set(value: string): void
   clear(): void
 }
 
@@ -126,6 +146,7 @@ export function createEngineHost(deps: {
   random: () => Uint8Array
   setTimer: (fn: () => void, ms: number) => unknown
   lastSync?: LastSyncStore
+  storageFull?: StorageFullStore
 }): EngineHost {
   const { storage, tokenStore } = deps
   const baseUrl = typeof deps.baseUrl === 'string' ? () => deps.baseUrl as string : deps.baseUrl
@@ -133,8 +154,15 @@ export function createEngineHost(deps: {
   // A refusal (null) from tokenFor means no token: never fall back to get().
   const tokenAt = (url: string) => () =>
     tokenStore.tokenFor ? tokenStore.tokenFor(url) : tokenStore.get()
+  /** The last sync was turned away with a 429: the server is there, only busy. */
+  let busy = false
+  const syncFetch: FetchLike = async (url, init) => {
+    const res = await deps.fetch(url, init)
+    if (res.status === 429) busy = true
+    return res
+  }
   const httpAt = (url: string) =>
-    createHttpTransport({ baseUrl: url, token: tokenAt(url), fetch: deps.fetch })
+    createHttpTransport({ baseUrl: url, token: tokenAt(url), fetch: syncFetch })
   // Each bind captures the address (and token) current at that moment, like the session.
   const transport: SyncTransport = {
     bindSession: () => httpAt(baseUrl()).bindSession?.() ?? httpAt(baseUrl()),
@@ -144,7 +172,11 @@ export function createEngineHost(deps: {
   const inner = createSyncEngine({ storage, transport, now: deps.now, random: deps.random })
   const listeners = new Set<() => void>()
   let lastSyncedAt: string | null = readLastSync(deps.lastSync)
-  let lastOutcome: 'synced' | 'offline' | null = null
+  let lastOutcome: 'synced' | 'full' | 'offline' | null = null
+  /** The account and server that had no room, as `fullKey` writes it; null when none did. */
+  let fullFor: string | null = readStorageFull(deps.storageFull)
+  /** A person asked for a sync while one was running: the next one may push to a full account. */
+  let manualWanted = false
   let lastAttemptMs: number | null = null
   let blocked = 0
   let historyResetAt: string | null = null
@@ -174,6 +206,27 @@ export function createEngineHost(deps: {
     if (sync) requestSync()
   }
 
+  /** Names this phone's account at the current server; null while nobody owns the replica. */
+  function fullKey(): string | null {
+    try {
+      const owner = storage.userId()
+      return owner === null ? null : JSON.stringify([owner, originOf(baseUrl())])
+    } catch {
+      return null // the database is busy: say nothing rather than guess
+    }
+  }
+  const isFull = () => fullFor !== null && fullFor === fullKey()
+  function setFull(key: string | null): void {
+    if (fullFor === key) return
+    fullFor = key
+    try {
+      if (key === null) deps.storageFull?.clear()
+      else deps.storageFull?.set(key)
+    } catch {
+      // Only the warning's relaunch depends on it; a refused push brings it back.
+    }
+  }
+
   function forgetLastSync(): void {
     lastSyncedAt = null
     try {
@@ -190,19 +243,27 @@ export function createEngineHost(deps: {
     else inner.bindUser(owner)
   }
 
-  async function runSync(): Promise<void> {
+  /** `manual`: a person asked. Only that may push to an account the server had no room for. */
+  async function runSync(manual = false): Promise<void> {
     if (running) {
       rerun = true
+      manualWanted ||= manual
       return
     }
     running = true
+    busy = false
     lastAttemptMs = deps.now()
     notify()
+    const push = manual || manualWanted || !isFull()
+    manualWanted = false
+    const key = fullKey()
     const historyBefore = storage.historyId()
     // An unauthorized answer speaks only for the token this run started with.
     const tokenAtStart = tokenStore.get()
     try {
-      const report = await inner.sync()
+      const report = await inner.sync({ push })
+      if (report.storageFull) setFull(key)
+      else if (report.outcome === 'synced' && fullFor === key) setFull(null)
       blocked = report.blocked.length
       const historyAfter = storage.historyId()
       if (historyBefore !== null && historyAfter !== null && historyAfter !== historyBefore)
@@ -215,6 +276,9 @@ export function createEngineHost(deps: {
         } catch {
           // Only the badge's relaunch text depends on it; the sync itself succeeded.
         }
+        failures = 0
+      } else if (report.outcome === 'full') {
+        lastOutcome = 'full' // reached the server, but not fully synced: that time stays
         failures = 0
       } else if (report.outcome === 'offline') {
         lastOutcome = 'offline'
@@ -241,7 +305,9 @@ export function createEngineHost(deps: {
 
   /** While offline with writes still queued, try again with backoff until a sync gets through. */
   function scheduleRetry(): void {
-    if (retryPending || tokenStore.get() === null || inner.pending().length === 0) return
+    // A full account is not retried on a timer: waiting does not make room.
+    if (retryPending || isFull() || tokenStore.get() === null || inner.pending().length === 0)
+      return
     retryPending = true
     const ms = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(failures - 1, 10))
     deps.setTimer(() => {
@@ -402,9 +468,11 @@ export function createEngineHost(deps: {
         lastAttemptAt: lastAttemptMs === null ? null : new Date(lastAttemptMs).toISOString(),
         historyId: storage.historyId(),
         historyResetAt,
+        storageFull: isFull(),
+        busy: state === 'offline' && busy,
       }
     },
-    replicaComplete: () => !running && lastOutcome === 'synced',
+    replicaComplete: () => !running && (lastOutcome === 'synced' || lastOutcome === 'full'),
     subscribe(listener) {
       listeners.add(listener)
       return () => {
@@ -418,7 +486,7 @@ export function createEngineHost(deps: {
     },
     async syncNow() {
       if (unbound || tokenStore.get() === null) return
-      await runSync()
+      await runSync(true)
     },
     acknowledgeHistoryReset() {
       if (historyResetAt === null) return
@@ -440,10 +508,10 @@ export function createEngineHost(deps: {
         })
       } catch (error) {
         // 401 is a wrong login or password and 400 an unusable one; anything else (network,
-        // 429, 5xx, an unreadable body) is worth retrying later.
+        // a 429, 5xx, an unreadable body) is worth retrying later.
         const refused =
           error instanceof LoginError && (error.status === 401 || error.status === 400)
-        return refused ? 'bad_credentials' : 'offline'
+        return refused ? 'bad_credentials' : waitOr(error)
       }
       return adopt(session, loginUrl)
     },
@@ -465,7 +533,7 @@ export function createEngineHost(deps: {
         const status = error instanceof LoginError ? error.status : null
         if (status === 401) return 'bad_code'
         if (status === 400) return 'bad_password'
-        return status === 429 ? 'too_many' : 'offline'
+        return waitOr(error)
       }
       return adopt(session, setupUrl)
     },
@@ -490,7 +558,7 @@ export function createEngineHost(deps: {
         if (code === 'signup_closed') return 'closed'
         if (code === 'login_taken') return 'login_taken'
         if (code === 'invalid_input') return 'bad_details'
-        return code === 'too_many_attempts' ? 'too_many' : 'offline'
+        return waitOr(error)
       }
       return adopt(session, signupUrl)
     },
@@ -500,6 +568,21 @@ export function createEngineHost(deps: {
       notify()
     },
   }
+}
+
+/** What was stored about a full account; a store that fails to read means nothing was. */
+function readStorageFull(store: StorageFullStore | undefined): string | null {
+  try {
+    return store?.get() ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Why a sign-in could not be tried just now: too many tries, a busy server, or no answer. */
+function waitOr(error: unknown): 'too_many' | 'busy' | 'offline' {
+  if (!(error instanceof LoginError) || error.status !== 429) return 'offline'
+  return error.code === 'too_many_requests' ? 'busy' : 'too_many'
 }
 
 /** The stored last sync time; a store that fails to read means none, never a failed launch. */

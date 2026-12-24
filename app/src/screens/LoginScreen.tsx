@@ -8,6 +8,8 @@ import { SIGNUP_ERRORS, signupProblem } from './signup-form.ts'
 
 const ERRORS = {
   bad_credentials: 'Wrong username or password.',
+  too_many: SETUP_ERRORS.too_many,
+  busy: SETUP_ERRORS.busy,
   offline: 'Cannot reach the server. Check your connection and try again.',
   other_account: 'This phone holds another account’s training. Sign in as that account.',
   not_saved: 'This phone could not save the sign-in. Try again.',
