@@ -14,7 +14,7 @@ import {
 } from '@mvpgym/core'
 import { type Actor, can, mutationActions, requireAction } from './auth.ts'
 import { transaction } from './db.ts'
-import { highSeq, refreshFriendCardAfter } from './friends.ts'
+import { highSeq, staleFriendCardAfter } from './friends.ts'
 import { HttpError } from './http.ts'
 import { changesSince, chargeStorage } from './storage-budget.ts'
 import { sqliteBackend } from './training-store.ts'
@@ -96,7 +96,7 @@ export function pushMutations(
     const tokenId = actor.kind === 'token' ? actor.tokenId : null
     // Agent writes keep before-values; the owner's own writes need none.
     let effects: Map<string, Effect> | null = null
-    const backend = measuring(sqliteBackend(db, actor.userId), (written) => {
+    const backend = measuring(sqliteBackend(db, actor.userId, { keepLists: true }), (written) => {
       bytes += written
     })
     const store = createTrainingTx(tokenId ? capturing(backend, () => effects) : backend, now)
@@ -177,7 +177,7 @@ export function pushMutations(
       return { id, appliedSeq, result: result as { id: string | null } }
     })
     // F13: the friend card follows every write that touches workouts, sets or exercises.
-    refreshFriendCardAfter(db, actor.userId, startSeq, Date.parse(now))
+    staleFriendCardAfter(db, actor.userId, startSeq)
     // A retry of writes already applied stores nothing, so it is answered even at the limit.
     if (saved > 0) {
       const changes = changesSince(db, actor.userId, startSeq)

@@ -18,7 +18,7 @@ const USAGE = `Usage: DATABASE_PATH=<file> node scripts/gym-admin.ts <command>
   revoke-tokens <login>  revoke every agent token of the account
   storage                list what each account stores and its limit
   storage-limit <login> <MB|default>
-                         set one account's limit, 1 to 1000 MB (works without a restart)
+                         set one account's limit, 1 to 500 MB (works without a restart)
   audit [count]          newest audit events, default 50, at most 1000
   audit-prune            apply audit retention now`
 
@@ -31,9 +31,7 @@ const plain = new Set(['users', 'storage', 'audit-prune'])
 const valid =
   path &&
   (command === 'storage-limit'
-    ? arg !== undefined &&
-      extra.length === 1 &&
-      /^(default|[1-9]\d{0,2}|1000)$/.test(String(extra[0]))
+    ? arg !== undefined && extra.length === 1 && /^(default|[1-9]\d{0,2})$/.test(String(extra[0]))
     : extra.length === 0) &&
   (command === 'storage-limit' ||
     (command && withLogin.has(command) && arg) ||

@@ -86,7 +86,8 @@ export function revokeAllTokens(db: DatabaseSync, login: string, now = Date.now(
 }
 
 const MB = 1024 * 1024
-export const MAX_LIMIT_MB = 1000
+/** Counting what an account stores holds up everybody, about 25 ms for each 100 MB. */
+export const MAX_LIMIT_MB = 500
 /** The live database and the 30 nightly snapshots each hold what an account stores. */
 const COPIES = 31
 /** Room left over for a restore, the write-ahead log and everything else on the disk. */

@@ -119,47 +119,87 @@ function buildCard(db: DatabaseSync, userId: string, nowMs: number): FriendCard 
   })
 }
 
-/**
- * Rebuild the one card a friend can read. Only people with a friend keep a card; without one
- * the stored card is removed.
- */
-export function refreshFriendCard(db: DatabaseSync, userId: string, nowMs: number): void {
-  if (!hasFriends(db, userId)) {
-    db.prepare('DELETE FROM friend_cards WHERE user_id = ?').run(userId)
-    return
-  }
-  const at = iso(nowMs)
-  const card = buildCard(db, userId, nowMs)
-  db.prepare(`
-    INSERT INTO friend_cards (user_id, card, computed_at) VALUES (?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET card = excluded.card, computed_at = excluded.computed_at
-  `).run(userId, JSON.stringify(card), at)
+export interface BuiltCard {
+  card: FriendCard
+  /** The account's newest change when the card was read. */
+  seq: number
+  /** How long it took, for the account's share of the server's time. */
+  ms: number
+}
+export type BuildCard = (userId: string, nowMs: number) => Promise<BuiltCard>
+
+/** Reads and builds a card in one snapshot. Slow for a large account: see `card-builder.ts`. */
+export function buildCardNow(db: DatabaseSync, userId: string, nowMs: number): BuiltCard {
+  const started = performance.now()
+  return transaction(
+    db,
+    () => {
+      const seq = highSeq(db, userId)
+      return { card: buildCard(db, userId, nowMs), seq, ms: performance.now() - started }
+    },
+    'read',
+  )
 }
 
-/**
- * Rebuild the card when anything a card reads changed after `sinceSeq` (run inside the write).
- * The card is derived and rebuilt again when read stale, so a failed rebuild is logged and does
- * not fail the write it follows, unless SQLite rolled that write's transaction back.
- */
-export function refreshFriendCardAfter(
-  db: DatabaseSync,
-  userId: string,
-  sinceSeq: number,
-  nowMs: number,
-): void {
-  const touched = db
+function changedSince(db: DatabaseSync, userId: string, seq: number): boolean {
+  return !!db
     .prepare(
       `SELECT 1 FROM changes WHERE user_id = ? AND seq > ? AND table_name IN (${CARD_TABLES.map(() => '?').join(',')}) LIMIT 1`,
     )
-    .get(userId, sinceSeq, ...CARD_TABLES)
-  if (!touched) return
+    .get(userId, seq, ...CARD_TABLES)
+}
+
+/** The age of a card that must be rebuilt before it is read. */
+const STALE = iso(0)
+
+/**
+ * Store the one card a friend can read. Only people with a friend keep a card; without one the
+ * stored card is removed. A card that missed a write made since it was read is stored as stale.
+ */
+export function refreshFriendCard(
+  db: DatabaseSync,
+  userId: string,
+  nowMs: number,
+  built: Pick<BuiltCard, 'card' | 'seq'> = buildCardNow(db, userId, nowMs),
+): void {
+  transaction(db, () => {
+    if (!hasFriends(db, userId)) {
+      db.prepare('DELETE FROM friend_cards WHERE user_id = ?').run(userId)
+      return
+    }
+    const at = changedSince(db, userId, built.seq) ? STALE : iso(nowMs)
+    db.prepare(`
+      INSERT INTO friend_cards (user_id, card, computed_at) VALUES (?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET card = excluded.card, computed_at = excluded.computed_at
+    `).run(userId, JSON.stringify(built.card), at)
+  })
+}
+
+/** The stored card no longer matches: the next friend to read it has it rebuilt first. */
+function markCardStale(db: DatabaseSync, userId: string): void {
+  if (!hasFriends(db, userId)) return
+  // An empty card stands for one never built; it is never shown.
+  db.prepare(`
+    INSERT INTO friend_cards (user_id, card, computed_at) VALUES (?, '{}', ?)
+    ON CONFLICT(user_id) DO UPDATE SET computed_at = excluded.computed_at
+  `).run(userId, STALE)
+}
+
+/**
+ * Mark the card stale when anything a card reads changed after `sinceSeq` (run inside the write).
+ * Building it here would hold up every other request, so that waits until a friend reads it. A
+ * failure is logged and does not fail the write it follows, unless SQLite rolled that write's
+ * transaction back.
+ */
+export function staleFriendCardAfter(db: DatabaseSync, userId: string, sinceSeq: number): void {
+  if (!changedSince(db, userId, sinceSeq)) return
   try {
-    refreshFriendCard(db, userId, nowMs)
+    markCardStale(db, userId)
   } catch (error) {
     // SQLite itself rolled the write back (a full disk, an I/O error): the write must fail too,
     // or what runs after this would commit on its own.
     if (!db.isTransaction) throw error
-    console.error('mvpGym could not rebuild a friend card; it is rebuilt when next read stale')
+    console.error('mvpGym could not mark a friend card stale; it is rebuilt within the hour')
   }
 }
 
@@ -180,7 +220,13 @@ export interface FriendSummary {
  * Friends (F13), owner sessions only (`friends:manage` is never a token scope). A friend reaches
  * the precomputed card and the display name, nothing else.
  */
-export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
+export function createFriends(
+  db: DatabaseSync,
+  now: () => number = Date.now,
+  build: BuildCard = async (userId, nowMs) => buildCardNow(db, userId, nowMs),
+  /** Told how long building an account's own card took. */
+  spent: (userId: string, ms: number) => void = () => {},
+) {
   const failures = new Map<string, { count: number; until: number }>()
 
   function guard(userId: string, t: number): void {
@@ -203,6 +249,26 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
         "SELECT id, user_a, user_b FROM friendships WHERE id = ? AND status = 'accepted' AND (user_a = ? OR user_b = ?)",
       )
       .get(id, userId, userId)
+  }
+
+  /** The people whose card this actor may read. */
+  function friendsOf(actor: Actor) {
+    return db
+      .prepare(`
+        SELECT f.id, f.created_at, u.id AS friend_id, u.display_name FROM friendships f
+        JOIN users u ON u.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
+          AND u.disabled_at IS NULL
+        WHERE f.status = 'accepted' AND (f.user_a = ? OR f.user_b = ?)
+        ORDER BY u.display_name, f.id
+      `)
+      .all(actor.userId, actor.userId, actor.userId)
+      .filter((row) => can(actor, 'friend_card:read', String(row.friend_id), { friend: true }))
+      .map((row) => ({
+        friendId: String(row.friend_id),
+        id: String(row.id),
+        displayName: String(row.display_name),
+        since: String(row.created_at),
+      }))
   }
 
   function audit(
@@ -269,8 +335,8 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
         const id = String(friendship?.id)
         if (inserted.changes === 1) {
           audit(at, [userId, otherId], 'friend.added', id)
-          refreshFriendCard(db, userId, t)
-          refreshFriendCard(db, otherId, t)
+          markCardStale(db, userId)
+          markCardStale(db, otherId)
         }
         const name = db.prepare('SELECT display_name FROM users WHERE id = ?').get(otherId)
         return {
@@ -303,45 +369,44 @@ export function createFriends(db: DatabaseSync, now: () => number = Date.now) {
      * agent wrote and you have not confirmed, so the app shows this one rather than its own
      * build. It is built even without a friend (and then not stored).
      */
-    ownCard(actor: Actor): FriendCard {
+    async ownCard(actor: Actor): Promise<FriendCard> {
       requireAction(actor, 'friends:manage')
-      return transaction(db, () => buildCard(db, actor.userId, now()), 'read')
+      const { card, ms } = await build(actor.userId, now())
+      spent(actor.userId, ms)
+      return card
     },
 
-    /** Your friends, each with their precomputed card (rebuilt here when older than an hour). */
-    cards(actor: Actor) {
+    /** Your friends, each with their card, rebuilt first when it is stale or older than an hour. */
+    async cards(actor: Actor) {
       requireAction(actor, 'friends:manage')
       const t = now()
-      return transaction(db, () => {
-        const rows = db
-          .prepare(`
-            SELECT f.id, f.created_at, u.id AS friend_id, u.display_name FROM friendships f
-            JOIN users u ON u.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
-              AND u.disabled_at IS NULL
-            WHERE f.status = 'accepted' AND (f.user_a = ? OR f.user_b = ?)
-            ORDER BY u.display_name, f.id
-          `)
-          .all(actor.userId, actor.userId, actor.userId)
-        return rows.flatMap((row) => {
-          const friendId = String(row.friend_id)
-          if (!can(actor, 'friend_card:read', friendId, { friend: true })) return []
-          const read = () =>
-            db.prepare('SELECT card, computed_at FROM friend_cards WHERE user_id = ?').get(friendId)
-          let stored = read()
-          if (!stored || t - Date.parse(String(stored.computed_at)) > CARD_MAX_AGE_MS) {
-            refreshFriendCard(db, friendId, t)
-            stored = read()
-          }
-          return [
-            {
-              id: String(row.id),
-              displayName: String(row.display_name),
-              since: String(row.created_at),
-              card: stored ? JSON.parse(String(stored.card)) : null,
-            },
-          ]
-        })
+      const stored = db.prepare('SELECT card, computed_at FROM friend_cards WHERE user_id = ?')
+      const old = friendsOf(actor).filter(({ friendId }) => {
+        const row = stored.get(friendId)
+        return !row || t - Date.parse(String(row.computed_at)) > CARD_MAX_AGE_MS
       })
+      await Promise.all(
+        old.map(async ({ friendId }) => {
+          try {
+            refreshFriendCard(db, friendId, t, await build(friendId, t))
+          } catch {
+            console.error('mvpGym could not rebuild a friend card; the last one is shown')
+          }
+        }),
+      )
+      // Looked up again: a friendship may have ended while a card was being built.
+      return transaction(
+        db,
+        () =>
+          friendsOf(actor).map(({ friendId, ...friend }) => {
+            const card = stored.get(friendId)?.card
+            return {
+              ...friend,
+              card: card === undefined || card === '{}' ? null : JSON.parse(String(card)),
+            }
+          }),
+        'read',
+      )
     },
   }
 }

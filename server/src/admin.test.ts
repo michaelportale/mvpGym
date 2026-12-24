@@ -113,7 +113,7 @@ it('raises one account’s storage limit when the disk has room for every copy',
     expect.objectContaining({ code: 'not_enough_disk' }),
   )
   setStorageLimit(db, 'first', 300, needed)
-  for (const bad of [0, -1, 1.5, 1001, Number.NaN])
+  for (const bad of [0, -1, 1.5, 501, Number.NaN])
     expect(() => setStorageLimit(db, 'first', bad, plenty)).toThrow(
       expect.objectContaining({ code: 'invalid_limit' }),
     )

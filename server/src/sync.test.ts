@@ -401,3 +401,48 @@ it('requires archived rows for exercise tombstones', () => {
     changeSchema.parse({ table: 'exercises', id: id(3), op: 'delete', deletedAt: time }),
   ).toThrow()
 })
+
+it('rules that check a whole table see the writes made earlier in the same batch', () => {
+  const exercise = (n: number) => ({
+    id: id(n),
+    name: `Custom ${n}`,
+    equipment: 'dumbbell',
+    primary: ['glutes'],
+    secondary: [],
+    mechanic: null,
+    loadKind: 'external',
+    perSide: false,
+    instructions: [],
+    images: [],
+  })
+  const item = {
+    id: id(903),
+    routineId: id(902),
+    position: 0,
+    exerciseId: id(901),
+    targetSets: 3,
+    reps: { min: 5, max: 8 },
+    targetRir: null,
+    restSeconds: null,
+    progression: { kind: 'none' },
+    note: null,
+  }
+  const inUse = expect.objectContaining({ status: 409, code: 'in_use' })
+  const setup = [
+    op(910, 'createExercise', exercise(900)),
+    op(911, 'createExercise', exercise(901)),
+    op(912, 'createRoutine', { id: id(902), name: 'R', note: null }),
+    op(913, 'deleteExercise', { id: id(900) }), // reads the items while there are none
+    op(914, 'addRoutineItem', item),
+  ]
+  expect(() =>
+    pushMutations(db, alice, [...setup, op(915, 'deleteExercise', { id: id(901) })]),
+  ).toThrow(inUse)
+  pushMutations(db, alice, [
+    ...setup,
+    op(916, 'deleteRoutineItem', { id: id(903) }),
+    op(917, 'deleteExercise', { id: id(901) }),
+  ])
+  const live = db.prepare('SELECT 1 FROM exercises WHERE id = ? AND deleted_at IS NULL')
+  expect(live.get(id(901))).toBeUndefined()
+})

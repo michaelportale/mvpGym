@@ -36,3 +36,15 @@ it('never holds back quick requests, and charges for work that throws', () => {
   expect(() => timed('failing', fail)).toThrow('refused write')
   expect(() => timed('failing', fail)).toThrow(expect.objectContaining({ status: 429 }))
 })
+
+it('counts time spent for an account elsewhere toward the same share', () => {
+  let now = 0
+  const timed = createAccountTime(() => now)
+  timed.charge('busy', 4_000)
+  timed('busy', () => {})
+  timed.charge('busy', 2_000)
+  expect(() => timed('busy', () => {})).toThrow(expect.objectContaining({ status: 429 }))
+  timed('other', () => {})
+  now += 4_001 // drains a quarter of that
+  expect(() => timed('busy', () => {})).not.toThrow()
+})

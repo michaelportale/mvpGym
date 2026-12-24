@@ -192,7 +192,7 @@ describe('F13 friends', () => {
     expect((await call('DELETE', `/v1/friends/${id}`, alice)).status).toBe(404)
   })
 
-  it('code expires', () => {
+  it('code expires', async () => {
     let time = Date.parse('2026-12-01T12:00:00.000Z')
     const friends = createFriends(db, () => time)
     const actor: Actor = { kind: 'session', userId: aliceId, sessionHash: 'x' }
@@ -203,7 +203,7 @@ describe('F13 friends', () => {
     expect(() => friends.accept(other, code)).toThrow(
       expect.objectContaining({ status: 404, code: 'invalid_code' }),
     )
-    expect(friends.cards(other)).toEqual([])
+    expect(await friends.cards(other)).toEqual([])
   })
 
   it('code single use', async () => {

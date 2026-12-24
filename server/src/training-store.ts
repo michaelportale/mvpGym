@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { createTrainingTx, type RowBackend, type TrainingTx } from '@mvpgym/core'
+import { createTrainingTx, type RowBackend, type TrainingRow, type TrainingTx } from '@mvpgym/core'
 
 /** Fields of a singleton row kept in the `users` JSON column rather than its own columns. */
 function jsonFields(row: Record<string, unknown>, own: readonly string[]): string {
@@ -8,7 +8,17 @@ function jsonFields(row: Record<string, unknown>, own: readonly string[]): strin
   )
 }
 
-export function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
+/**
+ * `keepLists`: read each listed table once and keep it in step with the writes made through this
+ * backend. For one push, where up to 100 mutations may each check a whole table; only safe while
+ * nothing else writes the account's rows.
+ */
+export function sqliteBackend(
+  db: DatabaseSync,
+  userId: string,
+  { keepLists = false } = {},
+): RowBackend {
+  const lists = new Map<string, Map<string, TrainingRow>>()
   const changed = db.prepare('INSERT INTO changes(user_id,table_name,row_id,op) VALUES(?,?,?,?)')
   return {
     get(table, id) {
@@ -22,10 +32,14 @@ export function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
       }
     },
     list(table) {
-      return db
+      const kept = lists.get(table)
+      if (kept) return [...kept.values()]
+      const rows: TrainingRow[] = db
         .prepare(`SELECT body FROM ${table} WHERE owner_id=? AND deleted_at IS NULL`)
         .all(userId)
         .map((found) => JSON.parse(String(found.body)))
+      if (keepLists) lists.set(table, new Map(rows.map((row) => [row.id, row])))
+      return rows
     },
     exerciseVisible(id) {
       return !!db
@@ -35,6 +49,7 @@ export function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
         .get(id, userId)
     },
     insert(table, row) {
+      lists.get(table)?.set(row.id, row)
       db.prepare(`INSERT INTO ${table}(owner_id,id,body) VALUES(?,?,?)`).run(
         userId,
         row.id,
@@ -42,6 +57,7 @@ export function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
       )
     },
     write(table, row) {
+      lists.get(table)?.set(row.id, row)
       if (table === 'settings') {
         db.prepare('UPDATE users SET display_name=?, unit=?, preferences=? WHERE id=?').run(
           String(row.displayName),
@@ -60,6 +76,7 @@ export function sqliteBackend(db: DatabaseSync, userId: string): RowBackend {
       }
     },
     softDelete(table, id, deletedAt) {
+      lists.get(table)?.delete(id)
       db.prepare(`UPDATE ${table} SET deleted_at=? WHERE owner_id=? AND id=?`).run(
         deletedAt,
         userId,

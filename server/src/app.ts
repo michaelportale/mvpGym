@@ -8,6 +8,7 @@ import { createAccountTime } from './account-time.ts'
 import { createAgentReview } from './agent-review.ts'
 import { listAudit } from './audit.ts'
 import { createAuth, OWNER_ACTIONS, requireAction } from './auth.ts'
+import { createCardBuilder } from './card-builder.ts'
 import { clientKey } from './client-key.ts'
 import { createFriends } from './friends.ts'
 import { HttpError, readJson, sendJson } from './http.ts'
@@ -105,7 +106,8 @@ export function createApp({
   const auth = createAuth(db, Date.now, { signupAccountLimit })
   const tokens = createTokens(db)
   const review = createAgentReview(db)
-  const friends = createFriends(db)
+  const cardBuilder = createCardBuilder(db)
+  const friends = createFriends(db, Date.now, cardBuilder.build, timed.charge)
   const passkeys = config && createPasskeys(db, auth, config)
   const whoop = createWhoop(db, whoopOptions ?? { config: null })
   // Built once: every reader shares these bytes, however many ask at the same time.
@@ -232,11 +234,9 @@ export function createApp({
       }
       case 'GET /v1/friends/cards': {
         const actor = actorFor(req, 'friends:manage')
-        const cards = timed(actor.userId, () => ({
-          friends: friends.cards(actor),
-          own: friends.ownCard(actor),
-        }))
-        return sendJson(res, 200, cards)
+        timed(actor.userId, () => {}) // refused here, before any building, while over its share
+        const [cards, own] = await Promise.all([friends.cards(actor), friends.ownCard(actor)])
+        return sendJson(res, 200, { friends: cards, own })
       }
       case 'GET /v1/audit': {
         const actor = actorFor(req, 'audit:read')
@@ -372,5 +372,6 @@ export function createApp({
   server.headersTimeout = 15_000
   server.requestTimeout = 30_000
   server.setTimeout(120_000)
+  server.on('close', () => cardBuilder.close())
   return server
 }

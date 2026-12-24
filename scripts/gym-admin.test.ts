@@ -90,7 +90,7 @@ it('shows storage and lowers and restores a limit, refusing anything else', () =
     out: 'limit 100.0MB -> 50.0MB (used 0.0MB) tester\n',
   })
   expect(run(['storage']).out).toContain('limit=50.0MB')
-  for (const args of [[], ['0'], ['1001'], ['1.5'], ['lots'], ['50', 'more']])
+  for (const args of [[], ['0'], ['1000'], ['1.5'], ['lots'], ['50', 'more']])
     expect(run(['storage-limit', 'tester', ...args])).toMatchObject({
       code: 1,
       err: expect.stringContaining('Usage'),
