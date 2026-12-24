@@ -2,6 +2,31 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-24: Full storage, busy accounts and clear refusals
+
+- Why: before the server is public, a full account must be able to recover, and one busy account must not hold up the others. Plan: `docs/plans/2026-12-24-public-signup-prd.md`.
+- Full storage: the phone now knows this refusal from an outage. It keeps its queue, still receives changes, stops resending by itself and says so in the sync badge and Diagnostics. **Sync now** tries again.
+- The operator can see and change one account's limit with `gym-admin.ts storage` and `storage-limit`, without a restart. Schema v12 adds the column for it, so going back to an older release needs the backup taken before the deploy.
+- Undoing an agent's change now counts toward storage, as do settings and the plan. An account no longer pays for changes other accounts made.
+- Friend cards are built in a worker thread when a friend opens them, not on the main thread after every write. On an account with 2,100 workouts that took 0.2 seconds a write.
+- One push can change at most 5,000 rows; past that it gets the existing 413 `payload_too_large`, which the phone answers by sending the batch in halves. Deleting one workout of 60,000 sets used to hold up everybody for a second. The list of agent changes shortens long text, so one large change cannot push the others off it.
+- After slow work an account rests for as long as that work took, so its waiting requests cannot run back to back while everybody else waits.
+- A card is built for at most 5 seconds. Checking 10,000 sets logged by an agent took 4.6 seconds, now 0.5.
+- A push reads each table it has to check once, not once per change: deleting 100 exercises beside 30,000 routine items took 3.5 seconds, now 0.1.
+- Measured with `scripts/bench-busy-account.ts` on revision `030009a` (Node 24.22.1, Apple M1 Pro, 16 GB, 1 GB server heap): one account at 99 MB kept 12 expensive requests going while another did a push and a pull every second, three times five minutes.
+
+  | Trial | Median | p95   | p99   | Slowest | Failed or throttled |
+  | ----- | ------ | ----- | ----- | ------- | ------------------- |
+  | 1     | 4 ms   | 61 ms | 89 ms | 128 ms  | 0 of 300            |
+  | 2     | 4 ms   | 40 ms | 79 ms | 93 ms   | 0 of 300            |
+  | 3     | 4 ms   | 52 ms | 80 ms | 85 ms   | 0 of 300            |
+
+  Idle, the slowest was 29 ms. The goal was 250 ms for 95%, 500 ms for 99% and never over a second. Not measured on the host itself.
+- Release drill on throwaway databases, from packaged releases: upgrade from `899e412`, block and unblock an account, recover a full one, close sign-up, back up, restore, and go back to `899e412` with the backup from before. `899e412` refuses the upgraded database.
+- Known limit: someone whose own friend card takes over 5 seconds to build gets an error on the Friends screen. That needs an extremely large account.
+- The app and the agent server say "busy", "too many tries" or "storage is full" where they said the server could not be reached. The API document lists 429 on every operation and 507 on every write that is counted, and a test compares it with the real answers.
+- Visitors who connect without the proxy are now counted the same way as those behind it.
+
 ## 2026-12-24: Create an account in the app
 
 - Why: a new person should only need the TestFlight link, without Tailscale or a setup code. That needs a server on the public internet and a sign-up form.

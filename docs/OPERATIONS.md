@@ -116,6 +116,7 @@ Anyone can then reach the sign-in, sign-up and setup routes, passkey sign-in if 
   on the same machine. So put nothing in front of it that passes a visitor's own header through, such
   as a plain TCP forward.
 - An account can store 100 MB. Past that its writes get 507 `storage_full`, and the phone keeps them.
+  See [When an account's storage is full](#when-an-accounts-storage-is-full).
 - About 64 addresses working together can fill every connection. While that lasts nobody reaches the
   server, phones already signed in included; they keep logging and sync afterwards. A smaller flood
   can keep new sign-ins out. Switching the port back to private ends either.
@@ -145,6 +146,65 @@ host, and block a stranger. A blocked account still counts, so raise the limit b
 DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts users
 DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts disable <login>
 ```
+
+### Go back to private
+
+If anything looks wrong, make the port private first, then look:
+
+```sh
+tailscale funnel --https=<port> off
+tailscale serve --bg --https=<port> http://127.0.0.1:<PORT>
+tailscale funnel status
+```
+
+Then close sign-up as above. Phones that lose the connection keep logging and sync when they can
+reach the server again. Accounts and sessions are not affected.
+
+### Before the first person joins: WHOOP
+
+If the server has WHOOP settings and `WHOOP_ALLOWED_LOGINS` is not set, every new account can
+connect its own WHOOP. To limit it, list only logins that already exist, in `secrets.env`, and
+restart. Someone could sign up under a listed name that nobody has yet.
+
+```sh
+export WHOOP_ALLOWED_LOGINS=<your login>
+```
+
+## When an account's storage is full
+
+The phone shows "Server storage is full" in the sync badge and in Diagnostics. Nothing is lost: the
+unsent changes stay on the phone, and it still receives changes. Run these on the host, from the
+running release's folder. The server keeps running.
+
+1. See what each account stores and may store:
+
+   ```sh
+   DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts storage
+   ```
+
+2. Raise that account's limit, in MB, up to 500:
+
+   ```sh
+   DATABASE_PATH="<the server's database>" node scripts/gym-admin.ts storage-limit <login> 200
+   ```
+
+   `not_enough_disk` means the disk has no room for it: see below.
+3. Have the person tap **Sync now**. The warning goes away once everything is sent.
+4. To undo it, use `storage-limit <login> default`. Lowering a limit deletes nothing. If the account
+   is already over it, it can read but not write.
+
+Deleting workouts frees no space: deleted rows and the history of changes are kept.
+
+### How much disk it takes
+
+An account can be on the disk 61 times: in the live database, in 30 nightly snapshots, and in 30
+encrypted copies if iCloud keeps them on this Mac. `storage-limit` refuses a raise unless the disk
+has room for everything all accounts may still store, times 61, plus 2 GB for a restore, the
+write-ahead log, sign-ins, the audit log and everything else.
+
+The limit counts text, not the file with its indexes: in a test, 98 MB of sets took 101 MB on disk.
+So before you raise `SIGNUP_MAX_ACCOUNTS`, have about 7 GB free for each new account (100 MB x 61,
+and a tenth more), in case they fill it. Real use is far smaller: `storage` shows it.
 
 ## Invite someone to the app
 
@@ -199,7 +259,7 @@ clipboard and the decrypted copy are cleared however it ends. Good output is exa
 
 ```text
   "integrity": "ok",
-  "schemaVersion": 11,
+  "schemaVersion": 12,
 ```
 
 with the server's current schema version. Anything else, or `decrypt failed`, means the
