@@ -36,8 +36,22 @@ function isConstraintError(error: unknown): error is Error {
   )
 }
 
-/** One listing stops here, however many were asked for: a mutation can be 256 KB on its own. */
-const LIST_BYTES = 1024 * 1024
+/** One listing stops here, however many were asked for. Shortened as below, 200 fit. */
+const LIST_BYTES = 4 * 1024 * 1024
+const LIST_TEXT = 1_000
+const LIST_ITEMS = 100
+
+/**
+ * A mutation's args for reading in a list, with long text and long arrays cut. In full they can be
+ * 256 KB each, and a few of those would push the agent's other changes off the list.
+ */
+function shortened(value: unknown): unknown {
+  if (typeof value === 'string')
+    return value.length > LIST_TEXT ? `${value.slice(0, LIST_TEXT)}...` : value
+  if (Array.isArray(value)) return value.slice(0, LIST_ITEMS).map(shortened)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, shortened(field)]))
+}
 
 /**
  * Owner review of agent (token) writes. A revert restores the before-values captured when the
@@ -62,6 +76,10 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
     SELECT name, applied_seq, reverted_at FROM mutations
     WHERE user_id = ? AND id = ? AND actor_kind = 'token'
   `)
+  const listedRows = db.prepare(`
+    SELECT table_name, row_id FROM mutation_effects
+    WHERE user_id = ? AND mutation_id = ? ORDER BY ord LIMIT ?
+  `)
   const laterChange = db.prepare(`
     SELECT 1 AS later FROM changes
     WHERE user_id = ? AND table_name = ? AND row_id = ? AND seq > ? LIMIT 1
@@ -79,15 +97,15 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       const mutation = {
         id: String(row.id),
         name: String(row.name),
-        args: JSON.parse(String(row.args)),
+        args: shortened(JSON.parse(String(row.args))),
         tokenId: String(row.token_id),
         tokenName: row.token_name === null ? null : String(row.token_name),
         appliedAt: row.applied_at === null ? null : String(row.applied_at),
         appliedSeq: Number(row.applied_seq),
         revertedAt: row.reverted_at === null ? null : String(row.reverted_at),
         reason: row.reason === null ? null : String(row.reason),
-        rows: effectsOf
-          .all(actor.userId, String(row.id))
+        rows: listedRows
+          .all(actor.userId, String(row.id), LIST_ITEMS)
           .map((effect) => ({ table: String(effect.table_name), id: String(effect.row_id) })),
       }
       bytes += Buffer.byteLength(JSON.stringify(mutation))

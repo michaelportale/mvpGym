@@ -50,7 +50,7 @@ const errorDescriptions = {
   403: 'Permission denied',
   404: 'Resource unavailable',
   409: 'Conflict with an existing mutation or resource',
-  413: 'Request body exceeds the size limit, or the writes in it would change over 5,000 rows',
+  413: 'Request body exceeds the size limit, or the writes in it would change over 5,000 rows or check too many',
   415: 'Unsupported request body format or encoding',
   429:
     'Try again later. too_many_requests: too many requests open at once, or the account has kept ' +
@@ -524,7 +524,8 @@ export function openApi(passkeysEnabled: boolean) {
       ...operation(
         'listAgentMutations',
         response(
-          'Mutations made with your agent tokens, newest first',
+          'Mutations made with your agent tokens, newest first. Text over 1,000 characters ends in ' +
+            '"...", and lists stop at 100 entries',
           object({ mutations: { type: 'array', items: ref('AgentMutation') } }),
         ),
         { errors: [400, ...ownerOnly] },

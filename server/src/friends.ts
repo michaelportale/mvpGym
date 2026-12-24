@@ -245,6 +245,7 @@ export function createFriends(
 
   /** Leaves the last card, or none, in place as if it were built at `nowMs`. */
   function keepCard(userId: string, nowMs: number): void {
+    if (!hasFriends(db, userId)) return
     try {
       db.prepare(`
         INSERT INTO friend_cards (user_id, card, computed_at) VALUES (?, '{}', ?)
@@ -387,12 +388,13 @@ export function createFriends(
       })
       await Promise.all(
         old.map(async ({ friendId }) => {
+          const seq = highSeq(db, friendId)
           try {
             refreshFriendCard(db, friendId, t, await build(friendId, t))
           } catch {
             console.error('mvpGym could not rebuild a friend card; the last one is shown')
             // Not tried again on every read: after the next write, or in an hour.
-            keepCard(friendId, t)
+            if (!changedSince(db, friendId, seq)) keepCard(friendId, t)
           }
         }),
       )

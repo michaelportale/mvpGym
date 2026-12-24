@@ -71,13 +71,20 @@ function capturing(backend: RowBackend, effects: () => Map<string, Effect> | nul
  * The phone answers a 413 by sending the batch in halves.
  */
 export const MAX_PUSH_CHANGES = 5_000
+/**
+ * Rows one push may look through. Some mutations check a whole table, such as a new supplement
+ * whose name must be free. Real tables hold at most a few hundred such rows. One mutation is
+ * always allowed its own scan.
+ */
+export const MAX_PUSH_SCAN = 500_000
 
 /**
  * Reports the size of every row written, for the account's storage budget, and stops a push that
- * changes too many rows.
+ * changes or scans too many rows.
  */
 function measuring(backend: RowBackend, wrote: (bytes: number) => void): RowBackend {
   let changes = 0
+  let scanned = 0
   const measure = (row: unknown) => wrote(Buffer.byteLength(JSON.stringify(row)))
   return {
     ...backend,
@@ -88,6 +95,12 @@ function measuring(backend: RowBackend, wrote: (bytes: number) => void): RowBack
     write(table, row) {
       measure(row)
       backend.write(table, row)
+    },
+    list(table) {
+      if (scanned > MAX_PUSH_SCAN) throw new HttpError(413, 'payload_too_large')
+      const rows = backend.list(table)
+      scanned += rows.length
+      return rows
     },
     recordChange(table, id, op) {
       if (++changes > MAX_PUSH_CHANGES) throw new HttpError(413, 'payload_too_large')

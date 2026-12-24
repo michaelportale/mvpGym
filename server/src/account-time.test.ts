@@ -80,3 +80,15 @@ it('rests after slow work for as long as it took, one request at a time', async 
   await timed.turn('other')
   expect(performance.now() - free).toBeLessThan(20)
 })
+
+it('lets a few requests of an account wait and refuses the rest at once', async () => {
+  const timed = createAccountTime()
+  timed('busy', () => {
+    const end = performance.now() + 30
+    while (performance.now() < end);
+  })
+  const waits = Array.from({ length: 20 }, () => timed.turn('busy'))
+  const settled = await Promise.allSettled(waits)
+  expect(settled.filter(({ status }) => status === 'fulfilled')).toHaveLength(8)
+  await timed.turn('busy') // the places are free again
+})

@@ -1014,6 +1014,27 @@ describe('F10 agent review and revert', () => {
     ).not.toBeNull()
   })
 
+  it('a few large changes do not push another off the review list', async () => {
+    const coach = await mintToken(alice, ['workouts:write'])
+    const start = (note: string) =>
+      mutate(coach.token, 'startWorkout', {
+        id: newId(),
+        routineId: null,
+        startedAt: '2026-11-30T12:00:00Z',
+        endedAt: null,
+        name: null,
+        note,
+        rpe: null,
+      })
+    await start('the one to find')
+    for (let n = 0; n < 25; n++) expect((await start('x'.repeat(200_000))).status).toBe(200)
+    const listed = (await call('GET', '/v1/agent-mutations?limit=26', alice)).body.mutations
+    expect(listed).toHaveLength(26)
+    expect(listed[25].args.note).toBe('the one to find')
+    expect(listed[0].args.note).toBe(`${'x'.repeat(1_000)}...`)
+    expect((await call('DELETE', `/v1/tokens/${coach.id}`, alice)).status).toBe(204)
+  })
+
   it('revert refuses to restore a supplement whose name was taken since', async () => {
     const coach = await mintToken(alice, ['nutrition:read', 'nutrition:write'])
     const supplementId = newId()

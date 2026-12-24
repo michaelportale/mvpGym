@@ -3,7 +3,7 @@ import { changeSchema } from '@mvpgym/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { ZodError } from 'zod'
 import { openDatabase } from './db.ts'
-import { MAX_PUSH_CHANGES, pullChanges, pushMutations } from './sync.ts'
+import { MAX_PUSH_CHANGES, MAX_PUSH_SCAN, pullChanges, pushMutations } from './sync.ts'
 
 let db: DatabaseSync
 const time = '2026-11-30T12:00:00Z'
@@ -485,4 +485,25 @@ it('a push that would change too many rows is refused whole, and works in halves
   for (const single of deletes) pushMutations(db, alice, [single])
   expect(live.get(one)?.n).toBe(0)
   expect(live.get(two)?.n).toBe(0)
+})
+
+it('a push that would check too many rows is refused whole, but one mutation always may', () => {
+  const insert = db.prepare('INSERT INTO supplements(owner_id,id,body) VALUES(?,?,?)')
+  db.exec('BEGIN')
+  const many = MAX_PUSH_SCAN / 50
+  for (let n = 0; n < many; n++) {
+    const rowId = id(200_000 + n)
+    insert.run(alice.userId, rowId, JSON.stringify({ id: rowId, name: `S${n}` }))
+  }
+  db.exec('COMMIT')
+  const add = (n: number) =>
+    op(970 + n, 'createSupplement', { id: id(300_000 + n), name: `New ${n}` })
+  const batch = Array.from({ length: 100 }, (_, n) => ({ ...add(n), id: id(400_000 + n) }))
+  const count = () => Number(db.prepare('SELECT count(*) AS n FROM supplements').get()?.n)
+  expect(() => pushMutations(db, alice, batch)).toThrow(
+    expect.objectContaining({ status: 413, code: 'payload_too_large' }),
+  )
+  expect(count()).toBe(many)
+  pushMutations(db, alice, batch.slice(0, 1))
+  expect(count()).toBe(many + 1)
 })

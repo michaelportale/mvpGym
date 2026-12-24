@@ -363,6 +363,23 @@ describe('F13 friends', () => {
     }
   })
 
+  it('a write during a failed build is not forgotten', async () => {
+    await befriend(alice, bob)
+    await workout(alice, [{ load: 100 }])
+    const bobActor: Actor = { kind: 'session', userId: bobId, sessionHash: 'y' }
+    const failing = createFriends(db, Date.now, async () => {
+      await workout(alice, [{ load: 110 }], Date.now() - 2 * DAY)
+      throw new Error('synthetic')
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await failing.cards(bobActor)
+    } finally {
+      logged.mockRestore()
+    }
+    expect((await cardsOf(bob))[0]?.card?.totalWorkouts).toBe(2)
+  })
+
   it('card excludes warm-ups and unconfirmed implausible sets', async () => {
     await befriend(alice, bob)
     for (const days of [9, 8]) await workout(alice, [{ load: 100 }], Date.now() - days * DAY)

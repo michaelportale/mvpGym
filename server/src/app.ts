@@ -121,6 +121,8 @@ export function createApp({
   /** The actor of a request that may take long, once it is the account's turn: checked again after. */
   async function actorInTurn(req: IncomingMessage, action?: string) {
     await timed.turn(actorFor(req, action).userId)
+    // The client gave up while it waited: nothing is done for an answer nobody reads.
+    if (req.socket.destroyed) throw new HttpError(429, 'too_many_requests')
     return actorFor(req, action)
   }
   function actorFor(req: IncomingMessage, action?: string) {

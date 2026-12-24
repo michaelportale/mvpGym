@@ -21,6 +21,7 @@ const HEAP_MB = 1024
 const FILL_BYTES = 99 * 1024 * 1024
 const BUSY_LOOPS = 12
 const HUGE_SETS = 4_900
+const SUPPLEMENTS = 4_900
 const T = '2026-11-30T12:00:00Z'
 const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
 
@@ -49,6 +50,10 @@ const set = (workoutId: string, position: number) =>
     rir: null,
     completedAt: T,
   })
+const supplement = () => {
+  const supplementId = id()
+  return op('createSupplement', { id: supplementId, name: `Supplement ${supplementId}` })
+}
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function seed(file: string) {
@@ -76,6 +81,13 @@ async function seed(file: string) {
       db,
       busy.actor,
       Array.from({ length: 100 }, (_, n) => set(huge, position + n)),
+    )
+  // Every new supplement is compared with all of these.
+  for (let n = 0; n < SUPPLEMENTS; n += 100)
+    pushMutations(
+      db,
+      busy.actor,
+      Array.from({ length: 100 }, () => supplement()),
     )
   while (storageUsed(db, busy.actor.userId) < FILL_BYTES) {
     const batch = []
@@ -189,6 +201,10 @@ function keepBusy(base: string, token: string, workouts: string[], huge: string)
         mutations: [op('deleteWorkout', { id: huge })],
       }),
     () => call(base, token, '203.0.113.7', '/v1/agent-mutations?limit=100'),
+    () =>
+      call(base, token, '203.0.113.7', '/v1/sync/push', {
+        mutations: Array.from({ length: 100 }, () => supplement()),
+      }),
   ]
   const loops = Array.from({ length: BUSY_LOOPS }, async (_, loop) => {
     for (let n = loop; !stopped; n++) {
