@@ -38,6 +38,7 @@ export type ScheduleWrite =
 
 export const OUTSIDE_WINDOW = 'Pick a day in the next two weeks.'
 export const WORKOUT_DELETED = 'That workout was deleted. Pick another one.'
+const NEW_DAY = 'A new day has started. Check today and try again.'
 const NO_PLAN = 'Your plan arrives with the first sync. Try again once you are online.'
 
 export function planOf(view: RowReader): Plan | null {
@@ -111,6 +112,13 @@ export interface LoopEntry {
   next: boolean
   done: boolean
 }
+
+/** The one word for a loop workout. Next wins: one done this pass can be set for today again. */
+export const loopState = (entry: Pick<LoopEntry, 'next' | 'done'>): 'next' | 'done' | null =>
+  entry.next ? 'next' : entry.done ? 'done' : null
+
+export const LOOP_STATE = { next: 'Next', done: 'Done this pass' } as const
+
 export interface RotationView {
   loop: LoopEntry[]
   /** "1 of 3 this pass" */
@@ -119,8 +127,8 @@ export interface RotationView {
   dated: string | null
   /** Today is set to Rest. */
   resting: boolean
-  /** The loop has a pass to start over. */
-  loopStarted: boolean
+  /** Something in this pass is done, so starting over would change it. */
+  canStartOver: boolean
 }
 
 /** "Mon 28" */
@@ -177,7 +185,7 @@ export function rotationView(view: RowReader, ctx: ScheduleCtx): RotationView | 
         ? null
         : [line.title, line.detail].filter((part) => part !== '').join('. '),
     resting: plan.overrides[ctx.today] === 'rest',
-    loopStarted: plan.loop.passStartedAt !== null,
+    canStartOver: pass.done.size > 0,
   }
 }
 
@@ -275,7 +283,7 @@ export function moveInLoop(
   return outcome.status === 'saved' ? { status: 'saved', position: to } : outcome
 }
 
-/** "Start the loop over": a new pass from now; nothing earlier today counts. */
+/** "Start the rotation over": a new pass from now; nothing earlier today counts. */
 export function restartLoop(engine: SyncEngine, ctx: ScheduleCtx): ScheduleWrite {
   return writePlan(engine, (plan) => {
     const result = startOver(plan, {
@@ -301,8 +309,28 @@ export function setDay(
   })
 }
 
-/** Rest today, or drop that rest again; the loop keeps its place either way. */
-export function restToday(engine: SyncEngine, ctx: ScheduleCtx): ScheduleWrite {
-  const resting = planOf(engine.view())?.overrides[ctx.today] === 'rest'
-  return setDay(engine, ctx.today, resting ? null : 'rest', ctx)
+/**
+ * Rests today, or goes back to the rotation; the loop keeps its place either way. `date` is the day
+ * the user saw, so a button left on screen past midnight never changes the new day. Resting over a
+ * workout set for today returns `confirm` until called again with that workout as `replacing`.
+ */
+export function restToday(
+  engine: SyncEngine,
+  { date, rest, replacing }: { date: string; rest: boolean; replacing?: string },
+  ctx: ScheduleCtx,
+):
+  | ScheduleWrite
+  | { status: 'unchanged' }
+  | { status: 'confirm'; replacing: { id: string; name: string } } {
+  const plan = planOf(engine.view())
+  // Without a plan the write itself says so; that reason comes first.
+  if (plan !== null) {
+    if (date !== ctx.today) return { status: 'refused', reason: NEW_DAY }
+    const set = plan.overrides[date]
+    if ((set === 'rest') === rest) return { status: 'unchanged' }
+    const workout = routinesOf(engine.view()).find((r) => r.id === set)
+    if (rest && workout !== undefined && workout.id !== replacing)
+      return { status: 'confirm', replacing: { id: workout.id, name: workout.name } }
+  }
+  return setDay(engine, date, rest ? 'rest' : null, ctx)
 }

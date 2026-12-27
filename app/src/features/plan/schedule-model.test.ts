@@ -6,6 +6,7 @@ import { deleteRoutine } from './plan-model.ts'
 import { placeWorkout } from './plan-sheet-model.ts'
 import {
   addToLoop,
+  loopState,
   moveInLoop,
   planOf,
   removeFromLoop,
@@ -55,7 +56,7 @@ describe('schedule model (P3)', () => {
       tally: '1 of 3 this pass',
       dated: null,
       resting: false,
-      loopStarted: true,
+      canStartOver: true,
     })
   })
 
@@ -114,7 +115,7 @@ describe('schedule model (P3)', () => {
 
   it('a starter added to an empty loop is next', () => {
     const { engine } = withPlan(onDb(), { mode: 'rotation' })
-    expect(rotationView(engine.view(), ctx)).toMatchObject({ loop: [], loopStarted: false })
+    expect(rotationView(engine.view(), ctx)).toMatchObject({ loop: [], canStartOver: false })
     const placed = placeWorkout(
       engine,
       { kind: 'starter', id: 'push' },
@@ -126,6 +127,15 @@ describe('schedule model (P3)', () => {
       { id: placed.value, name: 'Push', next: true, done: false },
     ])
     expect(nextUp(engine.view(), NOW)?.routineId).toBe(placed.value)
+  })
+
+  it('starting over is offered only while something in this pass is done', () => {
+    const { engine, a } = rotating((s) => [s.a, s.b])
+    expect(rotationView(engine.view(), ctx)?.canStartOver).toBe(false)
+    history(engine, a, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], TODAY)
+    expect(rotationView(engine.view(), ctx)?.canStartOver).toBe(true)
+    expect(restartLoop(engine, ctx)).toEqual({ status: 'saved' })
+    expect(rotationView(engine.view(), ctx)?.canStartOver).toBe(false)
   })
 
   it('start the loop over is refused while a workout is open', () => {
@@ -172,7 +182,7 @@ describe('schedule model (P3)', () => {
       reason: 'Your plan arrives with the first sync. Try again once you are online.',
     }
     expect(setMode(engine, 'week', { confirmed: false }, ctx)).toEqual(waiting)
-    expect(restToday(engine, ctx)).toEqual(waiting)
+    expect(restToday(engine, { date: TODAY, rest: true }, ctx)).toEqual(waiting)
     expect(addToLoop(engine, a, ctx)).toEqual(waiting)
   })
 })
@@ -180,24 +190,58 @@ describe('schedule model (P3)', () => {
 describe('the rotation and Today agree', () => {
   const FRI = '2026-12-11'
 
+  const REST = { date: TODAY, rest: true }
+  const ROTATE = { date: TODAY, rest: false }
+
   it('rest today is set, then dropped, and the loop keeps its place', () => {
     const { engine } = rotating()
-    expect(restToday(engine, ctx)).toEqual({ status: 'saved' })
+    expect(restToday(engine, REST, ctx)).toEqual({ status: 'saved' })
     expect(planOf(engine.view())?.overrides).toEqual({ [TODAY]: 'rest' })
     expect(rotationView(engine.view(), ctx)).toMatchObject({
       resting: true,
       dated: 'Rest day. Next: Push · Sunday',
     })
     expect(nextOf(engine)).toEqual(['Push'])
-    expect(restToday(engine, ctx)).toEqual({ status: 'saved' })
+    expect(restToday(engine, ROTATE, ctx)).toEqual({ status: 'saved' })
     expect(planOf(engine.view())?.overrides).toEqual({})
     expect(rotationView(engine.view(), ctx)).toMatchObject({ resting: false, dated: null })
   })
 
-  it('rest today replaces a workout set for today', () => {
-    const { engine, b } = rotating()
-    setDay(engine, TODAY, b, ctx)
-    restToday(engine, ctx)
+  it('asking for the same again changes nothing', () => {
+    const { engine, c } = rotating()
+    restToday(engine, REST, ctx)
+    expect(restToday(engine, REST, ctx)).toEqual({ status: 'unchanged' })
+    expect(planOf(engine.view())?.overrides).toEqual({ [TODAY]: 'rest' })
+    restToday(engine, ROTATE, ctx)
+    expect(restToday(engine, ROTATE, ctx)).toEqual({ status: 'unchanged' })
+    // Not resting any more: a workout set for today meanwhile is left alone.
+    setDay(engine, TODAY, c, ctx)
+    expect(restToday(engine, ROTATE, ctx)).toEqual({ status: 'unchanged' })
+    expect(planOf(engine.view())?.overrides).toEqual({ [TODAY]: c })
+  })
+
+  it('rest today replaces a workout set for today only once that one was confirmed', () => {
+    const { engine, b, c } = rotating()
+    setDay(engine, TODAY, c, ctx)
+    const legs = { status: 'confirm', replacing: { id: c, name: 'Legs' } }
+    expect(restToday(engine, REST, ctx)).toEqual(legs)
+    // Another workout was confirmed than the one there now.
+    expect(restToday(engine, { ...REST, replacing: b }, ctx)).toEqual(legs)
+    expect(planOf(engine.view())?.overrides).toEqual({ [TODAY]: c })
+    expect(restToday(engine, { ...REST, replacing: c }, ctx)).toEqual({ status: 'saved' })
+    expect(planOf(engine.view())?.overrides).toEqual({ [TODAY]: 'rest' })
+  })
+
+  it('resting or going back is refused once the day shown is no longer today', () => {
+    const { engine } = rotating()
+    restToday(engine, REST, ctx)
+    const tomorrow = { nowIso: '2026-12-06T00:01:00.000+01:00', today: '2026-12-06' }
+    const passed = {
+      status: 'refused',
+      reason: 'A new day has started. Check today and try again.',
+    }
+    expect(restToday(engine, ROTATE, tomorrow)).toEqual(passed)
+    expect(restToday(engine, REST, tomorrow)).toEqual(passed)
     expect(planOf(engine.view())?.overrides).toEqual({ [TODAY]: 'rest' })
   })
 
@@ -206,6 +250,23 @@ describe('the rotation and Today agree', () => {
     setDay(engine, FRI, a, ctx)
     expect(nextOf(engine)).toEqual(['Pull'])
     expect(nextUp(engine.view(), NOW)?.routineId).toBe(b)
+  })
+
+  it('a workout set for today is next even when done this pass', () => {
+    const { engine, a, b } = three()
+    const yesterday = { nowIso: '2026-12-04T08:00:00.000+01:00', today: '2026-12-04' }
+    setMode(engine, 'rotation', { confirmed: false }, yesterday)
+    saveLoop(engine, [a, b], yesterday)
+    history(engine, a, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-12-04')
+    setDay(engine, TODAY, a, ctx)
+    const loop = rotationView(engine.view(), ctx)?.loop ?? []
+    expect(loop.map((r) => [r.name, r.next, r.done])).toEqual([
+      ['Push', true, true],
+      ['Pull', false, false],
+    ])
+    expect(loop.map(loopState)).toEqual(['next', null])
+    setDay(engine, TODAY, null, ctx)
+    expect(rotationView(engine.view(), ctx)?.loop.map(loopState)).toEqual(['done', 'next'])
   })
 
   it('a workout set for today is next, in the loop or not', () => {

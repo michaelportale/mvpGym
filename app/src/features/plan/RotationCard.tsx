@@ -15,18 +15,21 @@ import {
 import { ReorderRows } from './ReorderRows.tsx'
 import { RotationSheet } from './RotationSheet.tsx'
 import {
+  LOOP_STATE,
   type LoopEntry,
+  loopState,
   moveInLoop,
   restartLoop,
   restToday,
   rotationView,
-  type ScheduleWrite,
 } from './schedule-model.ts'
 import { scheduleCtx, useWriteFeedback } from './use-plan.ts'
 import { backToPlan, pinnedDates } from './week-model.ts'
 
-const stateOf = (entry: LoopEntry) =>
-  entry.next ? 'Next' : entry.done ? 'Done this pass' : undefined
+const stateOf = (entry: LoopEntry) => {
+  const state = loopState(entry)
+  return state === null ? undefined : LOOP_STATE[state]
+}
 
 /** The rotation: its workouts in order, resting today, and dates set to something else. */
 export function RotationCard() {
@@ -38,18 +41,38 @@ export function RotationCard() {
   const stacked = useWindowDimensions().fontScale >= STACK_FONT_SCALE
   const [reordering, setReordering] = useState(false)
   const [sheet, setSheet] = useState<RotationSheetState | null>(null)
-  // A double tap would otherwise ask twice; never spent, as the button stays.
-  const restarting = useRef(createSubmitGuard())
+  // One for every change made on the card: a save can flip a label or move a row under the finger.
+  const submit = useRef(createSubmitGuard())
   const rotation = rotationView(view, ctx)
   if (rotation === null) return null
   const { loop } = rotation
   const canReorder = loop.length > 1
+  // Else reordering would come back by itself once the loop has two workouts again.
+  if (reordering && !canReorder) setReordering(false)
   // Resting today has its own button and line; listing it too would offer the same undo twice.
   const restShown = rotation.resting && loop.length > 0
   const pinned = pinnedDates(view, ctx).filter((day) => !(restShown && day.date === ctx.today))
 
-  function save(outcome: ScheduleWrite, said: string) {
-    if (feedback.report(outcome, said)) haptics.play('saved')
+  function save(outcome: Parameters<typeof feedback.report>[0], said: string): 'again' | false {
+    if (!feedback.report(outcome, said)) return false
+    haptics.play('saved')
+    return 'again'
+  }
+
+  async function rest(asked: { date: string; rest: boolean }): Promise<'again' | false> {
+    let outcome = restToday(host.engine, asked, scheduleCtx())
+    // Asks again if another workout was set for today while the question was open.
+    while (outcome.status === 'confirm') {
+      const { id, name } = outcome.replacing
+      const ok = await confirm({
+        title: `Replace ${name}?`,
+        message: `Today becomes Rest. ${name} stays in your routines.`,
+        confirmLabel: 'Rest today',
+      })
+      if (!ok) return false
+      outcome = restToday(host.engine, { ...asked, replacing: id }, scheduleCtx())
+    }
+    return save(outcome, asked.rest ? 'Rest today' : 'Back to your rotation today')
   }
 
   function open(next: RotationSheetState) {
@@ -57,14 +80,13 @@ export function RotationCard() {
     setSheet(next)
   }
 
-  async function startOver(): Promise<boolean> {
+  async function startOver(): Promise<'again' | false> {
     const ok = await confirm({
-      title: 'Start the loop over?',
+      title: 'Start the rotation over?',
       message: 'Nothing you trained before now counts toward the new pass.',
       confirmLabel: 'Start over',
     })
-    if (ok) save(restartLoop(host.engine, scheduleCtx()), 'The loop starts over')
-    return false
+    return ok && save(restartLoop(host.engine, scheduleCtx()), 'The rotation starts over')
   }
 
   return (
@@ -122,15 +144,14 @@ export function RotationCard() {
           <View style={styles.grow}>
             <Button
               variant="secondary"
-              title={rotation.resting ? 'Undo rest today' : 'Rest today'}
+              title={rotation.resting ? 'Back to rotation today' : 'Rest today'}
               accessibilityHint={
-                rotation.resting ? 'Goes back to your rotation' : 'Your rotation keeps its place'
+                rotation.resting
+                  ? 'Trains the next workout today instead of resting'
+                  : 'Your rotation keeps its place'
               }
               onPress={() =>
-                save(
-                  restToday(host.engine, scheduleCtx()),
-                  rotation.resting ? 'Back to your rotation today' : 'Rest today',
-                )
+                submit.current(() => rest({ date: ctx.today, rest: !rotation.resting }))
               }
             />
           </View>
@@ -167,18 +188,20 @@ export function RotationCard() {
                 accessibilityLabel={`Back to plan, ${label}`}
                 accessibilityHint="Drops what is set for this date"
                 onPress={() =>
-                  save(backToPlan(host.engine, date, scheduleCtx()), `Back to plan, ${label}`)
+                  submit.current(() =>
+                    save(backToPlan(host.engine, date, scheduleCtx()), `Back to plan, ${label}`),
+                  )
                 }
               />
             </View>
           ))}
         </View>
       )}
-      {rotation.loopStarted && loop.length > 0 && (
+      {rotation.canStartOver && (
         <Button
           variant="secondary"
-          title="Start the loop over"
-          onPress={() => restarting.current(startOver)}
+          title="Start the rotation over"
+          onPress={() => submit.current(startOver)}
         />
       )}
       <RotationSheet

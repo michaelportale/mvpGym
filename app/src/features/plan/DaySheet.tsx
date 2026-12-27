@@ -82,8 +82,11 @@ export function DaySheet({
   }
 
   function go(next: SheetStep) {
-    feedback.clear()
-    onSheet((s) => toStep(s, next))
+    sheet?.submit(() => {
+      feedback.clear()
+      onSheet((s) => toStep(s, next))
+      return 'again'
+    })
   }
 
   function finish(outcome: Parameters<typeof feedback.report>[0], said: string): boolean {

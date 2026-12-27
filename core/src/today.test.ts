@@ -100,7 +100,7 @@ describe('home lines', () => {
         { routineId: 'a', reason: 'loop', on: TODAY, doneToday: false },
         true,
         'Next: Push',
-        'Next in your loop',
+        'Next in your rotation',
       ],
       [
         { routineId: 'b', reason: 'override', on: TODAY, doneToday: false },
@@ -130,7 +130,7 @@ describe('home lines', () => {
         { routineId: 'gone', reason: 'loop', on: TODAY, doneToday: false },
         true,
         'Next: Untitled routine',
-        'Next in your loop',
+        'Next in your rotation',
       ],
     ]
     for (const [next, hasRoutines, title, detail] of cases) {
@@ -143,7 +143,7 @@ describe('home lines', () => {
   it('tallyLine reads the week, the pass or trained days', () => {
     expect(tallyLine({ kind: 'week', trained: 3, planned: 5 })).toBe('3 of 5 this week')
     expect(tallyLine({ kind: 'pass', done: 2, total: 3 })).toBe('2 of 3 this pass')
-    expect(tallyLine({ kind: 'pass', done: 0, total: 0 })).toBe('Your loop is empty')
+    expect(tallyLine({ kind: 'pass', done: 0, total: 0 })).toBe('Your rotation is empty')
     expect(tallyLine({ kind: 'none', trained: 1 })).toBe('1 day trained this week')
     expect(tallyLine({ kind: 'none', trained: 0 })).toBe('0 days trained this week')
   })

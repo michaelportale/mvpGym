@@ -1,5 +1,5 @@
 import type { Plan } from '@mvpgym/core'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CURL, history, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
 import { withPlan } from './plan-fixtures.ts'
 import { deleteRoutine, planRoutines, renameRoutine, routineOf } from './plan-model.ts'
@@ -25,6 +25,7 @@ import {
   scopeLabels,
   sheetTitle,
   stepOf,
+  TAP_PAUSE_MS,
   toStep,
   type WorkoutChoice,
   wasDeleted,
@@ -144,6 +145,12 @@ describe('the rotation sheet', () => {
     expect(openLoopWorkout(PUSH)).toMatchObject({ open: true, steps: ['workout'], workout: PUSH })
     expect(openAdd()).toMatchObject({ open: true, steps: ['pick'], date: null })
     expect(openDates()).toMatchObject({ open: true, steps: ['dates'], date: null })
+  })
+
+  it('a step already showing is not taken again, so Back always leaves it', () => {
+    const naming = toStep(openAdd(), 'name')
+    expect(toStep(naming, 'name')).toBe(naming)
+    expect(stepOf(back(toStep(naming, 'name')))).toBe('pick')
   })
 
   it('titles name the workout, the date or the step', () => {
@@ -388,6 +395,38 @@ describe('submit guard', () => {
     const again = vi.fn(() => true)
     submit(again)
     expect(again).toHaveBeenCalledOnce()
+  })
+})
+
+describe('submit guard where more can follow', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('ignores a double tap after a change, then takes the next tap', () => {
+    const submit = createSubmitGuard()
+    const change = vi.fn(() => 'again' as const)
+    submit(change)
+    vi.advanceTimersByTime(TAP_PAUSE_MS - 1)
+    submit(change)
+    expect(change).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(1)
+    submit(change)
+    expect(change).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts the pause from when a confirmed change is made, not from the first tap', async () => {
+    const submit = createSubmitGuard()
+    let answer: (result: 'again') => void = () => {}
+    submit(() => new Promise<'again'>((resolve) => (answer = resolve)))
+    vi.advanceTimersByTime(TAP_PAUSE_MS * 5)
+    answer('again')
+    await Promise.resolve()
+    const next = vi.fn(() => 'again' as const)
+    submit(next)
+    expect(next).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(TAP_PAUSE_MS)
+    submit(next)
+    expect(next).toHaveBeenCalledOnce()
   })
 })
 

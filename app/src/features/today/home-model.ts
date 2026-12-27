@@ -20,7 +20,7 @@ import {
   weekTally,
 } from '@mvpgym/core'
 import { words } from '../plan/custom-exercise-model.ts'
-import { planOf, rotationView } from '../plan/schedule-model.ts'
+import { loopState, planOf, rotationView } from '../plan/schedule-model.ts'
 import { loadText, wallTime } from '../train/format.ts'
 import {
   activeWorkout,
@@ -227,7 +227,19 @@ export function homeView(view: RowReader, ctx: HomeCtx): HomeView {
   }
 }
 
-/** A loop chip: an undone one starts its routine (Train's start path); a done one does nothing. */
+/** A chip's words and whether it is ticked, by the same state its row on Plan shows. */
+export function chipText(chip: LoopChip): { label: string; selected: boolean } {
+  const state = loopState(chip)
+  return {
+    label: state === null ? chip.name : `${chip.name}, ${state}`,
+    selected: state === 'done',
+  }
+}
+
+/**
+ * A loop chip starts its routine (Train's start path); one that is done does nothing, unless it is
+ * next all the same because it was set for today.
+ */
 export function tapChip(
   engine: SyncEngine,
   home: Pick<HomeView, 'chips'>,
@@ -235,6 +247,6 @@ export function tapChip(
   deps: Parameters<typeof startFromRoutine>[2],
 ): { status: 'started'; workoutId: string } | { status: 'ignored' } {
   const chip = home.chips.find((c) => c.routineId === routineId)
-  if (chip === undefined || chip.done) return { status: 'ignored' }
+  if (chip === undefined || loopState(chip) === 'done') return { status: 'ignored' }
   return { status: 'started', workoutId: startFromRoutine(engine, routineId, deps) }
 }

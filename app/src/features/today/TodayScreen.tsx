@@ -21,7 +21,7 @@ import { AdjustScreen } from './AdjustScreen.tsx'
 import { type AgentChange, agentBanner } from './agent-model.ts'
 import { CoverageScreen } from './CoverageScreen.tsx'
 import { GoalsTodayCard } from './GoalsTodayCard.tsx'
-import { homeView, tapChip } from './home-model.ts'
+import { chipText, homeView, tapChip } from './home-model.ts'
 import { NutritionTodayCard } from './NutritionTodayCard.tsx'
 import { useHomeCtx } from './use-today.ts'
 import { WeighInCard } from './WeighInCard.tsx'
@@ -98,10 +98,7 @@ export function TodayScreen() {
               {home.chips.map((chip) => (
                 <Chip
                   key={chip.routineId}
-                  label={
-                    chip.done ? `${chip.name}, done` : chip.next ? `${chip.name}, next` : chip.name
-                  }
-                  selected={chip.done}
+                  {...chipText(chip)}
                   onPress={() =>
                     show(
                       start.run(
@@ -124,7 +121,7 @@ export function TodayScreen() {
         <Button
           variant="secondary"
           title="Adjust ahead"
-          accessibilityHint="Mark past planned days, or lay the rest of your loop on the dates you have"
+          accessibilityHint="Mark past planned days, or lay the rest of your rotation on the dates you have"
           onPress={() => nav.push(<AdjustScreen />)}
         />
       )}

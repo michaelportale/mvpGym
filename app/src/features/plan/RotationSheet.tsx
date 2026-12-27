@@ -13,13 +13,21 @@ import {
   closeSheet,
   placeWorkout,
   type RotationSheetState,
+  type RotationStep,
   rotationTitle,
   stepOf,
   toStep,
   type WorkoutChoice,
 } from './plan-sheet-model.ts'
 import { RoutineScreen } from './RoutineScreen.tsx'
-import { addToLoop, type LoopEntry, removeFromLoop, rotationView } from './schedule-model.ts'
+import {
+  addToLoop,
+  LOOP_STATE,
+  type LoopEntry,
+  loopState,
+  removeFromLoop,
+  rotationView,
+} from './schedule-model.ts'
 import { scheduleCtx, useWriteFeedback } from './use-plan.ts'
 import { WorkoutContents } from './WorkoutContents.tsx'
 import { NameStep, WorkoutPicker } from './WorkoutPicker.tsx'
@@ -113,9 +121,12 @@ export function RotationSheet({
     )
   }
 
-  function pickDate(picked: string) {
-    feedback.clear()
-    onSheet((s) => (s.open ? toStep({ ...s, date: picked }, 'pick') : s))
+  function go(next: RotationStep, set: { date?: string } = {}) {
+    sheet?.submit(() => {
+      feedback.clear()
+      onSheet((s) => (s.open ? toStep({ ...s, ...set }, next) : s))
+      return 'again'
+    })
   }
 
   const content =
@@ -149,7 +160,7 @@ export function RotationSheet({
               // Under the date: beside it, a long name leaves the date no room.
               detail={day.name ?? undefined}
               accessibilityHint="Chooses a workout or Rest for this day"
-              onPress={() => pickDate(day.date)}
+              onPress={() => go('pick', { date: day.date })}
             />
           ))}
         </View>
@@ -161,10 +172,7 @@ export function RotationSheet({
         exclude={date === null ? loop.map((entry) => entry.id) : []}
         current={date === null ? null : setTo(planDay(view, date, ctx))}
         onPick={place}
-        onBuild={() => {
-          feedback.clear()
-          onSheet((s) => toStep(s, 'name'))
-        }}
+        onBuild={() => go('name')}
       />
     ) : (
       <NameStep submitTitle="Add workout" onSubmit={(name) => place({ kind: 'new', name })} />
@@ -218,11 +226,8 @@ function WorkoutStep({
   onEdit: (routineId: string) => void
   onRemove: (routineId: string, name: string) => void
 }) {
-  const facts = [
-    exerciseCountText(count),
-    entry?.next ? 'Next' : null,
-    entry?.done ? 'Done this pass' : null,
-  ]
+  const state = entry === undefined ? null : loopState(entry)
+  const facts = [exerciseCountText(count), state === null ? null : LOOP_STATE[state]]
   return (
     <View style={styles.content}>
       <Text variant="secondary" tone="secondary">
@@ -241,7 +246,7 @@ function WorkoutStep({
       {entry !== undefined && (
         <Button
           variant="secondary"
-          title="Remove from loop"
+          title="Remove from rotation"
           accessibilityHint="Keeps it in your routines"
           onPress={() => onRemove(id, name)}
         />

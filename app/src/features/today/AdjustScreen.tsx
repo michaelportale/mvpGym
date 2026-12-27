@@ -85,7 +85,7 @@ export function AdjustScreen() {
         </Card>
       )}
       {preview === null ? (
-        <Text>Adjust ahead works with a rotation loop. Set one up under Plan, How you train.</Text>
+        <Text>Adjust ahead works with a rotation. Set one up under Plan, How you train.</Text>
       ) : (
         <>
           <Card>
@@ -188,7 +188,7 @@ export function AdjustScreen() {
             {preview.remaining.length > 1 && (
               <>
                 <Text variant="secondary" tone="secondary">
-                  Drop from this plan (the loop itself is unchanged):
+                  Drop from this plan (your rotation itself is unchanged):
                 </Text>
                 <View style={styles.row}>
                   {preview.remaining.map((r) => (

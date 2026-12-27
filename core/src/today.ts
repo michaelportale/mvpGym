@@ -77,7 +77,7 @@ export function nextSessionLine(
     case 'weekday':
       return { title: `Next: ${name}`, detail: `Today · ${on}` }
     case 'loop':
-      return { title: `Next: ${name}`, detail: 'Next in your loop' }
+      return { title: `Next: ${name}`, detail: 'Next in your rotation' }
     case 'override':
       return {
         title: `Next: ${name}`,
@@ -96,7 +96,9 @@ export function tallyLine(tally: WeekTally): string {
     case 'week':
       return `${tally.trained} of ${tally.planned} this week`
     case 'pass':
-      return tally.total === 0 ? 'Your loop is empty' : `${tally.done} of ${tally.total} this pass`
+      return tally.total === 0
+        ? 'Your rotation is empty'
+        : `${tally.done} of ${tally.total} this pass`
     case 'none':
       return `${tally.trained} ${tally.trained === 1 ? 'day' : 'days'} trained this week`
   }

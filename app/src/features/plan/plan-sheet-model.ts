@@ -29,24 +29,34 @@ import {
   type weekdayHolds,
 } from './week-model.ts'
 
+/** False: nothing changed. True: done, take no more. 'again': it worked, and more can follow. */
+type Submitted = boolean | 'again'
+
 /**
- * Lets one submit through at a time, and none after one that saved: a double tap, or a tap while
- * the sheet slides away, does nothing. Each opening of a sheet takes a new guard.
+ * Lets one submit through at a time, and none after one that finished: a double tap, or a tap while
+ * the sheet slides away, does nothing. Each opening of a sheet takes a new guard. After 'again' (a
+ * step taken, or a change on a card that stays) it only pauses, so the second tap of a double tap
+ * does not land on whatever has moved under the finger.
  */
-export type SubmitGuard = (submit: () => boolean | Promise<boolean>) => void
+export type SubmitGuard = (submit: () => Submitted | Promise<Submitted>) => void
+
+/** Longer than a double tap, shorter than a second tap that is meant. */
+export const TAP_PAUSE_MS = 400
 
 export function createSubmitGuard(): SubmitGuard {
   let busy = false
-  const settle = (saved: boolean) => {
-    busy = saved
+  let pausedUntil = 0
+  const settle = (result: Submitted) => {
+    busy = result === true
+    if (result === 'again') pausedUntil = performance.now() + TAP_PAUSE_MS
   }
   return (submit) => {
-    if (busy) return
+    if (busy || performance.now() < pausedUntil) return
     busy = true
     try {
       const result = submit()
-      if (typeof result === 'boolean') settle(result)
-      else void result.then(settle, () => settle(false))
+      if (result instanceof Promise) void result.then(settle, () => settle(false))
+      else settle(result)
     } catch (error) {
       settle(false)
       throw error
@@ -132,9 +142,12 @@ export function rotationTitle(sheet: RotationSheetState, name: string | null): s
 /** The step showing. A sheet always has one: it opens on it, and Back keeps the first. */
 export const stepOf = <S extends string>(sheet: Steps<S>): S => sheet.steps.at(-1) as S
 
-/** Closed sheets take no steps: they are sliding away, still showing the last one. */
+/**
+ * Closed sheets take no steps: they are sliding away, still showing the last one. Nor is the step
+ * showing taken again, which would need Back twice.
+ */
 export function toStep<T extends Steps<string>>(sheet: T, step: T['steps'][number]): T {
-  return sheet.open ? { ...sheet, steps: [...sheet.steps, step] } : sheet
+  return sheet.open && stepOf(sheet) !== step ? { ...sheet, steps: [...sheet.steps, step] } : sheet
 }
 
 export function back<T extends Steps<string>>(sheet: T): T {

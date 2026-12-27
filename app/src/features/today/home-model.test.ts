@@ -12,7 +12,7 @@ import {
   SQUAT,
   start,
 } from '../train/train-fixtures.ts'
-import { homeView, tapChip } from './home-model.ts'
+import { chipText, homeView, tapChip } from './home-model.ts'
 
 const ctx = { nowIso: NOW, today: TODAY }
 /** A plan set weeks ago: a weekday chosen today never plans days already past. */
@@ -51,7 +51,7 @@ describe('Today (§6)', () => {
       kind: 'start',
       routineId: train?.routineId,
       title: 'Next: Pull',
-      detail: 'Next in your loop',
+      detail: 'Next in your rotation',
     })
     // C5 estimate: 2 sets × 45 s + one 120 s rest.
     expect(home.next?.kind === 'start' && home.next.estimate).toBe('About 4 min')
@@ -100,6 +100,28 @@ describe('Today (§6)', () => {
     const home = homeView(engine.view(), ctx)
     expect(home.next).toMatchObject({ kind: 'start', routineId: b })
     expect(home.chips.filter((chip) => chip.next).map((chip) => chip.routineId)).toEqual([b])
+  })
+
+  it('a workout done this pass but set for today is next on its chip, and starts', () => {
+    const { engine, a, b } = three()
+    const yesterday = { nowIso: '2026-12-04T08:00:00.000+01:00', today: '2026-12-04' }
+    setMode(engine, 'rotation', { confirmed: false }, yesterday)
+    saveLoop(engine, [a, b], yesterday)
+    history(engine, a, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-12-04')
+    const chips = () => homeView(engine.view(), ctx).chips.map(chipText)
+    expect(chips()).toEqual([
+      { label: 'Push, done', selected: true },
+      { label: 'Pull, next', selected: false },
+    ])
+    setDay(engine, TODAY, a, ctx)
+    const home = homeView(engine.view(), ctx)
+    expect(home.next).toMatchObject({ kind: 'start', routineId: a })
+    expect(chips()).toEqual([
+      { label: 'Push, next', selected: false },
+      { label: 'Pull', selected: false },
+    ])
+    expect(tapChip(engine, home, a, { now: () => NOW, newId }).status).toBe('started')
+    expect(activeWorkout(engine.view())?.routineId).toBe(a)
   })
 
   it('tapping an undone loop chip starts that routine and a done chip does nothing', () => {
