@@ -18,6 +18,7 @@ import { afterAll, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createAuth } from './auth.ts'
 import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
+import { createTokens } from './tokens.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'gym-invite-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -152,12 +153,12 @@ it('--expire-codes stops every outstanding code, says how many, and leaves a new
 
   expect(await invite(['--expire-codes'], env)).toEqual({
     status: 0,
-    stdout: '{"removed":2}\n',
+    stdout: '{"removed":2,"sessions":0,"tokens":0}\n',
     stderr: '',
   })
   expect(await invite(['--expire-codes'], env)).toEqual({
     status: 0,
-    stdout: '{"removed":0}\n',
+    stdout: '{"removed":0,"sessions":0,"tokens":0}\n',
     stderr: '',
   })
   const again = output.parse(JSON.parse((await invite(['bob', 'Bob Doe'], env)).stdout))
@@ -168,6 +169,35 @@ it('--expire-codes stops every outstanding code, says how many, and leaves a new
       auth.setUp({ login: 'bob', code, password: 'fifteen chars!!', device: 'Phone' }, client)
     await expect(setUp(bob.code, 'a')).rejects.toMatchObject({ status: 401 })
     await expect(setUp(again.code, 'b')).resolves.toMatchObject({ userId: bob.userId })
+  } finally {
+    db.close()
+  }
+}, 40000)
+
+it('--expire-codes signs everybody out and revokes every agent token in the restored file', async () => {
+  const database = newDatabase()
+  const db = openDatabase(database)
+  try {
+    const auth = createAuth(db)
+    const tokens = createTokens(db)
+    const { userId } = await auth.provision({
+      login: 'bob',
+      displayName: 'Bob Doe',
+      password: 'fifteen chars!!',
+    })
+    const session = auth.issueSession(userId, 'Phone').token
+    const agent = tokens.create(auth.authenticate(session), {
+      name: 'coach',
+      scopes: ['training:read'],
+      expiresInDays: 30,
+    }).token
+    expect(auth.authenticate(agent)).toBeTruthy()
+    expect(await invite(['--expire-codes'], { DATABASE_PATH: database })).toMatchObject({
+      status: 0,
+      stdout: '{"removed":0,"sessions":1,"tokens":1}\n',
+    })
+    expect(() => auth.authenticate(session)).toThrow()
+    expect(() => auth.authenticate(agent)).toThrow()
   } finally {
     db.close()
   }
@@ -227,7 +257,7 @@ it('--expire-codes reads any snapshot up to its own schema, without migrating it
   seed.close()
   expect(await invite(['--expire-codes'], { DATABASE_PATH: older })).toEqual({
     status: 0,
-    stdout: '{"removed":0}\n',
+    stdout: '{"removed":0,"sessions":0,"tokens":0}\n',
     stderr: '',
   })
   const after = new DatabaseSync(older)
@@ -268,7 +298,7 @@ it('both commands follow a symlink before "..", to the file the server itself op
   expect(count(lookalike, 'users')).toBe(0)
   expect(await invite(['--expire-codes'], env)).toMatchObject({
     status: 0,
-    stdout: '{"removed":1}\n',
+    stdout: '{"removed":1,"sessions":0,"tokens":0}\n',
   })
   expect(count(real, 'setup_codes')).toBe(0)
 }, 40000)

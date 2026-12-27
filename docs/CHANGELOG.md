@@ -2,9 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
-## 2026-12-26: WHOOP for more than one account
+## 2026-12-26: Review before the server is public, and WHOOP for more than one account
 
-- Why: new accounts may connect their own WHOOP. A fresh review found no way for one account to reach another's, and these defects.
+- Why: two fresh reviews before the server is public and new accounts connect their own WHOOP. They found no way for one account to reach another's data, and these defects.
+- A push now stops with the existing 413 when it has held the server for 250 ms. Approving 100 proposals that each rewrote one very large exercise 20 times held up everybody for 8.6 seconds.
+- Restoring a backup: the steps left out moving the old write-ahead log aside, which could make the restored file unreadable. The server now also closes its database when it is stopped, so there is no log to leave behind.
+- `invite.ts --expire-codes` also signs everybody out and revokes every agent token in a restored file. A restore used to bring back ended sessions and revoked tokens. It prints `sessions` and `tokens` beside `removed`.
+- The deploy script says to restore the backup when going back fails too.
 - One account can no longer use up the requests WHOOP allows the whole server, and the server leaves WHOOP alone for a while after it says "too many".
 - Finishing a WHOOP connect works when the app opened on Train with a workout under way. Before, nothing listened for the link until Today had been shown.
 - Disconnecting waits for a refresh under way, tries again after a 401, drops a connect that was still finishing and keeps one made meanwhile. The app says to remove mvpGym in the WHOOP app if it is still listed there.

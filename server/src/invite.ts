@@ -3,9 +3,16 @@
 // person chooses their own password in the app (POST /v1/auth/setup).
 //
 // `--expire-codes` is for a database restored from a backup, before the server starts on it:
-// it removes every setup code not yet used (a restore brings replaced codes back) and prints
-// how many. Invite again whoever was still waiting.
-import { createAuth, type InviteInput, removeUnusedSetupCodes, SETUP_CODES_SCHEMA } from './auth.ts'
+// it removes every setup code not yet used (a restore brings replaced codes back), ends every
+// session and revokes every agent token, and prints how many. Everybody signs in again. Invite
+// again whoever was still waiting.
+import {
+  createAuth,
+  endRestoredAccess,
+  type InviteInput,
+  removeUnusedSetupCodes,
+  SETUP_CODES_SCHEMA,
+} from './auth.ts'
 import { openExistingDatabase, SCHEMA_VERSION, schemaVersion, transaction } from './db.ts'
 import { HttpError } from './http.ts'
 
@@ -36,7 +43,14 @@ function work(path: string, asked: Job): unknown {
         // other program's database (a mistyped path) must not read as a finished recovery step.
         if (version < 1 || !ACCOUNT_TABLES.every((table) => hasTable.get(table)))
           throw new HttpError(409, 'database_not_recognized')
-        return { removed: version < SETUP_CODES_SCHEMA ? 0 : removeUnusedSetupCodes(db) }
+        const access =
+          hasTable.get('sessions') && hasTable.get('api_tokens')
+            ? endRestoredAccess(db)
+            : { sessions: 0, tokens: 0 }
+        return {
+          removed: version < SETUP_CODES_SCHEMA ? 0 : removeUnusedSetupCodes(db),
+          ...access,
+        }
       }
       if (version !== SCHEMA_VERSION) throw mismatch
       return createAuth(db).invite(asked.invite)

@@ -231,6 +231,18 @@ export function removeUnusedSetupCodes(db: DatabaseSync): number {
   return Number(db.prepare('DELETE FROM setup_codes WHERE used_at IS NULL').run().changes)
 }
 
+/**
+ * Signs everybody out of a restored database: a snapshot also brings back sessions that were ended
+ * and agent tokens that were revoked since. Returns how many of each it ended.
+ */
+export function endRestoredAccess(db: DatabaseSync): { sessions: number; tokens: number } {
+  const revoke = db.prepare('UPDATE api_tokens SET revoked_at = ? WHERE revoked_at IS NULL')
+  return {
+    sessions: Number(db.prepare('DELETE FROM sessions').run().changes),
+    tokens: Number(revoke.run(new Date().toISOString()).changes),
+  }
+}
+
 const MAX_SIGNUP_ACCOUNTS = 1000
 
 /**

@@ -38,6 +38,14 @@ const server = createApp({
   signupAccountLimit,
 })
 
+// Closing the database folds the write-ahead log into its file, so a stopped server leaves one
+// file behind. Nothing is lost by not waiting: a write is answered only once it is stored.
+for (const signal of ['SIGTERM', 'SIGINT'] as const)
+  process.once(signal, () => {
+    db.close()
+    process.exit(0)
+  })
+
 server.listen({ port, host }, () => {
   const address = server.address()
   if (address && typeof address !== 'string') {

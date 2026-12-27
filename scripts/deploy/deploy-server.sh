@@ -114,6 +114,7 @@ else
     say "rolled back. If the new release migrated the database, restore the backup above."
   else
     say "ROLLBACK FAILED: the server is down. See ~/Library/Logs/gym-next/stderr.log"
+    say "If the new release migrated the database, the previous one needs the backup above restored."
   fi
   exit 1
 fi
