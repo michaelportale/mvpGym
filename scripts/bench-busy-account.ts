@@ -22,6 +22,7 @@ const FILL_BYTES = 99 * 1024 * 1024
 const BUSY_LOOPS = 12
 const HUGE_SETS = 4_900
 const SUPPLEMENTS = 4_900
+const PROPOSALS = 100
 const T = '2026-11-30T12:00:00Z'
 const BENCH = 'Barbell_Bench_Press_-_Medium_Grip'
 
@@ -54,6 +55,18 @@ const supplement = () => {
   const supplementId = id()
   return op('createSupplement', { id: supplementId, name: `Supplement ${supplementId}` })
 }
+const propose = (proposalId: string, exerciseId: string) =>
+  op('proposeChange', {
+    id: proposalId,
+    title: 't',
+    why: 'w',
+    citation: 'c',
+    changes: Array.from({ length: 20 }, (_, n) => ({
+      name: 'updateExercise',
+      args: { id: exerciseId, patch: { name: `Name ${n}` } },
+    })),
+    supersedes: null,
+  })
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function seed(file: string) {
@@ -89,6 +102,25 @@ async function seed(file: string) {
       busy.actor,
       Array.from({ length: 100 }, () => supplement()),
     )
+  // Approving one of these rewrites a 240 KB row 20 times.
+  const large = id()
+  const proposals = Array.from({ length: PROPOSALS }, id)
+  pushMutations(db, busy.actor, [
+    op('createExercise', {
+      id: large,
+      name: 'Large',
+      primary: [],
+      secondary: [],
+      equipment: 'barbell',
+      mechanic: null,
+      loadKind: 'external',
+      perSide: false,
+      instructions: Array.from({ length: 60_000 }, () => 'a'),
+      images: [],
+    }),
+    ...proposals.slice(1).map((proposal) => propose(proposal, large)),
+  ])
+  pushMutations(db, busy.actor, [propose(proposals[0] as string, large)])
   while (storageUsed(db, busy.actor.userId) < FILL_BYTES) {
     const batch = []
     for (let n = 0; n < 40; n++) {
@@ -97,12 +129,12 @@ async function seed(file: string) {
       batch.push(workout(rowId))
       for (let position = 0; position < 24; position++) batch.push(set(rowId, position))
     }
-    for (let i = 0; i < batch.length; i += 100)
+    for (let i = 0; i < batch.length && storageUsed(db, busy.actor.userId) < FILL_BYTES; i += 100)
       pushMutations(db, busy.actor, batch.slice(i, i + 100))
   }
   const used = storageUsed(db, busy.actor.userId)
   db.close()
-  return { busy: busy.token, ordinary: ordinary.token, workouts, huge, used }
+  return { busy: busy.token, ordinary: ordinary.token, workouts, huge, proposals, used }
 }
 
 async function start(file: string): Promise<{ child: ChildProcess; base: string }> {
@@ -183,7 +215,11 @@ async function ordinaryTrial(base: string, token: string, cycles: number) {
 }
 
 /** Expensive work a real client could ask for, as fast as the server answers it. */
-function keepBusy(base: string, token: string, workouts: string[], huge: string) {
+function keepBusy(
+  base: string,
+  token: string,
+  { workouts, huge, proposals }: { workouts: string[]; huge: string; proposals: string[] },
+) {
   const answers: Record<string, number> = {}
   let slowest = 0
   let stopped = false
@@ -205,6 +241,12 @@ function keepBusy(base: string, token: string, workouts: string[], huge: string)
       call(base, token, '203.0.113.7', '/v1/sync/push', {
         mutations: Array.from({ length: 100 }, () => supplement()),
       }),
+    () =>
+      call(base, token, '203.0.113.7', '/v1/sync/push', {
+        mutations: proposals.map((proposal) =>
+          op('decideProposal', { id: proposal, decision: 'approve' }),
+        ),
+      }),
   ]
   const loops = Array.from({ length: BUSY_LOOPS }, async (_, loop) => {
     for (let n = loop; !stopped; n++) {
@@ -225,7 +267,7 @@ function keepBusy(base: string, token: string, workouts: string[], huge: string)
 const dir = mkdtempSync(join(tmpdir(), 'gym-bench-'))
 try {
   const file = join(dir, 'bench.db')
-  const { busy, ordinary, workouts, huge, used } = await seed(file)
+  const { busy, ordinary, workouts, huge, proposals, used } = await seed(file)
   console.log(
     JSON.stringify({
       node: process.version,
@@ -241,7 +283,7 @@ try {
   try {
     console.log('idle ', JSON.stringify(await ordinaryTrial(base, ordinary, Math.min(20, seconds))))
     for (let trial = 1; trial <= trials; trial++) {
-      const stop = keepBusy(base, busy, workouts, huge)
+      const stop = keepBusy(base, busy, { workouts, huge, proposals })
       const result = await ordinaryTrial(base, ordinary, seconds)
       const { answers, slowest } = await stop()
       const passed =

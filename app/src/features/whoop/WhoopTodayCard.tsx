@@ -7,19 +7,16 @@ import { Card, ListRow, Text } from '../../ui/index.ts'
 import { SuggestionLines } from '../coach/CoachTodayCard.tsx'
 import { readinessCards } from '../coach/coach-model.ts'
 import { useRunCtx } from '../running/RunPlanScreen.tsx'
-import { useWhoopLinks } from './use-whoop-links.ts'
 import { loadWhoopToday, localDays, onWhoopChange, type WhoopToday } from './whoop-model.ts'
 
 /**
  * Today → WHOOP: today's recovery and sleep, yesterday's strain, and what the last weeks of
  * nightly HRV say about a hard run. Nothing when not connected.
- * Also hosts the handler that finishes a connect from the mvpgym://whoop/complete link.
  */
 export function WhoopTodayCard() {
   const [state, setState] = useState<WhoopToday>({ kind: 'hidden' })
   const view = useView()
   const ctx = useRunCtx()
-  useWhoopLinks()
 
   useEffect(() => {
     let live = true

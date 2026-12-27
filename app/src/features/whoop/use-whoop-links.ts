@@ -9,8 +9,8 @@ const handled = new Set<string>()
 
 /**
  * Finishes a WHOOP connect when the callback page opens `mvpgym://whoop/complete?…`, whether the
- * link launched the app or arrived while it ran. Mounted once, by the Today WHOOP card (Today's
- * root stays mounted while signed in).
+ * link launched the app or arrived while it ran. Mounted once, by Today's service: that runs even
+ * when the app opens on Train and Today itself was never shown.
  */
 export function useWhoopLinks(): void {
   const announcer = useAnnouncer()

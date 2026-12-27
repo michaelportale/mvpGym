@@ -40,16 +40,19 @@ DATABASE_PATH="$HOME/.mvpgym/app.db" node server/src/invite.ts bob "Bob" kg
 On the deployed host, run `scripts/deploy/invite.sh bob "Bob" kg` from your own machine: it
 runs the same command there over SSH (`DEPLOY_HOST` in `.deploy.env`).
 
-After restoring any backup, and before starting the server on it, delete every setup code that
-was not used yet (a backup brings back codes that were replaced since). The command never
-migrates the file; on a backup from before setup codes existed it prints `{"removed":0}`, and
+To restore a backup, stop the server and move `app.db`, `app.db-wal` and `app.db-shm` aside
+together before putting the backup in place as `app.db`. A log left beside it can make the backup
+unreadable. Then, before starting the server, run this command. A backup brings back sessions,
+agent tokens and setup codes that were ended since, so it signs everybody out, revokes every agent
+token and deletes every unused setup code. The command never migrates the file, and
 it refuses a file that is not this app's database:
 
 ```sh
 DATABASE_PATH="$HOME/.mvpgym/app.db" node server/src/invite.ts --expire-codes
 ```
 
-Then invite again everyone whose account has no password in the restored database, including
+Block again every account you blocked since the backup (`gym-admin.ts disable <login>`). Then
+invite again everyone whose account has no password in the restored database, including
 anyone who set theirs after the backup was taken. [ARCHITECTURE.md](ARCHITECTURE.md) (Recovery from
 backup) has the full steps and the one case that cannot be recovered.
 
@@ -239,7 +242,8 @@ rest timer starts at 2 minutes. Tell me about anything confusing, slow or wrong.
 
 **5. Close sign-up** once they are in.
 
-They see none of your data. After one of you gives the other a friend code, each sees the other's
+They see none of your data, though the numbers the server gives their own changes reveal roughly how
+much everybody writes. After one of you gives the other a friend code, each sees the other's
 display name, main lifts, recent PRs, workout total, sessions per week and weekly streak. Whoever
 runs the server can read every account in the database and its backups.
 

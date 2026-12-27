@@ -77,6 +77,12 @@ export const MAX_PUSH_CHANGES = 5_000
  * always allowed its own scan.
  */
 export const MAX_PUSH_SCAN = 500_000
+/**
+ * Milliseconds one push may hold everybody up before it is refused like the limits above. It
+ * covers what they do not count, such as thousands of edits of one very large row. An ordinary
+ * push of 100 takes about 10. The first mutation always finishes, so halving always ends.
+ */
+const MAX_PUSH_MS = 250
 
 /**
  * Reports the size of every row written, for the account's storage budget, and stops a push that
@@ -118,6 +124,7 @@ export function pushMutations(
   const { mutations } = pushBody.parse({ mutations: incoming })
   let committed = () => {}
   const applied = transaction(db, () => {
+    const began = performance.now()
     let bytes = 0
     let saved = 0
     const now = new Date().toISOString()
@@ -140,7 +147,9 @@ export function pushMutations(
       VALUES(?,?,?,?,?,?,?)
     `)
     const startSeq = highSeq(db, actor.userId)
-    const receipts = mutations.map(({ id, name, args, reason }) => {
+    const receipts = mutations.map(({ id, name, args, reason }, index) => {
+      if (index > 0 && performance.now() - began > MAX_PUSH_MS)
+        throw new HttpError(413, 'payload_too_large')
       const definition = trainingMutations.find((m) => m.name === name)
       if (!definition) throw new HttpError(400, 'unknown_mutation')
       for (const action of mutationActions(name, definition.scope, args))

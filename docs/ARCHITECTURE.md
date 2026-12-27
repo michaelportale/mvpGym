@@ -579,31 +579,38 @@ training notes (`markdown.ts`: frontmatter plus the actual warm-up and working-s
 weigh-in table) into deduplicated mutations for `scripts/import-history.ts`.
 
 **Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
-server before restoring a snapshot and start it again after restoration. Each server instance
+server, move `app.db`, `app.db-wal` and `app.db-shm` aside together (the last two may be
+left by a crash), and only then put the snapshot in place as `app.db`. SQLite replays a log left
+beside the file into whatever file is there, which can make the snapshot unreadable. Keep the files
+you moved: they are the newest data. Then follow the steps below and start the server. Each server instance
 generates a fresh `historyId` and includes it on sync pull pages, push receipt envelopes and
 `invalid_cursor` responses. The replica stores that ID with its cursor and receipts. When the
 ID changes, it clears the old base and acknowledgements and pulls from zero. Queued local
 writes still go through normal validation and sync. Quarantined writes stay available for
 review. A fully acknowledged change made after the backup can be lost on restore.
 
-A snapshot also brings accounts and setup codes back as they were when it was taken. So every
-restore, from the local snapshots or from iCloud, has these steps as well:
+A snapshot also brings accounts, sessions, agent tokens and setup codes back as they were when it
+was taken. So every restore, from the local snapshots or from iCloud, has these steps as well:
 
 1. Before the server starts on the restored file, run
    `DATABASE_PATH=<restored file> node server/src/invite.ts --expire-codes` from the current
-   release folder. It deletes every setup code not yet used and prints how many: a code that
+   release folder. It ends every session and revokes every agent token, so nothing signed out or
+   revoked since the snapshot works again: everybody signs in again, and agents need new tokens.
+   It also deletes every setup code not yet used, and prints how many of each. About the codes: a code that
    was replaced or used after the snapshot would otherwise work again until its first expiry.
    The rows are deleted rather than marked expired, so a later clock change cannot bring one
    back. The command never migrates the file and reads any snapshot up to its own schema. On
    one from before schema v11 (the backup a deploy takes before that migration) it prints
-   `{"removed":0}`: no codes existed then. A file that is not a snapshot of this app fails
-   with `database_not_recognized` instead, so `{"removed":0}` always means a real snapshot
+   `"removed":0`: no codes existed then. A file that is not a snapshot of this app fails
+   with `database_not_recognized` instead, so `"removed":0` always means a real snapshot
    was checked. `restore-check.ts` prints a snapshot's `schemaVersion`.
-2. Start the server, then invite again everyone whose restored account has no password. That
+2. Block again, with `gym-admin.ts disable <login>`, every account blocked since the snapshot. Run
+   `gym-admin.ts audit` on the database you moved aside to see which.
+3. Start the server, then invite again everyone whose restored account has no password. That
    includes anyone who finished setup after the snapshot: their password went with it. Their
    account keeps its ID, so once they set a password again their phone signs in and its queued
    changes sync.
-3. An account first invited after the snapshot is not in it. Inviting that login again makes a
+4. An account first invited after the snapshot is not in it. Inviting that login again makes a
    new account with a new ID, and a phone that already holds the old account's data answers
    `other_account` to setup and to sign-in. That check stays: a phone's queue is never pushed
    under another account. Leave that phone's data alone and look for a later backup that holds
@@ -660,17 +667,17 @@ app, the API and the agents cannot drift apart.
 
 What each route costs the one thread that serves everybody:
 
-| Work                                             | Route                        | Held to                                                                                                                 |
-| ------------------------------------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Validating a body                                | every POST                   | 256 KB a body, 32 open requests a visitor                                                                               |
-| Writing, and recounting storage before a refusal | push, single mutations, undo | time share, 100 mutations, 5,000 changed rows and 500,000 checked rows a push (413 `payload_too_large`)                 |
-| Reading changes and turning them into JSON       | pull                         | time share, 1 MB a page                                                                                                 |
-| Agent changes for review                         | `GET /v1/agent-mutations`    | time share, 200 changes with long text and lists shortened                                                              |
-| Friend cards                                     | `GET /v1/friends/cards`      | built in a worker thread, one at a time, for at most 5 seconds; counts toward the share of the account whose card it is |
-| Password checks                                  | login, setup, sign-up        | two at once, attempts per visitor and login                                                                             |
-| The API document and the exercise catalogue      | their own routes             | built once at startup                                                                                                   |
-| Sessions, tokens, audit, account                 | the rest                     | small indexed reads and writes, not charged                                                                             |
-| WHOOP                                            | `/v1/whoop/*`                | waits on WHOOP without holding the thread                                                                               |
+| Work                                             | Route                        | Held to                                                                                                                                   |
+| ------------------------------------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Validating a body                                | every POST                   | 256 KB a body, 32 open requests a visitor                                                                                                 |
+| Writing, and recounting storage before a refusal | push, single mutations, undo | time share, 100 mutations, 5,000 changed rows and 500,000 checked rows a push, and no new mutation after 250 ms (413 `payload_too_large`) |
+| Reading changes and turning them into JSON       | pull                         | time share, 1 MB a page                                                                                                                   |
+| Agent changes for review                         | `GET /v1/agent-mutations`    | time share, 200 changes with long text and lists shortened                                                                                |
+| Friend cards                                     | `GET /v1/friends/cards`      | built in a worker thread, one at a time, for at most 5 seconds; counts toward the share of the account whose card it is                   |
+| Password checks                                  | login, setup, sign-up        | two at once, attempts per visitor and login                                                                                               |
+| The API document and the exercise catalogue      | their own routes             | built once at startup                                                                                                                     |
+| Sessions, tokens, audit, account                 | the rest                     | small indexed reads and writes, not charged                                                                                               |
+| WHOOP                                            | `/v1/whoop/*`                | waits on WHOOP without holding the thread                                                                                                 |
 
 Signing out, revoking a session or token, and ending a friendship are never charged, so they work
 while an account is over its share. `scripts/bench-busy-account.ts` measures how long an ordinary
@@ -916,12 +923,19 @@ none ever will without the owner asking.
   (else the cycle's first non-nap sleep), and is dated by that sleep's wake time at WHOOP's
   per-record `timezone_offset`. Users have no stored time zone, so UTC is the fallback.
 - **Disconnect.** `POST /v1/whoop/disconnect` revokes at WHOOP (`DELETE /v2/user/access`, best
-  effort) and always deletes the row. `GET /v1/whoop/status` says `{ connected, configured, allowed }`.
+  effort: it waits for a refresh under way and tries once more after a 401) and deletes the row.
+  A connect still waiting for WHOOP's answer is dropped and its access revoked; a connection made
+  while the disconnect waits is kept. Disabling an account deletes its row too, but the operator's
+  tool cannot tell WHOOP, so the person removes mvpGym in the WHOOP app. `GET /v1/whoop/status` says `{ connected, configured, allowed }`.
+- **Shared allowance.** WHOOP allows the whole server 100 requests a minute and 10,000 a day. One
+  account may use 40 and 4,000, counted in memory; past that it gets `429 too_many_requests`. After
+  a 429 from WHOOP itself the server asks it for no data until the time WHOOP names (at most 10
+  minutes, or a minute when it names none) and answers `502 whoop_unavailable`.
 - **App.** Settings has a WHOOP card (Connect, status re-checked when the app returns to the
   foreground or a connect completes, Disconnect with confirm whenever tokens are stored). Today shows today's recovery and
   sleep and yesterday's strain while connected, "—" for missing values, and nothing when WHOOP
-  is off or disconnected. The Today card also hosts the `mvpgym://whoop/complete` handler
-  (Today's root stays mounted); a link whose post failed can be tapped again. Only the WHOOP cards opt in to the server's 5xx codes
+  is off or disconnected. Today's always-mounted service hosts the `mvpgym://whoop/complete`
+  handler, so it works when the app opened on Train; a link whose post failed can be tapped again. Only the WHOOP cards opt in to the server's 5xx codes
   (`appApi({ serverErrors: true })`), so they say WHOOP is not answering instead of "can't reach
   the server".
 
@@ -981,7 +995,7 @@ key is kept off the host. launchd jobs cannot list iCloud folders, so the script
 from its own list of copied names (`backups/icloud-copies.txt`, oldest first), never a glob. After each confirmed iCloud copy it writes `backups/icloud-last-ok`, which the host monitor
 alerts on (Telegram) when it is over 26 hours old. It posts a macOS notification on failure. To restore from iCloud:
 `age -d -i key.txt gym-next-<ts>.db.age > app.db`, then
-`node scripts/restore-check.ts app.db` before stopping the server and swapping the file in; then follow the setup-code and re-invite steps under Recovery from backup before starting the server. A restore drill (start the
+`node scripts/restore-check.ts app.db` before stopping the server; then follow every step under Recovery from backup, which says how to swap the file. A restore drill (start the
 server on a copied snapshot, compare row counts with live) is run when the host changes.
 Litestream is a possible later upgrade.
 

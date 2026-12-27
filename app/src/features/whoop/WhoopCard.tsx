@@ -52,7 +52,9 @@ export function WhoopCard() {
   async function disconnect() {
     const ok = await confirm({
       title: 'Disconnect WHOOP?',
-      message: 'mvpGym stops reading WHOOP and forgets its access. Your data stays in WHOOP.',
+      message:
+        'mvpGym stops reading WHOOP and forgets its access. Your data stays in WHOOP. If WHOOP ' +
+        'still lists mvpGym afterwards, remove it in the WHOOP app.',
       confirmLabel: 'Disconnect',
       destructive: true,
     })

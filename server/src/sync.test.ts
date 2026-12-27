@@ -507,3 +507,56 @@ it('a push that would check too many rows is refused whole, but one mutation alw
   pushMutations(db, alice, batch.slice(0, 1))
   expect(count()).toBe(many + 1)
 })
+
+it('a push that takes too long is refused whole, and its first mutation alone still works', () => {
+  const exercise = id(500_000)
+  pushMutations(db, alice, [
+    op(500_001, 'createExercise', {
+      id: exercise,
+      name: 'Large',
+      primary: [],
+      secondary: [],
+      equipment: 'barbell',
+      mechanic: null,
+      loadKind: 'external',
+      perSide: false,
+      instructions: Array.from({ length: 60_000 }, () => 'a'),
+      images: [],
+    }),
+  ])
+  // Each approval rewrites that exercise 20 times: 100 of them took over 8 seconds.
+  const proposals = Array.from({ length: 100 }, (_, n) => id(510_000 + n))
+  pushMutations(
+    db,
+    alice,
+    proposals.map((proposal, n) =>
+      op(520_000 + n, 'proposeChange', {
+        id: proposal,
+        title: 't',
+        why: 'w',
+        citation: 'c',
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          name: 'updateExercise',
+          args: { id: exercise, patch: { name: `Name ${i}` } },
+        })),
+        supersedes: null,
+      }),
+    ),
+  )
+  const approvals = proposals.map((proposal, n) =>
+    op(530_000 + n, 'decideProposal', { id: proposal, decision: 'approve' }),
+  )
+  const began = performance.now()
+  expect(() => pushMutations(db, alice, approvals)).toThrow(
+    expect.objectContaining({ status: 413, code: 'payload_too_large' }),
+  )
+  expect(performance.now() - began).toBeLessThan(3_000)
+  const approved = () =>
+    Number(
+      db.prepare("SELECT count(*) AS n FROM proposals WHERE body ->> 'status' = 'approved'").get()
+        ?.n,
+    )
+  expect(approved()).toBe(0)
+  pushMutations(db, alice, approvals.slice(0, 1))
+  expect(approved()).toBe(1)
+})
