@@ -1309,6 +1309,23 @@ describe('WHOOP with several accounts and slow answers', () => {
     expect(stored()).toBe(false)
   })
 
+  it('an old refresh that WHOOP refuses does not hide a connection made meanwhile', async () => {
+    await connect()
+    clock += 3_600_000
+    whoop.state.refreshable.clear()
+    const slow = hold(whoop.defaultToken)
+    whoop.state.onToken = slow.handler
+    const reading = call('GET', DAYS, alice)
+    await slow.reached
+    await connect()
+    const leaving = post('/v1/whoop/disconnect')
+    slow.release()
+    expect((await leaving).status).toBe(204)
+    await reading
+    expect(revoked()).toEqual(['access-2'])
+    expect(stored()).toBe(false)
+  })
+
   it('disabling an account forgets its WHOOP access and stops a read under way', async () => {
     await connect(alice)
     await connect(bob)

@@ -109,7 +109,7 @@ if healthy "$HEALTH_PATH"; then
 else
   say "health check failed: rolling back to ${OLD:h:h:h:t}"
   cp "$PLIST.prev" "$PLIST" # the previous release's main.ts and wrapper
-  restart
+  restart || true # the check below reports it
   if healthy /openapi.json; then
     say "rolled back. If the new release migrated the database, restore the backup above."
   else

@@ -666,7 +666,10 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
           if (deleteRowIf.run(userId, current.nonce).changes === 1)
             recordAudit(db, iso(now()), userId, 'whoop.refresh_revoked')
         })
-        throw notConnected()
+        // Still a row: a connection made meanwhile, which this refusal says nothing about.
+        const latest = load(userId)
+        if (latest === null) throw notConnected()
+        return latest
       }
       const next = result.status === 200 ? tokenSet(result.body, current.secret.scope) : null
       if (next === null) throw unavailable()

@@ -43,13 +43,9 @@ function work(path: string, asked: Job): unknown {
         // other program's database (a mistyped path) must not read as a finished recovery step.
         if (version < 1 || !ACCOUNT_TABLES.every((table) => hasTable.get(table)))
           throw new HttpError(409, 'database_not_recognized')
-        const access =
-          hasTable.get('sessions') && hasTable.get('api_tokens')
-            ? endRestoredAccess(db)
-            : { sessions: 0, tokens: 0 }
         return {
           removed: version < SETUP_CODES_SCHEMA ? 0 : removeUnusedSetupCodes(db),
-          ...access,
+          ...endRestoredAccess(db, hasTable.get('api_tokens') !== undefined),
         }
       }
       if (version !== SCHEMA_VERSION) throw mismatch

@@ -46,6 +46,8 @@ export interface AppOptions {
   whoop?: WhoopOptions
   /** Each account's share of the server's time; given only by tests. */
   accountTime?: ReturnType<typeof createAccountTime>
+  /** Called once the closed server no longer uses the database from any thread. */
+  onClosed?: () => void
 }
 
 /** The one ID segment of `/v1/<collection>/<id>[/<action>]`, or null when the path differs. */
@@ -105,6 +107,7 @@ export function createApp({
   whoop: whoopOptions,
   signupAccountLimit,
   accountTime: timed = createAccountTime(),
+  onClosed = () => {},
 }: AppOptions): http.Server {
   const historyId = randomUUID()
   const auth = createAuth(db, Date.now, { signupAccountLimit })
@@ -398,6 +401,6 @@ export function createApp({
   server.headersTimeout = 15_000
   server.requestTimeout = 30_000
   server.setTimeout(120_000)
-  server.on('close', () => cardBuilder.close())
+  server.on('close', () => void cardBuilder.close().then(onClosed))
   return server
 }

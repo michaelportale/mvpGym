@@ -25,7 +25,7 @@ export function createCardBuilder(
   db: DatabaseSync,
   spent: (userId: string, ms: number) => void = () => {},
   buildMs = BUILD_MS,
-): { build: BuildCard; close(): void } {
+): { build: BuildCard; close(): Promise<void> } {
   const file = db.location()
   if (file === null)
     return {
@@ -37,7 +37,7 @@ export function createCardBuilder(
           spent(userId, performance.now() - started)
         }
       },
-      close() {},
+      async close() {},
     }
 
   let worker: Worker | null = null
@@ -56,10 +56,10 @@ export function createCardBuilder(
   }
 
   /** Ends the worker; the next build starts another. */
-  function drop() {
+  async function drop() {
     const stopped = worker
     worker = null
-    void stopped?.terminate()
+    await stopped?.terminate()
   }
 
   function start(): Worker {
@@ -86,7 +86,7 @@ export function createCardBuilder(
     const job = queue.shift()
     if (job === undefined) return
     const timer = setTimeout(() => {
-      drop()
+      void drop()
       finish(null)
     }, buildMs)
     timer.unref()
@@ -105,11 +105,13 @@ export function createCardBuilder(
       next()
       return promise
     },
-    close() {
-      drop()
+    /** Resolves once the worker has let go of the database file. */
+    async close() {
+      const stopped = drop()
       const waiting = queue.splice(0)
       finish(null)
       for (const job of waiting) job.reject(new Error('Server closed'))
+      await stopped
     },
   }
 }

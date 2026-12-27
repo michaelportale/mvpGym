@@ -29,6 +29,7 @@ if (whoop.config === null && whoop.missing.length < 4) {
 }
 const signupAccountLimit = signupLimitFrom(process.env)
 const db = openDatabase(databasePath)
+let stopped = () => {}
 const server = createApp({
   db,
   version,
@@ -36,14 +37,22 @@ const server = createApp({
   stillsDir: stillsDirFrom(process.env),
   whoop: { config: whoop.config },
   signupAccountLimit,
+  onClosed: () => stopped(),
 })
 
-// Closing the database folds the write-ahead log into its file, so a stopped server leaves one
-// file behind. Nothing is lost by not waiting: a write is answered only once it is stored.
+// Closing the database last, after the card worker's own connection, folds the write-ahead log into
+// its file, so a stopped server leaves one file behind. Requests under way are cut off, as they
+// always were: a write is answered only once it is stored, but a WHOOP sign-in being renewed at that
+// moment can be lost, and is then connected again. It ends by the signal itself, as without this.
 for (const signal of ['SIGTERM', 'SIGINT'] as const)
   process.once(signal, () => {
-    db.close()
-    process.exit(0)
+    stopped = () => {
+      db.close()
+      process.kill(process.pid, signal)
+    }
+    setTimeout(() => stopped(), 3_000)
+    server.close()
+    server.closeAllConnections()
   })
 
 server.listen({ port, host }, () => {

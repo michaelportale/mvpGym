@@ -255,6 +255,22 @@ it('--expire-codes reads any snapshot up to its own schema, without migrating it
   const seed = new DatabaseSync(older)
   transaction(seed, () => migrate(seed, 10))
   seed.close()
+  // The first schema had sessions but no agent tokens.
+  const oldest = join(dir, 'first-schema.db')
+  const first = new DatabaseSync(oldest)
+  try {
+    transaction(first, () => migrate(first, 1))
+    first.exec(`
+      INSERT INTO users(id,login,display_name,unit,created_at) VALUES('u','bob','Bob','kg','2026-01-01');
+      INSERT INTO sessions SELECT 'x','u','Phone','2026-01-01','2027-01-01';
+    `)
+    expect(await invite(['--expire-codes'], { DATABASE_PATH: oldest })).toMatchObject({
+      stdout: '{"removed":0,"sessions":1,"tokens":0}\n',
+    })
+    expect(first.prepare('SELECT count(*) AS n FROM sessions').get()?.n).toBe(0)
+  } finally {
+    first.close()
+  }
   expect(await invite(['--expire-codes'], { DATABASE_PATH: older })).toEqual({
     status: 0,
     stdout: '{"removed":0,"sessions":0,"tokens":0}\n',

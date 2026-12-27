@@ -579,8 +579,8 @@ training notes (`markdown.ts`: frontmatter plus the actual warm-up and working-s
 weigh-in table) into deduplicated mutations for `scripts/import-history.ts`.
 
 **Recovery from backup.** The nightly SQLite snapshot is the recovery point. Stop the
-server, move `app.db`, `app.db-wal` and `app.db-shm` aside together (the last two are there only
-after a crash), and only then put the snapshot in place as `app.db`. SQLite replays a log left
+server, move `app.db`, `app.db-wal` and `app.db-shm` aside together (the last two may be
+left by a crash), and only then put the snapshot in place as `app.db`. SQLite replays a log left
 beside the file into whatever file is there, which can make the snapshot unreadable. Keep the files
 you moved: they are the newest data. Then follow the steps below and start the server. Each server instance
 generates a fresh `historyId` and includes it on sync pull pages, push receipt envelopes and
