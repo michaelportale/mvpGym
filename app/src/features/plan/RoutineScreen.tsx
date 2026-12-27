@@ -33,7 +33,7 @@ import {
   routineOf,
 } from './plan-model.ts'
 import { stationName } from './stations-model.ts'
-import { useWriteFeedback } from './use-plan.ts'
+import { scheduleCtx, useWriteFeedback } from './use-plan.ts'
 
 /** One routine: its exercises in order, add, reorder, start, rename, duplicate and delete. */
 export function RoutineScreen({ routineId }: { routineId: string }) {
@@ -106,7 +106,8 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
       destructive: true,
     })
     if (!ok) return
-    if (feedback.report(deleteRoutine(host.engine, routineId), `${name} deleted`)) nav.pop()
+    if (feedback.report(deleteRoutine(host.engine, routineId, scheduleCtx()), `${name} deleted`))
+      nav.pop()
   }
 
   function startRoutine() {

@@ -1,0 +1,217 @@
+// The Plan tab's week: seven dated days with what each holds, and the changes a day offers. The
+// rules are core's (schedule.ts); every change is one updatePlan.
+import {
+  addDays,
+  assignEvery,
+  localDayOf,
+  moveSession,
+  OVERRIDE_WINDOW_DAYS,
+  offsetMinutesOf,
+  type RowReader,
+  type SyncEngine,
+  scheduledOn,
+  type Weekday,
+  weekdayOf,
+  weekStartDay,
+} from '@mvpgym/core'
+import { workoutsOf } from '../train/session-model.ts'
+import { planRoutines } from './plan-model.ts'
+import {
+  dayLabel,
+  OUTSIDE_WINDOW,
+  planOf,
+  type ScheduleCtx,
+  type ScheduleWrite,
+  setDay,
+  shortDayLabel,
+  weekdaysOf,
+  weekStartOf,
+  writePlan,
+} from './schedule-model.ts'
+
+/** Every week on that weekday, or just that date. */
+export type DayScope = 'every' | 'just'
+
+export interface WeekDay {
+  date: string
+  weekday: Weekday
+  /** "Mon 28" */
+  label: string
+  routineId: string | null
+  /** The routine's name, or "Rest". */
+  name: string
+  /** Exercises in the routine. */
+  count: number
+  /** The one state the row shows: done, else today, else changed. */
+  state: 'done' | 'today' | 'changed' | null
+  isToday: boolean
+  past: boolean
+  /** A workout on the day's routine was finished that day. */
+  done: boolean
+  /** Set for this date, today or later. Past dates are history, not changes. */
+  changed: boolean
+  /** Nothing planned and not changed to Rest. */
+  unplanned: boolean
+}
+
+export interface PlanWeek {
+  days: WeekDay[]
+  empty: boolean
+}
+
+const liveIds = (view: RowReader) => new Set(planRoutines(view).map((r) => r.id))
+
+/** Reads any date of the plan as a row; null until the plan has synced. */
+function dayReader(view: RowReader, ctx: ScheduleCtx): ((date: string) => WeekDay) | null {
+  const plan = planOf(view)
+  if (plan === null) return null
+  const routines = new Map(planRoutines(view).map((r) => [r.id, r]))
+  const live = new Set(routines.keys())
+  const offset = offsetMinutesOf(ctx.nowIso) ?? 0
+  const now = Date.parse(ctx.nowIso)
+  const finished = new Set(
+    workoutsOf(view)
+      .filter((w) => w.endedAt !== null && Date.parse(w.endedAt) <= now)
+      .map((w) => `${localDayOf(w.startedAt, offset)} ${w.routineId}`),
+  )
+  return (date) => {
+    const routineId = scheduledOn(plan, date, live)
+    const routine = routineId === null ? undefined : routines.get(routineId)
+    const override = plan.overrides[date]
+    const isToday = date === ctx.today
+    const past = date < ctx.today
+    const done = routineId !== null && finished.has(`${date} ${routineId}`)
+    const changed =
+      !past && override !== undefined && (override === 'rest' || routines.has(override))
+    return {
+      date,
+      weekday: weekdayOf(date),
+      label: shortDayLabel(date),
+      routineId,
+      name: routine?.name ?? 'Rest',
+      count: routine?.items.length ?? 0,
+      state: done ? 'done' : isToday ? 'today' : changed ? 'changed' : null,
+      isToday,
+      past,
+      done,
+      changed,
+      unplanned: routineId === null && !changed,
+    }
+  }
+}
+
+/** This week (0) or next week (1), from the user's first day; null until the plan has synced. */
+export function planWeek(view: RowReader, ctx: ScheduleCtx, which: 0 | 1): PlanWeek | null {
+  const dayOf = dayReader(view, ctx)
+  if (dayOf === null) return null
+  const first = addDays(weekStartDay(ctx.today, weekStartOf(view)), which * 7)
+  const days = Array.from({ length: 7 }, (_, d) => dayOf(addDays(first, d)))
+  return { days, empty: days.every((day) => day.unplanned) }
+}
+
+/** The scope the picker starts on: every week when filling an unplanned day, else just the date. */
+export function defaultScope(day: WeekDay, action: 'add' | 'swap' | 'rest'): DayScope {
+  return action === 'add' && day.unplanned ? 'every' : 'just'
+}
+
+/** Plans a routine or Rest on the date's weekday every week, or on just that date. */
+export function assignDay(
+  engine: SyncEngine,
+  date: string,
+  value: string | 'rest',
+  scope: DayScope,
+  ctx: ScheduleCtx,
+): ScheduleWrite {
+  const live = liveIds(engine.view())
+  if (scope === 'every')
+    return writePlan(engine, (plan) =>
+      assignEvery(plan, date, value === 'rest' ? null : value, live, ctx.today),
+    )
+  // The weekday's own routine is the plan again, not a change to it.
+  const plan = planOf(engine.view())
+  const planned = plan?.mode === 'week' && scheduledOn({ ...plan, overrides: {} }, date, live)
+  return setDay(engine, date, value === planned ? null : value, ctx)
+}
+
+export function backToPlan(engine: SyncEngine, date: string, ctx: ScheduleCtx): ScheduleWrite {
+  return setDay(engine, date, null, ctx)
+}
+
+/**
+ * The dates a day's workout can move to: today to today + 13, without itself and done days. Two
+ * days from today on swap; a past workout replaces the target's, so a planned one asks first.
+ */
+export function moveTargets(
+  view: RowReader,
+  from: string,
+  ctx: ScheduleCtx,
+): { date: string; label: string; name: string; needsConfirm: boolean }[] {
+  const dayOf = dayReader(view, ctx)
+  const source = dayOf?.(from)
+  if (dayOf === null || source === undefined || source.done || source.routineId === null) return []
+  return Array.from({ length: OVERRIDE_WINDOW_DAYS }, (_, d) => dayOf(addDays(ctx.today, d)))
+    .filter((day) => day.date !== from && !day.done)
+    .map(({ date, name, routineId }) => ({
+      date,
+      label: dayLabel(date, ctx.today),
+      name,
+      needsConfirm: source.past && routineId !== null,
+    }))
+}
+
+/** Moves a day's workout. The screen confirms a `needsConfirm` target first; this only writes. */
+export function moveDay(
+  engine: SyncEngine,
+  from: string,
+  to: string,
+  ctx: ScheduleCtx,
+): ScheduleWrite {
+  const view = engine.view()
+  const dayOf = dayReader(view, ctx)
+  if (dayOf?.(from).done || dayOf?.(to).done)
+    return { status: 'refused', reason: 'That day is already done, so it stays as it is.' }
+  return writePlan(engine, (plan) => {
+    const result = moveSession(plan, from, to, liveIds(view), ctx.today)
+    if (result.ok) return result.patch
+    return {
+      status: 'refused',
+      reason:
+        result.reason === 'outside_window'
+          ? OUTSIDE_WINDOW
+          : 'There is no workout to move on that day.',
+    }
+  })
+}
+
+/** The dates set to a routine or Rest, today onward: a rotation's "Set for a date". */
+export function pinnedDates(
+  view: RowReader,
+  ctx: ScheduleCtx,
+): { date: string; label: string; name: string }[] {
+  const dayOf = dayReader(view, ctx)
+  if (dayOf === null) return []
+  return Object.keys(planOf(view)?.overrides ?? {})
+    .sort()
+    .map(dayOf)
+    .filter((day) => day.changed)
+    .map(({ date, name }) => ({ date, label: dayLabel(date, ctx.today), name }))
+}
+
+/**
+ * Where the saved plan names a routine, whatever the mode. `dates` includes past ones, which are
+ * kept as history; a caller showing what is coming up drops those before today.
+ */
+export function routineUses(
+  view: RowReader,
+  routineId: string,
+): { days: Weekday[]; inLoop: boolean; dates: string[] } {
+  const plan = planOf(view)
+  if (plan === null) return { days: [], inLoop: false, dates: [] }
+  return {
+    days: weekdaysOf(view).filter((day) => plan.week[day] === routineId),
+    inLoop: plan.loop.routineIds.includes(routineId),
+    dates: Object.keys(plan.overrides)
+      .filter((date) => plan.overrides[date] === routineId)
+      .sort(),
+  }
+}

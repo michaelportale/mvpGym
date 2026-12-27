@@ -3,6 +3,7 @@
 // patches. The plan row arrives with the first sync; until then writes are refused with a reason.
 import {
   addDays,
+  clearRoutine,
   saveLoop as coreSaveLoop,
   currentPass,
   OVERRIDE_WINDOW_DAYS,
@@ -18,10 +19,10 @@ import {
   startOver,
   switchMode,
   type Weekday,
+  type WeekStart,
   weekdayOf,
 } from '@mvpgym/core'
-import { activeWorkoutId, workoutsOf } from '../train/session-model.ts'
-import { planRoutines } from './plan-model.ts'
+import { activeWorkoutId, routinesOf, workoutsOf } from '../train/session-model.ts'
 
 export interface ScheduleCtx {
   /** Now, ISO with the device offset. */
@@ -35,6 +36,7 @@ export type ScheduleWrite =
   | { status: 'refused'; reason: string }
   | { status: 'failed'; error: unknown }
 
+export const OUTSIDE_WINDOW = 'Pick a day in the next two weeks.'
 const NO_PLAN = 'Your plan arrives with the first sync. Try again once you are online.'
 
 export function planOf(view: RowReader): Plan | null {
@@ -42,7 +44,7 @@ export function planOf(view: RowReader): Plan | null {
   return row === undefined ? null : planRow.parse(row)
 }
 
-/** One updatePlan from a patch builder; refused until the plan row has synced. */
+/** One updatePlan from a patch builder (none for an empty patch); refused until the plan row has synced. */
 export function writePlan(
   engine: SyncEngine,
   patch: (plan: Plan) => PlanPatch | ScheduleWrite,
@@ -52,7 +54,7 @@ export function writePlan(
   try {
     const result = patch(plan)
     if ('status' in result) return result
-    engine.mutate('updatePlan', { id: plan.id, patch: result })
+    if (Object.keys(result).length > 0) engine.mutate('updatePlan', { id: plan.id, patch: result })
     return { status: 'saved' }
   } catch (error) {
     return { status: 'failed', error }
@@ -121,16 +123,30 @@ export interface ScheduleView {
   loopStarted: boolean
 }
 
-function dayLabel(date: string, today: string): string {
+/** "Mon 28" */
+export function shortDayLabel(date: string): string {
+  return `${DAY_LABEL[weekdayOf(date)]} ${Number(date.slice(8, 10))}`
+}
+
+/** "Today", else "Mon 28 Dec" */
+export function dayLabel(date: string, today: string): string {
   if (date === today) return 'Today'
-  const month = MONTHS[Number(date.slice(5, 7)) - 1] ?? ''
-  return `${DAY_LABEL[weekdayOf(date)]} ${Number(date.slice(8, 10))} ${month}`
+  return `${shortDayLabel(date)} ${MONTHS[Number(date.slice(5, 7)) - 1] ?? ''}`
+}
+
+export function weekStartOf(view: RowReader): WeekStart {
+  return view.list('settings')[0]?.weekStart === 'sunday' ? 'sunday' : 'monday'
+}
+
+/** The weekdays from the user's first day of the week. */
+export function weekdaysOf(view: RowReader): readonly Weekday[] {
+  return weekStartOf(view) === 'sunday' ? WEEK_FROM_SUNDAY : WEEK_FROM_MONDAY
 }
 
 export function scheduleView(view: RowReader, ctx: ScheduleCtx): ScheduleView | null {
   const plan = planOf(view)
   if (plan === null) return null
-  const routines = planRoutines(view)
+  const routines = routinesOf(view)
   const nameOf = (id: string | null) =>
     id === null ? 'Rest' : (routines.find((r) => r.id === id)?.name ?? 'Rest')
   const live = new Set(routines.map((r) => r.id))
@@ -141,8 +157,7 @@ export function scheduleView(view: RowReader, ctx: ScheduleCtx): ScheduleView | 
     next: id === pass.next,
     done: pass.done.has(id),
   }))
-  const weekStart = view.list('settings')[0]?.weekStart === 'sunday' ? 'sunday' : 'monday'
-  const week = (weekStart === 'sunday' ? WEEK_FROM_SUNDAY : WEEK_FROM_MONDAY).map((day) => {
+  const week = weekdaysOf(view).map((day) => {
     const routineId = plan.week[day] !== null && live.has(plan.week[day]) ? plan.week[day] : null
     return { day, label: DAY_LABEL[day], routineId, name: nameOf(routineId) }
   })
@@ -197,29 +212,51 @@ export function setMode(
   return writePlan(engine, (p) => switchMode(p, mode, ctx.today).patch)
 }
 
+function loopPatch(
+  view: RowReader,
+  plan: Plan,
+  routineIds: readonly string[],
+  ctx: ScheduleCtx,
+): PlanPatch {
+  return coreSaveLoop(plan, routineIds, {
+    routines: routinesOf(view),
+    workouts: workoutsOf(view),
+    nowIso: ctx.nowIso,
+    today: ctx.today,
+  })
+}
+
 /** Saves the loop in order; a first save starts the pass at the start of today. */
 export function saveLoop(engine: SyncEngine, routineIds: readonly string[], ctx: ScheduleCtx) {
-  return writePlan(engine, (plan) =>
-    coreSaveLoop(plan, routineIds, {
-      routines: planRoutines(engine.view()),
-      workouts: workoutsOf(engine.view()),
-      nowIso: ctx.nowIso,
-      today: ctx.today,
-    }),
-  )
+  return writePlan(engine, (plan) => loopPatch(engine.view(), plan, routineIds, ctx))
+}
+
+/**
+ * Takes a routine about to be deleted out of the loop, weekdays and dates. It must still be live:
+ * the loop's pass is replayed with it, so the others keep their credit.
+ */
+export function unscheduleRoutine(engine: SyncEngine, routineId: string, ctx: ScheduleCtx) {
+  return writePlan(engine, (plan) => {
+    const ids = plan.loop.routineIds
+    const rest = ids.filter((id) => id !== routineId)
+    return {
+      ...(rest.length < ids.length ? loopPatch(engine.view(), plan, rest, ctx) : {}),
+      ...clearRoutine(plan, routineId, ctx.today),
+    }
+  })
 }
 
 function loopIds(view: RowReader): string[] {
   const plan = planOf(view)
   if (plan === null) return []
-  const live = new Set(planRoutines(view).map((r) => r.id))
+  const live = new Set(routinesOf(view).map((r) => r.id))
   return [...new Set(plan.loop.routineIds)].filter((id) => live.has(id))
 }
 
 /** Routines not already in the loop (a routine appears at most once). */
 export function loopChoices(view: RowReader) {
   const inLoop = new Set(loopIds(view))
-  return planRoutines(view).filter((r) => !inLoop.has(r.id))
+  return routinesOf(view).filter((r) => !inLoop.has(r.id))
 }
 
 export function addToLoop(engine: SyncEngine, routineId: string, ctx: ScheduleCtx) {
@@ -263,7 +300,7 @@ export function setWeekdayRoutine(
   routineId: string | null,
   ctx: ScheduleCtx,
 ) {
-  const live = new Set(planRoutines(engine.view()).map((r) => r.id))
+  const live = new Set(routinesOf(engine.view()).map((r) => r.id))
   return writePlan(engine, (plan) => setWeekday(plan, day, routineId, live, ctx.today))
 }
 
@@ -276,8 +313,6 @@ export function setDay(
 ): ScheduleWrite {
   return writePlan(engine, (plan) => {
     const result = setOverride(plan, date, value, ctx.today)
-    return result.ok
-      ? result.patch
-      : { status: 'refused', reason: 'Pick a day in the next two weeks.' }
+    return result.ok ? result.patch : { status: 'refused', reason: OUTSIDE_WINDOW }
   })
 }

@@ -15,6 +15,7 @@ import {
   type Unit,
 } from '@mvpgym/core'
 import { routinesOf } from '../train/session-model.ts'
+import { type ScheduleCtx, unscheduleRoutine } from './schedule-model.ts'
 
 export type PlanWrite =
   | { status: 'saved' }
@@ -39,7 +40,8 @@ export function exerciseCountText(count: number): string {
   return `${count} ${count === 1 ? 'exercise' : 'exercises'}`
 }
 
-function attempt<T extends object>(run: () => T): T | { status: 'failed'; error: unknown } {
+/** Runs local writes, turning a throw into `failed`. */
+export function attempt<T extends object>(run: () => T): T | { status: 'failed'; error: unknown } {
   try {
     return run()
   } catch (error) {
@@ -113,12 +115,20 @@ export function duplicateRoutine(
   })
 }
 
-/** Removes the routine and its items. Schedules skip it when read; history keeps its workouts. */
-export function deleteRoutine(engine: SyncEngine, routineId: string): PlanWrite {
-  return attempt(() => {
-    engine.mutate('deleteRoutine', { id: routineId })
-    return { status: 'saved' as const }
-  })
+/**
+ * Clears the routine from the schedule, then removes it and its items, all or nothing. History
+ * keeps its workouts. A plan that has not synced yet has nothing to clear, so its refusal is no
+ * reason to stop.
+ */
+export function deleteRoutine(engine: SyncEngine, routineId: string, ctx: ScheduleCtx): PlanWrite {
+  return attempt(() =>
+    engine.transaction(() => {
+      const cleared = unscheduleRoutine(engine, routineId, ctx)
+      if (cleared.status === 'failed') throw cleared.error
+      engine.mutate('deleteRoutine', { id: routineId })
+      return { status: 'saved' as const }
+    }),
+  )
 }
 
 /** Moves a routine up (-1) or down (+1); at an edge nothing is written. */
