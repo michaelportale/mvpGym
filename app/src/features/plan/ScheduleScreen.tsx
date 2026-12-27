@@ -50,7 +50,7 @@ export function ScheduleScreen() {
   const loopLength = schedule.loop.length
 
   async function chooseMode(mode: PlanMode) {
-    let result = setMode(host.engine, mode, { confirmed: false })
+    let result = setMode(host.engine, mode, { confirmed: false }, scheduleCtx())
     if (result.status === 'confirm') {
       const ok = await confirm({
         title: 'Leave the rotation?',
@@ -58,7 +58,7 @@ export function ScheduleScreen() {
         confirmLabel: `Switch to ${MODE_NAMES[mode]}`,
       })
       if (!ok) return
-      result = setMode(host.engine, mode, { confirmed: true })
+      result = setMode(host.engine, mode, { confirmed: true }, scheduleCtx())
     }
     if (result.status !== 'confirm') feedback.report(result, MODE_NAMES[mode])
   }
@@ -86,7 +86,9 @@ export function ScheduleScreen() {
     if (picking === null) return
     const c = scheduleCtx()
     if (picking.kind === 'weekday')
-      feedback.report(setWeekdayRoutine(host.engine, picking.day, value === 'rest' ? null : value))
+      feedback.report(
+        setWeekdayRoutine(host.engine, picking.day, value === 'rest' ? null : value, c),
+      )
     else if (picking.kind === 'date')
       feedback.report(setDay(host.engine, picking.day.date, value, c))
     else if (value !== null && value !== 'rest') feedback.report(addToLoop(host.engine, value, c))

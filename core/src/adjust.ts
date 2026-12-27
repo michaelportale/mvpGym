@@ -8,6 +8,7 @@ import {
   OVERRIDE_WINDOW_DAYS,
   type Plan,
   type PlanEdit,
+  pruneOverrides,
   type ScheduleWorkout,
 } from './schedule.ts'
 import { REGISTER, type Register, ruleValue } from './science.ts'
@@ -191,7 +192,8 @@ export function proposeAdjustment(input: {
 
 /**
  * Writes the proposal's dates as overrides and records what they replaced, so undo restores
- * exactly those. Refused while a workout is open or once a workout finished after the preview.
+ * exactly those. Dates the previous adjustment set go back first. Refused while a workout is open
+ * or once a workout finished after the preview.
  */
 export function acceptAdjustment(
   proposal: Proposal,
@@ -205,29 +207,45 @@ export function acceptAdjustment(
 ): PlanEdit<'open_workout' | 'stale'> {
   if (ctx.activeWorkoutId !== null) return { ok: false, reason: 'open_workout' }
   if (latestFinishedId(ctx.workouts) !== proposal.fingerprint) return { ok: false, reason: 'stale' }
-  // Past overrides are spent; pruning them keeps repeated accepts under the plan's key cap.
-  const overrides = Object.fromEntries(
-    Object.entries(plan.overrides).filter(([day]) => day >= ctx.today),
-  )
+  const before = restored(plan, ctx.today)
+  const overrides = { ...before }
   const replacedOverrides: Record<string, string | null> = {}
   for (const { date, routineId } of proposal.assignments) {
-    replacedOverrides[date] = plan.overrides[date] ?? null
+    replacedOverrides[date] = before[date] ?? null
     overrides[date] = routineId
   }
   return {
     ok: true,
-    patch: { overrides, adjustment: { acceptedAt: ctx.nowIso, replacedOverrides } },
+    patch: {
+      overrides: pruneOverrides(overrides, ctx.today),
+      adjustment: { acceptedAt: ctx.nowIso, replacedOverrides },
+    },
   }
 }
 
-/** Restores only the overrides the last accepted adjustment replaced. */
-export function undoAdjustment(plan: Plan): PlanEdit<'nothing_to_undo'> {
-  if (plan.adjustment === null) return { ok: false, reason: 'nothing_to_undo' }
+/** What the last accepted adjustment replaced, from today on: past dates stay as they were. */
+function replacedAhead(plan: Plan, today: string): [string, string | null][] {
+  return Object.entries(plan.adjustment?.replacedOverrides ?? {}).filter(([date]) => date >= today)
+}
+
+function restored(plan: Plan, today: string): Plan['overrides'] {
   const overrides = { ...plan.overrides }
-  for (const [date, previous] of Object.entries(plan.adjustment.replacedOverrides)) {
+  for (const [date, previous] of replacedAhead(plan, today)) {
     if (previous === null) delete overrides[date]
     else overrides[date] = previous
   }
+  return overrides
+}
+
+/** Whether the last accepted adjustment still has a date ahead to restore. */
+export function adjustmentAhead(plan: Plan, today: string): boolean {
+  return replacedAhead(plan, today).length > 0
+}
+
+/** Restores only the overrides the last accepted adjustment replaced, from today on. */
+export function undoAdjustment(plan: Plan, today: string): PlanEdit<'nothing_to_undo'> {
+  if (!adjustmentAhead(plan, today)) return { ok: false, reason: 'nothing_to_undo' }
+  const overrides = pruneOverrides(restored(plan, today), today)
   return { ok: true, patch: { overrides, adjustment: null } }
 }
 

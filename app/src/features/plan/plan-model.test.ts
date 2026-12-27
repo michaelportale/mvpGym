@@ -84,7 +84,7 @@ describe('plan model: routines (P1)', () => {
     const a = routine(s.engine, [{ exerciseId: SQUAT }], 'A')
     const b = routine(s.engine, [{ exerciseId: BENCH }], 'B')
     const ctx = { nowIso: NOW, today: TODAY }
-    setMode(s.engine, 'rotation', { confirmed: false })
+    setMode(s.engine, 'rotation', { confirmed: false }, ctx)
     expect(saveLoop(s.engine, [a.routineId, b.routineId], ctx).status).toBe('saved')
     expect(nextUp(s.engine.view(), NOW)?.routineId).toBe(a.routineId)
     expect(deleteRoutine(s.engine, a.routineId).status).toBe('saved')

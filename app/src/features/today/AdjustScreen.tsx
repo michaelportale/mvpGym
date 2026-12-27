@@ -216,12 +216,12 @@ export function AdjustScreen() {
           </Card>
         </>
       )}
-      {canUndoAdjustment(view) && (
+      {canUndoAdjustment(view, ctx) && (
         <Button
           variant="secondary"
           title="Undo last adjustment"
           accessibilityHint="Restores only the dates it changed"
-          onPress={() => report(undoAccepted(host.engine), 'Adjustment undone')}
+          onPress={() => report(undoAccepted(host.engine, ctx), 'Adjustment undone')}
         />
       )}
       <WhyThisSheet id={why ? 'session-duration' : null} onClose={() => setWhy(false)} />

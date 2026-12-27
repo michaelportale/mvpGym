@@ -181,19 +181,20 @@ export function scheduleView(view: RowReader, ctx: ScheduleCtx): ScheduleView | 
 }
 
 /**
- * Switches how you train; the saved loop and weekdays are kept. Leaving a running loop returns
- * `confirm` until called again with `confirmed`.
+ * Switches how you train; the saved loop and weekdays are kept. Leaving a running loop, or
+ * clearing dates set from today on, returns `confirm` until called again with `confirmed`.
  */
 export function setMode(
   engine: SyncEngine,
   mode: PlanMode,
   opts: { confirmed: boolean },
+  ctx: ScheduleCtx,
 ): ScheduleWrite | { status: 'confirm' } {
   const plan = planOf(engine.view())
   if (plan !== null && plan.mode === mode) return { status: 'saved' }
-  if (plan !== null && switchMode(plan, mode).confirm && !opts.confirmed)
+  if (plan !== null && switchMode(plan, mode, ctx.today).confirm && !opts.confirmed)
     return { status: 'confirm' }
-  return writePlan(engine, (p) => switchMode(p, mode).patch)
+  return writePlan(engine, (p) => switchMode(p, mode, ctx.today).patch)
 }
 
 /** Saves the loop in order; a first save starts the pass at the start of today. */
@@ -256,8 +257,13 @@ export function restartLoop(engine: SyncEngine, ctx: ScheduleCtx): ScheduleWrite
   })
 }
 
-export function setWeekdayRoutine(engine: SyncEngine, day: Weekday, routineId: string | null) {
-  return writePlan(engine, (plan) => setWeekday(plan, day, routineId))
+export function setWeekdayRoutine(
+  engine: SyncEngine,
+  day: Weekday,
+  routineId: string | null,
+  ctx: ScheduleCtx,
+) {
+  return writePlan(engine, (plan) => setWeekday(plan, day, routineId, ctx.today))
 }
 
 /** A day in the next 14: a routine, rest, or back to as planned (null). */

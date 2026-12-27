@@ -5,6 +5,7 @@
 import {
   acceptAdjustment,
   addDays,
+  adjustmentAhead,
   type DurationOptions,
   dayIndex,
   estimateDuration,
@@ -214,16 +215,17 @@ export function acceptPreview(
 }
 
 /** Undo the last accepted adjustment: only the overrides it replaced come back. */
-export function undoAccepted(engine: SyncEngine): ScheduleWrite {
+export function undoAccepted(engine: SyncEngine, ctx: HomeCtx): ScheduleWrite {
   return writePlan(engine, (plan) => {
-    const result = undoAdjustment(plan)
+    const result = undoAdjustment(plan, ctx.today)
     return result.ok ? result.patch : { status: 'refused', reason: 'Nothing to undo.' }
   })
 }
 
-/** An accepted adjustment exists to undo. */
-export function canUndoAdjustment(view: RowReader): boolean {
-  return planOf(view)?.adjustment != null
+/** An accepted adjustment still has dates ahead to undo. */
+export function canUndoAdjustment(view: RowReader, ctx: HomeCtx): boolean {
+  const plan = planOf(view)
+  return plan !== null && adjustmentAhead(plan, ctx.today)
 }
 
 export type DayMark = 'missed' | 'rest' | 'unlogged'

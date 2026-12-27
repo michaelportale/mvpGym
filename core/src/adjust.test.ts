@@ -8,7 +8,7 @@ import {
   undoAdjustment,
 } from './adjust.ts'
 import type { Plan, PlanPatch, ScheduleWorkout } from './schedule.ts'
-import { addDays } from './schedule.ts'
+import { addDays, setOverride } from './schedule.ts'
 import { stubRegister } from './testing/register.ts'
 import { planRow } from './training-schemas.ts'
 
@@ -234,13 +234,13 @@ describe('accept and undo', () => {
     })
     // A later manual pin survives undo.
     const edited = { ...after, overrides: { ...after.overrides, '2026-12-11': D } }
-    const undone = undoAdjustment(edited)
+    const undone = undoAdjustment(edited, TODAY)
     if (!undone.ok) throw new Error(undone.reason)
     expect(apply(edited, undone.patch)).toMatchObject({
       overrides: { '2026-12-08': C, '2026-12-11': D, '2026-12-20': 'rest' },
       adjustment: null,
     })
-    expect(undoAdjustment(apply(edited, undone.patch))).toEqual({
+    expect(undoAdjustment(apply(edited, undone.patch), TODAY)).toEqual({
       ok: false,
       reason: 'nothing_to_undo',
     })
@@ -276,7 +276,7 @@ describe('accept and undo', () => {
     expect(apply(base, accepted.patch).dayMarks).toEqual({})
   })
 
-  it('accept prunes past overrides so repeated accepts stay under the key cap', () => {
+  it('accept prunes overrides older than 28 days so repeated accepts stay under the key cap', () => {
     const past = Object.fromEntries(
       Array.from({ length: 59 }, (_, i) => [addDays('2026-10-01', i), 'rest' as const]),
     )
@@ -284,7 +284,53 @@ describe('accept and undo', () => {
     const accepted = acceptAdjustment(propose({ plan: base }), base, ctx)
     if (!accepted.ok) throw new Error(accepted.reason)
     const next = planRow.parse({ ...base, ...accepted.patch })
-    expect(Object.keys(next.overrides).every((day) => day >= TODAY)).toBe(true)
+    expect(Object.keys(next.overrides).sort()[0]).toBe('2026-11-09')
+  })
+
+  const accept = (base: Plan, availableDates: string[], today = TODAY) => {
+    const accepted = acceptAdjustment(propose({ plan: base, availableDates, today }), base, {
+      ...ctx,
+      today,
+    })
+    if (!accepted.ok) throw new Error(accepted.reason)
+    return apply(base, accepted.patch)
+  }
+  const undo = (base: Plan, today = TODAY) => {
+    const undone = undoAdjustment(base, today)
+    if (!undone.ok) throw new Error(undone.reason)
+    return apply(base, undone.patch)
+  }
+
+  it("a second accept replaces the first one's dates", () => {
+    const base = plan({ overrides: { '2026-12-08': C } })
+    const second = accept(accept(base, ['2026-12-08', '2026-12-09']), ['2026-12-09', '2026-12-10'])
+    expect(second.overrides).toEqual({ '2026-12-08': C, '2026-12-09': A, '2026-12-10': B })
+    expect(second.adjustment?.replacedOverrides).toEqual({
+      '2026-12-09': null,
+      '2026-12-10': null,
+    })
+    expect(undo(second).overrides).toEqual(base.overrides)
+  })
+
+  it('undo leaves a date edited by hand', () => {
+    const accepted = accept(plan(), ['2026-12-08', '2026-12-09'])
+    const edit = setOverride(accepted, '2026-12-08', 'rest', TODAY)
+    if (!edit.ok) throw new Error(edit.reason)
+    const edited = apply(accepted, edit.patch)
+    expect(undo(edited).overrides).toEqual({ '2026-12-08': 'rest' })
+    // Once every date was edited by hand there is nothing to undo.
+    const last = setOverride(edited, '2026-12-09', null, TODAY)
+    if (!last.ok) throw new Error(last.reason)
+    expect(last.patch.adjustment).toBeNull()
+  })
+
+  it('undo and restore never touch past dates', () => {
+    const accepted = accept(plan(), ['2026-12-08', '2026-12-10'])
+    expect(undo(accepted, '2026-12-09').overrides).toEqual({ '2026-12-08': A })
+    const again = accept(accepted, ['2026-12-11'], '2026-12-09')
+    expect(again.overrides).toEqual({ '2026-12-08': A, '2026-12-11': A })
+    expect(again.adjustment?.replacedOverrides).toEqual({ '2026-12-11': null })
+    expect(undoAdjustment(accepted, '2026-12-11')).toEqual({ ok: false, reason: 'nothing_to_undo' })
   })
 
   it('day marks keep the newest 400 so the plan stays valid', () => {

@@ -27,7 +27,7 @@ function three() {
 describe('schedule model (P3)', () => {
   it('plan view shows the loop with next marked', () => {
     const { engine, a, b, c } = three()
-    expect(setMode(engine, 'rotation', { confirmed: false }).status).toBe('saved')
+    expect(setMode(engine, 'rotation', { confirmed: false }, ctx).status).toBe('saved')
     saveLoop(engine, [a, b, c], ctx)
     history(engine, a, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], TODAY)
     const v = scheduleView(engine.view(), ctx)
@@ -42,9 +42,9 @@ describe('schedule model (P3)', () => {
 
   it('plan view shows Mon first with Rest for empty days', () => {
     const { engine, a, b } = three()
-    setMode(engine, 'week', { confirmed: false })
-    setWeekdayRoutine(engine, 'mon', a)
-    setWeekdayRoutine(engine, 'thu', b)
+    setMode(engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(engine, 'mon', a, ctx)
+    setWeekdayRoutine(engine, 'thu', b, ctx)
     const v = scheduleView(engine.view(), ctx)
     expect(v?.week.map((d) => `${d.label} · ${d.name}`)).toEqual([
       'Mon · Push',
@@ -61,30 +61,42 @@ describe('schedule model (P3)', () => {
 
   it('leaving a running loop asks for confirmation', () => {
     const { engine, a, b } = three()
-    setMode(engine, 'rotation', { confirmed: false })
+    setMode(engine, 'rotation', { confirmed: false }, ctx)
     saveLoop(engine, [a, b], ctx)
-    expect(setMode(engine, 'week', { confirmed: false })).toEqual({ status: 'confirm' })
+    expect(setMode(engine, 'week', { confirmed: false }, ctx)).toEqual({ status: 'confirm' })
     expect(scheduleView(engine.view(), ctx)?.mode).toBe('rotation')
-    expect(setMode(engine, 'week', { confirmed: true }).status).toBe('saved')
+    expect(setMode(engine, 'week', { confirmed: true }, ctx).status).toBe('saved')
     const v = scheduleView(engine.view(), ctx)
     expect(v?.mode).toBe('week')
     // Switching keeps the saved loop.
     expect(v?.loop.map((r) => r.id)).toEqual([a, b])
   })
 
+  it('switching asks first when it clears dates set from today on', () => {
+    const { engine, a, b } = three()
+    setMode(engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(engine, 'mon', a, ctx)
+    setDay(engine, '2026-12-08', b, ctx)
+    expect(setMode(engine, 'rotation', { confirmed: false }, ctx)).toEqual({ status: 'confirm' })
+    expect(setMode(engine, 'rotation', { confirmed: true }, ctx).status).toBe('saved')
+    const v = scheduleView(engine.view(), ctx)
+    expect(v?.days.some((d) => d.pinned)).toBe(false)
+    expect(v?.week[0]?.routineId).toBe(a)
+  })
+
   it('workout tab start uses nextSession', () => {
     const { engine, a, b } = three()
-    setMode(engine, 'rotation', { confirmed: false })
+    setMode(engine, 'rotation', { confirmed: false }, ctx)
     saveLoop(engine, [b, a], ctx)
     expect(nextUp(engine.view(), NOW)?.routineId).toBe(b)
-    setMode(engine, 'week', { confirmed: true })
-    setWeekdayRoutine(engine, 'sat', a)
+    setMode(engine, 'week', { confirmed: true }, ctx)
+    setWeekdayRoutine(engine, 'sat', a, ctx)
     expect(nextUp(engine.view(), NOW)?.routineId).toBe(a)
   })
 
   it('loop add offers only routines not in the loop; remove and reorder', () => {
     const { engine, a, b, c } = three()
-    setMode(engine, 'rotation', { confirmed: false })
+    setMode(engine, 'rotation', { confirmed: false }, ctx)
     saveLoop(engine, [a, b], ctx)
     expect(loopChoices(engine.view()).map((r) => r.id)).toEqual([c])
     moveInLoop(engine, b, -1, ctx)
@@ -95,7 +107,7 @@ describe('schedule model (P3)', () => {
 
   it('start the loop over is refused while a workout is open', () => {
     const { engine, a, b } = three()
-    setMode(engine, 'rotation', { confirmed: false })
+    setMode(engine, 'rotation', { confirmed: false }, ctx)
     saveLoop(engine, [a, b], ctx)
     startFromRoutine(engine, a, { now: () => NOW, newId })
     expect(restartLoop(engine, ctx)).toEqual({
@@ -106,8 +118,8 @@ describe('schedule model (P3)', () => {
 
   it('the next 14 days: overrides win and dates outside the window are refused', () => {
     const { engine, a, b } = three()
-    setMode(engine, 'week', { confirmed: false })
-    setWeekdayRoutine(engine, 'mon', a)
+    setMode(engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(engine, 'mon', a, ctx)
     expect(setDay(engine, '2026-12-07', 'rest', ctx).status).toBe('saved')
     expect(setDay(engine, '2026-12-06', b, ctx).status).toBe('saved')
     expect(setDay(engine, '2026-12-19', b, ctx)).toEqual({
@@ -130,7 +142,7 @@ describe('schedule model (P3)', () => {
   it('without the plan row yet, schedule writes wait for the first sync', () => {
     const { engine } = onDb()
     expect(scheduleView(engine.view(), ctx)).toBeNull()
-    expect(setMode(engine, 'week', { confirmed: false })).toEqual({
+    expect(setMode(engine, 'week', { confirmed: false }, ctx)).toEqual({
       status: 'refused',
       reason: 'Your plan arrives with the first sync. Try again once you are online.',
     })
