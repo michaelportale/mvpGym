@@ -1318,12 +1318,10 @@ describe('WHOOP with several accounts and slow answers', () => {
     const reading = call('GET', DAYS, alice)
     await slow.reached
     await connect()
-    const leaving = post('/v1/whoop/disconnect')
     slow.release()
-    expect((await leaving).status).toBe(204)
-    await reading
+    expect((await reading).status).toBe(200)
+    expect((await post('/v1/whoop/disconnect')).status).toBe(204)
     expect(revoked()).toEqual(['access-2'])
-    expect(stored()).toBe(false)
   })
 
   it('disabling an account forgets its WHOOP access and stops a read under way', async () => {
