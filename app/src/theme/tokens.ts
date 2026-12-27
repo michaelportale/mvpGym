@@ -40,6 +40,8 @@ export const sizes = {
   icon: 24,
   iconSmall: 20,
   border: 1,
+  /** The day in a week row ("Wed 30"), so the workouts beside it line up. */
+  dayColumn: 56,
   syncBadgeMaxWidth: 220,
   /** Step 9d: the fixed width of the Live Activity's countdown, compact and expanded. */
   activityTimer: 44,
@@ -75,6 +77,9 @@ export const opacity = {
 
 /** Roughly iOS's largest accessibility text size (AX5) as React Native reports it. */
 export const MAX_FONT_SCALE = 3.12
+
+/** From this system text scale on, a row's columns stack instead of squeezing each other. */
+export const STACK_FONT_SCALE = 1.5
 
 export interface TextStyleToken {
   fontSize: number

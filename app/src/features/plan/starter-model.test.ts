@@ -31,6 +31,17 @@ describe('starter model', () => {
     expect(names(planRoutines(engine.view()))).toEqual(names(STARTERS))
   })
 
+  it('a starter already made is reused, not made twice', () => {
+    const { engine } = onDb()
+    const first = createStarter(engine, 'push', 'kg', deps)
+    const before = engine.pending().length
+    expect(createStarter(engine, 'push', 'kg', deps)).toEqual(first)
+    expect(engine.pending()).toHaveLength(before)
+    const mine = routine(engine, [], ' pull').routineId
+    expect(createStarter(engine, 'pull', 'kg', deps)).toEqual({ status: 'saved', id: mine })
+    expect(planRoutines(engine.view())).toHaveLength(2)
+  })
+
   it('an unknown starter writes nothing', () => {
     const { engine } = onDb()
     expect(createStarter(engine, 'nope', 'kg', deps).status).toBe('failed')

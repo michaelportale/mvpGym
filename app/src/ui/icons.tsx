@@ -49,6 +49,22 @@ export function ChevronRightIcon({ color, size = sizes.iconSmall }: IconProps) {
   )
 }
 
+export function ChevronDownIcon({ color, size = sizes.iconSmall }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+      <Path d="M5 9l7 7 7-7" stroke={color} {...stroke} />
+    </Svg>
+  )
+}
+
+export function PlusIcon({ color, size = sizes.iconSmall }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+      <Path d="M12 5v14M5 12h14" stroke={color} {...stroke} />
+    </Svg>
+  )
+}
+
 export function CheckIcon({ color, size = sizes.iconSmall }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>

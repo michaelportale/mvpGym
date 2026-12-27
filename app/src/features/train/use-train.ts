@@ -85,9 +85,10 @@ export function useKeepAwake(on: boolean): void {
 /**
  * Start a session and show it: Train's root shows the open session (D22). A start that did not
  * happen is announced here (with the write-failed haptic when it really failed); the caller
- * shows the returned message.
+ * shows the returned message. `show` replaces going to Train at once, for a sheet that must close
+ * first.
  */
-export function useStartSession() {
+export function useStartSession(show?: () => void) {
   const host = useHost()
   const nav = useNav()
   const announcer = useAnnouncer()
@@ -101,7 +102,7 @@ export function useStartSession() {
       opened = start()
     })
     if (outcome.status === 'started') {
-      if (opened) nav.switchTab('train')
+      if (opened) (show ?? (() => nav.switchTab('train')))()
       return outcome
     }
     if (outcome.status === 'failed') haptics.play('write-failed')

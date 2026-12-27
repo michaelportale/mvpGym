@@ -19,8 +19,8 @@ export function starterChoices(view: RowReader): Starter[] {
 }
 
 /**
- * Makes a starter into a routine, last in the list. All or nothing: a half-made one would hide
- * the starter it came from.
+ * Makes a starter into a routine, last in the list, or gives the live routine that already has its
+ * name. All or nothing: a half-made one would hide the starter it came from.
  */
 export function createStarter(
   engine: SyncEngine,
@@ -32,6 +32,8 @@ export function createStarter(
     engine.transaction(() => {
       const starter = STARTERS.find((s) => s.id === starterId)
       if (starter === undefined) throw new RangeError(`no starter ${starterId}`)
+      const mine = planRoutines(engine.view()).find((r) => key(r.name) === key(starter.name))
+      if (mine !== undefined) return { status: 'saved' as const, id: mine.id }
       const made = createRoutine(engine, starter.name, deps)
       if (made.status === 'failed') throw made.error
       if (made.status === 'refused') throw new RangeError(`starter ${starterId} has no name`)

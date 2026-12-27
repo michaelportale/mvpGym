@@ -32,6 +32,7 @@ import {
   renameRoutine,
   routineOf,
 } from './plan-model.ts'
+import { deleteText } from './plan-sheet-model.ts'
 import { stationName } from './stations-model.ts'
 import { scheduleCtx, useWriteFeedback } from './use-plan.ts'
 
@@ -101,7 +102,7 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
   async function remove() {
     const ok = await confirm({
       title: `Delete ${name}?`,
-      message: 'Its exercises go with it. Past workouts stay in your history.',
+      message: deleteText(host.engine.view(), routineId, scheduleCtx().today),
       confirmLabel: 'Delete',
       destructive: true,
     })

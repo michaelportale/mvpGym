@@ -109,6 +109,11 @@ export function planWeek(view: RowReader, ctx: ScheduleCtx, which: 0 | 1): PlanW
   return { days, empty: days.every((day) => day.unplanned) }
 }
 
+/** One date as its week row reads; null until the plan has synced. */
+export function planDay(view: RowReader, date: string, ctx: ScheduleCtx): WeekDay | null {
+  return dayReader(view, ctx)?.(date) ?? null
+}
+
 /** The scope the picker starts on: every week when filling an unplanned day, else just the date. */
 export function defaultScope(day: WeekDay, action: 'add' | 'swap' | 'rest'): DayScope {
   return action === 'add' && day.unplanned ? 'every' : 'just'
@@ -123,12 +128,15 @@ export function assignDay(
   ctx: ScheduleCtx,
 ): ScheduleWrite {
   const live = liveIds(engine.view())
+  const plan = planOf(engine.view())
+  // Without a plan the write itself says so; that reason comes first.
+  if (plan !== null && value !== 'rest' && !live.has(value))
+    return { status: 'refused', reason: 'That workout was deleted. Pick another one.' }
   if (scope === 'every')
     return writePlan(engine, (plan) =>
       assignEvery(plan, date, value === 'rest' ? null : value, live, ctx.today),
     )
   // The weekday's own routine is the plan again, not a change to it.
-  const plan = planOf(engine.view())
   const planned = plan?.mode === 'week' && scheduledOn({ ...plan, overrides: {} }, date, live)
   return setDay(engine, date, value === planned ? null : value, ctx)
 }

@@ -19,6 +19,7 @@ import {
   moveDay,
   moveTargets,
   pinnedDates,
+  planDay,
   planWeek,
   routineUses,
   type WeekDay,
@@ -252,6 +253,33 @@ describe('changing a day', () => {
     expect(assignDay(s.engine, MON, s.a, 'just', ctx)).toEqual({
       status: 'refused',
       reason: 'Pick a day in the next two weeks.',
+    })
+  })
+})
+
+describe('a day on its own', () => {
+  it('planDay reads any date as its week row does', () => {
+    const s = setup({ week: { mon: 'a' }, overrides: { [FRI]: 'b' } })
+    for (const date of [MON, TODAY, FRI])
+      expect(planDay(s.engine.view(), date, ctx)).toEqual(s.on(date))
+    expect(planDay(onDb().engine.view(), FRI, ctx)).toBeNull()
+  })
+
+  it('a deleted routine is refused with a reason, whatever the scope', () => {
+    const s = setup()
+    const before = s.engine.pending().length
+    for (const scope of ['every', 'just'] as const)
+      expect(assignDay(s.engine, FRI, newId(), scope, ctx)).toEqual({
+        status: 'refused',
+        reason: 'That workout was deleted. Pick another one.',
+      })
+    expect(s.engine.pending()).toHaveLength(before)
+  })
+
+  it('before the plan has synced, that is the reason given first', () => {
+    expect(assignDay(onDb().engine, FRI, newId(), 'every', ctx)).toMatchObject({
+      status: 'refused',
+      reason: expect.stringContaining('first sync'),
     })
   })
 })

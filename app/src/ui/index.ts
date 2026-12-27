@@ -8,12 +8,14 @@ export { ErrorBoundary } from './ErrorBoundary.tsx'
 export { FadeIn } from './FadeIn.tsx'
 export {
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   DumbbellIcon,
   ExercisesIcon,
   GearIcon,
   PlanIcon,
+  PlusIcon,
   ProgressIcon,
   SquawkIcon,
   TodayIcon,

@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
-import { Modal, ScrollView, StyleSheet, View } from 'react-native'
+import { KeyboardAvoidingView, Modal, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { usePrefs } from '../app-context.tsx'
 import { colors, MIN_TARGET, radii, spacing } from '../theme/tokens.ts'
+import { ChevronLeftIcon } from './icons.tsx'
 import { Tap } from './Tap.tsx'
 import { Text } from './Text.tsx'
 
@@ -14,6 +15,17 @@ export interface SheetProps {
   onDismissed?: () => void
   /** The header button's word. "Close" where the sheet has its own "Done" that saves. */
   closeLabel?: string
+  /** A sheet with steps shows Back beside the title while there is one to go back to. */
+  onBack?: (() => void) | undefined
+  /** The step showing; another one starts scrolled to its top. */
+  step?: string
+  /** Why the last action did not work, under the title so it shows however far the list scrolls. */
+  error?: string | null
+  /**
+   * Rises above the keyboard. For a short sheet with a field, which the keyboard would cover
+   * whole; without it only the scrolled content is inset.
+   */
+  liftForKeyboard?: boolean
   children: ReactNode
 }
 
@@ -27,6 +39,10 @@ export function Sheet({
   onClose,
   onDismissed,
   closeLabel = 'Done',
+  onBack,
+  step,
+  error,
+  liftForKeyboard = false,
   children,
 }: SheetProps) {
   const prefs = usePrefs()
@@ -39,7 +55,7 @@ export function Sheet({
       onRequestClose={onClose}
       onDismiss={onDismissed}
     >
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView behavior="padding" enabled={liftForKeyboard} style={styles.backdrop}>
         <Tap
           style={StyleSheet.absoluteFill}
           onPress={onClose}
@@ -50,6 +66,11 @@ export function Sheet({
           style={[styles.panel, { paddingBottom: insets.bottom + spacing.lg }]}
         >
           <View style={styles.header}>
+            {onBack !== undefined && (
+              <Tap onPress={onBack} accessibilityLabel="Back" style={styles.back}>
+                <ChevronLeftIcon color={colors.accent} />
+              </Tap>
+            )}
             <Text variant="headline" accessibilityRole="header" style={styles.title}>
               {title}
             </Text>
@@ -59,11 +80,20 @@ export function Sheet({
               </Text>
             </Tap>
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+          {error != null && (
+            <Text tone="danger" accessibilityLiveRegion="polite">
+              {error}
+            </Text>
+          )}
+          <ScrollView
+            key={step}
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets={!liftForKeyboard}
+          >
             {children}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   )
 }
@@ -81,5 +111,6 @@ const styles = StyleSheet.create({
   },
   header: { flexDirection: 'row', alignItems: 'center' },
   title: { flex: 1 },
+  back: { minWidth: MIN_TARGET, minHeight: MIN_TARGET, justifyContent: 'center' },
   done: { minHeight: MIN_TARGET, justifyContent: 'center', paddingHorizontal: spacing.sm },
 })

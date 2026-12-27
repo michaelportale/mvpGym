@@ -72,6 +72,8 @@ const DAY_LABEL: Readonly<Record<Weekday, string>> = {
   sat: 'Sat',
   sun: 'Sun',
 }
+/** "Mon" */
+export const weekdayLabel = (day: Weekday): string => DAY_LABEL[day]
 export const DAY_NAME: Readonly<Record<Weekday, string>> = {
   mon: 'Monday',
   tue: 'Tuesday',
@@ -81,12 +83,25 @@ export const DAY_NAME: Readonly<Record<Weekday, string>> = {
   sat: 'Saturday',
   sun: 'Sunday',
 }
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const MONTH_NAME = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
 
 export const MODE_NAMES: Readonly<Record<PlanMode, string>> = {
   week: 'Fixed week',
   rotation: 'Rotation',
-  none: 'None',
+  none: 'No schedule',
 }
 
 export interface LoopEntry {
@@ -128,11 +143,19 @@ export function shortDayLabel(date: string): string {
   return `${DAY_LABEL[weekdayOf(date)]} ${Number(date.slice(8, 10))}`
 }
 
+const monthName = (date: string) => MONTH_NAME[Number(date.slice(5, 7)) - 1] ?? ''
+
+/** "Mon 28 Dec" */
+export const dateLabel = (date: string): string =>
+  `${shortDayLabel(date)} ${monthName(date).slice(0, 3)}`
+
+/** "Monday 28 December" */
+export const longDayLabel = (date: string): string =>
+  `${DAY_NAME[weekdayOf(date)]} ${Number(date.slice(8, 10))} ${monthName(date)}`
+
 /** "Today", else "Mon 28 Dec" */
-export function dayLabel(date: string, today: string): string {
-  if (date === today) return 'Today'
-  return `${shortDayLabel(date)} ${MONTHS[Number(date.slice(5, 7)) - 1] ?? ''}`
-}
+export const dayLabel = (date: string, today: string): string =>
+  date === today ? 'Today' : dateLabel(date)
 
 export function weekStartOf(view: RowReader): WeekStart {
   return view.list('settings')[0]?.weekStart === 'sunday' ? 'sunday' : 'monday'
