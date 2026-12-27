@@ -7,6 +7,7 @@ import {
   moveSession,
   OVERRIDE_WINDOW_DAYS,
   offsetMinutesOf,
+  type Plan,
   type RowReader,
   type SyncEngine,
   scheduledOn,
@@ -17,6 +18,7 @@ import {
 import { workoutsOf } from '../train/session-model.ts'
 import { planRoutines } from './plan-model.ts'
 import {
+  DAY_NAME,
   dayLabel,
   OUTSIDE_WINDOW,
   planOf,
@@ -24,6 +26,7 @@ import {
   type ScheduleWrite,
   setDay,
   shortDayLabel,
+  WORKOUT_DELETED,
   weekdaysOf,
   weekStartOf,
   writePlan,
@@ -60,6 +63,12 @@ export interface PlanWeek {
   empty: boolean
 }
 
+/** Whether a date has its own change, which wins over the plan. One to a deleted workout does not. */
+function isSet(plan: Plan, date: string, live: { has(id: string): boolean }): boolean {
+  const override = plan.overrides[date]
+  return override !== undefined && (override === 'rest' || live.has(override))
+}
+
 const liveIds = (view: RowReader) => new Set(planRoutines(view).map((r) => r.id))
 
 /** Reads any date of the plan as a row; null until the plan has synced. */
@@ -78,12 +87,10 @@ function dayReader(view: RowReader, ctx: ScheduleCtx): ((date: string) => WeekDa
   return (date) => {
     const routineId = scheduledOn(plan, date, live)
     const routine = routineId === null ? undefined : routines.get(routineId)
-    const override = plan.overrides[date]
     const isToday = date === ctx.today
     const past = date < ctx.today
     const done = routineId !== null && finished.has(`${date} ${routineId}`)
-    const changed =
-      !past && override !== undefined && (override === 'rest' || routines.has(override))
+    const changed = !past && isSet(plan, date, live)
     return {
       date,
       weekday: weekdayOf(date),
@@ -125,17 +132,40 @@ export function weekdayHolds(view: RowReader, date: string): { id: string; name:
   return routine === undefined ? null : { id: routine.id, name: routine.name }
 }
 
-/** The first date from today on that falls on the date's weekday; the date itself if not past. */
-export function firstDate(date: string, today: string): string {
+/**
+ * The first date a choice for every week shows: the date itself if not past, else its weekday from
+ * today on. Dates with their own change keep it, so those are passed over.
+ */
+export function firstDate(view: RowReader, date: string, today: string): string {
+  if (date >= today) return date
+  const plan = planOf(view)
+  const live = liveIds(view)
   let first = date
-  while (first < today) first = addDays(first, 7)
+  while (first < today || (plan !== null && isSet(plan, first, live))) first = addDays(first, 7)
   return first
 }
 
-/** The week, this or next, where a change to a date can first be seen. */
-export function weekShowing(view: RowReader, date: string, scope: DayScope, today: string): 0 | 1 {
-  const first = scope === 'every' ? firstDate(date, today) : date
-  return first < addDays(weekStartDay(today, weekStartOf(view)), 7) ? 0 : 1
+/** The week, this or next, where a change to a date first shows; null when neither does. */
+export function weekShowing(
+  view: RowReader,
+  date: string,
+  scope: DayScope,
+  today: string,
+): 0 | 1 | null {
+  const first = scope === 'every' ? firstDate(view, date, today) : date
+  const week = weekStartDay(today, weekStartOf(view))
+  return first < addDays(week, 7) ? 0 : first < addDays(week, 14) ? 1 : null
+}
+
+/** Whether tapping a row fills an empty day, and what the tap does in words. */
+export function rowOpens(
+  day: WeekDay,
+  holds: ReturnType<typeof weekdayHolds>,
+): { adds: boolean; hint: string } {
+  if (!day.unplanned) return { adds: false, hint: 'Shows the day and its changes' }
+  // A past Rest over a planned weekday: a choice there replaces that weekday's workout.
+  if (holds !== null) return { adds: false, hint: `Changes every ${DAY_NAME[day.weekday]}` }
+  return { adds: true, hint: 'Adds a workout' }
 }
 
 /** The row's word for its state. Today keeps its word when done, so colour is not its only mark. */
@@ -161,7 +191,7 @@ export function assignDay(
   const plan = planOf(engine.view())
   // Without a plan the write itself says so; that reason comes first.
   if (plan !== null && value !== 'rest' && !live.has(value))
-    return { status: 'refused', reason: 'That workout was deleted. Pick another one.' }
+    return { status: 'refused', reason: WORKOUT_DELETED }
   if (scope === 'every')
     return writePlan(engine, (plan) =>
       assignEvery(plan, date, value === 'rest' ? null : value, live, ctx.today),
@@ -233,6 +263,22 @@ export function pinnedDates(
     .map(dayOf)
     .filter((day) => day.changed)
     .map(({ date, name }) => ({ date, label: dayLabel(date, ctx.today), name }))
+}
+
+/** The dates that can be set, today to today + 13, with what each is set to already. */
+export function setDates(
+  view: RowReader,
+  ctx: ScheduleCtx,
+): { date: string; label: string; name: string | null }[] {
+  const dayOf = dayReader(view, ctx)
+  if (dayOf === null) return []
+  return Array.from({ length: OVERRIDE_WINDOW_DAYS }, (_, d) => dayOf(addDays(ctx.today, d))).map(
+    ({ date, name, changed }) => ({
+      date,
+      label: dayLabel(date, ctx.today),
+      name: changed ? name : null,
+    }),
+  )
 }
 
 /**

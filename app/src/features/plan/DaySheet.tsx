@@ -18,6 +18,7 @@ import {
   passedText,
   pickerCurrent,
   placeWorkout,
+  type SheetStep,
   scopeLabels,
   sheetTitle,
   stepOf,
@@ -34,6 +35,7 @@ import {
   assignDay,
   backToPlan,
   type DayScope,
+  firstDate,
   moveDay,
   moveTargets,
   planDay,
@@ -54,7 +56,7 @@ export function DaySheet({
   /** Kept when closed, so it does not change while it slides away; null before the first tap. */
   sheet: DaySheetState | null
   onSheet: (update: (sheet: DaySheetState) => DaySheetState) => void
-  /** After planning a workout: the week where it first shows. */
+  /** After planning a workout: the week where it first shows, when that is this one or next. */
   onWeek: (which: 0 | 1) => void
 }) {
   const host = useHost()
@@ -72,13 +74,14 @@ export function DaySheet({
   const step = stepOf(sheet)
   const day = planDay(view, date, ctx)
   const holds = weekdayHolds(view, date)
+  const from = sheet.past ? firstDate(view, date, ctx.today) : date
 
   function close() {
     feedback.clear()
     onSheet(closeSheet)
   }
 
-  function go(next: Parameters<typeof toStep>[1]) {
+  function go(next: SheetStep) {
     feedback.clear()
     onSheet((s) => toStep(s, next))
   }
@@ -101,9 +104,11 @@ export function DaySheet({
       )
       if (placed.status === 'saved' && choice.kind === 'new')
         after.later(() => nav.push(<RoutineScreen routineId={placed.value} />))
-      if (placed.status === 'saved') onWeek(weekShowing(host.engine.view(), date, scope, c.today))
+      const week = weekShowing(host.engine.view(), date, scope, c.today)
+      if (placed.status === 'saved' && week !== null) onWeek(week)
       const name = placed.status === 'saved' ? placed.name : ''
-      return finish(placed, assignedText(name, date, scope, c.today))
+      const from = firstDate(host.engine.view(), date, c.today)
+      return finish(placed, assignedText(name, date, scope, from))
     })
   }
 
@@ -170,8 +175,8 @@ export function DaySheet({
         scope={{
           // The choices stay as tapped: past midnight "just" is refused with its reason rather
           // than quietly becoming every week.
-          ...scopeLabels(date, sheet.past ? ctx.today : date),
-          passed: sheet.past ? passedText(date, ctx.today, holds) : null,
+          ...scopeLabels(date, from),
+          passed: sheet.past ? passedText(date, from, holds) : null,
           value: sheet.scope,
           onChange: (scope) => {
             feedback.clear()
@@ -340,7 +345,8 @@ function MoveStep({
           <ListRow
             key={target.date}
             title={target.label}
-            value={target.name}
+            // Under the date: beside it, a long name leaves the date no room.
+            detail={target.name}
             selected={false}
             onPress={() => onMove(target.date)}
           />

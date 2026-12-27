@@ -17,12 +17,15 @@ import {
   assignDay,
   backToPlan,
   defaultScope,
+  firstDate,
   moveDay,
   moveTargets,
   pinnedDates,
   planDay,
   planWeek,
   routineUses,
+  rowOpens,
+  setDates,
   stateText,
   type WeekDay,
   weekdayHolds,
@@ -317,6 +320,46 @@ describe('what a weekday holds', () => {
   })
 })
 
+describe('the first date a weekly choice shows', () => {
+  const NEXT_MON = '2026-12-14'
+  const first = (date: string, overrides: Record<string, string> = {}, today = TODAY) =>
+    firstDate(setup({ week: { mon: 'a' }, overrides }).engine.view(), date, today)
+
+  it('is the date itself from today on, else its weekday from today on', () => {
+    expect(first(THU, { [THU]: 'rest' })).toBe(THU)
+    expect(first(MON)).toBe(NEXT_MON)
+    // Seen from further on, it is still to come (or today).
+    expect(first(MON, {}, NEXT_MON)).toBe(NEXT_MON)
+    expect(first(MON, {}, '2026-12-15')).toBe('2026-12-21')
+  })
+
+  it('passes over a date with its own change, which every week leaves alone', () => {
+    expect(first(MON, { [NEXT_MON]: 'rest' })).toBe('2026-12-21')
+    expect(first(MON, { [NEXT_MON]: 'b', '2026-12-21': 'rest' })).toBe('2026-12-28')
+    // Set to a deleted workout, the date reads as its weekday does.
+    expect(first(MON, { [NEXT_MON]: newId() })).toBe(NEXT_MON)
+  })
+
+  it('is where the choice really shows', () => {
+    const s = setup({ week: { mon: 'a' }, overrides: { [NEXT_MON]: 'rest' } })
+    assignDay(s.engine, MON, s.b, 'every', ctx)
+    const from = firstDate(s.engine.view(), MON, TODAY)
+    expect(s.on(NEXT_MON).name).toBe('Rest')
+    expect(planDay(s.engine.view(), from, ctx)?.name).toBe('Pull')
+  })
+})
+
+describe('what tapping a row does', () => {
+  it('adds only where nothing is planned; a past Rest over a planned weekday changes it', () => {
+    const s = setup({ week: { mon: 'a', fri: 'a' }, overrides: { [MON]: 'rest', [FRI]: 'rest' } })
+    const opens = (date: string) => rowOpens(s.on(date), weekdayHolds(s.engine.view(), date))
+    expect(opens(MON)).toEqual({ adds: false, hint: 'Changes every Monday' })
+    expect(opens(TUE)).toEqual({ adds: true, hint: 'Adds a workout' })
+    expect(opens(THU)).toEqual({ adds: true, hint: 'Adds a workout' })
+    expect(opens(FRI)).toEqual({ adds: false, hint: 'Shows the day and its changes' })
+  })
+})
+
 describe('the week that shows a change', () => {
   const which = (date: string, scope: 'every' | 'just', sunday = false) =>
     weekShowing(setup({ sunday }).engine.view(), date, scope, TODAY)
@@ -333,6 +376,11 @@ describe('the week that shows a change', () => {
     expect(which('2026-12-13', 'just')).toBe(0)
     expect(which('2026-12-14', 'just')).toBe(1)
     expect(which('2026-12-14', 'every')).toBe(1)
+  })
+
+  it('is neither when the first date is later than next week', () => {
+    const s = setup({ week: { mon: 'a' }, overrides: { '2026-12-14': 'rest' } })
+    expect(weekShowing(s.engine.view(), MON, 'every', TODAY)).toBeNull()
   })
 
   it('follows the first day of the week', () => {
@@ -426,6 +474,19 @@ describe('where a routine is used', () => {
       { date: FRI, label: 'Fri 11 Dec', name: 'Pull' },
     ])
     expect(pinnedDates(onDb().engine.view(), ctx)).toEqual([])
+  })
+
+  it('setDates offers the next 14 days, naming what is already set', () => {
+    const s = setup({ mode: 'rotation', loop: ['a'], overrides: { [TODAY]: 'rest', [FRI]: 'b' } })
+    const dates = setDates(s.engine.view(), ctx)
+    expect(dates).toHaveLength(14)
+    expect(dates.slice(0, 3)).toEqual([
+      { date: TODAY, label: 'Today', name: 'Rest' },
+      { date: THU, label: 'Thu 10 Dec', name: null },
+      { date: FRI, label: 'Fri 11 Dec', name: 'Pull' },
+    ])
+    expect(dates.at(-1)?.date).toBe('2026-12-22')
+    expect(setDates(onDb().engine.view(), ctx)).toEqual([])
   })
 
   it('routineUses names its weekdays, loop and dates', () => {

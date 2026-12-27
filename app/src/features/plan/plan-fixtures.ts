@@ -5,9 +5,13 @@ import {
   createSyncEngine,
   type SyncEngine,
   type SyncTransport,
+  setWeekday,
+  type Weekday,
 } from '@mvpgym/core'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
+import { routinesOf } from '../train/session-model.ts'
 import { newId, relaunch, type Session } from '../train/train-fixtures.ts'
+import { type ScheduleCtx, writePlan } from './schedule-model.ts'
 
 /** Seeds the synced plan row as the first pull would, then relaunches. */
 export function withPlan(s: Session, fields: Record<string, unknown> = {}): Session {
@@ -19,6 +23,17 @@ export function withPlan(s: Session, fields: Record<string, unknown> = {}): Sess
     row: { id, mode: 'none', ...fields },
   })
   return relaunch(s)
+}
+
+/** Plans a weekday every week by name; the app plans from a date (`assignDay`). */
+export function setWeekdayRoutine(
+  engine: SyncEngine,
+  day: Weekday,
+  routineId: string | null,
+  ctx: ScheduleCtx,
+) {
+  const live = new Set(routinesOf(engine.view()).map((r) => r.id))
+  return writePlan(engine, (plan) => setWeekday(plan, day, routineId, live, ctx.today))
 }
 
 let draws = 0

@@ -24,7 +24,6 @@ import { createStarter } from './starter-model.ts'
 import {
   type DayScope,
   defaultScope,
-  firstDate,
   routineUses,
   type WeekDay,
   type weekdayHolds,
@@ -55,10 +54,16 @@ export function createSubmitGuard(): SubmitGuard {
   }
 }
 
+/** A sheet that goes from step to step. */
+interface Steps<S extends string> {
+  open: boolean
+  /** The way here; the last one shows. */
+  steps: readonly S[]
+}
+
 export type SheetStep = 'day' | 'pick' | 'name' | 'rest' | 'move'
 
-export interface DaySheetState {
-  open: boolean
+export interface DaySheetState extends Steps<SheetStep> {
   /** The tapped date. */
   date: string
   /** What the day held when tapped, so its deletion elsewhere can be told. */
@@ -66,8 +71,6 @@ export interface DaySheetState {
   name: string
   /** Already past when tapped: only "every week" can be planned from it. */
   past: boolean
-  /** The way here; the last one shows. */
-  steps: readonly SheetStep[]
   scope: DayScope
   submit: SubmitGuard
 }
@@ -86,20 +89,61 @@ export function openDay(day: WeekDay): DaySheetState {
   }
 }
 
-export const stepOf = (sheet: DaySheetState): SheetStep => sheet.steps.at(-1) ?? 'day'
+export type RotationStep = 'workout' | 'pick' | 'name' | 'dates'
+
+export interface RotationSheetState extends Steps<RotationStep> {
+  /** The tapped workout of the loop, as it was named then. */
+  workout: { id: string; name: string } | null
+  /** The date being set; null when adding to the loop. */
+  date: string | null
+  submit: SubmitGuard
+}
+
+const rotationSheet = (
+  step: RotationStep,
+  workout: RotationSheetState['workout'] = null,
+): RotationSheetState => ({
+  open: true,
+  steps: [step],
+  workout,
+  date: null,
+  submit: createSubmitGuard(),
+})
+
+export const openLoopWorkout = ({ id, name }: { id: string; name: string }) =>
+  rotationSheet('workout', { id, name })
+export const openAdd = () => rotationSheet('pick')
+export const openDates = () => rotationSheet('dates')
+
+/** `name` is the tapped workout's name now; null once it is deleted. */
+export function rotationTitle(sheet: RotationSheetState, name: string | null): string {
+  switch (stepOf(sheet)) {
+    case 'workout':
+      return name ?? sheet.workout?.name ?? ''
+    case 'pick':
+      return sheet.date === null ? 'Add workout' : longDayLabel(sheet.date)
+    case 'name':
+      return 'Name your workout'
+    case 'dates':
+      return 'Set a date'
+  }
+}
+
+/** The step showing. A sheet always has one: it opens on it, and Back keeps the first. */
+export const stepOf = <S extends string>(sheet: Steps<S>): S => sheet.steps.at(-1) as S
 
 /** Closed sheets take no steps: they are sliding away, still showing the last one. */
-export function toStep(sheet: DaySheetState, step: SheetStep): DaySheetState {
+export function toStep<T extends Steps<string>>(sheet: T, step: T['steps'][number]): T {
   return sheet.open ? { ...sheet, steps: [...sheet.steps, step] } : sheet
 }
 
-export function back(sheet: DaySheetState): DaySheetState {
+export function back<T extends Steps<string>>(sheet: T): T {
   return sheet.open && sheet.steps.length > 1
     ? { ...sheet, steps: sheet.steps.slice(0, -1) }
     : sheet
 }
 
-export const closeSheet = (sheet: DaySheetState): DaySheetState => ({ ...sheet, open: false })
+export const closeSheet = <T extends Steps<string>>(sheet: T): T => ({ ...sheet, open: false })
 
 /** What a date's weekday holds every week. */
 type Holds = ReturnType<typeof weekdayHolds>
@@ -161,32 +205,35 @@ export function dayActions(day: WeekDay) {
   }
 }
 
-/** The scope choices for a date. A past one has no "just", and names the date "every" starts. */
+/**
+ * The scope choices for a date, given the date a weekly choice first shows (`firstDate`). When
+ * that is later the date has passed: there is no "just", and the start is named.
+ */
 export function scopeLabels(
   date: string,
-  today: string,
+  from: string,
 ): { every: string; just: string | null; starts: string | null } {
-  const past = date < today
+  const past = date < from
   return {
     every: `Every ${DAY_NAME[weekdayOf(date)]}`,
     just: past ? null : `Just ${dateLabel(date)}`,
-    starts: past ? dateLabel(firstDate(date, today)) : null,
+    starts: past ? dateLabel(from) : null,
   }
 }
 
 /** For a past date, in place of the scope choices: what its weekday holds and when a choice starts. */
-export function passedText(date: string, today: string, holds: Holds): string {
-  const { every, starts } = scopeLabels(date, today)
+export function passedText(date: string, from: string, holds: Holds): string {
+  const { every, starts } = scopeLabels(date, from)
   return holds === null
     ? `${every}, starting ${starts}. This date has passed.`
     : `${every} is ${holds.name} now. A new choice starts ${starts}.`
 }
 
 /** "Push, every Wednesday", "Rest, just Wed 30 Dec". */
-export function assignedText(name: string, date: string, scope: DayScope, today: string): string {
+export function assignedText(name: string, date: string, scope: DayScope, from: string): string {
   if (scope === 'just') return `${name}, just ${dateLabel(date)}`
-  const from = date < today ? ` from ${dateLabel(firstDate(date, today))}` : ''
-  return `${name}, every ${DAY_NAME[weekdayOf(date)]}${from}`
+  const { starts } = scopeLabels(date, from)
+  return `${name}, every ${DAY_NAME[weekdayOf(date)]}${starts === null ? '' : ` from ${starts}`}`
 }
 
 /** Both days as they were before the move. Two days from today on swap. */

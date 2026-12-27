@@ -54,7 +54,8 @@ export function Sheet({
 }: SheetProps) {
   const prefs = usePrefs()
   const insets = useSafeAreaInsets()
-  // Beside the buttons, large text would break a title mid-word; it gets a line of its own.
+  // Beside the buttons, large text would break a title mid-word; it gets a line of its own, above
+  // them so it is also read first.
   const stacked = useWindowDimensions().fontScale >= STACK_FONT_SCALE
   const heading = (
     <Text variant="headline" accessibilityRole="header" style={!stacked && styles.title}>
@@ -80,6 +81,7 @@ export function Sheet({
           accessibilityViewIsModal
           style={[styles.panel, { paddingBottom: insets.bottom + spacing.lg }]}
         >
+          {stacked && heading}
           <View style={styles.header}>
             {onBack !== undefined && (
               <Tap onPress={onBack} accessibilityLabel="Back" style={styles.back}>
@@ -93,7 +95,6 @@ export function Sheet({
               </Text>
             </Tap>
           </View>
-          {stacked && heading}
           {error != null && (
             <Text tone="danger" accessibilityLiveRegion="polite">
               {error}

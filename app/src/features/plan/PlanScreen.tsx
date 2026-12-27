@@ -7,11 +7,9 @@ import { runningRows } from '../running/run-plan-model.ts'
 import { CustomExercisesScreen } from './CustomExercisesScreen.tsx'
 import { ModeCard } from './ModeCard.tsx'
 import { heldPlanEdits } from './plan-model.ts'
+import { RotationCard } from './RotationCard.tsx'
 import { RoutinesCard } from './RoutinesCard.tsx'
-import { ScheduleScreen } from './ScheduleScreen.tsx'
 import { StationsScreen } from './StationsScreen.tsx'
-import { scheduleView } from './schedule-model.ts'
-import { scheduleCtx } from './use-plan.ts'
 import { WeekCard } from './WeekCard.tsx'
 
 /** The Plan tab: your schedule, then your routines, running and library. */
@@ -40,7 +38,7 @@ export function PlanScreen() {
           <Button variant="destructive" title="Discard" onPress={() => void discard(edit.id)} />
         </Card>
       ))}
-      <ModeCard>{(mode) => (mode === 'week' ? <WeekCard /> : <RotationRow />)}</ModeCard>
+      <ModeCard>{(mode) => (mode === 'week' ? <WeekCard /> : <RotationCard />)}</ModeCard>
       <RoutinesCard />
       <Card>
         <Text variant="headline" accessibilityRole="header">
@@ -79,18 +77,5 @@ export function PlanScreen() {
         />
       </Card>
     </Screen>
-  )
-}
-
-/** The rotation is still set on its own screen. */
-function RotationRow() {
-  const view = useView()
-  const nav = useNav()
-  return (
-    <ListRow
-      title={scheduleView(view, scheduleCtx())?.summary ?? 'Rotation'}
-      accessibilityHint="Opens the schedule"
-      onPress={() => nav.push(<ScheduleScreen />)}
-    />
   )
 }

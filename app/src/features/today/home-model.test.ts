@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
-import { saveLoop, setDay, setMode, setWeekdayRoutine } from '../plan/schedule-model.ts'
+import { NOW, setWeekdayRoutine, TODAY, withPlan } from '../plan/plan-fixtures.ts'
+import { saveLoop, setDay, setMode } from '../plan/schedule-model.ts'
 import { activeWorkout, nextUp } from '../train/session-model.ts'
 import {
   BENCH,
@@ -90,6 +90,16 @@ describe('Today (§6)', () => {
       kind: 'rest',
       title: 'Rest day. Next: Push · Sunday',
     })
+  })
+
+  it('the chip marked next is the session the card names, past a workout held for a date', () => {
+    const { engine, a, b } = three()
+    setMode(engine, 'rotation', { confirmed: false }, ctx)
+    saveLoop(engine, [a, b], ctx)
+    setDay(engine, '2026-12-11', a, ctx)
+    const home = homeView(engine.view(), ctx)
+    expect(home.next).toMatchObject({ kind: 'start', routineId: b })
+    expect(home.chips.filter((chip) => chip.next).map((chip) => chip.routineId)).toEqual([b])
   })
 
   it('tapping an undone loop chip starts that routine and a done chip does nothing', () => {

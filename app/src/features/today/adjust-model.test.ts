@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
-import { planOf, saveLoop, setMode, setWeekdayRoutine } from '../plan/schedule-model.ts'
+import { NOW, setWeekdayRoutine, TODAY, withPlan } from '../plan/plan-fixtures.ts'
+import { planOf, saveLoop, setMode } from '../plan/schedule-model.ts'
 import {
   BENCH,
   CURL,

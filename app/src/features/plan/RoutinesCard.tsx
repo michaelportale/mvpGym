@@ -1,14 +1,13 @@
 import { useState } from 'react'
-import { StyleSheet, View } from 'react-native'
-import { movedAnnouncement, moveLabel, moveRefusedAnnouncement } from '../../a11y/labels.ts'
-import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
+import { View } from 'react-native'
+import { useHaptics, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
-import { spacing } from '../../theme/tokens.ts'
-import { Button, Card, ListRow, Sheet, Text, useAfterDismiss } from '../../ui/index.ts'
+import { Card, ListRow, Sheet, Text, useAfterDismiss } from '../../ui/index.ts'
 import { newRowId, useUnit } from '../train/use-train.ts'
 import { CardHeader, HeaderButton } from './CardHeader.tsx'
 import { exerciseCountText, moveRoutine, planRoutines } from './plan-model.ts'
 import { createSubmitGuard, placeWorkout, type SubmitGuard } from './plan-sheet-model.ts'
+import { ReorderRows } from './ReorderRows.tsx'
 import { RoutineScreen } from './RoutineScreen.tsx'
 import { planOf, weekdayLabel } from './schedule-model.ts'
 import { useWriteFeedback } from './use-plan.ts'
@@ -17,6 +16,7 @@ import { routineUses } from './week-model.ts'
 
 /** Your routines: open one, make one, or put them in your own order. */
 export function RoutinesCard() {
+  const host = useHost()
   const view = useView()
   const nav = useNav()
   const [reordering, setReordering] = useState(false)
@@ -48,7 +48,7 @@ export function RoutinesCard() {
         </Text>
       )}
       {canReorder && reordering ? (
-        <ReorderRows routines={routines} />
+        <ReorderRows rows={routines} onMove={(id, delta) => moveRoutine(host.engine, id, delta)} />
       ) : (
         <View>
           {routines.map((routine) => (
@@ -63,48 +63,6 @@ export function RoutinesCard() {
         </View>
       )}
     </Card>
-  )
-}
-
-function ReorderRows({ routines }: { routines: readonly { id: string; name: string }[] }) {
-  const host = useHost()
-  const announcer = useAnnouncer()
-  const feedback = useWriteFeedback()
-
-  function move(id: string, name: string, direction: 'up' | 'down') {
-    const result = moveRoutine(host.engine, id, direction === 'up' ? -1 : 1)
-    if (result.status === 'unchanged') announcer.say(moveRefusedAnnouncement(name, direction))
-    else if (feedback.report(result) && 'position' in result)
-      announcer.say(movedAnnouncement(name, result.position + 1))
-  }
-
-  return (
-    <View style={styles.rows}>
-      {feedback.error !== null && (
-        <Text tone="danger" accessibilityLiveRegion="polite">
-          {feedback.error}
-        </Text>
-      )}
-      {routines.map(({ id, name }, index) => (
-        <View key={id} style={styles.reorder}>
-          <Text style={styles.name}>{name}</Text>
-          <Button
-            variant="secondary"
-            title="Up"
-            accessibilityLabel={moveLabel(name, 'up')}
-            disabled={index === 0}
-            onPress={() => move(id, name, 'up')}
-          />
-          <Button
-            variant="secondary"
-            title="Down"
-            accessibilityLabel={moveLabel(name, 'down')}
-            disabled={index === routines.length - 1}
-            onPress={() => move(id, name, 'down')}
-          />
-        </View>
-      ))}
-    </View>
   )
 }
 
@@ -165,9 +123,3 @@ function NewRoutine() {
     </>
   )
 }
-
-const styles = StyleSheet.create({
-  rows: { gap: spacing.sm },
-  reorder: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-  name: { flexGrow: 1, flexShrink: 1 },
-})

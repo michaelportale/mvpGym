@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { nextUp, startFromRoutine, workoutOf } from '../train/session-model.ts'
 import { BENCH, CURL, history, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
-import { NOW, refusingEngine, TODAY, withPlan } from './plan-fixtures.ts'
+import { NOW, refusingEngine, setWeekdayRoutine, TODAY, withPlan } from './plan-fixtures.ts'
 import {
   addExerciseItem,
   addItem,
@@ -16,7 +16,7 @@ import {
   renameRoutine,
   routineOf,
 } from './plan-model.ts'
-import { planOf, saveLoop, setDay, setMode, setWeekdayRoutine } from './schedule-model.ts'
+import { planOf, saveLoop, setDay, setMode } from './schedule-model.ts'
 
 const deps = { newId }
 

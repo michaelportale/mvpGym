@@ -16,7 +16,7 @@ import { DaySheet } from './DaySheet.tsx'
 import { exerciseCountText } from './plan-model.ts'
 import { type DaySheetState, openDay } from './plan-sheet-model.ts'
 import { longDayLabel } from './schedule-model.ts'
-import { planWeek, stateText, type WeekDay } from './week-model.ts'
+import { planWeek, rowOpens, stateText, type WeekDay, weekdayHolds } from './week-model.ts'
 
 /** The fixed week: seven dated days, this week or next. Tapping one opens it, or fills it. */
 export function WeekCard() {
@@ -37,6 +37,7 @@ export function WeekCard() {
           <DayRow
             key={day.date}
             day={day}
+            opens={rowOpens(day, weekdayHolds(view, day.date))}
             name={week.empty ? 'Add workout' : day.name}
             onPress={() => setSheet(openDay(day))}
           />
@@ -51,7 +52,17 @@ export function WeekCard() {
   )
 }
 
-function DayRow({ day, name, onPress }: { day: WeekDay; name: string; onPress: () => void }) {
+function DayRow({
+  day,
+  opens,
+  name,
+  onPress,
+}: {
+  day: WeekDay
+  opens: ReturnType<typeof rowOpens>
+  name: string
+  onPress: () => void
+}) {
   const { fontScale } = useWindowDimensions()
   const stacked = fontScale >= STACK_FONT_SCALE
   const exercises = day.routineId === null ? null : exerciseCountText(day.count)
@@ -87,7 +98,7 @@ function DayRow({ day, name, onPress }: { day: WeekDay; name: string; onPress: (
         done: day.done,
         changed: day.changed,
       })}
-      accessibilityHint={day.unplanned ? 'Adds a workout' : 'Shows the day and its changes'}
+      accessibilityHint={opens.hint}
       style={styles.row}
     >
       {!stacked && label}
@@ -106,7 +117,7 @@ function DayRow({ day, name, onPress }: { day: WeekDay; name: string; onPress: (
         )}
       </View>
       {!stacked && state}
-      {day.unplanned ? (
+      {opens.adds ? (
         <PlusIcon color={colors.accent} />
       ) : (
         <ChevronRightIcon color={colors.textSecondary} />

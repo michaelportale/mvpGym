@@ -6,7 +6,6 @@ import {
   type Coverage,
   coverage,
   coverageGlance,
-  currentPass,
   estimateDuration,
   type GlanceRow,
   nextSession,
@@ -21,11 +20,10 @@ import {
   weekTally,
 } from '@mvpgym/core'
 import { words } from '../plan/custom-exercise-model.ts'
-import { planOf } from '../plan/schedule-model.ts'
+import { planOf, rotationView } from '../plan/schedule-model.ts'
 import { loadText, wallTime } from '../train/format.ts'
 import {
   activeWorkout,
-  activeWorkoutId,
   lookupOf,
   routinesOf,
   startFromRoutine,
@@ -134,14 +132,9 @@ function nextOf(view: RowReader, plan: Plan | null, ctx: HomeCtx): NextCard {
 
 function chipsOf(view: RowReader, plan: Plan | null, ctx: HomeCtx): LoopChip[] {
   if (plan === null || plan.mode !== 'rotation') return []
-  const routines = routinesOf(view)
-  const pass = currentPass(plan, routines, workoutsOf(view), ctx.nowIso, activeWorkoutId(view))
-  return pass.loop.map((routineId) => ({
-    routineId,
-    name: routines.find((r) => r.id === routineId)?.name ?? 'Untitled routine',
-    done: pass.done.has(routineId),
-    next: routineId === pass.next,
-  }))
+  // The same loop Plan shows, whose next is the session named above.
+  const loop = rotationView(view, ctx)?.loop ?? []
+  return loop.map(({ id, name, done, next }) => ({ routineId: id, name, done, next }))
 }
 
 function unitOf(view: RowReader): 'kg' | 'lb' {

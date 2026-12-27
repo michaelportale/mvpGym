@@ -14,10 +14,14 @@ import {
   deleteText,
   modeQuestion,
   movedText,
+  openAdd,
+  openDates,
   openDay,
+  openLoopWorkout,
   passedText,
   pickerCurrent,
   placeWorkout,
+  rotationTitle,
   scopeLabels,
   sheetTitle,
   stepOf,
@@ -133,6 +137,28 @@ describe('sheet steps', () => {
   })
 })
 
+describe('the rotation sheet', () => {
+  const PUSH = { id: 'push-id', name: 'Push' }
+
+  it('opens on a workout of the loop, on adding one, or on the dates to set', () => {
+    expect(openLoopWorkout(PUSH)).toMatchObject({ open: true, steps: ['workout'], workout: PUSH })
+    expect(openAdd()).toMatchObject({ open: true, steps: ['pick'], date: null })
+    expect(openDates()).toMatchObject({ open: true, steps: ['dates'], date: null })
+  })
+
+  it('titles name the workout, the date or the step', () => {
+    expect(rotationTitle(openLoopWorkout(PUSH), 'Chest')).toBe('Chest')
+    // Deleted elsewhere: there is no live name, so the tapped one stays.
+    expect(rotationTitle(openLoopWorkout(PUSH), null)).toBe('Push')
+    expect(rotationTitle(openAdd(), null)).toBe('Add workout')
+    expect(rotationTitle(toStep(openAdd(), 'name'), null)).toBe('Name your workout')
+    expect(rotationTitle(openDates(), null)).toBe('Set a date')
+    const dated = toStep({ ...openDates(), date: FRI }, 'pick')
+    expect(rotationTitle(dated, null)).toBe('Friday 1 January')
+    expect(rotationTitle(back(dated), null)).toBe('Set a date')
+  })
+})
+
 describe('a past Rest day whose weekday is planned', () => {
   // Monday is Push every week; this Monday was missed and moved to Thursday.
   function missed() {
@@ -149,10 +175,10 @@ describe('a past Rest day whose weekday is planned', () => {
 
   it('says what the weekday holds and when a new choice starts', () => {
     const { holds } = missed()
-    expect(passedText(MON, TODAY, holds)).toBe(
+    expect(passedText(MON, '2027-01-04', holds)).toBe(
       'Every Monday is Push now. A new choice starts Mon 4 Jan.',
     )
-    expect(passedText(TUE, TODAY, null)).toBe(
+    expect(passedText(TUE, '2027-01-05', null)).toBe(
       'Every Tuesday, starting Tue 5 Jan. This date has passed.',
     )
   })
@@ -224,20 +250,19 @@ describe('words', () => {
   })
 
   it('a past day offers every week only, naming the first date it starts', () => {
-    expect(scopeLabels(MON, TODAY)).toEqual({
+    expect(scopeLabels(MON, '2027-01-04')).toEqual({
       every: 'Every Monday',
       just: null,
       starts: 'Mon 4 Jan',
     })
-    // Seen from further on, the first date is still to come (or today).
-    expect(scopeLabels(MON, '2027-01-04').starts).toBe('Mon 4 Jan')
-    expect(scopeLabels(MON, '2027-01-05').starts).toBe('Mon 11 Jan')
   })
 
   it('announces what was planned and when', () => {
     expect(assignedText('Push', TODAY, 'every', TODAY)).toBe('Push, every Wednesday')
     expect(assignedText('Rest', TODAY, 'just', TODAY)).toBe('Rest, just Wed 30 Dec')
-    expect(assignedText('Push', MON, 'every', TODAY)).toBe('Push, every Monday from Mon 4 Jan')
+    expect(assignedText('Push', MON, 'every', '2027-01-04')).toBe(
+      'Push, every Monday from Mon 4 Jan',
+    )
   })
 
   it('announces a move, a swap and going back to plan', () => {

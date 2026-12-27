@@ -1,7 +1,6 @@
 import type { RowReader, TrainingRow, TrainingTable } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
-import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
-import { setWeekdayRoutine } from '../plan/schedule-model.ts'
+import { NOW, setWeekdayRoutine, TODAY, withPlan } from '../plan/plan-fixtures.ts'
 import { saveTodayWeighIn } from '../today/weigh-in-model.ts'
 import {
   BENCH,
