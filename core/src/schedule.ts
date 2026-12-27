@@ -3,7 +3,7 @@
 // start. Dates are local 'YYYY-MM-DD' strings with UTC arithmetic; core never reads a clock.
 
 import type { z } from 'zod'
-import { dayFromIndex, dayIndex, offsetMinutesOf, type WeekStart } from './local-day.ts'
+import { dayFromIndex, dayIndex, localDayOf, offsetMinutesOf, type WeekStart } from './local-day.ts'
 import type { planRow } from './training-schemas.ts'
 
 export type Plan = z.output<typeof planRow>
@@ -46,11 +46,6 @@ export function addDays(day: string, days: number): string {
   const index = dayIndex(day)
   if (index === null) throw new RangeError(`invalid day: ${day}`)
   return dayFromIndex(index + days)
-}
-
-/** The local date a timestamp was written in: its date part, read with its own offset. */
-function dayOf(iso: string): string {
-  return iso.slice(0, 10)
 }
 
 function formatOffset(minutes: number): string {
@@ -200,8 +195,9 @@ export function nextSession(
   if (dayIndex(ctx.today) === null) throw new RangeError(`invalid day: ${ctx.today}`)
   const live = new Set(routines.map((r) => r.id))
   const finished = countable(workouts, Date.parse(ctx.nowIso), ctx.activeWorkoutId)
+  const offset = offsetMinutesOf(ctx.nowIso) ?? 0
   const finishedToday = (routineId: string) =>
-    finished.some((w) => w.routineId === routineId && dayOf(w.startedAt) === ctx.today)
+    finished.some((w) => w.routineId === routineId && localDayOf(w.startedAt, offset) === ctx.today)
   if (plan.mode === 'week') {
     let doneToday = false
     for (let d = 0; d < OVERRIDE_WINDOW_DAYS; d++) {
@@ -262,9 +258,10 @@ export function weekTally(
   const first = weekStartDay(opts.today, opts.weekStart)
   const days = Array.from({ length: 7 }, (_, d) => addDays(first, d))
   const inWeek = new Set(days)
+  const offset = offsetMinutesOf(opts.nowIso) ?? 0
   const trained = new Set(
     countable(workouts, Date.parse(opts.nowIso))
-      .map((w) => dayOf(w.startedAt))
+      .map((w) => localDayOf(w.startedAt, offset))
       .filter((day) => inWeek.has(day)),
   ).size
   if (plan.mode === 'none') return { kind: 'none', trained }

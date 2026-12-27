@@ -280,6 +280,25 @@ describe('nextSession', () => {
     expect(nextSession(weekPlan({ mon: A }), routines, [w], ctx)?.doneToday).toBe(false)
   })
 
+  it('week mode reads a UTC-stamped workout on the local day it happened', () => {
+    // 01:30 UTC on the 8th is 20:30 on Monday the 7th at UTC-5.
+    const evening = done(A, '2026-12-08T01:30:00Z', '2026-12-08T02:30:00Z')
+    const late = { ...ctx, nowIso: '2026-12-07T22:00:00-05:00' }
+    expect(nextSession(weekPlan({ mon: A, wed: C }), routines, [evening], late)).toEqual({
+      routineId: C,
+      reason: 'rest',
+      on: '2026-12-09',
+      doneToday: true,
+    })
+    // 02:00 UTC on the 7th is still Sunday the 6th: Monday is not done.
+    const sunday = done(A, '2026-12-07T02:00:00Z', '2026-12-07T03:00:00Z')
+    expect(nextSession(weekPlan({ mon: A }), routines, [sunday], late)).toMatchObject({
+      routineId: A,
+      reason: 'weekday',
+      doneToday: false,
+    })
+  })
+
   it('an override wins over the weekday', () => {
     expect(nextSession(weekPlan({ mon: A }, { [TODAY]: C }), routines, [], ctx)).toMatchObject({
       routineId: C,
@@ -354,6 +373,16 @@ describe('nextSession', () => {
     const outside = { ...loopPlan([A, B]), overrides: { [TODAY]: C } }
     const c = done(C, '2026-12-07T07:00:00-05:00', '2026-12-07T08:00:00-05:00')
     expect(nextSession(outside, routines, [c], ctx)).toMatchObject({ routineId: A, reason: 'loop' })
+  })
+
+  it('rotation: a pin finished today in a UTC-stamped workout is not offered again', () => {
+    const p = { ...loopPlan([A, B]), overrides: { [TODAY]: B } }
+    const ws = [
+      done(A, '2026-12-05T10:00:00-05:00', '2026-12-05T11:00:00-05:00'),
+      done(B, '2026-12-08T01:30:00Z', '2026-12-08T02:30:00Z'),
+    ]
+    const late = { ...ctx, nowIso: '2026-12-07T22:00:00-05:00' }
+    expect(nextSession(p, routines, ws, late)).toMatchObject({ routineId: A, reason: 'loop' })
   })
 
   it('rotation: with nothing left in the loop, the earliest later pin is next', () => {
@@ -467,6 +496,15 @@ describe('past days of a deleted routine', () => {
         expect(scheduledOn(next, date, live), date).toBeNull()
       expect(scheduledOn(next, '2026-12-14', live)).toBe(B)
     }
+  })
+})
+
+describe('a past date override naming a deleted routine', () => {
+  it('keeps reading as its weekday did after the weekday is set again', () => {
+    const base = weekPlan({ mon: A }, { '2026-11-30': GONE })
+    expect(scheduledOn(base, '2026-11-30', live)).toBe(A)
+    const next = apply(base, setWeekday(base, 'mon', B, live, WED))
+    expect(scheduledOn(next, '2026-11-30', live)).toBe(A)
   })
 })
 
@@ -643,6 +681,21 @@ describe('weekTally', () => {
       kind: 'week',
       trained: 3,
       planned: 4,
+    })
+  })
+
+  it('weekTally counts a UTC-stamped workout on its local day', () => {
+    // 02:00 UTC on Monday the 7th is Sunday the 6th at UTC-5; 01:30 UTC on the 9th is the 8th.
+    const utc = [
+      done(A, '2026-12-07T02:00:00Z', '2026-12-07T03:00:00Z'),
+      done(A, '2026-12-08T17:00:00-05:00', '2026-12-08T18:00:00-05:00'),
+      done(B, '2026-12-09T01:30:00Z', '2026-12-09T02:30:00Z'),
+    ]
+    expect(weekTally(week, routines, utc, { ...opts, weekStart: 'monday' })).toMatchObject({
+      trained: 1,
+    })
+    expect(weekTally(week, routines, utc, { ...opts, weekStart: 'sunday' })).toMatchObject({
+      trained: 2,
     })
   })
 
