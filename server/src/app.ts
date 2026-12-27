@@ -281,7 +281,8 @@ export function createApp({
         const actor = actorFor(req, 'whoop:manage')
         if (!whoop.configured) throw new HttpError(503, 'whoop_not_configured')
         const { code, state } = whoopCompleteBody.parse(await readJson(req))
-        return sendJson(res, 200, await whoop.complete(actor.userId, code, state))
+        const signedIn = () => void actorFor(req, 'whoop:manage')
+        return sendJson(res, 200, await whoop.complete(actor.userId, code, state, signedIn))
       }
       case 'POST /v1/whoop/disconnect':
         await whoop.disconnect(actorFor(req, 'whoop:manage').userId)
@@ -291,13 +292,17 @@ export function createApp({
         const actor = actorFor(req, 'whoop:manage')
         if (!whoop.configured) throw new HttpError(503, 'whoop_not_configured')
         const { from, to } = dayRange(searchParams)
-        return sendJson(res, 200, { days: await whoop.days(actor.userId, from, to) })
+        const days = await whoop.days(actor.userId, from, to)
+        actorFor(req, 'whoop:manage') // still signed in after the wait
+        return sendJson(res, 200, { days })
       }
       case 'GET /v1/whoop/workouts': {
         const actor = actorFor(req, 'whoop:manage')
         if (!whoop.configured) throw new HttpError(503, 'whoop_not_configured')
         const { from, to } = dayRange(searchParams)
-        return sendJson(res, 200, { workouts: await whoop.workouts(actor.userId, from, to) })
+        const workouts = await whoop.workouts(actor.userId, from, to)
+        actorFor(req, 'whoop:manage')
+        return sendJson(res, 200, { workouts })
       }
     }
     if (req.method === 'DELETE' && pathname.startsWith('/v1/tokens/')) {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { setDisabled } from './admin.ts'
 import { createApp } from './app.ts'
 import { listAudit } from './audit.ts'
 import { createAuth, TOKEN_SCOPES } from './auth.ts'
@@ -1185,6 +1186,141 @@ describe('WHOOP refresh and days', () => {
     await connect()
     whoop.state.onData = () => json(200, { records: [], next_token: 'same' })
     expect((await call('GET', DAYS, alice)).status).toBe(502)
+  })
+})
+
+describe('WHOOP with several accounts and slow answers', () => {
+  const DAYS = '/v1/whoop/days?from=2026-12-01&to=2026-12-07'
+  const stored = (id = aliceId) =>
+    db.prepare('SELECT 1 AS n FROM whoop_tokens WHERE user_id = ?').get(id) !== undefined
+  const post = (path: string, token = alice) => call('POST', path, token)
+  /** Holds the next matching upstream call until `release`; `reached` resolves when it arrives. */
+  function hold(normal: Handler, matches: (c: Call) => boolean = () => true) {
+    let release = () => {}
+    let arrive = () => {}
+    const reached = new Promise<void>((resolve) => {
+      arrive = resolve
+    })
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let held = false
+    const handler: Handler = async (c) => {
+      if (held || !matches(c)) return normal(c)
+      held = true
+      const answer = await normal(c)
+      arrive()
+      await gate
+      return answer
+    }
+    return { handler, reached, release: () => release() }
+  }
+  const revoked = () => whoop.state.calls.filter((c) => c.method === 'DELETE').map((c) => c.bearer)
+
+  it('one account cannot use up the requests WHOOP allows the server', async () => {
+    await connect(alice)
+    await connect(bob)
+    const before = whoop.state.calls.length
+    const answers = await Promise.all(Array.from({ length: 30 }, () => call('GET', DAYS, bob)))
+    expect(answers.some((a) => a.status === 429)).toBe(true)
+    expect(whoop.state.calls.length - before).toBeLessThanOrEqual(40)
+    expect((await call('GET', DAYS, alice)).status).toBe(200)
+    clock += 60_000
+    expect((await call('GET', DAYS, bob)).status).toBe(200)
+  })
+
+  it('leaves WHOOP alone after it says too many requests, for as long as it asks', async () => {
+    await connect()
+    whoop.state.onData = () =>
+      new Response('{}', { status: 429, headers: { 'x-ratelimit-reset': '30' } })
+    expect((await call('GET', DAYS, alice)).status).toBe(502)
+    whoop.state.onData = null
+    const before = whoop.state.calls.length
+    clock += 29_000
+    expect((await call('GET', DAYS, alice)).status).toBe(502)
+    expect(whoop.state.calls.length).toBe(before)
+    clock += 1_000
+    expect((await call('GET', DAYS, alice)).status).toBe(200)
+  })
+
+  it.each([
+    ['a disconnect', () => post('/v1/whoop/disconnect'), 400],
+    ['disabling the account', async () => setDisabled(db, 'alice', true), 401],
+  ])('a connect still finishing after %s stores nothing and is revoked', async (_, act, status) => {
+    const state = (await connectUrl()).searchParams.get('state') ?? ''
+    const slow = hold(whoop.defaultToken)
+    whoop.state.onToken = slow.handler
+    const finishing = complete(alice, state)
+    await slow.reached
+    await act()
+    slow.release()
+    expect((await finishing).status).toBe(status)
+    expect(stored()).toBe(false)
+    expect(revoked()).toEqual(['access-1'])
+  })
+
+  it('a slow disconnect keeps a connection made meanwhile', async () => {
+    await connect()
+    const slow = hold(whoop.defaultData, (c) => c.method === 'DELETE')
+    whoop.state.onData = slow.handler
+    const leaving = post('/v1/whoop/disconnect')
+    await slow.reached
+    await connect()
+    slow.release()
+    expect((await leaving).status).toBe(204)
+    expect(stored()).toBe(true)
+    expect((await call('GET', DAYS, alice)).status).toBe(200)
+  })
+
+  it('a disconnect refused by WHOOP never revokes a connection made meanwhile', async () => {
+    await connect()
+    whoop.state.live.delete('access-1')
+    const slow = hold(whoop.defaultData, (c) => c.method === 'DELETE')
+    whoop.state.onData = slow.handler
+    const leaving = post('/v1/whoop/disconnect')
+    await slow.reached
+    await connect()
+    slow.release()
+    expect((await leaving).status).toBe(204)
+    expect(revoked()).toEqual(['access-1'])
+    expect(stored()).toBe(true)
+  })
+
+  it('a disconnect that WHOOP answers with 401 refreshes and tries once more', async () => {
+    await connect()
+    whoop.state.live.delete('access-1')
+    expect((await post('/v1/whoop/disconnect')).status).toBe(204)
+    expect(revoked()).toEqual(['access-1', 'access-2'])
+    expect(stored()).toBe(false)
+  })
+
+  it('a disconnect during a refresh revokes the new access, not the old one', async () => {
+    await connect()
+    clock += 3_600_000
+    const slow = hold(whoop.defaultToken)
+    whoop.state.onToken = slow.handler
+    const reading = call('GET', DAYS, alice)
+    await slow.reached
+    const leaving = post('/v1/whoop/disconnect')
+    slow.release()
+    expect((await leaving).status).toBe(204)
+    await reading
+    expect(revoked()).toEqual(['access-2'])
+    expect(stored()).toBe(false)
+  })
+
+  it('disabling an account forgets its WHOOP access and stops a read under way', async () => {
+    await connect(alice)
+    await connect(bob)
+    const slow = hold(whoop.defaultData)
+    whoop.state.onData = slow.handler
+    const reading = call('GET', DAYS, alice)
+    await slow.reached
+    setDisabled(db, 'alice', true)
+    slow.release()
+    expect((await reading).status).not.toBe(200)
+    expect(stored()).toBe(false)
+    expect(stored(bobId)).toBe(true)
   })
 })
 

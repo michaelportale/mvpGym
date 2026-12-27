@@ -451,6 +451,18 @@ const misconfigured = () => new HttpError(503, 'whoop_misconfigured')
 const invalidState = () => new HttpError(400, 'invalid_state')
 const exchangeFailed = () => new HttpError(502, 'whoop_exchange_failed')
 
+/**
+ * WHOOP allows the whole server 100 requests a minute and 10,000 a day, so one account gets less
+ * than half of each. A month of days is about 6 requests.
+ */
+const ACCOUNT_CALLS = [
+  { ms: 60_000, most: 40 },
+  { ms: 24 * 60 * 60_000, most: 4_000 },
+] as const
+/** How long to leave WHOOP alone after its own 429: what it asks for, within these. */
+const PAUSE_MS = 60_000
+const MAX_PAUSE_MS = 10 * 60_000
+
 export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
   const { config } = options
   const transport: WhoopTransport = options.transport ?? ((url, init) => fetch(url, init))
@@ -481,6 +493,13 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
   /** Pending authorize states, keyed by SHA-256 of the state so lookups reveal nothing. */
   const states = new Map<string, PendingState>()
   const refreshing = new Map<string, Promise<Stored>>()
+  /** Raised by each connect and disconnect, so a slower one can tell it was overtaken. */
+  const connects = new Map<string, number>()
+  const disconnects = new Map<string, number>()
+  const raise = (counts: Map<string, number>, userId: string) =>
+    counts.set(userId, (counts.get(userId) ?? 0) + 1)
+  const calls = new Map<string, { since: number; count: number }[]>()
+  let pausedUntil = 0
 
   interface Stored {
     secret: WhoopSecret
@@ -536,6 +555,20 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
     return [s.nonce, s.ciphertext, s.tag, s.keyId, iso(expiresAt), iso(now())] as const
   }
 
+  /** Counts one request to WHOOP against the account's share, or refuses it. */
+  function spend(userId: string): void {
+    const t = now()
+    const windows = calls.get(userId) ?? ACCOUNT_CALLS.map(() => ({ since: t, count: 0 }))
+    calls.set(userId, windows)
+    ACCOUNT_CALLS.forEach(({ ms, most }, i) => {
+      const window = windows[i]
+      if (window === undefined) return
+      if (t - window.since >= ms) Object.assign(window, { since: t, count: 0 })
+      if (window.count >= most) throw new HttpError(429, 'too_many_requests')
+    })
+    for (const window of windows) window.count += 1
+  }
+
   /** Every upstream call: a timeout, no redirects, and a bounded body. Throws on network error. */
   async function upstream(
     url: string,
@@ -546,6 +579,11 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
       redirect: 'error',
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     })
+    if (res.status === 429) {
+      const asked = Number(res.headers.get('x-ratelimit-reset')) * 1000
+      const pause = asked > 0 ? Math.min(asked, MAX_PAUSE_MS) : PAUSE_MS
+      pausedUntil = Math.max(pausedUntil, now() + pause)
+    }
     const text = await readCapped(res)
     let body: unknown = null
     try {
@@ -637,7 +675,11 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
       if (swapRow.run(...row, userId, current.nonce).changes !== 1) {
         // Disconnected or reconnected meanwhile: whatever is stored now wins.
         const latest = load(userId)
-        if (latest === null) throw notConnected()
+        if (latest === null) {
+          // Nobody will ever use the new pair, so WHOOP should not keep it alive.
+          void revoke(next.secret.access).catch(() => {})
+          throw notConnected()
+        }
         return latest
       }
       return { secret: next.secret, nonce: row[0], expiresAt: next.expiresAt }
@@ -664,9 +706,20 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
     return (await refreshFor(userId)).secret.access
   }
 
+  /** Asks WHOOP to end an access; the status it answers. */
+  async function revoke(access: string): Promise<number> {
+    const { status } = await upstream(`${WHOOP_API}user/access`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${access}` },
+    })
+    return status
+  }
+
   /** GET a WHOOP data path; one refresh and one retry on 401. */
   async function apiGet(userId: string, path: string): Promise<unknown> {
     const get = async (access: string) => {
+      if (now() < pausedUntil) throw unavailable()
+      spend(userId)
       try {
         return await upstream(`${WHOOP_API}${path}`, {
           method: 'GET',
@@ -793,9 +846,17 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
      * Finishes a connect inside the app's session. The state is consumed first, whatever happens
      * next, and must belong to this session's account: a connect link someone else started and
      * forwarded can never link the signed-in owner's WHOOP to that other account.
+     * `stillSignedIn` throws when the session ended while WHOOP was answering.
      */
-    async complete(userId: string, code: string, state: string): Promise<{ connected: true }> {
+    async complete(
+      userId: string,
+      code: string,
+      state: string,
+      stillSignedIn: () => void,
+    ): Promise<{ connected: true }> {
       const cfg = requireAllowed(userId)
+      spend(userId)
+      const disconnected = disconnects.get(userId)
       const key = stateKey(state)
       const pending = states.get(key)
       states.delete(key)
@@ -828,31 +889,44 @@ export function createWhoop(db: DatabaseSync, options: WhoopOptions) {
         connectFailed(userId, granted ? 'missing_scope' : 'exchange_failed')
         throw exchangeFailed()
       }
+      try {
+        stillSignedIn()
+        if (disconnects.get(userId) !== disconnected) throw invalidState()
+      } catch (error) {
+        void revoke(tokens.secret.access).catch(() => {})
+        throw error
+      }
       transaction(db, () => {
         upsertRow.run(userId, ...sealed(cfg, userId, tokens.secret, tokens.expiresAt))
         recordAudit(db, iso(now()), userId, 'whoop.connected')
       })
+      raise(connects, userId)
       return { connected: true }
     },
 
-    /** Best-effort upstream revoke, then always forget the tokens here. */
+    /**
+     * Best-effort upstream revoke, then always forget the tokens here. A connect that was still
+     * finishing is dropped; one that starts and finishes while WHOOP answers is kept.
+     */
     async disconnect(userId: string): Promise<void> {
       requireConfig()
-      const current = load(userId)
-      if (current !== null) {
+      raise(disconnects, userId)
+      for (const [key, pending] of states) if (pending.userId === userId) states.delete(key)
+      const connected = connects.get(userId)
+      if (load(userId) !== null) {
         try {
-          const access =
-            current.expiresAt - now() > REFRESH_EARLY_MS
-              ? current.secret.access
-              : (await refreshFor(userId)).secret.access
-          await upstream(`${WHOOP_API}user/access`, {
-            method: 'DELETE',
-            headers: { authorization: `Bearer ${access}` },
-          })
+          let access = await accessToken(userId)
+          // Never the access of a connection made while waiting.
+          const mine = () => connects.get(userId) === connected
+          if (mine() && (await revoke(access)) === 401 && mine()) {
+            access = await accessToken(userId, access)
+            if (mine()) await revoke(access)
+          }
         } catch {
           // Revocation is best effort; the owner can also revoke in the WHOOP app.
         }
       }
+      if (connects.get(userId) !== connected) return
       transaction(db, () => {
         deleteRow.run(userId)
         recordAudit(db, iso(now()), userId, 'whoop.disconnected')

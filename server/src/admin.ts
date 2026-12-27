@@ -36,7 +36,8 @@ export function listUsers(db: DatabaseSync, now = Date.now()) {
 
 /**
  * Disabling signs the account out everywhere: its sessions are deleted and its tokens revoked,
- * and login stays refused until it is enabled again. Enabling restores no old credentials.
+ * and login stays refused until it is enabled again. Its WHOOP access is forgotten here, but only
+ * the person can end it at WHOOP. Enabling restores no old credentials.
  */
 export function setDisabled(db: DatabaseSync, login: string, disabled: boolean, now = Date.now()) {
   const at = new Date(now).toISOString()
@@ -62,6 +63,7 @@ export function setDisabled(db: DatabaseSync, login: string, disabled: boolean, 
         .prepare('UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
         .run(at, userId).changes,
     )
+    db.prepare('DELETE FROM whoop_tokens WHERE user_id = ?').run(userId)
     if (changed) recordAudit(db, at, userId, 'account.disabled', { sessions, tokens })
     return { userId, changed }
   })

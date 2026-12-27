@@ -916,12 +916,19 @@ none ever will without the owner asking.
   (else the cycle's first non-nap sleep), and is dated by that sleep's wake time at WHOOP's
   per-record `timezone_offset`. Users have no stored time zone, so UTC is the fallback.
 - **Disconnect.** `POST /v1/whoop/disconnect` revokes at WHOOP (`DELETE /v2/user/access`, best
-  effort) and always deletes the row. `GET /v1/whoop/status` says `{ connected, configured, allowed }`.
+  effort: it waits for a refresh under way and tries once more after a 401) and deletes the row.
+  A connect still waiting for WHOOP's answer is dropped and its access revoked; a connection made
+  while the disconnect waits is kept. Disabling an account deletes its row too, but the operator's
+  tool cannot tell WHOOP, so the person removes mvpGym in the WHOOP app. `GET /v1/whoop/status` says `{ connected, configured, allowed }`.
+- **Shared allowance.** WHOOP allows the whole server 100 requests a minute and 10,000 a day. One
+  account may use 40 and 4,000, counted in memory; past that it gets `429 too_many_requests`. After
+  a 429 from WHOOP itself the server asks it for no data until the time WHOOP names (at most 10
+  minutes, or a minute when it names none) and answers `502 whoop_unavailable`.
 - **App.** Settings has a WHOOP card (Connect, status re-checked when the app returns to the
   foreground or a connect completes, Disconnect with confirm whenever tokens are stored). Today shows today's recovery and
   sleep and yesterday's strain while connected, "—" for missing values, and nothing when WHOOP
-  is off or disconnected. The Today card also hosts the `mvpgym://whoop/complete` handler
-  (Today's root stays mounted); a link whose post failed can be tapped again. Only the WHOOP cards opt in to the server's 5xx codes
+  is off or disconnected. Today's always-mounted service hosts the `mvpgym://whoop/complete`
+  handler, so it works when the app opened on Train; a link whose post failed can be tapped again. Only the WHOOP cards opt in to the server's 5xx codes
   (`appApi({ serverErrors: true })`), so they say WHOOP is not answering instead of "can't reach
   the server".
 

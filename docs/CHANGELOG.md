@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-26: WHOOP for more than one account
+
+- Why: new accounts may connect their own WHOOP. A fresh review found no way for one account to reach another's, and these defects.
+- One account can no longer use up the requests WHOOP allows the whole server, and the server leaves WHOOP alone for a while after it says "too many".
+- Finishing a WHOOP connect works when the app opened on Train with a workout under way. Before, nothing listened for the link until Today had been shown.
+- Disconnecting waits for a refresh under way, tries again after a 401, drops a connect that was still finishing and keeps one made meanwhile. The app says to remove mvpGym in the WHOOP app if it is still listed there.
+- Signing out or disabling an account stops WHOOP work already under way, and disabling forgets the account's WHOOP access.
+
 ## 2026-12-24: Full storage, busy accounts and clear refusals
 
 - Why: before the server is public, a full account must be able to recover, and one busy account must not hold up the others. Plan: `docs/plans/2026-12-24-public-signup-prd.md`.
