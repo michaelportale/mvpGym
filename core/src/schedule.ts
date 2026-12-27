@@ -350,12 +350,14 @@ function editedDates(
 
 /**
  * One routine (or none, a rest day) per weekday (owner decision D11). In week mode the weekday's
- * past dates are first recorded as they were, so a new plan never rewrites history.
+ * past dates are first recorded as they read now, so a new plan never rewrites history. A deleted
+ * routine is recorded as Rest: its id would read as the new weekday plan.
  */
 export function setWeekday(
   plan: Plan,
   day: Weekday,
   routineId: string | null,
+  live: ReadonlySet<string>,
   today: string,
 ): PlanPatch {
   const patch: PlanPatch = { week: { ...plan.week, [day]: routineId } }
@@ -363,7 +365,7 @@ export function setWeekday(
   const overrides = { ...plan.overrides }
   for (let back = 1; back <= OVERRIDE_HISTORY_DAYS; back++) {
     const date = addDays(today, -back)
-    if (weekdayOf(date) === day) overrides[date] ??= plan.week[day] ?? 'rest'
+    if (weekdayOf(date) === day) overrides[date] = scheduledOn(plan, date, live) ?? 'rest'
   }
   return { ...patch, overrides: pruneOverrides(overrides, today) }
 }
@@ -373,9 +375,10 @@ export function assignEvery(
   plan: Plan,
   date: string,
   routineId: string | null,
+  live: ReadonlySet<string>,
   today: string,
 ): PlanPatch {
-  const patch = setWeekday(plan, weekdayOf(date), routineId, today)
+  const patch = setWeekday(plan, weekdayOf(date), routineId, live, today)
   if (date < today) return patch
   const { [date]: _cleared, ...overrides } = patch.overrides ?? plan.overrides
   return { ...patch, ...editedDates(plan, overrides, [date], today) }

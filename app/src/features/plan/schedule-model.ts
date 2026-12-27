@@ -263,7 +263,8 @@ export function setWeekdayRoutine(
   routineId: string | null,
   ctx: ScheduleCtx,
 ) {
-  return writePlan(engine, (plan) => setWeekday(plan, day, routineId, ctx.today))
+  const live = new Set(planRoutines(engine.view()).map((r) => r.id))
+  return writePlan(engine, (plan) => setWeekday(plan, day, routineId, live, ctx.today))
 }
 
 /** A day in the next 14: a routine, rest, or back to as planned (null). */

@@ -11,6 +11,7 @@
 **Spec:** `.work/specs/2026-12-27-week-first-plan-design.md` (approved; read it whole).
 
 ## Global Constraints
+
 - No new dependencies, migrations, CI changes or mutation contract changes.
 - Relative imports end in `.ts`/`.tsx`. No enums, namespaces or parameter properties. `core/` has no I/O and no clock; export through `core/src/index.ts`.
 - Never use em dashes anywhere. No personal data or home-folder paths in committed files.
@@ -21,6 +22,7 @@
 - Checks: root `npm run check`; app `npm --prefix app run check`.
 
 ## Review Focus
+
 1. Double tap on a starter or on Create: exactly one routine is made (Task 3).
 2. Offline: starter created and assigned offline, then synced: nothing quarantined, plan points at the routine (Task 2).
 3. The day changes at midnight with a sheet open: writes use the date the user tapped; a refused date shows its reason in the sheet (Task 3).
@@ -34,10 +36,11 @@
 **Files:** Modify `core/src/schedule.ts`, `core/src/adjust.ts`, `core/src/index.ts` (if exports are listed), and the one caller of `setWeekday` in `app/src/features/plan/schedule-model.ts` (pass `ctx.today`; its signature gains `ctx: ScheduleCtx`, also at its call sites). Test: `core/src/schedule.test.ts`, `core/src/adjust.test.ts`.
 
 **Produces:**
+
 ```ts
 export const OVERRIDE_HISTORY_DAYS = 28
-setWeekday(plan: Plan, day: Weekday, routineId: string | null, today: string): PlanPatch
-assignEvery(plan: Plan, date: string, routineId: string | null, today: string): PlanPatch
+setWeekday(plan: Plan, day: Weekday, routineId: string | null, live: ReadonlySet<string>, today: string): PlanPatch
+assignEvery(plan: Plan, date: string, routineId: string | null, live: ReadonlySet<string>, today: string): PlanPatch
 moveSession(plan: Plan, from: string, to: string, live: ReadonlySet<string>, today: string): PlanEdit<'outside_window' | 'nothing_to_move'>
 clearRoutine(plan: Plan, routineId: string, today: string): PlanPatch   // week, overrides, adjustment; not the loop
 switchMode(plan: Plan, mode: PlanMode, today: string): { patch: PlanPatch; confirm: boolean; clearsDates: boolean }
@@ -66,6 +69,7 @@ switchMode(plan: Plan, mode: PlanMode, today: string): { patch: PlanPatch; confi
 **Consumes:** Task 1.
 
 **Produces:**
+
 ```ts
 // core/src/starters.ts
 export interface Starter { id: string; name: string; exerciseIds: readonly string[] }
@@ -103,6 +107,7 @@ routineUses(view, routineId: string): { days: Weekday[]; inLoop: boolean; dates:
 **Consumes:** Task 2, `useWriteFeedback`, `useStartSession`, `useAfterDismiss`, `Chip`, `Sheet`, `ListRow`.
 
 **Produces:** `WorkoutPicker` content usable inside a `Sheet`:
+
 ```ts
 { scope?: { value: DayScope; every: string; just: string | null; onChange(v: DayScope): void }; allowRest: boolean; exclude?: readonly string[];
   error: string | null; onPick(value: string | 'rest'): void }   // starters and "Build my own" create first, then call onPick with the new id
@@ -134,6 +139,7 @@ Build my own is a name step inside the same sheet; after a successful assignment
 - [ ] **Step 4:** Both checks pass. **Step 5:** Changelog entry (what, why, known limit: two devices editing the schedule before syncing can still overwrite each other) and architecture paragraph; commit `app: add several exercises at once and guard unsaved edits`.
 
 ### Task 6: Whole-branch verification (orchestrator)
+
 - [ ] Whole-branch review by a fresh reviewer; fix all real findings; review again until clean.
 - [ ] Simulator, empty account on a local server: three-tap setup, swap, move, rest, rotation rest, Set a date, delete, multi-add, discard guard, VoiceOver tree, largest text size. Fix what looks or feels wrong.
 - [ ] Delete this plan file, open one pull request, wait for green CI, merge.
