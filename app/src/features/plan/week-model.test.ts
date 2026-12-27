@@ -11,6 +11,7 @@ import {
   withSettings,
 } from '../train/train-fixtures.ts'
 import { withPlan } from './plan-fixtures.ts'
+import { deleteRoutine } from './plan-model.ts'
 import { planOf } from './schedule-model.ts'
 import {
   assignDay,
@@ -22,7 +23,10 @@ import {
   planDay,
   planWeek,
   routineUses,
+  stateText,
   type WeekDay,
+  weekdayHolds,
+  weekShowing,
 } from './week-model.ts'
 
 // Wednesday 9 December 2026: Monday-start week 7 to 13, next week 14 to 20.
@@ -183,6 +187,17 @@ describe('planWeek', () => {
     expect(s.on(FRI)).toMatchObject({ name: 'Push', changed: false })
   })
 
+  it('is not empty once a weekday has a workout, even in a week it has not reached', () => {
+    const s = setup()
+    // Added from Monday, already past, so it starts next week.
+    assignDay(s.engine, MON, s.a, 'every', ctx)
+    expect(s.days().every((day) => day.unplanned)).toBe(true)
+    expect(planWeek(s.engine.view(), ctx, 0)?.empty).toBe(false)
+    // A deleted workout leaves nothing planned.
+    deleteRoutine(s.engine, s.a, ctx)
+    expect(planWeek(s.engine.view(), ctx, 0)?.empty).toBe(true)
+  })
+
   it('is empty only when every day is unplanned', () => {
     const empty = (s: ReturnType<typeof setup>, which: 0 | 1 = 0) =>
       planWeek(s.engine.view(), ctx, which)?.empty
@@ -190,6 +205,14 @@ describe('planWeek', () => {
     expect(empty(setup({ week: { sun: 'a' } }))).toBe(false)
     const once = setup({ overrides: { [FRI]: 'a' } })
     expect([empty(once), empty(once, 1)]).toEqual([false, true])
+  })
+
+  it('words the state, and still says today once today is done', () => {
+    const s = setup({ week: { mon: 'a', wed: 'a' }, overrides: { [THU]: 'b' } })
+    expect([TUE, TODAY, THU].map((d) => stateText(s.on(d)))).toEqual([null, 'Today', 'Changed'])
+    s.train(s.a, MON)
+    s.train(s.a, TODAY)
+    expect([MON, TODAY].map((d) => stateText(s.on(d)))).toEqual(['Done', 'Today, done'])
   })
 
   it('is null until the plan has synced', () => {
@@ -281,6 +304,40 @@ describe('a day on its own', () => {
       status: 'refused',
       reason: expect.stringContaining('first sync'),
     })
+  })
+})
+
+describe('what a weekday holds', () => {
+  it('is its weekly workout, whatever one date was changed to', () => {
+    const s = setup({ week: { mon: 'a' }, overrides: { [MON]: 'rest', '2026-12-14': 'b' } })
+    expect(weekdayHolds(s.engine.view(), MON)).toEqual({ id: s.a, name: 'Push' })
+    expect(weekdayHolds(s.engine.view(), TUE)).toBeNull()
+    deleteRoutine(s.engine, s.a, ctx)
+    expect(weekdayHolds(s.engine.view(), MON)).toBeNull()
+  })
+})
+
+describe('the week that shows a change', () => {
+  const which = (date: string, scope: 'every' | 'just', sunday = false) =>
+    weekShowing(setup({ sunday }).engine.view(), date, scope, TODAY)
+
+  it('is next week when every week starts there', () => {
+    expect(which(MON, 'every')).toBe(1)
+    expect(which(TUE, 'every')).toBe(1)
+    expect(which(TODAY, 'every')).toBe(0)
+    expect(which(THU, 'every')).toBe(0)
+  })
+
+  it("is the date's own week for one from today on", () => {
+    expect(which(THU, 'just')).toBe(0)
+    expect(which('2026-12-13', 'just')).toBe(0)
+    expect(which('2026-12-14', 'just')).toBe(1)
+    expect(which('2026-12-14', 'every')).toBe(1)
+  })
+
+  it('follows the first day of the week', () => {
+    expect(which('2026-12-13', 'just', true)).toBe(1)
+    expect(which('2026-12-06', 'every', true)).toBe(1)
   })
 })
 

@@ -1,11 +1,11 @@
 import type { PlanMode } from '@mvpgym/core'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { useHaptics, useHost, useView } from '../../app-context.tsx'
 import { colors } from '../../theme/tokens.ts'
 import { Card, ChevronDownIcon, confirm, Empty, ListRow, Sheet, Text } from '../../ui/index.ts'
 import { CardHeader, HeaderButton } from './CardHeader.tsx'
-import { modeQuestion } from './plan-sheet-model.ts'
+import { createSubmitGuard, modeQuestion } from './plan-sheet-model.ts'
 import { MODE_NAMES, planOf, setMode } from './schedule-model.ts'
 import { scheduleCtx, useWriteFeedback } from './use-plan.ts'
 
@@ -27,6 +27,10 @@ export function ModeCard({ children }: { children: (mode: 'week' | 'rotation') =
   const haptics = useHaptics()
   const feedback = useWriteFeedback()
   const [choosing, setChoosing] = useState(false)
+  // A double tap would otherwise ask twice. Each opening of the sheet takes a new guard; the card's
+  // own rows can come back, so theirs is never spent.
+  const sheetSubmit = useRef(createSubmitGuard())
+  const cardSubmit = useRef(createSubmitGuard())
   const mode = planOf(view)?.mode ?? null
 
   if (mode === null)
@@ -41,24 +45,34 @@ export function ModeCard({ children }: { children: (mode: 'week' | 'rotation') =
     setChoosing(false)
   }
 
-  async function choose(next: PlanMode) {
-    const question = modeQuestion(host.engine.view(), next, scheduleCtx())
-    if (question !== null && !(await confirm(question))) return
-    const outcome = setMode(host.engine, next, { confirmed: true }, scheduleCtx())
-    if (outcome.status === 'confirm') return // never, once confirmed
-    if (!feedback.report(outcome, MODE_NAMES[next])) return
-    if (next !== mode) haptics.play('saved')
-    close()
+  function open() {
+    sheetSubmit.current = createSubmitGuard()
+    setChoosing(true)
   }
 
-  const rows = (choices: readonly (typeof CHOICES)[number][], ticked: boolean) =>
+  async function choose(next: PlanMode): Promise<boolean> {
+    const question = modeQuestion(host.engine.view(), next, scheduleCtx())
+    if (question !== null && !(await confirm(question))) return false
+    const outcome = setMode(host.engine, next, { confirmed: true }, scheduleCtx())
+    if (outcome.status === 'confirm') return false // never, once confirmed
+    if (!feedback.report(outcome, MODE_NAMES[next])) return false
+    if (next !== mode) haptics.play('saved')
+    close()
+    return true
+  }
+
+  const rows = (choices: readonly (typeof CHOICES)[number][], inSheet: boolean) =>
     choices.map((choice) => (
       <ListRow
         key={choice.mode}
         title={MODE_NAMES[choice.mode]}
         detail={choice.detail}
-        selected={ticked ? choice.mode === mode : undefined}
-        onPress={() => void choose(choice.mode)}
+        selected={inSheet ? choice.mode === mode : undefined}
+        onPress={() =>
+          inSheet
+            ? sheetSubmit.current(() => choose(choice.mode))
+            : cardSubmit.current(async () => (await choose(choice.mode)) && false)
+        }
       />
     ))
 
@@ -82,7 +96,7 @@ export function ModeCard({ children }: { children: (mode: 'week' | 'rotation') =
               accessibilityLabel={`How you train, ${MODE_NAMES[mode]}`}
               accessibilityHint="Switches between a fixed week, a rotation and no schedule"
               icon={<ChevronDownIcon color={colors.accent} />}
-              onPress={() => setChoosing(true)}
+              onPress={open}
             />
           </CardHeader>
           {children(mode)}

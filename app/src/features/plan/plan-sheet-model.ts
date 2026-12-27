@@ -2,7 +2,6 @@
 // making a workout and planning it as one write. Dates in a sheet are the tapped ones, so a sheet
 // left open past midnight still writes the day the user chose (or says why it cannot).
 import {
-  addDays,
   type PlanMode,
   type RowReader,
   type SyncEngine,
@@ -22,7 +21,14 @@ import {
   type ScheduleWrite,
 } from './schedule-model.ts'
 import { createStarter } from './starter-model.ts'
-import { type DayScope, defaultScope, routineUses, type WeekDay } from './week-model.ts'
+import {
+  type DayScope,
+  defaultScope,
+  firstDate,
+  routineUses,
+  type WeekDay,
+  type weekdayHolds,
+} from './week-model.ts'
 
 /**
  * Lets one submit through at a time, and none after one that saved: a double tap, or a tap while
@@ -95,13 +101,33 @@ export function back(sheet: DaySheetState): DaySheetState {
 
 export const closeSheet = (sheet: DaySheetState): DaySheetState => ({ ...sheet, open: false })
 
-export function sheetTitle(sheet: DaySheetState): string {
-  const { name } = sheet
+/** What a date's weekday holds every week. */
+type Holds = ReturnType<typeof weekdayHolds>
+
+/**
+ * Whether the tapped workout was deleted while the sheet was open, so its step has nothing left
+ * to act on. Choosing another workout still works.
+ */
+export function wasDeleted(view: RowReader, sheet: DaySheetState): boolean {
+  const step = stepOf(sheet)
+  return (
+    sheet.routineId !== null &&
+    routineOf(view, sheet.routineId) === null &&
+    step !== 'pick' &&
+    step !== 'name'
+  )
+}
+
+/** Names the day as it is now; the tapped name is left for when nothing is there any more. */
+export function sheetTitle(sheet: DaySheetState, day: WeekDay | null, holds: Holds): string {
+  const planned = day !== null && day.routineId !== null
+  const name = planned ? day.name : sheet.name
   switch (stepOf(sheet)) {
     case 'day':
       return longDayLabel(sheet.date)
     case 'pick':
-      return sheet.routineId === null ? 'Add workout' : `Swap ${name}`
+      if (sheet.past && holds !== null) return `Change ${DAY_NAME[weekdayOf(sheet.date)]}`
+      return planned ? `Swap ${name}` : 'Add workout'
     case 'name':
       return 'Name your workout'
     case 'rest':
@@ -109,6 +135,16 @@ export function sheetTitle(sheet: DaySheetState): string {
     case 'move':
       return `Move ${name}`
   }
+}
+
+/** What the picker ticks: the weekday's workout for every week, else what the date holds. */
+export function pickerCurrent(
+  sheet: DaySheetState,
+  day: WeekDay,
+  holds: Holds,
+): string | 'rest' | null {
+  if (sheet.past || sheet.scope === 'every') return holds?.id ?? null
+  return day.routineId ?? (day.changed ? 'rest' : null)
 }
 
 /** What the day sheet offers. A past day is history: it can be trained now, moved or edited. */
@@ -125,13 +161,6 @@ export function dayActions(day: WeekDay) {
   }
 }
 
-/** The first date from today on that falls on the date's weekday; the date itself if not past. */
-function firstDate(date: string, today: string): string {
-  let first = date
-  while (first < today) first = addDays(first, 7)
-  return first
-}
-
 /** The scope choices for a date. A past one has no "just", and names the date "every" starts. */
 export function scopeLabels(
   date: string,
@@ -143,6 +172,14 @@ export function scopeLabels(
     just: past ? null : `Just ${dateLabel(date)}`,
     starts: past ? dateLabel(firstDate(date, today)) : null,
   }
+}
+
+/** For a past date, in place of the scope choices: what its weekday holds and when a choice starts. */
+export function passedText(date: string, today: string, holds: Holds): string {
+  const { every, starts } = scopeLabels(date, today)
+  return holds === null
+    ? `${every}, starting ${starts}. This date has passed.`
+    : `${every} is ${holds.name} now. A new choice starts ${starts}.`
 }
 
 /** "Push, every Wednesday", "Rest, just Wed 30 Dec". */

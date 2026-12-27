@@ -56,6 +56,7 @@ export interface WeekDay {
 
 export interface PlanWeek {
   days: WeekDay[]
+  /** Nothing in this week and no weekday planned either: the rows ask for a first workout. */
   empty: boolean
 }
 
@@ -106,12 +107,41 @@ export function planWeek(view: RowReader, ctx: ScheduleCtx, which: 0 | 1): PlanW
   if (dayOf === null) return null
   const first = addDays(weekStartDay(ctx.today, weekStartOf(view)), which * 7)
   const days = Array.from({ length: 7 }, (_, d) => dayOf(addDays(first, d)))
-  return { days, empty: days.every((day) => day.unplanned) }
+  // A weekday first planned from a date already past starts next week, so this week's rows alone
+  // would still ask for a workout.
+  const empty = days.every((day) => day.unplanned && weekdayHolds(view, day.date) === null)
+  return { days, empty }
 }
 
 /** One date as its week row reads; null until the plan has synced. */
 export function planDay(view: RowReader, date: string, ctx: ScheduleCtx): WeekDay | null {
   return dayReader(view, ctx)?.(date) ?? null
+}
+
+/** What the date's weekday holds every week, whatever that one date was changed to. */
+export function weekdayHolds(view: RowReader, date: string): { id: string; name: string } | null {
+  const id = planOf(view)?.week[weekdayOf(date)] ?? null
+  const routine = planRoutines(view).find((r) => r.id === id)
+  return routine === undefined ? null : { id: routine.id, name: routine.name }
+}
+
+/** The first date from today on that falls on the date's weekday; the date itself if not past. */
+export function firstDate(date: string, today: string): string {
+  let first = date
+  while (first < today) first = addDays(first, 7)
+  return first
+}
+
+/** The week, this or next, where a change to a date can first be seen. */
+export function weekShowing(view: RowReader, date: string, scope: DayScope, today: string): 0 | 1 {
+  const first = scope === 'every' ? firstDate(date, today) : date
+  return first < addDays(weekStartDay(today, weekStartOf(view)), 7) ? 0 : 1
+}
+
+/** The row's word for its state. Today keeps its word when done, so colour is not its only mark. */
+export function stateText(day: WeekDay): string | null {
+  if (day.done) return day.isToday ? 'Today, done' : 'Done'
+  return day.isToday ? 'Today' : day.changed ? 'Changed' : null
 }
 
 /** The scope the picker starts on: every week when filling an unplanned day, else just the date. */

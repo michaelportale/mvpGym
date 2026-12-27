@@ -185,7 +185,12 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
           setPicking(false)
         }}
       />
-      <Sheet visible={renaming !== null} title="Rename routine" onClose={() => setRenaming(null)}>
+      <Sheet
+        visible={renaming !== null}
+        title="Rename routine"
+        liftForKeyboard
+        onClose={() => setRenaming(null)}
+      >
         <View style={styles.sheet}>
           {feedback.error !== null && <Text tone="danger">{feedback.error}</Text>}
           <TextField

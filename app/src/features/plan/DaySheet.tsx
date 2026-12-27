@@ -6,7 +6,7 @@ import { spacing } from '../../theme/tokens.ts'
 import { Button, confirm, ListRow, Sheet, Text, useAfterDismiss } from '../../ui/index.ts'
 import { useHomeCtx } from '../today/use-today.ts'
 import { newRowId, useStartSession, useUnit } from '../train/use-train.ts'
-import { exerciseCountText, routineOf } from './plan-model.ts'
+import { exerciseCountText } from './plan-model.ts'
 import {
   assignedText,
   back,
@@ -15,12 +15,15 @@ import {
   type DaySheetState,
   dayActions,
   movedText,
+  passedText,
+  pickerCurrent,
   placeWorkout,
   scopeLabels,
   sheetTitle,
   stepOf,
   toStep,
   type WorkoutChoice,
+  wasDeleted,
 } from './plan-sheet-model.ts'
 import { RoutineScreen } from './RoutineScreen.tsx'
 import { dateLabel } from './schedule-model.ts'
@@ -35,6 +38,8 @@ import {
   moveTargets,
   planDay,
   type WeekDay,
+  weekdayHolds,
+  weekShowing,
 } from './week-model.ts'
 
 /**
@@ -44,10 +49,13 @@ import {
 export function DaySheet({
   sheet,
   onSheet,
+  onWeek,
 }: {
   /** Kept when closed, so it does not change while it slides away; null before the first tap. */
   sheet: DaySheetState | null
   onSheet: (update: (sheet: DaySheetState) => DaySheetState) => void
+  /** After planning a workout: the week where it first shows. */
+  onWeek: (which: 0 | 1) => void
 }) {
   const host = useHost()
   const view = useView()
@@ -58,17 +66,12 @@ export function DaySheet({
   const feedback = useWriteFeedback()
   const after = useAfterDismiss()
   const start = useStartSession(() => after.later(() => nav.switchTab('train')))
-  const shown = useRef<ReactNode>(null)
+  const shown = useRef<{ title: string; content: ReactNode }>({ title: '', content: null })
   if (sheet === null) return null
   const { date } = sheet
   const step = stepOf(sheet)
   const day = planDay(view, date, ctx)
-  // The step for choosing another workout still works when the old one is gone.
-  const gone =
-    sheet.routineId !== null &&
-    routineOf(view, sheet.routineId) === null &&
-    step !== 'pick' &&
-    step !== 'name'
+  const holds = weekdayHolds(view, date)
 
   function close() {
     feedback.clear()
@@ -98,6 +101,7 @@ export function DaySheet({
       )
       if (placed.status === 'saved' && choice.kind === 'new')
         after.later(() => nav.push(<RoutineScreen routineId={placed.value} />))
+      if (placed.status === 'saved') onWeek(weekShowing(host.engine.view(), date, scope, c.today))
       const name = placed.status === 'saved' ? placed.name : ''
       return finish(placed, assignedText(name, date, scope, c.today))
     })
@@ -136,7 +140,7 @@ export function DaySheet({
       if (target?.needsConfirm) {
         const ok = await confirm({
           title: `Replace ${target.name}?`,
-          message: `${sheet.name} takes its place on ${dateLabel(to)}. ${target.name} stays in your routines.`,
+          message: `${planDay(host.engine.view(), date, asked)?.name ?? sheet.name} takes its place on ${dateLabel(to)}. ${target.name} stays in your routines.`,
           confirmLabel: 'Replace',
         })
         if (!ok) return false
@@ -151,7 +155,7 @@ export function DaySheet({
   const content =
     day === null ? (
       <Text tone="secondary">Your plan is loading.</Text>
-    ) : gone ? (
+    ) : wasDeleted(view, sheet) ? (
       <View style={styles.content}>
         <Text>{`${sheet.name} was deleted, so it is no longer planned here.`}</Text>
         <Button variant="secondary" title="Close" onPress={close} />
@@ -162,11 +166,12 @@ export function DaySheet({
       <WorkoutPicker
         view={view}
         allowRest
-        current={day.routineId ?? (day.changed ? 'rest' : null)}
+        current={pickerCurrent(sheet, day, holds)}
         scope={{
           // The choices stay as tapped: past midnight "just" is refused with its reason rather
           // than quietly becoming every week.
           ...scopeLabels(date, sheet.past ? ctx.today : date),
+          passed: sheet.past ? passedText(date, ctx.today, holds) : null,
           value: sheet.scope,
           onChange: (scope) => {
             feedback.clear()
@@ -199,12 +204,12 @@ export function DaySheet({
       <MoveStep day={day} targets={moveTargets(view, date, ctx)} onMove={move} />
     )
   // What it showed when it closed stays while it slides away, not the day its change just made.
-  if (sheet.open) shown.current = content
+  if (sheet.open) shown.current = { title: sheetTitle(sheet, day, holds), content }
 
   return (
     <Sheet
       visible={sheet.open}
-      title={sheetTitle(sheet)}
+      title={shown.current.title}
       closeLabel="Close"
       onClose={close}
       onDismissed={after.dismissed}
@@ -220,7 +225,7 @@ export function DaySheet({
       error={feedback.error}
       liftForKeyboard={step === 'name'}
     >
-      {shown.current}
+      {shown.current.content}
     </Sheet>
   )
 }

@@ -2,27 +2,31 @@ import type { Plan } from '@mvpgym/core'
 import { describe, expect, it, vi } from 'vitest'
 import { CURL, history, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
 import { withPlan } from './plan-fixtures.ts'
-import { deleteRoutine, planRoutines, routineOf } from './plan-model.ts'
+import { deleteRoutine, planRoutines, renameRoutine, routineOf } from './plan-model.ts'
 import {
   assignedText,
   back,
   backToPlanText,
   closeSheet,
   createSubmitGuard,
+  type DaySheetState,
   dayActions,
   deleteText,
   modeQuestion,
   movedText,
   openDay,
+  passedText,
+  pickerCurrent,
   placeWorkout,
   scopeLabels,
   sheetTitle,
   stepOf,
   toStep,
   type WorkoutChoice,
+  wasDeleted,
 } from './plan-sheet-model.ts'
 import { planOf, type ScheduleWrite } from './schedule-model.ts'
-import { assignDay, planDay, type WeekDay } from './week-model.ts'
+import { assignDay, planDay, type WeekDay, weekdayHolds } from './week-model.ts'
 
 // Wednesday 30 December 2026; the week is Monday 28 to Sunday 3 January.
 const TODAY = '2026-12-30'
@@ -91,12 +95,83 @@ describe('sheet steps', () => {
   it('titles name the day or the step', () => {
     const s = setup((a) => ({ week: week({ thu: a }) }))
     const sheet = openDay(s.day(THU))
-    expect(sheetTitle(sheet)).toBe('Thursday 31 December')
-    expect(sheetTitle(toStep(sheet, 'pick'))).toBe('Swap Push')
-    expect(sheetTitle(toStep(sheet, 'move'))).toBe('Move Push')
-    expect(sheetTitle(toStep(sheet, 'rest'))).toBe('Rest instead of Push')
-    expect(sheetTitle(openDay(s.day(FRI)))).toBe('Add workout')
-    expect(sheetTitle(toStep(openDay(s.day(FRI)), 'name'))).toBe('Name your workout')
+    const title = (of: DaySheetState) => sheetTitle(of, s.day(of.date), null)
+    expect(title(sheet)).toBe('Thursday 31 December')
+    expect(title(toStep(sheet, 'pick'))).toBe('Swap Push')
+    expect(title(toStep(sheet, 'move'))).toBe('Move Push')
+    expect(title(toStep(sheet, 'rest'))).toBe('Rest instead of Push')
+    expect(title(openDay(s.day(FRI)))).toBe('Add workout')
+    expect(title(toStep(openDay(s.day(FRI)), 'name'))).toBe('Name your workout')
+  })
+
+  it('titles follow the day as it is now, not as it was tapped', () => {
+    const s = setup((a) => ({ week: week({ thu: a }) }))
+    const sheet = toStep(openDay(s.day(THU)), 'move')
+    renameRoutine(s.engine, s.a, 'Chest')
+    expect(sheetTitle(sheet, s.day(THU), null)).toBe('Move Chest')
+    const pull = routine(s.engine, [{ exerciseId: CURL }], 'Pull').routineId
+    assignDay(s.engine, THU, pull, 'every', ctx)
+    expect(sheetTitle(toStep(sheet, 'pick'), s.day(THU), null)).toBe('Swap Pull')
+    // Emptied elsewhere: there is no live name, so the tapped one stays.
+    assignDay(s.engine, THU, 'rest', 'every', ctx)
+    expect(sheetTitle(sheet, s.day(THU), null)).toBe('Move Push')
+    expect(sheetTitle(toStep(sheet, 'pick'), s.day(THU), null)).toBe('Add workout')
+  })
+
+  it('a workout deleted elsewhere is told on every step but choosing another one', () => {
+    const s = setup((a) => ({ week: week({ thu: a }) }))
+    const sheet = openDay(s.day(THU))
+    const told = () =>
+      (['day', 'pick', 'name', 'rest', 'move'] as const).filter((step) =>
+        wasDeleted(s.engine.view(), { ...sheet, steps: [step] }),
+      )
+    expect(told()).toEqual([])
+    deleteRoutine(s.engine, s.a, ctx)
+    expect(told()).toEqual(['day', 'rest', 'move'])
+    // Nothing was planned on Friday, so nothing was deleted from it.
+    expect(wasDeleted(s.engine.view(), { ...openDay(s.day(FRI)), steps: ['day'] })).toBe(false)
+  })
+})
+
+describe('a past Rest day whose weekday is planned', () => {
+  // Monday is Push every week; this Monday was missed and moved to Thursday.
+  function missed() {
+    const s = setup((a) => ({ week: week({ mon: a }), overrides: { [MON]: 'rest', [THU]: a } }))
+    return { ...s, sheet: openDay(s.day(MON)), holds: weekdayHolds(s.engine.view(), MON) }
+  }
+
+  it('opens as a change to that weekday, with its workout ticked', () => {
+    const { sheet, day, holds, a } = missed()
+    expect(stepOf(sheet)).toBe('pick')
+    expect(sheetTitle(sheet, day(MON), holds)).toBe('Change Monday')
+    expect(pickerCurrent(sheet, day(MON), holds)).toBe(a)
+  })
+
+  it('says what the weekday holds and when a new choice starts', () => {
+    const { holds } = missed()
+    expect(passedText(MON, TODAY, holds)).toBe(
+      'Every Monday is Push now. A new choice starts Mon 4 Jan.',
+    )
+    expect(passedText(TUE, TODAY, null)).toBe(
+      'Every Tuesday, starting Tue 5 Jan. This date has passed.',
+    )
+  })
+
+  it('a past day with nothing on its weekday still adds', () => {
+    const s = setup()
+    const sheet = openDay(s.day(TUE))
+    expect(sheetTitle(sheet, s.day(TUE), null)).toBe('Add workout')
+    expect(pickerCurrent(sheet, s.day(TUE), null)).toBeNull()
+  })
+})
+
+describe('what the picker ticks', () => {
+  it('is the date for just that date and the weekday for every week', () => {
+    const s = setup((a) => ({ week: week({ thu: a }), overrides: { [THU]: 'rest' } }))
+    const sheet = toStep(openDay(s.day(THU)), 'pick')
+    const holds = weekdayHolds(s.engine.view(), THU)
+    expect(pickerCurrent(sheet, s.day(THU), holds)).toBe('rest')
+    expect(pickerCurrent({ ...sheet, scope: 'every' }, s.day(THU), holds)).toBe(s.a)
   })
 })
 

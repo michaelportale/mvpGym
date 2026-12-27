@@ -14,8 +14,8 @@ export interface PickerScope {
   every: string
   /** "Just Wed 30 Dec"; null when the date has passed, so only every week is left. */
   just: string | null
-  /** With no `just`: the first date it starts, "Mon 4 Jan". */
-  starts: string | null
+  /** With no `just`: what the weekday holds now and when a choice starts. */
+  passed: string | null
   onChange: (value: DayScope) => void
 }
 
@@ -65,7 +65,7 @@ export function WorkoutPicker({
       )}
       {scope !== undefined && scope.just === null && (
         <Text variant="secondary" tone="secondary">
-          {`${scope.every}, starting ${scope.starts}. This date has passed.`}
+          {scope.passed}
         </Text>
       )}
       {routines.length > 0 && (

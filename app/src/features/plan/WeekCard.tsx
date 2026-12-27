@@ -16,7 +16,7 @@ import { DaySheet } from './DaySheet.tsx'
 import { exerciseCountText } from './plan-model.ts'
 import { type DaySheetState, openDay } from './plan-sheet-model.ts'
 import { longDayLabel } from './schedule-model.ts'
-import { planWeek, type WeekDay } from './week-model.ts'
+import { planWeek, stateText, type WeekDay } from './week-model.ts'
 
 /** The fixed week: seven dated days, this week or next. Tapping one opens it, or fills it. */
 export function WeekCard() {
@@ -45,12 +45,11 @@ export function WeekCard() {
       <DaySheet
         sheet={sheet}
         onSheet={(update) => setSheet((s) => (s === null ? null : update(s)))}
+        onWeek={setWhich}
       />
     </>
   )
 }
-
-const STATE_TEXT = { done: 'Done', today: 'Today', changed: 'Changed' } as const
 
 function DayRow({ day, name, onPress }: { day: WeekDay; name: string; onPress: () => void }) {
   const { fontScale } = useWindowDimensions()
@@ -72,8 +71,8 @@ function DayRow({ day, name, onPress }: { day: WeekDay; name: string; onPress: (
   const state = day.state !== null && (
     <View style={styles.state}>
       {day.state === 'done' && <CheckIcon color={colors.accentDone} />}
-      <Text variant="secondary" tone={day.state === 'today' ? 'accent' : 'secondary'}>
-        {STATE_TEXT[day.state]}
+      <Text variant="secondary" tone={day.isToday ? 'accent' : 'secondary'}>
+        {stateText(day)}
       </Text>
     </View>
   )
