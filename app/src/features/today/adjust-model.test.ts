@@ -113,6 +113,26 @@ describe('adjust ahead (§9)', () => {
     expect(planOf(s.engine.view())?.dayMarks).toEqual({})
   })
 
+  it('a past date whose workout was trained before it needs no mark; others still do', () => {
+    const { engine, a, b } = loop()
+    const plan = planOf(engine.view())
+    if (plan === null) throw new Error('no plan')
+    engine.mutate('updatePlan', {
+      id: plan.id,
+      patch: {
+        overrides: { '2026-12-03': b, '2026-12-04': a },
+        adjustment: {
+          acceptedAt: '2026-12-01T08:00:00+01:00',
+          replacedOverrides: { '2026-12-03': null, '2026-12-04': null },
+        },
+      },
+    })
+    const dates = () => pastDays(engine.view(), ctx).map((day) => day.date)
+    expect(dates()).toEqual(['2026-12-03', '2026-12-04'])
+    history(engine, b, [{ exerciseId: BENCH, kg: 60, reps: 5 }], '2026-12-02')
+    expect(dates()).toEqual(['2026-12-04'])
+  })
+
   it('a UTC-stamped workout counts on the device local day it happened', () => {
     const s = withPlan(onDb())
     const a = routine(s.engine, [{ exerciseId: SQUAT }], 'Push').routineId

@@ -21,6 +21,7 @@ import {
   scheduledOn,
   undoAdjustment,
   weekdayOf,
+  withoutSpentDates,
 } from '@mvpgym/core'
 import { DAY_NAME, planOf, type ScheduleWrite, writePlan } from '../plan/schedule-model.ts'
 import { activeWorkoutId, lookupOf, routinesOf, workoutsOf } from '../train/session-model.ts'
@@ -244,8 +245,10 @@ export function pastDays(
   view: RowReader,
   ctx: HomeCtx,
 ): { date: string; label: string; name: string; mark: DayMark | null }[] {
-  const plan = planOf(view)
-  if (plan === null) return []
+  const saved = planOf(view)
+  if (saved === null) return []
+  // A workout trained before its date leaves nothing to mark there.
+  const plan = withoutSpentDates(saved, workoutsOf(view), ctx.nowIso)
   const routines = routinesOf(view)
   const live = new Set(routines.map((r) => r.id))
   const trained = new Set(

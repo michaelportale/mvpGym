@@ -1104,10 +1104,13 @@ temporary keychain in the job. Until fixed, upload locally with `build-testfligh
   starter workouts are in `core/src/starters.ts`. The whole schedule is one plan row, so when two
   devices change it before syncing, one change can overwrite the other. What belongs together (a
   workout and its day, several added exercises, a deleted routine and its dates) is written in
-  one `engine.transaction`. Past days, and today once its workout is finished, are recorded as
+  one `engine.transaction`. Past days, and today once its workout is started, are recorded as
   overrides for `OVERRIDE_HISTORY_DAYS`, so an edit does not rewrite them. In a rotation, a date
   Adjust ahead set is ignored once its workout was trained on an earlier day
-  (`withoutSpentDates`); one set by hand is not.
+  (`withoutSpentDates`); one set by hand is not. The two are told apart by
+  `adjustment.replacedOverrides`, so a client that writes `overrides` directly must also take the
+  dates it changes out of that list (`adjustment` is null once it is empty). Otherwise a date the
+  user set can count as spent, and undoing the adjustment would overwrite it.
 - Unsaved edits: a screen passes `onBack` to `Screen` and calls `useHoldLeave`, which has the
   navigator ask it (`nav/leave-guards.ts`) before a second tap on its tab drops it. No other
   navigation drops a screen: there is no edge swipe, and a hidden tab stays mounted. A sync can

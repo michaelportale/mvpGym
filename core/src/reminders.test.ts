@@ -131,6 +131,18 @@ describe('planReminders', () => {
     expect(planReminders(input({ plan: empty }))).toEqual([])
   })
 
+  it('a past rotation day with nothing due is not a miss', () => {
+    // Push done on the 1st and Pull set for the 7th: the days between had nothing to train.
+    const alerts = planReminders(
+      input({
+        plan: planRow.parse({ ...loopPlan(), overrides: { '2026-12-07': PULL } }),
+        workouts: [workoutOn('2026-12-01')],
+        nowMs: Date.parse('2026-12-07T09:00:00Z'),
+      }),
+    )
+    expect(ofKind(alerts, 'nudge')[0]?.day).toBe('2026-12-07')
+  })
+
   it('counts a UTC-stamped workout on its local day', () => {
     // 01:30 UTC on Tuesday the 8th is 20:30 on Monday at UTC-5, so Tuesday is still to come.
     const late = {

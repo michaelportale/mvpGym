@@ -386,14 +386,26 @@ function editedDates(
   return patch
 }
 
-/** What a weekday edit reads: a workout finished today keeps today as it was. */
+/** What an edit of the schedule reads: today's workout, finished or under way, keeps today. */
 export interface WeekdayContext {
   today: string
   nowIso: string
   workouts: readonly ScheduleWorkout[]
 }
 
-/** In week mode, today's workout once it is finished and `next` would replace it, else null. */
+/** Whether a workout on a routine started today, finished or still open. */
+function startedToday(routineId: string, { today, nowIso, workouts }: WeekdayContext): boolean {
+  const now = Date.parse(nowIso)
+  const offset = offsetMinutesOf(nowIso) ?? 0
+  return workouts.some(
+    (w) =>
+      w.routineId === routineId &&
+      Date.parse(w.startedAt) <= now &&
+      localDayOf(w.startedAt, offset) === today,
+  )
+}
+
+/** In week mode, today's workout once it was started and `next` would replace it, else null. */
 function trainedToday(
   plan: Plan,
   next: string | null,
@@ -402,14 +414,14 @@ function trainedToday(
 ): string | null {
   const planned = plan.mode === 'week' ? scheduledOn(plan, ctx.today, live) : null
   if (planned === null || planned === next) return null
-  return finishedOn(ctx.workouts, ctx.nowIso)(planned, ctx.today) ? planned : null
+  return startedToday(planned, ctx) ? planned : null
 }
 
 /**
  * One routine (or none, a rest day) per weekday (owner decision D11). In week mode the weekday's
- * past dates, and today once its workout is finished, are first recorded as they read now, so a new
+ * past dates, and today once its workout is started, are first recorded as they read now, so a new
  * plan never rewrites history. A deleted routine is recorded as Rest: its id would read as the new
- * weekday plan.
+ * weekday plan. If today's workout is then discarded, today still holds it as a date override.
  */
 export function setWeekday(
   plan: Plan,
@@ -433,7 +445,7 @@ export function setWeekday(
 
 /**
  * Plans a date's weekday every week; the date itself goes back to that plan, unless it is past or
- * already trained today.
+ * today with its workout started.
  */
 export function assignEvery(
   plan: Plan,
@@ -447,7 +459,7 @@ export function assignEvery(
   if (date < today) return patch
   if (date === today && trainedToday(plan, routineId, live, ctx) !== null) return patch
   const { [date]: _cleared, ...overrides } = patch.overrides ?? plan.overrides
-  return { ...patch, ...editedDates(plan, overrides, [date], today) }
+  return { ...patch, ...editedDates({ ...plan, ...patch }, overrides, [date], today) }
 }
 
 /**
@@ -541,19 +553,22 @@ export function clearRoutine(plan: Plan, routineId: string, today: string): Plan
 }
 
 /**
- * Switching keeps the saved loop, weekdays and past days, and clears the dates set from today on
- * with the adjustment's undo. Leaving a running loop or clearing dates should ask first.
+ * Switching keeps the saved loop, weekdays, past days and today once its workout is started, and
+ * clears the other dates set from today on with the adjustment's undo. Leaving a running loop or clearing dates should ask first.
  */
 export function switchMode(
   plan: Plan,
   mode: PlanMode,
-  today: string,
+  ctx: WeekdayContext,
 ): { patch: PlanPatch; confirm: boolean; clearsDates: boolean } {
   if (mode === plan.mode) return { patch: {}, confirm: false, clearsDates: false }
-  const past = Object.entries(plan.overrides).filter(([date]) => date < today)
-  const clearsDates = past.length < Object.keys(plan.overrides).length
+  const { today } = ctx
+  const kept = Object.entries(plan.overrides).filter(
+    ([date, value]) => date < today || (date === today && startedToday(value, ctx)),
+  )
+  const clearsDates = kept.length < Object.keys(plan.overrides).length
   const patch: PlanPatch = { mode }
-  if (clearsDates) patch.overrides = pruneOverrides(Object.fromEntries(past), today)
+  if (clearsDates) patch.overrides = pruneOverrides(Object.fromEntries(kept), today)
   if (plan.adjustment !== null) patch.adjustment = null
   const leavingLoop = plan.mode === 'rotation' && plan.loop.routineIds.length > 0
   return { patch, confirm: leavingLoop || clearsDates, clearsDates }

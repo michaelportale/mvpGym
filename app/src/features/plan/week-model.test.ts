@@ -1,6 +1,7 @@
 import type { Plan, Weekday } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { homeView } from '../today/home-model.ts'
+import { activeWorkoutId } from '../train/session-model.ts'
 import {
   BENCH,
   CURL,
@@ -9,11 +10,12 @@ import {
   onDb,
   routine,
   SQUAT,
+  start,
   withSettings,
 } from '../train/train-fixtures.ts'
 import { withPlan } from './plan-fixtures.ts'
 import { deleteRoutine } from './plan-model.ts'
-import { assignedText, dayActions } from './plan-sheet-model.ts'
+import { assignedText, dayActions, modeQuestion } from './plan-sheet-model.ts'
 import { planOf, rotationView } from './schedule-model.ts'
 import {
   assignDay,
@@ -336,6 +338,23 @@ describe('changing the weekday of a day already trained', () => {
         // Nothing offers to undo the finished day.
         expect(dayActions(s.on(TODAY)).backToPlan).toBe(false)
       })
+
+  it('from today with its workout open, starts next week and asks nothing on a switch', () => {
+    const s = setup({ week: { wed: 'a' } })
+    start(s.engine, s.a, `${TODAY}T20:00:00.000+01:00`)
+    assignDay(s.engine, TODAY, s.b, 'every', ctx)
+    expect(s.on(TODAY)).toMatchObject({ name: 'Push', state: 'today' })
+    const starts = firstDate(s.engine.view(), TODAY, TODAY)
+    expect(assignedText('Pull', TODAY, 'every', starts)).toBe(
+      'Pull, every Wednesday from Wed 16 Dec',
+    )
+    expect(modeQuestion(s.engine.view(), 'rotation', ctx)).toBeNull()
+    // Discarded: today keeps its workout, and the day offers the way to the new plan.
+    const workoutId = activeWorkoutId(s.engine.view()) ?? ''
+    s.engine.mutate('deleteWorkout', { id: workoutId })
+    expect(s.on(TODAY)).toMatchObject({ name: 'Push', done: false })
+    expect(dayActions(s.on(TODAY)).backToPlan).toBe(true)
+  })
 
   it('today still changes at once when it is not trained yet', () => {
     const s = setup({ week: { wed: 'a' } })

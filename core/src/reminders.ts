@@ -4,7 +4,7 @@
 //
 // Rules:
 // - A reminder fires at the chosen local time on each planned day: in week mode a day with a
-//   routine, in rotation a day Today would name a session for if nothing were trained before it.
+//   routine, in rotation a day Today names a session for, with what is logged by now.
 //   None mode plans nothing.
 // - The nudge fires on a planned day with nothing logged, at the later of 20:00 or the reminder
 //   time + 2 h, and only if that is no later than 21:30.
@@ -86,11 +86,10 @@ export function planReminders(input: ReminderInput): PlannedAlert[] {
   const at = (day: string, minutes: number) =>
     (dayIndex(day) as number) * MS_PER_DAY + minutes * MINUTE - input.offsetOn(day) * MINUTE
 
-  /** The routine a day is planned for, 'loop' for a past rotation day, or null for none. */
+  /** The routine a day is planned for, or null for none. */
   const plannedOn = (day: string): string | null => {
     if (plan.mode === 'week') return scheduledOn(plan, day, live)
     if (plan.overrides[day] === 'rest') return null
-    if (day < today) return 'loop'
     const next = nextSession(plan, input.routines, input.workouts, {
       today: day,
       nowIso,

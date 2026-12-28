@@ -18,6 +18,7 @@ import {
   tallyLine,
   todaySummary,
   weekTally,
+  withoutSpentDates,
 } from '@mvpgym/core'
 import { words } from '../plan/custom-exercise-model.ts'
 import { loopState, planOf, rotationView } from '../plan/schedule-model.ts'
@@ -209,7 +210,12 @@ export function coverageOf(
   const planned =
     plan === null
       ? { muscles: {}, unknown: { sets: 0, exerciseIds: [] } }
-      : plannedCoverage(plan, routinesOf(view), lookup, { today: ctx.today, days: 7 })
+      : plannedCoverage(
+          withoutSpentDates(plan, workoutsOf(view), ctx.nowIso),
+          routinesOf(view),
+          lookup,
+          { today: ctx.today, days: 7 },
+        )
   return { actual, planned, aims: plan?.aims ?? {} }
 }
 

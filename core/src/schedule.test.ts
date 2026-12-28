@@ -234,13 +234,13 @@ describe('loop edits', () => {
       loop: { routineIds: [A], passStartedAt: NOW },
       week: { mon: B, tue: null, wed: null, thu: null, fri: null, sat: null, sun: null },
     })
-    const result = switchMode(base, 'week', TODAY)
+    const result = switchMode(base, 'week', on(TODAY))
     expect(result.patch).toEqual({ mode: 'week' })
     expect(result.confirm).toBe(true)
     const after = apply(base, result.patch)
     expect(after.loop.routineIds).toEqual([A])
     expect(after.week.mon).toBe(B)
-    expect(switchMode(plan({ mode: 'week' }), 'rotation', TODAY).confirm).toBe(false)
+    expect(switchMode(plan({ mode: 'week' }), 'rotation', on(TODAY)).confirm).toBe(false)
   })
 })
 
@@ -508,12 +508,56 @@ describe('changing the weekday of a day already trained', () => {
   })
 
   it('follows the new plan today when its own workout is not finished', () => {
-    const open = { ...push, endedAt: null }
     const other = done(B, `${WED}T07:00:00-05:00`, `${WED}T08:00:00-05:00`)
-    for (const workouts of [[], [open], [other]]) {
+    for (const workouts of [[], [other]]) {
       const after = apply(base, assignEvery(base, WED, C, live, on(WED, workouts)))
       expect(scheduledOn(after, WED, live)).toBe(C)
     }
+  })
+
+  it('keeps today while its workout is open, so finishing it leaves the day done', () => {
+    const open = { ...push, endedAt: null }
+    for (const patch of [
+      setWeekday(base, 'wed', B, live, on(WED, [open])),
+      assignEvery(base, NEXT_WED, B, live, on(WED, [open])),
+      assignEvery(base, WED, B, live, on(WED, [open])),
+    ]) {
+      const after = apply(base, patch)
+      expect(scheduledOn(after, NEXT_WED, live)).toBe(B)
+      expect(next(after)).toMatchObject({ routineId: C, reason: 'rest', doneToday: true })
+      // Discarded instead: today still holds it, and going back to plan drops that.
+      const at = { ...ctx, today: WED, nowIso: `${WED}T18:00:00-05:00` }
+      expect(nextSession(after, routines, [], at)).toMatchObject({ routineId: A, on: WED })
+      const dropped = apply(after, patchOf(setOverride(after, WED, null, WED)))
+      expect(scheduledOn(dropped, WED, live)).toBe(B)
+    }
+    // Left open since yesterday, it is not today's.
+    const stale = { ...open, startedAt: '2026-12-08T23:00:00-05:00' }
+    const after = apply(base, assignEvery(base, WED, B, live, on(WED, [stale])))
+    expect(scheduledOn(after, WED, live)).toBe(B)
+  })
+
+  it('switching how you train keeps the finished day and does not ask about it', () => {
+    const recorded = apply(base, setWeekday(base, 'wed', B, live, on(WED, [push])))
+    const { patch, confirm, clearsDates } = switchMode(recorded, 'rotation', on(WED, [push]))
+    expect([confirm, clearsDates]).toEqual([false, false])
+    expect(scheduledOn(apply(recorded, patch), WED, live)).toBe(A)
+    // Another date is still asked about and cleared.
+    const dated = { ...recorded, overrides: { ...recorded.overrides, '2026-12-11': B } }
+    const both = switchMode(dated, 'rotation', on(WED, [push]))
+    expect([both.confirm, both.clearsDates]).toEqual([true, true])
+    expect(both.patch.overrides).toMatchObject({ [WED]: A })
+    expect(both.patch.overrides?.['2026-12-11']).toBeUndefined()
+  })
+
+  it('takes today and the chosen date off the adjustment restore list together', () => {
+    const adjusted = {
+      ...base,
+      adjustment: adjustment({ [WED]: C, [NEXT_WED]: C, '2026-12-11': null }),
+    }
+    expect(assignEvery(adjusted, NEXT_WED, B, live, on(WED, [push])).adjustment).toEqual(
+      adjustment({ '2026-12-11': null }),
+    )
   })
 
   it('records nothing for today when the workout stays the same', () => {
@@ -746,23 +790,23 @@ describe('switchMode dates', () => {
       ...weekPlan({ mon: A }, { '2026-12-05': B, [TODAY]: 'rest', [WED]: C }),
       adjustment: adjustment({ [WED]: null }),
     }
-    expect(switchMode(base, 'rotation', TODAY)).toEqual({
+    expect(switchMode(base, 'rotation', on(TODAY))).toEqual({
       patch: { mode: 'rotation', overrides: { '2026-12-05': B }, adjustment: null },
       confirm: true,
       clearsDates: true,
     })
     const pastOnly = weekPlan({ mon: A }, { '2026-12-05': B })
-    expect(switchMode(pastOnly, 'rotation', TODAY)).toEqual({
+    expect(switchMode(pastOnly, 'rotation', on(TODAY))).toEqual({
       patch: { mode: 'rotation' },
       confirm: false,
       clearsDates: false,
     })
-    expect(switchMode(loopPlan([A]), 'none', TODAY)).toMatchObject({
+    expect(switchMode(loopPlan([A]), 'none', on(TODAY))).toMatchObject({
       confirm: true,
       clearsDates: false,
     })
     // Choosing the current mode changes nothing.
-    expect(switchMode(base, 'week', TODAY)).toEqual({
+    expect(switchMode(base, 'week', on(TODAY))).toEqual({
       patch: {},
       confirm: false,
       clearsDates: false,

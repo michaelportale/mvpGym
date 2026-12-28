@@ -10,6 +10,7 @@ import {
   weekdayOf,
 } from '@mvpgym/core'
 import type { ConfirmOptions } from '../../ui/confirm.ts'
+import { workoutsOf } from '../train/session-model.ts'
 import { createRoutine, routineOf } from './plan-model.ts'
 import {
   DAY_NAME,
@@ -348,7 +349,10 @@ export function modeQuestion(
 ): ConfirmOptions | null {
   const plan = planOf(view)
   if (plan === null) return null
-  const { confirm, clearsDates } = switchMode(plan, mode, ctx.today)
+  const { confirm, clearsDates } = switchMode(plan, mode, {
+    ...ctx,
+    workouts: workoutsOf(view),
+  })
   if (!confirm) return null
   return {
     title: `Switch to ${MODE_NAMES[mode]}?`,

@@ -4,6 +4,7 @@ import { withPlan } from '../plan/plan-fixtures.ts'
 import {
   BENCH,
   onDb as bare,
+  history,
   newId,
   routine,
   type Session,
@@ -253,6 +254,31 @@ describe('running plan model (step 7d)', () => {
       title: 'Marathon plan · week 1 of 13',
       lines: ['Today: Quality run 8.8 km', 'Sat: Easy run 8.8 km', 'Sun: Long run 17.6 km'],
     })
+  })
+
+  it('does not keep runs clear of a leg day already trained before its date', () => {
+    let s = onDb()
+    runner(s)
+    const legs = routine(s.engine, [{ exerciseId: SQUAT }], 'Legs').routineId
+    s = withPlan(s, {
+      mode: 'rotation',
+      loop: { routineIds: [legs], passStartedAt: '2026-11-23T00:00:00+00:00' },
+      overrides: { '2026-11-26': legs },
+      adjustment: {
+        acceptedAt: '2026-11-23T08:00:00+00:00',
+        replacedOverrides: { '2026-11-26': null },
+      },
+    })
+    const id = goal(s, { kind: 'marathon', eventDate: '2027-02-21' })
+    makePlan(s.engine, CTX, id, 'created', {}, deps)
+    const notes = () => {
+      const shown = runPlanView(s.engine.view(), CTX, id)
+      if (shown.status !== 'planned') throw new Error('expected a plan')
+      return shown.thisWeek.flatMap((r) => r.notes).filter((note) => /leg/i.test(note))
+    }
+    expect(notes()).not.toEqual([])
+    history(s.engine, legs, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-24')
+    expect(notes()).toEqual([])
   })
 
   it('takes a run already done this week off the list, and caps the rest at 110% of what was run', () => {

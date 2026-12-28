@@ -201,9 +201,10 @@ export function setMode(
 ): ScheduleWrite | { status: 'confirm' } {
   const plan = planOf(engine.view())
   if (plan !== null && plan.mode === mode) return { status: 'saved' }
-  if (plan !== null && switchMode(plan, mode, ctx.today).confirm && !opts.confirmed)
+  const at = { ...ctx, workouts: workoutsOf(engine.view()) }
+  if (plan !== null && switchMode(plan, mode, at).confirm && !opts.confirmed)
     return { status: 'confirm' }
-  return writePlan(engine, (p) => switchMode(p, mode, ctx.today).patch)
+  return writePlan(engine, (p) => switchMode(p, mode, at).patch)
 }
 
 function loopPatch(

@@ -235,6 +235,21 @@ describe('coach state from rows (step 8a)', () => {
       })
     })
 
+    it('a date Adjust ahead set for a workout trained yesterday is not a lifting day', () => {
+      const adjusted = {
+        id: id(3),
+        mode: 'rotation',
+        loop: { routineIds: [ROUTINE], passStartedAt: `${back(5)}T00:00:00Z` },
+        overrides: { [TODAY]: ROUTINE },
+        adjustment: { acceptedAt: `${back(3)}T08:00:00Z`, replacedOverrides: { [TODAY]: null } },
+      }
+      const early = session(50, 1, 6)
+      const state = (tables: Parameters<typeof reader>[0]) =>
+        coachStateFromRows(reader({ routines, routine_items, plan: [adjusted], ...tables }), CTX)
+      expect(state({}).liftToday).toBe(true)
+      expect(state({ workouts: [early.workout], sets: early.sets }).liftToday).toBe(false)
+    })
+
     it('knows today is a lifting day, for the short-night rule', () => {
       const view = reader({ routines, routine_items, plan: plan({ wed: ROUTINE }) })
       expect(coachStateFromRows(view, CTX).liftToday).toBe(true)

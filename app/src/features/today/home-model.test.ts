@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NOW, setWeekdayRoutine, TODAY, withPlan } from '../plan/plan-fixtures.ts'
-import { saveLoop, setDay, setMode } from '../plan/schedule-model.ts'
+import { planOf, saveLoop, setDay, setMode } from '../plan/schedule-model.ts'
 import { activeWorkout, nextUp } from '../train/session-model.ts'
 import {
   BENCH,
@@ -12,7 +12,7 @@ import {
   SQUAT,
   start,
 } from '../train/train-fixtures.ts'
-import { chipText, homeView, tapChip } from './home-model.ts'
+import { chipText, coverageOf, homeView, tapChip } from './home-model.ts'
 
 const ctx = { nowIso: NOW, today: TODAY }
 /** A plan set weeks ago: a weekday chosen today never plans days already past. */
@@ -130,6 +130,27 @@ describe('Today (§6)', () => {
     const home = homeView(engine.view(), ctx)
     expect(home.next).toMatchObject({ kind: 'start', routineId: b })
     expect(home.chips.filter((chip) => chip.next).map((chip) => chip.routineId)).toEqual([b])
+  })
+
+  it('planned coverage leaves out a date whose workout was trained before it', () => {
+    const { engine, a, b } = three()
+    setMode(engine, 'rotation', { confirmed: false }, ctx)
+    saveLoop(engine, [a, b], ctx)
+    engine.mutate('updatePlan', {
+      id: planOf(engine.view())?.id,
+      patch: {
+        overrides: { '2026-12-07': a, '2026-12-08': b },
+        adjustment: {
+          acceptedAt: '2026-12-01T08:00:00+01:00',
+          replacedOverrides: { '2026-12-07': null, '2026-12-08': null },
+        },
+      },
+    })
+    const planned = () => coverageOf(engine.view(), ctx).planned.muscles
+    expect(planned().chest?.direct).toBeGreaterThan(0)
+    history(engine, b, [{ exerciseId: BENCH, kg: 60, reps: 5 }], '2026-12-04')
+    expect(planned().chest).toBeUndefined()
+    expect(planned().quads?.direct).toBeGreaterThan(0)
   })
 
   it('a workout done this pass but set for today is next on its chip, and starts', () => {
