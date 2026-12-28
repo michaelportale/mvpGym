@@ -14,13 +14,20 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createStandInHost, REPO, type StandInHost, skipWithoutZsh } from './stand-in-host.ts'
+import {
+  createStandInHost,
+  REPO,
+  type StandInHost,
+  skipWithoutZsh,
+  writeFakeGh,
+} from './stand-in-host.ts'
 
 let host: StandInHost
 let repo: string
 let calls: string
 let live: string
 let sick: string
+let claims: string
 
 const tool = (file: string, body: string) =>
   writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
@@ -69,10 +76,13 @@ beforeEach(() => {
   calls = join(host.dir, 'calls')
   live = join(host.dir, 'live')
   sick = join(host.dir, 'sick')
+  claims = join(host.dir, 'claims-while-building')
   const bin = join(host.dir, 'bin')
   const scripts = join(repo, 'scripts/deploy')
   mkdirSync(scripts, { recursive: true })
-  copyFileSync(join(REPO, 'scripts/deploy/ship.sh'), join(scripts, 'ship.sh'))
+  for (const name of ['ship.sh', 'server-state.sh', 'upload-claim.sh'])
+    copyFileSync(join(REPO, 'scripts/deploy', name), join(scripts, name))
+  writeFakeGh(host.dir)
   tool(
     join(scripts, 'deploy-server.sh'),
     `[ "$1" != --paths ] || exec zsh '${REPO}/scripts/deploy/deploy-server.sh' --paths
@@ -94,6 +104,7 @@ if [ "$1" = --check ]; then
   [ "$STAND_IN_BUILD" != refused ] || { echo "testflight: commit or stash your changes first"; exit 1; }
   exit 0
 fi
+git -C '${repo}' ls-remote origin 'refs/tags/testflight/*' >> '${claims}'
 [ "$STAND_IN_BUILD" != fail ] || { echo "testflight: archive failed"; exit 1; }
 echo "testflight: uploaded build 202612280915; TestFlight emails you when it has processed"`,
   )
@@ -273,6 +284,67 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/ship.sh', () => {
   it('refuses an option it does not know, so a mistyped --dry-run ships nothing', () => {
     expect(ship(['--dryrun']).status).toBe(2)
     expect(called()).toEqual([])
+  })
+
+  const claim = (sha: string, ...args: string[]) =>
+    spawnSync(
+      'bash',
+      [join(repo, 'scripts/deploy/upload-claim.sh'), args[0] ?? 'claim', sha, ...args.slice(1)],
+      {
+        cwd: repo,
+        encoding: 'utf8',
+        env: host.env,
+      },
+    )
+  const tags = () => git('ls-remote', 'origin', 'refs/tags/testflight/*')
+
+  it('claims the commit while it builds and leaves a record of the upload', () => {
+    const sha = git('rev-parse', 'HEAD')
+    expect(ship().status).toBe(0)
+    expect(readFileSync(claims, 'utf8')).toContain(sha)
+    expect(claim(sha, 'check').stderr).toContain('uploaded build 202612280915')
+    const again = ship()
+    expect(again.status).toBe(0)
+    expect(again.output).toContain('already uploaded')
+    expect(called()).toEqual(['build --check', 'build', 'build --check'])
+  })
+
+  it('still deploys the server, but does not build, when GitHub is building the commit', () => {
+    const sha = change('server/src/main.ts')
+    expect(claim(sha, 'claim', 'GitHub run 7').status).toBe(0)
+    const run = ship()
+    expect(run.status).toBe(1)
+    expect(run.output).toContain('GitHub run 7')
+    expect(called()).toEqual(['build --check', `deploy ${sha}`])
+    expect(tags()).toContain(sha)
+  })
+
+  it('gives the claim up when the build fails', () => {
+    expect(ship([], { STAND_IN_BUILD: 'fail' }).status).toBe(1)
+    expect(tags()).toBe('')
+  })
+
+  it('tells GitHub what is live when it finds the server ready without a deploy', () => {
+    const was = liveNow()
+    change('app/a.ts')
+    expect(ship().status).toBe(0)
+    expect(JSON.parse(readFileSync(join(host.dir, 'deployments.json'), 'utf8'))).toMatchObject([
+      { sha: was, environment: 'server', statuses: [{ state: 'success' }] },
+    ])
+  })
+
+  it('ships when GitHub cannot be told, and says so', () => {
+    const run = ship([], { STAND_IN_GH_DOWN: '1' })
+    expect(run.status).toBe(0)
+    expect(run.output).toContain('could not record')
+  })
+
+  it('dry run: says that the commit is already uploaded', () => {
+    expect(ship().status).toBe(0)
+    const run = ship(['--dry-run'])
+    expect(run.status).toBe(0)
+    expect(run.output).toContain('already uploaded')
+    expect(run.output).not.toContain('would build')
   })
 
   // The stand-ins above fix what lsof, ps and curl print. This asks the real ones.

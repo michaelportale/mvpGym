@@ -2,6 +2,17 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-28: GitHub ships the app only when the server is ready
+
+- Why: `release.yml` could upload an app that the live server refuses, and nothing stopped GitHub and `ship.sh` from uploading the same commit.
+- `deploy-server.sh` records the commit it made live on GitHub (`server-state.sh`). The workflow builds only when that commit can take the app, decided on Linux before a macOS runner starts. GitHub never contacts the server, and the API is unchanged.
+- `ship.sh` and GitHub claim a commit before they build it (`upload-claim.sh`, the tag `testflight/<commit>`), so it is uploaded once. An older commit is refused after a newer one.
+- A merge that changes only tests, Markdown or `build-testflight.sh` no longer builds.
+- The secrets belong in the environment `testflight`, limited to `main`. The job with the key has a read-only token and restores no cache. Docs now name Admin as the lowest key role that should work; App Manager was the earlier guess.
+- Decided: a GitHub record and not a commit in `/health`, because the server may be private and GitHub could then never read it.
+- Tested with stand-ins, and the tag on the real GitHub. No key exists yet, so no build or upload has run there.
+- Next, not approved: `docs/plans/2026-12-28-server-self-update.md`.
+
 ## 2026-12-28: One command ships the server and the app
 
 - Why: a release meant running two scripts by hand in the right order, and an older server refuses the new app's edits.

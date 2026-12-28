@@ -67,17 +67,6 @@ server_state() {
   fi
 }
 
-# Whether what the server runs is the same in both commits. Fails when it differs and when git
-# cannot compare them. Tests are in a release but never run there. deploy-server.sh is not in one,
-# but decides what is and how it starts.
-same_server() { # live, shipping
-  local -a paths
-  git cat-file -e "$1^{commit}" 2>/dev/null || return 2
-  paths=(${(f)"$("$HERE/deploy-server.sh" --paths)"}) || return 2
-  (( ${#paths} )) || return 2
-  git diff --quiet "$1" "$2" -- $paths scripts/deploy/deploy-server.sh ':(exclude,glob)**/*.test.ts'
-}
-
 # 1. Everything that can be refused cheaply, before the server is touched.
 SHA=$(git rev-parse HEAD)
 SHORT=${SHA:0:7}
@@ -93,7 +82,7 @@ WAS=${LIVE:0:7}
 DEPLOY=1
 if [[ -z $LIVE ]]; then
   why="cannot tell which commit is live"
-elif same_server "$LIVE" "$SHA"; then
+elif "$HERE/server-state.sh" same "$LIVE" "$SHA"; then
   DEPLOY=
   why="nothing it runs changed since $WAS"
 elif (( $? == 1 )); then
@@ -111,7 +100,13 @@ if [[ -n $DRY ]]; then
     say "would not deploy the server: $why"
     [[ -n $HEALTHY ]] || stop "without a healthy server the app would not be built"
   fi
-  say "would build $SHORT and upload it to TestFlight"
+  claimed=0
+  "$HERE/upload-claim.sh" check "$SHA" || claimed=$?
+  case $claimed in
+    0) say "would build $SHORT and upload it to TestFlight" ;;
+    3) say "would not build $SHORT: already uploaded" ;;
+    *) say "would not build $SHORT: see the claim above" ;;
+  esac
   say "dry run: nothing was changed"
   exit 0
 fi
@@ -139,10 +134,36 @@ say "$(server_state)"
 [[ $(git rev-parse HEAD) == "$SHA" ]] ||
   stop "the commit checked out changed during the deploy, so the app was not built. Check out $SHORT and run this again."
 
-# 4. Build and upload. The script's own last line names the build.
+# deploy-server.sh records its own deploys on GitHub. Without one, GitHub may not know what is live.
+if [[ -z $DEPLOY && $("$HERE/server-state.sh" live 2>/dev/null || true) != "$LIVE" ]]; then
+  "$HERE/server-state.sh" record "$LIVE" ||
+    say "could not record on GitHub that $WAS is live, so GitHub will not build the next app change"
+fi
+
+# 4. Build and upload, unless GitHub (release.yml) has this commit or is building it.
+CLAIM= LOG=
+clean_up() {
+  [[ -z $LOG ]] || rm -f -- "$LOG"
+  [[ -z $CLAIM ]] || "$HERE/upload-claim.sh" release "$SHA" "$CLAIM" ||
+    say "could not free $SHORT for another build: git push origin :refs/tags/testflight/$SHA"
+  CLAIM= LOG=
+}
+trap clean_up EXIT
+trap 'clean_up; exit 130' INT # as in build-testflight.sh: zsh skips the EXIT trap here
+trap 'clean_up; exit 143' TERM HUP
+claimed=0
+CLAIM=$("$HERE/upload-claim.sh" claim "$SHA" ship.sh) || claimed=$?
+if (( claimed == 3 )); then
+  say "server: $SERVER"
+  say "app: not built, $SHORT is already uploaded"
+  exit 0
+elif (( claimed )); then
+  say "server: $SERVER"
+  stop "the app was not built: see the claim above."
+fi
 LOG=$(mktemp)
-trap 'rm -f -- "$LOG"' EXIT
 FAILED=
+# The script's own last line names the build.
 "$HERE/build-testflight.sh" | tee "$LOG" || FAILED=1
 BUILD=$(sed -n 's/^testflight: uploaded build \([0-9]*\);.*/\1/p' "$LOG")
 say "server: $SERVER"
@@ -150,4 +171,7 @@ if [[ -n $FAILED ]]; then
   say "app: no confirmed upload"
   stop "the build or upload failed. See above. If it says "upload not confirmed", look for the build in App Store Connect first. Then fix it and run this again; the server is not deployed twice."
 fi
+"$HERE/upload-claim.sh" uploaded "$SHA" "$CLAIM" "uploaded build ${BUILD:-unknown} by ship.sh" ||
+  say "could not record the upload; $SHORT stays claimed, so it is not uploaded again"
+CLAIM=
 say "app: uploaded build ${BUILD:-(number not found, see above)} to TestFlight"

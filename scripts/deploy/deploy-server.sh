@@ -53,7 +53,11 @@ else
   ssh "$DEPLOY_HOST" "mv ~/'$G'/releases/$SHA.partial ~/'$G'/releases/$SHA"
 fi
 
-# 3. On the host: back up, switch, restart, check; roll back when the check fails.
+# 3. On the host: back up, switch, restart, check; roll back when the check fails. GitHub is told
+# which commit is live, so that release.yml never builds an app this server cannot take: nothing
+# while this runs or if it fails, and the new commit once it is healthy.
+"$ROOT/scripts/deploy/server-state.sh" forget ||
+  say "could not record on GitHub that a deploy is starting; continuing"
 ssh "$DEPLOY_HOST" SHA="$SHA" HEALTH_PATH="$HEALTH_PATH" KEEP="$KEEP_RELEASES" zsh -s <<'REMOTE'
 set -eu
 G="$HOME/Library/Application Support/gym-next"
@@ -133,4 +137,6 @@ for old in ${(f)"$(ls -1t | grep -v -e '\.partial$' -e "^$running\$" | tail -n +
   [[ -n $old && -d $old ]] && rm -rf -- "$G/releases/$old" && say "pruned release $old"
 done
 REMOTE
+"$ROOT/scripts/deploy/server-state.sh" record "$SHA" ||
+  say "could not record on GitHub that $SHA is live, so GitHub will not build the app for it. Once gh works: scripts/deploy/server-state.sh record $SHA"
 say "done"

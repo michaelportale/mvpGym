@@ -261,6 +261,16 @@ it to TestFlight. If the server is not healthy it stops before the build. If onl
 run it again: the server is not deployed twice. How it decides is in
 [ARCHITECTURE.md](ARCHITECTURE.md) (Shipping).
 
+Once the release secrets are set, GitHub does the app half: a merge to `main` that changes the app is
+built and uploaded there. If the merge also changed what the server runs, the `release` run stops
+with "The server is not ready". Then either run `ship.sh` as above, which does everything, or:
+
+1. `git switch main && git pull && ./scripts/deploy/deploy-server.sh`
+2. Open the failed `release` run on GitHub and choose **Re-run all jobs**.
+
+The two never upload the same commit twice. Setup, cost and how to upload a commit again are in
+[ARCHITECTURE.md](ARCHITECTURE.md) (Release automation).
+
 ## Restore drill
 
 Once a month, and after rotating the backup key, prove that the encrypted iCloud backups can

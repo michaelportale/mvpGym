@@ -1031,7 +1031,8 @@ and deploys when they differ or when it cannot tell. No API route reports the co
 over SSH from the command line of the process on the server's port, which names the release folder,
 and not from the launchd plist, which a deploy cut short leaves naming a release that never
 started. Unless the server then answers `/openapi.json` on the host, and after a deploy runs that
-commit, nothing is built. A dry run stops before the deploy; it does ask origin, the host and
+commit, nothing is built. It then claims the commit as GitHub does (Release automation, below): one
+that is already uploaded is not built again. A dry run stops before the deploy; it does ask origin, the host and
 Apple. `scripts/deploy/ship.test.ts` runs it with stand-ins for both scripts and the host.
 
 The scripts: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
@@ -1053,36 +1054,78 @@ Store Connect API key instead of the Xcode account. There is no public deploymen
 Actions runs typecheck, lint and tests on PRs.
 
 Release automation: `.github/workflows/release.yml` runs `build-testflight.sh` on a `macos-26`
-runner (Xcode pinned with `DEVELOPER_DIR`, now 26.6) for every push to `main` that touches
-`app/`, `core/`, either lockfile or `build-testflight.sh`, and on manual dispatch from `main`
-only; one release runs at a time and none is cancelled mid-upload. Root and `app/` dependencies are
-installed before the key exists, with no secrets in the environment, and the build runs with
-`SKIP_NPM_CI=1` so no install script runs beside the key (Expo prebuild, CocoaPods and Metro still
-run package code during the build). The key is written to a 0600 temp file
-and deleted when the job ends. A small `ubuntu-latest` gate job checks the five secrets first;
-until all exist it names the missing ones in a notice and the macOS job does not start. macOS minutes count 10x against a private repository's Actions quota, so each
-release costs roughly ten times its wall-clock minutes. `.github/workflows/testflight-expiry.yml`
-runs weekly: if no release run uploaded a build in the last 75 days (TestFlight builds expire
-after 90), it opens one "TestFlight build expires soon" issue. Local uploads are not seen by it,
-so after a local upload the issue may still open; close it by hand.
-Owner setup, once:
+runner (Xcode pinned with `DEVELOPER_DIR`, now 26.6) for every push to `main` that touches what the
+app is built from: `app/`, `core/` (tests and Markdown left out) or either lockfile. It can also be
+started by hand from `main`. One release runs at a time and none is cancelled mid-upload. Linux jobs
+decide before a macOS runner starts:
 
-1. App Store Connect → Users and Access → Integrations → Team Keys: generate a key with the App
-   Manager role; download the `.p8` (only once) and note its key ID and the issuer ID. The runner
-   has no signing certificate, so the upload signs with a cloud-managed distribution certificate,
-   which Apple documents for Admin (or Account Holder) access. If the first manual run fails at
-   export signing, revoke the key and recreate it as Admin. Trade-off: an Admin key can also
-   manage users and every app, and it sits on disk while third-party build code runs (Expo
-   config plugins, CocoaPods, Metro, Xcode build phases), so a compromised dependency could take
-   more with it. Record which role worked here.
-2. Add the secrets: `gh secret set ASC_KEY_ID`, `gh secret set ASC_ISSUER_ID`,
-   `gh secret set ASC_KEY_P8 < AuthKey_<id>.p8`, `gh secret set APPLE_TEAM` and
-   `gh secret set SERVER_URL`. Without `--body`, `gh secret set` prompts for the value, which
-   keeps it out of shell history. Then delete the local `.p8` or keep it in a password manager.
-3. Before relying on pushes (and before the next `app/` merge), run one manual dispatch
-   (Actions → release → Run workflow, or `gh workflow run release.yml --ref main`) and confirm
-   the build reaches TestFlight. Until then the automation is unproven. Watch its duration and
-   raise `timeout-minutes` (60) if it runs past about 40 minutes.
+1. `gate` names any of the five secrets that is missing and ends the run with a notice. It then asks
+   `scripts/deploy/server-state.sh ready` whether the live server can take this commit's app: it can
+   when the live commit includes this one, or when nothing the server runs differs between them (the
+   rule `ship.sh` uses). Otherwise the run fails with what to do. Update the server, then choose
+   **Re-run all jobs** on that run, or run `ship.sh`, which deploys and uploads itself.
+2. `claim` creates the tag `testflight/<commit>` with `scripts/deploy/upload-claim.sh`. Only one
+   claim can exist, and `ship.sh` makes the same one, so a commit is not uploaded by both. A commit
+   older than one already claimed is refused, as it would reach testers as the newest build. After
+   the upload the tag stays and names the build. A failed build deletes it (`record` job).
+   `build-testflight.sh` run alone neither checks nor makes a claim. To upload a commit again on
+   purpose, or free a claim left by a Mac that was switched off:
+   `git push origin :refs/tags/testflight/<commit>`.
+
+How GitHub knows what is live: it never contacts the server, which may be private to the tailnet.
+`deploy-server.sh` records the commit as a GitHub deployment in the environment `server`, with the
+Mac's `gh` sign-in, after its health check. It withdraws the previous record before it switches, so
+a failed, rolled back or interrupted deploy leaves GitHub with no live commit and no app is built.
+`ship.sh` records the live commit when it finds it healthy without a deploy. The record is public:
+anyone can see which commit is live and since when, so also that a fix is not deployed yet. It does
+not hold the server's address. It is a record, not a live check: a server that has stopped, or was
+moved to another release by hand on the host, is not noticed until the next deploy or `ship.sh`.
+
+Cost: standard GitHub runners, `macos-26` included, are free while this repository is public. If it
+becomes private, macOS minutes are billed ($0.062 each in December 2026, after the plan's included
+amount), and on the Free plan environments, and so these secrets, stop working.
+
+`.github/workflows/testflight-expiry.yml` runs weekly: if no release run uploaded a build in the last
+75 days (TestFlight builds expire after 90), it opens one "TestFlight build expires soon" issue.
+Uploads from the Mac are not seen by it, so after one the issue may still open; close it by hand.
+
+Who can reach the App Store Connect key:
+
+- The workflow starts only from a push to `main` or by hand, both of which need write access, held
+  by the owner alone. A pull request from a fork gets no secrets and a read-only token, starts only
+  after the owner approves it, and never runs `release.yml`. Merging one does run its code here.
+- The secrets live in the environment `testflight`, which only `main` may use. As plain repository
+  secrets, any pushed branch could read them with a workflow of its own.
+- Only the `testflight` job sees their values. Its token can only read the repository; the jobs that
+  can write tags have no secrets. Actions are pinned by commit and no cache is restored.
+- What remains: Expo prebuild, CocoaPods, Metro and Xcode build phases run package code beside the
+  key, and an npm install script could leave a process waiting for it. The lockfiles pin the npm
+  packages. A malicious dependency merged to `main` could take the key, so read dependency updates.
+
+Owner setup, once, in this order:
+
+1. Create the environment and limit it to `main`: repository Settings → Environments → `testflight`
+   (New environment if it is not listed) → Deployment branches and tags → Selected branches and tags
+   → add `main`.
+2. App Store Connect → Users and Access → Integrations → Team Keys: generate a key. Only the Account
+   Holder or an Admin can; the first time the Account Holder must request access there. Download the
+   `.p8` (only once) and note the key ID and the issuer ID. Role: **Admin** is the lowest that should
+   work with this workflow, and that is unproven until a run succeeds. Uploading needs only
+   Developer, but the runner has no signing certificate, so the export signs with a cloud-managed
+   one. Apple gives that to Admin, and to other people by a permission that a team key reportedly
+   cannot have; App Manager keys are reported to fail with "Cloud signing permission error". An Admin
+   key can also manage users and every app. To use a lesser key, sign with a stored certificate
+   instead (below).
+3. Add the secrets to that environment: `gh secret set ASC_KEY_P8 --env testflight < AuthKey_<id>.p8`,
+   and `gh secret set <name> --env testflight` for `ASC_KEY_ID`, `ASC_ISSUER_ID`, `APPLE_TEAM` and
+   `SERVER_URL`. Without `--body` it prompts for the value, which keeps it out of shell history. Then
+   delete the local `.p8` or keep it in a password manager.
+4. Run `scripts/deploy/deploy-server.sh` once from an up-to-date `main`, which makes the first record
+   of what is live.
+5. Start one run by hand (Actions → release → Run workflow, or
+   `gh workflow run release.yml --ref main`) and confirm the build reaches TestFlight. Until then the
+   automation is unproven. Watch its duration and raise `timeout-minutes` (60) if it runs past about
+   40 minutes.
 
 Risk: each fresh runner has no development certificate, so the archive step may create a new
 Apple Development certificate per run, and a team has a small cap on them; after a few releases

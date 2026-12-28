@@ -1,21 +1,27 @@
 name: release
 
 # Builds the iPhone app and uploads it to TestFlight with scripts/deploy/build-testflight.sh.
-# Until all five secrets are set, a small Linux job ends the run with a notice; no macOS runner
-# starts and nothing is uploaded.
+# Linux jobs decide first, so no macOS runner starts until the five secrets are set, the live server
+# can take this commit's app, and nobody else has uploaded the commit or is building it.
+#
+# Never add a pull_request, pull_request_target or workflow_run trigger here: the App Store Connect
+# key must only ever meet code that is on main. The secrets belong in the "testflight" environment,
+# which only main may use, and not in the repository's own secrets, which any branch can read.
 on:
   push:
     branches: [main]
+    # What the app is built from. The root lockfile holds core's own dependencies.
     paths:
       - "app/**"
       - "core/**"
       - "package-lock.json"
-      - "app/package-lock.json"
-      - "scripts/deploy/build-testflight.sh"
+      - "!**/*.test.ts"
+      - "!**/*.test.tsx"
+      - "!**/*.md"
+      - "!app/vitest.config.ts"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 # One release at a time; never cancel one mid-upload (a newer push waits its turn).
 concurrency:
@@ -28,36 +34,104 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
+    environment:
+      name: testflight
+      deployment: false
     outputs:
       ready: ${{ steps.secrets.outputs.ready }}
     steps:
       - name: Check release secrets
         id: secrets
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
-          SERVER_URL: ${{ secrets.SERVER_URL }}
+          HAS_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID != '' }}
+          HAS_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID != '' }}
+          HAS_ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 != '' }}
+          HAS_APPLE_TEAM: ${{ secrets.APPLE_TEAM != '' }}
+          HAS_SERVER_URL: ${{ secrets.SERVER_URL != '' }}
         run: |
           missing=()
           for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM SERVER_URL; do
-            [[ -n ${!name} ]] || missing+=("$name")
+            has=HAS_$name
+            [[ ${!has} == true ]] || missing+=("$name")
           done
           if (( ${#missing[@]} )); then
             echo "::notice title=TestFlight release skipped::missing secrets: ${missing[*]}" \
-              "(see docs/ARCHITECTURE.md, Operations)"
+              "(see docs/ARCHITECTURE.md, Release automation)"
             echo "ready=false" >>"$GITHUB_OUTPUT"
           else
             echo "ready=true" >>"$GITHUB_OUTPUT"
           fi
 
-  testflight:
+      # The whole history, to compare this commit with the live one.
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # deploy-server.sh, which lists what the server runs, is a zsh script.
+      - if: steps.secrets.outputs.ready == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh
+
+      - name: Check that the live server can take this app
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # No pipe here: GitHub's default shell has no pipefail, so one would hide the answer.
+          code=0
+          scripts/deploy/server-state.sh ready "$GITHUB_SHA" >"$RUNNER_TEMP/server" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/server"
+          if (( code )); then
+            echo "::error title=The server is not ready, so nothing was built::$(tail -2 "$RUNNER_TEMP/server" | tr '\n' ' ')." \
+              "Then open this run and choose Re-run all jobs. scripts/deploy/ship.sh does both at once."
+            exit 1
+          fi
+
+  claim:
     needs: gate
     if: needs.gate.outputs.ready == 'true'
-    # macOS minutes count 10x against a private repo's quota.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Writes the testflight/<commit> tag; has no secrets.
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.claim.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Claim this commit
+        id: claim
+        env:
+          WHO: "GitHub: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          code=0
+          id=$(scripts/deploy/upload-claim.sh claim "$GITHUB_SHA" "$WHO" 2>"$RUNNER_TEMP/claim") || code=$?
+          cat "$RUNNER_TEMP/claim"
+          case $code in
+            0) echo "id=$id" >>"$GITHUB_OUTPUT" ;;
+            3) echo "::notice title=Already uploaded::$(tr '\n' ' ' <"$RUNNER_TEMP/claim")" ;;
+            *) echo "::error title=Not built::$(tr '\n' ' ' <"$RUNNER_TEMP/claim")"; exit 1 ;;
+          esac
+
+  testflight:
+    needs: claim
+    if: needs.claim.outputs.id != ''
+    # A standard macOS runner: free while this repository is public, billed per minute if private.
     runs-on: macos-26
     timeout-minutes: 60
+    permissions:
+      contents: read
+    environment:
+      name: testflight
+      deployment: false
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     env:
       # Pinned so an image update cannot change the Xcode a release builds with; bump on purpose.
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -66,16 +140,25 @@ jobs:
         with:
           persist-credentials: false
 
+      # "Re-run failed jobs" starts here with a claim that the failed attempt gave up.
+      - name: Check that this run still holds the commit
+        env:
+          CLAIM: ${{ needs.claim.outputs.id }}
+        run: |
+          scripts/deploy/upload-claim.sh holds "$GITHUB_SHA" "$CLAIM" || {
+            echo "::error title=Not built::This run no longer holds the commit. Choose Re-run all jobs, not only the failed ones."
+            exit 1
+          }
+
+      # No cache: nothing another workflow saved is used beside the key.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            app/package-lock.json
+          package-manager-cache: false
 
-      # Both installs run before the key exists and with no secrets in their env, so install
-      # scripts never see it. Metro resolves core's dependencies from the root node_modules.
+      # Both installs run before the key exists and with no secrets in their env. That keeps the key
+      # from an install script, but not from one that stays running: see docs/ARCHITECTURE.md.
+      # Metro resolves core's dependencies from the root node_modules.
       - run: npm ci --no-audit --no-fund
       - run: npm ci --no-audit --no-fund
         working-directory: app
@@ -90,6 +173,7 @@ jobs:
 
       # testflight-expiry.yml finds uploads by this exact step name; rename both together.
       - name: Build and upload to TestFlight
+        id: upload
         env:
           ASC_KEY_PATH: ${{ runner.temp }}/asc-key.p8
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -102,3 +186,28 @@ jobs:
       - name: Delete the App Store Connect key
         if: always()
         run: rm -f "$RUNNER_TEMP/asc-key.p8"
+
+  record:
+    # Also after a failed, cancelled or timed-out build, so the commit can be built again.
+    needs: [claim, testflight]
+    if: always() && needs.claim.outputs.id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Record the upload, or free the commit
+        env:
+          CLAIM: ${{ needs.claim.outputs.id }}
+          UPLOADED: ${{ needs.testflight.outputs.uploaded }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ $UPLOADED == success ]]; then
+            scripts/deploy/upload-claim.sh uploaded "$GITHUB_SHA" "$CLAIM" "uploaded by GitHub: $RUN_URL"
+          elif scripts/deploy/upload-claim.sh holds "$GITHUB_SHA" "$CLAIM"; then
+            scripts/deploy/upload-claim.sh release "$GITHUB_SHA" "$CLAIM"
+            echo "::warning title=No confirmed upload::If the log says \"upload not confirmed\", look for the build in App Store Connect first. Then choose Re-run all jobs."
+          fi
