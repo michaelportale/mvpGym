@@ -68,13 +68,14 @@ server_state() {
 }
 
 # Whether what the server runs is the same in both commits. Fails when it differs and when git
-# cannot compare them. Tests are in a release but never run there.
+# cannot compare them. Tests are in a release but never run there. deploy-server.sh is not in one,
+# but decides what is and how it starts.
 same_server() { # live, shipping
   local -a paths
   git cat-file -e "$1^{commit}" 2>/dev/null || return 2
   paths=(${(f)"$("$HERE/deploy-server.sh" --paths)"}) || return 2
   (( ${#paths} )) || return 2
-  git diff --quiet "$1" "$2" -- $paths ':(exclude,glob)**/*.test.ts'
+  git diff --quiet "$1" "$2" -- $paths scripts/deploy/deploy-server.sh ':(exclude,glob)**/*.test.ts'
 }
 
 # 1. Everything that can be refused cheaply, before the server is touched.
@@ -146,7 +147,7 @@ FAILED=
 BUILD=$(sed -n 's/^testflight: uploaded build \([0-9]*\);.*/\1/p' "$LOG")
 say "server: $SERVER"
 if [[ -n $FAILED ]]; then
-  say "app: NOT uploaded"
-  stop "the build or upload failed. See above. Run this again when it is fixed; the server is not deployed twice."
+  say "app: no confirmed upload"
+  stop "the build or upload failed. See above. If it says "upload not confirmed", look for the build in App Store Connect first. Then fix it and run this again; the server is not deployed twice."
 fi
 say "app: uploaded build ${BUILD:-(number not found, see above)} to TestFlight"

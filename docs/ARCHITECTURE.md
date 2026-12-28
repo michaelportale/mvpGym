@@ -1026,7 +1026,7 @@ edits. It runs the two scripts below, which also work alone. Neither of them che
 (one deploys a ref, the other builds what is checked out), so it ships only when the commit checked
 out is `origin/main`. First it runs `build-testflight.sh --check` (settings, clean tree, Xcode
 sign-in), so a build that would be refused stops before the deploy. It then compares the live
-commit with that one over the paths a release holds (`deploy-server.sh --paths`), tests left out,
+commit with that one over the paths a release holds (`deploy-server.sh --paths`), tests left out and `deploy-server.sh` itself added,
 and deploys when they differ or when it cannot tell. No API route reports the commit: it is read
 over SSH from the command line of the process on the server's port, which names the release folder,
 and not from the launchd plist, which a deploy cut short leaves naming a release that never

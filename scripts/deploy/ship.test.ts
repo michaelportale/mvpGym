@@ -3,6 +3,7 @@
 // holds comes from the real deploy-server.sh. Nothing here can reach a real host or Apple.
 import { spawn, spawnSync } from 'node:child_process'
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -152,6 +153,13 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/ship.sh', () => {
     expect(called()).toEqual(['build --check', 'build'])
   })
 
+  it('deploys when only the way a release is made changed', () => {
+    appendFileSync(join(repo, 'scripts/deploy/deploy-server.sh'), '# changed\n')
+    const sha = change('docs/a.md')
+    expect(ship().status).toBe(0)
+    expect(called()).toEqual(['build --check', `deploy ${sha}`, 'build'])
+  })
+
   it('builds without a deploy when nothing changed, as after a failed build', () => {
     expect(ship().status).toBe(0)
     expect(called()).toEqual(['build --check', 'build'])
@@ -211,7 +219,7 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/ship.sh', () => {
     const run = ship([], { STAND_IN_BUILD: 'fail' })
     expect(run.status).toBe(1)
     expect(run.output).toContain(`server: deployed ${sha.slice(0, 7)}`)
-    expect(run.output).toContain('app: NOT uploaded')
+    expect(run.output).toContain('app: no confirmed upload')
     expect(ship().status).toBe(0)
     expect(called()).toEqual(['build --check', `deploy ${sha}`, 'build', 'build --check', 'build'])
   })
