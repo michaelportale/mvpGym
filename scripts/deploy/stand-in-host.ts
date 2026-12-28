@@ -131,3 +131,47 @@ ${wd}
     remove: () => rmSync(dir, { recursive: true, force: true }),
   }
 }
+
+/**
+ * A stand-in for `gh api` on this repository's deployments, kept in `<dir>/deployments.json`, newest
+ * first. Answers go through the real jq, as gh's own --jq would. STAND_IN_GH_DOWN makes it fail.
+ */
+export function writeFakeGh(dir: string): void {
+  writeFileSync(
+    join(dir, 'bin/fake-gh.cjs'),
+    `
+const fs = require('node:fs')
+const { spawnSync } = require('node:child_process')
+const file = ${JSON.stringify(join(dir, 'deployments.json'))}
+if (process.env.STAND_IN_GH_DOWN) { console.error('gh: could not connect'); process.exit(1) }
+const args = process.argv.slice(2)
+const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []
+const path = args.find((a) => a.startsWith('repos/'))
+const post = args.includes('POST')
+const body = post ? JSON.parse(fs.readFileSync(0, 'utf8')) : null
+const [, id] = /deployments\\/(\\d+)\\/statuses/.exec(path) ?? []
+let answer
+if (id) {
+  const found = all.find((d) => d.id === Number(id))
+  if (post) found.statuses.unshift({ state: body.state })
+  answer = post ? found.statuses[0] : found.statuses
+} else if (post) {
+  answer = { id: all.length + 1, sha: body.ref, environment: body.environment, statuses: [] }
+  all.unshift(answer)
+} else {
+  if (!path.includes('environment=server')) throw new Error('unexpected ' + path)
+  answer = all.slice(0, 1)
+}
+fs.writeFileSync(file, JSON.stringify(all))
+const jq = args[args.indexOf('--jq') + 1]
+process.stdout.write(args.includes('--jq')
+  ? spawnSync('jq', ['-r', jq], { input: JSON.stringify(answer), encoding: 'utf8' }).stdout
+  : JSON.stringify(answer))
+`,
+  )
+  writeFileSync(
+    join(dir, 'bin/gh'),
+    `#!/bin/sh\nexec '${process.execPath}' '${join(dir, 'bin/fake-gh.cjs')}' "$@"\n`,
+    { mode: 0o755 },
+  )
+}

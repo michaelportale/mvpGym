@@ -16,6 +16,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Only to see whether the release secrets are set.
+    environment:
+      name: testflight
+      deployment: false
     steps:
       - name: Check the newest TestFlight upload
         env:
@@ -53,5 +57,5 @@ jobs:
             echo "no upload since $cutoff; an open \"$TITLE\" issue already exists"
             exit 0
           fi
-          gh issue create --title "$TITLE" --body "No release workflow run has uploaded a TestFlight build since $cutoff (75 days). TestFlight builds expire 90 days after upload. Run the release workflow (Actions → release → Run workflow) or \`scripts/deploy/build-testflight.sh\` locally, then close this issue."
+          gh issue create --title "$TITLE" --body "No release workflow run has uploaded a TestFlight build since $cutoff (75 days). TestFlight builds expire 90 days after upload. If the newest commit on main was uploaded before, free it first: \`git push origin :refs/tags/testflight/<commit>\`. Then run the release workflow (Actions → release → Run workflow) or \`scripts/deploy/build-testflight.sh\` locally, then close this issue."
           echo "opened \"$TITLE\""
