@@ -1,7 +1,7 @@
 // How you train: the mode, the rotation loop and dates set to something else, with the day names
 // every Plan screen uses (the fixed week is week-model.ts). Every rule is core's (schedule.ts); this
-// module reads the plan row and writes updatePlan patches. The plan row arrives with the first sync;
-// until then writes are refused with a reason.
+// module reads the plan row and sends what a rule changed in it. The plan row arrives with the first
+// sync; until then writes are refused with a reason.
 import {
   clearRoutine,
   saveLoop as coreSaveLoop,
@@ -11,6 +11,7 @@ import {
   type Plan,
   type PlanMode,
   type PlanPatch,
+  planChanges,
   planRow,
   type RowReader,
   type SyncEngine,
@@ -46,7 +47,11 @@ export function planOf(view: RowReader): Plan | null {
   return row === undefined ? null : planRow.parse(row)
 }
 
-/** One updatePlan from a patch builder (none for an empty patch); refused until the plan row has synced. */
+/**
+ * The one way the app writes the plan. The rules build whole fields; only what differs from the plan
+ * is sent, as one editPlan, so another device's days stay. No difference sends nothing. Refused until
+ * the plan row has synced.
+ */
 export function writePlan(
   engine: SyncEngine,
   patch: (plan: Plan) => PlanPatch | ScheduleWrite,
@@ -56,7 +61,8 @@ export function writePlan(
   try {
     const result = patch(plan)
     if ('status' in result) return result
-    if (Object.keys(result).length > 0) engine.mutate('updatePlan', { id: plan.id, patch: result })
+    const changes = planChanges(plan, result)
+    if (changes !== null) engine.mutate('editPlan', { id: plan.id, patch: changes })
     return { status: 'saved' }
   } catch (error) {
     return { status: 'failed', error }

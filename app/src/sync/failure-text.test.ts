@@ -80,6 +80,12 @@ describe('failureText', () => {
     }
   })
 
+  it('words a held schedule edit', () => {
+    expect(failureText(held('editPlan', { id: W, patch: {} }, 'unknown_mutation'), view)).toBe(
+      'Schedule change: this server does not know that kind of change (it may need an update).',
+    )
+  })
+
   it('reads own exercise names from the replica', () => {
     const own: RowReader = {
       ...view,

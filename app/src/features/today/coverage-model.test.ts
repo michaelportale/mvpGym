@@ -19,6 +19,18 @@ describe('coverage report and aims (§8)', () => {
     expect(planOf(engine.view())?.aims).toEqual({ chest: { days: 3, sets: 12 } })
   })
 
+  it('saving aims sends only the muscles that changed', () => {
+    const { engine } = withPlan(onDb(), { aims: { lats: { days: 3 }, chest: { days: 2 } } })
+    const opened = aimsDraft(planOf(engine.view()))
+    expect(saveAims(engine, opened)).toEqual({ status: 'saved' })
+    expect(engine.pending()).toEqual([])
+    const draft = reduceAims(opened, { kind: 'days', muscle: 'chest', value: 4 })
+    expect(saveAims(engine, draft)).toEqual({ status: 'saved' })
+    expect(engine.pending().map((m) => [m.name, m.args])).toEqual([
+      ['editPlan', { id: planOf(engine.view())?.id, patch: { aims: { chest: { days: 4 } } } }],
+    ])
+  })
+
   it('aims stay within 0 to 7 days and 0 to 100 sets', () => {
     let draft = aimsDraft(null)
     draft = reduceAims(draft, { kind: 'days', muscle: 'chest', value: 9 })
