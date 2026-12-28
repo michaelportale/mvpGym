@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { defineMutation } from './mutation.ts'
+import { applyPlanEdit } from './plan-edit.ts'
 import {
   bodyFatPercent,
   cardioSessionFields,
@@ -17,6 +18,7 @@ import {
   measurementValues,
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,
+  planEditPatch,
   planRow,
   planVersionRow,
   proposalInput,
@@ -321,6 +323,17 @@ const directMutations = [
     patchOf(planRow.omit({ id: true })),
     planRow,
   ),
+  defineMutation({
+    name: 'editPlan',
+    scope: 'routines:write',
+    args: z.strictObject({ id: rowId, patch: planEditPatch }),
+    /** Merges into the plan as it is now, so edits to different days never overwrite each other. */
+    apply(tx: TrainingTx, { id, patch }) {
+      const plan = planRow.parse(tx.read('plan', id))
+      tx.update('plan', planRow.parse({ ...applyPlanEdit(plan, patch), id }))
+      return { id }
+    },
+  }),
   createMutation('createStation', 'routines:write', 'stations', stationRow),
   updateMutation(
     'updateStation',
@@ -399,6 +412,21 @@ function checkedChange(change: { name: string; args: unknown }) {
   return { apply: definition.apply as DirectApply, args: parsed.data as unknown }
 }
 
+const EDIT_PLAN_FIELDS = ['week', 'overrides', 'dayMarks', 'aims', 'adjustment']
+
+/**
+ * Why a well-formed change may not be proposed, or null. A proposal waits, and `updatePlan`
+ * carries whole fields: approved later, it would undo every plan day changed in between.
+ */
+export function proposalRefusal({ name, args }: { name: string; args: unknown }): string | null {
+  if (name !== 'updatePlan') return null
+  const patch = (args as { patch?: unknown } | null | undefined)?.patch
+  if (typeof patch !== 'object' || patch === null) return null
+  const whole = EDIT_PLAN_FIELDS.filter((field) => Object.hasOwn(patch, field))
+  if (whole.length === 0) return null
+  return `Propose ${whole.join(', ')} with editPlan, naming only what changes: updatePlan replaces whole fields`
+}
+
 /** Step 8b (D35). Proposing stores a pending row and changes nothing else. */
 const proposalMutations = [
   defineMutation({
@@ -406,7 +434,12 @@ const proposalMutations = [
     scope: 'proposals:write',
     args: proposalInput,
     apply(tx: TrainingTx, input) {
-      for (const change of input.changes) checkedChange(change)
+      for (const change of input.changes) {
+        checkedChange(change)
+        // Not in checkedChange: a proposal already waiting can still be approved.
+        const refusal = proposalRefusal(change)
+        if (refusal !== null) throw new InvalidMutationError(refusal)
+      }
       let version = 1
       if (input.supersedes !== null) {
         const old = proposalRow.parse(tx.read('proposals', input.supersedes))

@@ -46,6 +46,7 @@ const THINGS: Readonly<Record<TrainingMutationName, string>> = {
   deleteSet: 'Set deletion',
   updateSettings: 'Settings change',
   updatePlan: 'Schedule change',
+  editPlan: 'Schedule change',
   createStation: 'New station',
   updateStation: 'Station edit',
   deleteStation: 'Station deletion',

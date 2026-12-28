@@ -967,6 +967,39 @@ describe('F10 agent review and revert', () => {
     expect(audit).toContainEqual({ mutationId: edit, name: 'updateRoutineItem' })
   })
 
+  it('reverting an agent’s plan edit restores the plan, and is refused once the person edited it', async () => {
+    const routineId = newId()
+    const days = (id: string | null) => ({ id: aliceId, patch: { week: { tue: id } } })
+    expect((await mutate(alice, 'editPlan', days(routineId))).status).toBe(200)
+    const before = bodyOf('plan', aliceId)
+    const reader = await mintToken(alice, ['training:read'])
+    expect(await mutate(reader.token, 'editPlan', days(null))).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'routines:write' },
+    })
+    const coach = await mintToken(alice, ['routines:write'])
+    const revert = (id: string) => call('POST', `/v1/agent-mutations/${id}/revert`, alice)
+    const edit = newId()
+    const patch = { week: { fri: routineId }, overrides: { '2026-12-03': 'rest' } }
+    await mutate(coach.token, 'editPlan', { id: aliceId, patch }, edit)
+    expect(bodyOf('plan', aliceId)).toMatchObject({
+      week: { tue: routineId, fri: routineId },
+      overrides: { '2026-12-03': 'rest' },
+    })
+    expect((await revert(edit)).status).toBe(200)
+    expect(bodyOf('plan', aliceId)).toEqual(before)
+
+    const later = newId()
+    await mutate(coach.token, 'editPlan', { id: aliceId, patch }, later)
+    await mutate(alice, 'editPlan', days(null))
+    expect(await revert(later)).toEqual({
+      status: 409,
+      body: { error: 'revert_conflict', table: 'plan', rowId: aliceId },
+    })
+    for (const token of [reader, coach])
+      expect((await call('DELETE', `/v1/tokens/${token.id}`, alice)).status).toBe(204)
+  })
+
   it('revert of a routine item later edited by the person is refused with a reason', async () => {
     const routineId = newId()
     const itemId = newId()

@@ -30,7 +30,7 @@ export const OVERRIDE_WINDOW_DAYS = 14
 export const OVERRIDE_HISTORY_DAYS = 28
 
 /** The plan row holds at most this many overrides. */
-const MAX_OVERRIDES = 60
+export const MAX_OVERRIDES = 60
 
 /** Indexed by `Date#getUTCDay()`: 0 is Sunday. */
 const WEEKDAYS: readonly Weekday[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
@@ -366,9 +366,21 @@ export function pruneOverrides(overrides: Plan['overrides'], today: string): Pla
 }
 
 /**
- * The patch for dates edited by hand. They leave the adjustment's restore list, so its undo leaves
- * them alone; with no date left there is nothing to undo.
+ * The adjustment after its dates were edited by hand. They leave its restore list, so its undo
+ * leaves them alone; with no date left there is nothing to undo.
  */
+export function withoutEditedDates(
+  adjustment: Plan['adjustment'],
+  dates: readonly string[],
+): Plan['adjustment'] {
+  if (adjustment === null) return null
+  const all = Object.entries(adjustment.replacedOverrides)
+  const kept = all.filter(([day]) => !dates.includes(day))
+  if (kept.length === all.length) return adjustment
+  return kept.length === 0 ? null : { ...adjustment, replacedOverrides: Object.fromEntries(kept) }
+}
+
+/** The patch for dates edited by hand. */
 function editedDates(
   plan: Plan,
   overrides: Plan['overrides'],
@@ -376,13 +388,8 @@ function editedDates(
   today: string,
 ): PlanPatch {
   const patch: PlanPatch = { overrides: pruneOverrides(overrides, today) }
-  const { adjustment } = plan
-  if (adjustment === null) return patch
-  const all = Object.entries(adjustment.replacedOverrides)
-  const kept = all.filter(([day]) => !dates.includes(day))
-  if (kept.length === all.length) return patch
-  patch.adjustment =
-    kept.length === 0 ? null : { ...adjustment, replacedOverrides: Object.fromEntries(kept) }
+  const adjustment = withoutEditedDates(plan.adjustment, dates)
+  if (adjustment !== plan.adjustment) patch.adjustment = adjustment
   return patch
 }
 

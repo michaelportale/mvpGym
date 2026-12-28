@@ -4,6 +4,7 @@ import {
   createMemoryStore,
   createTrainingTx,
   InvalidMutationError,
+  planRow,
   proposalRow,
   trainingMutations,
 } from './index.ts'
@@ -12,7 +13,7 @@ const id = (n: number) => `018f693a-db81-7f20-b82c-${String(n).padStart(12, '0')
 const NOW = '2026-12-09T10:00:00.000Z'
 
 function world() {
-  const store = createMemoryStore()
+  const store = createMemoryStore({ plan: planRow.parse({ id: id(90) }) })
   // As the replica and the server run a mutation: a throw undoes everything it wrote.
   const run = (name: string, args: unknown) => {
     const definition = trainingMutations.find((d) => d.name === name)
@@ -114,6 +115,54 @@ describe('coach proposals (step 8b)', () => {
     ).toThrow(/heart-rate/)
     expect(bad([])).toThrow()
     expect(w.proposals()).toEqual([])
+  })
+
+  it.each([
+    ['week', { week: { ...planRow.parse({ id: id(90) }).week, fri: id(1) } }],
+    ['overrides', { overrides: { '2026-12-11': id(1) } }],
+    ['dayMarks', { dayMarks: { '2026-12-08': 'missed' } }],
+    ['aims', { aims: { chest: { days: 2 } } }],
+    ['adjustment', { adjustment: null }],
+  ])('refuses to propose updatePlan with %s and names editPlan', (_field, patch) => {
+    const w = world()
+    const change = { name: 'updatePlan', args: { id: id(90), patch: { mode: 'week', ...patch } } }
+    const propose = () => w.run('proposeChange', proposal(10, [rename, change]))
+    expect(propose).toThrow(InvalidMutationError)
+    expect(propose).toThrow(/editPlan/)
+    expect(w.proposals()).toEqual([])
+  })
+
+  it('still takes the mode and the rotation through updatePlan, and any plan day through editPlan', () => {
+    const w = world()
+    const loop = { routineIds: [id(1)], passStartedAt: null }
+    w.run(
+      'proposeChange',
+      proposal(10, [
+        { name: 'updatePlan', args: { id: id(90), patch: { mode: 'rotation', loop } } },
+        { name: 'editPlan', args: { id: id(90), patch: { overrides: { '2026-12-11': 'rest' } } } },
+      ]),
+    )
+    w.run('decideProposal', { id: id(10), decision: 'approve' })
+    expect(w.store.list('plan')[0]).toMatchObject({
+      mode: 'rotation',
+      loop,
+      overrides: { '2026-12-11': 'rest' },
+    })
+  })
+
+  it('an updatePlan proposal already waiting can still be approved', () => {
+    const w = world()
+    const week = { ...planRow.parse({ id: id(90) }).week, fri: id(1) }
+    // Stored by a server from before editPlan, so not through proposeChange.
+    w.store.write(
+      'proposals',
+      proposalRow.parse({
+        ...proposal(10, [{ name: 'updatePlan', args: { id: id(90), patch: { week } } }]),
+        createdAt: NOW,
+      }),
+    )
+    w.run('decideProposal', { id: id(10), decision: 'approve' })
+    expect(w.store.list('plan')[0]).toMatchObject({ week })
   })
 
   it('a newer version replaces a pending proposal, which can no longer be approved', () => {

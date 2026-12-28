@@ -425,6 +425,7 @@ it('no route or mutation lets a second user read or write the first one’s data
     ['deleteSet', { id: row.set }],
     ['updateSettings', { id: aliceId, patch: { displayName: 'Hijacked' } }],
     ['updatePlan', { id: aliceId, patch: { mode: 'week' } }],
+    ['editPlan', { id: aliceId, patch: { week: { mon: null } } }],
     ['updateStation', { id: row.station, patch: named }],
     ['deleteStation', { id: row.station }],
     ['updateGym', { id: row.gym, patch }],

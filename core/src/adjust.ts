@@ -249,7 +249,8 @@ export function undoAdjustment(plan: Plan, today: string): PlanEdit<'nothing_to_
   return { ok: true, patch: { overrides, adjustment: null } }
 }
 
-const MAX_DAY_MARKS = 400
+/** The plan row holds at most this many day marks. */
+export const MAX_DAY_MARKS = 400
 
 /** Marks a past day missed, rest or trained but not logged; null clears it. Only the user marks. */
 export function markDay(
