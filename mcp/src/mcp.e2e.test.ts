@@ -220,6 +220,17 @@ describe('write tools', () => {
     expect(String(payload(blank).issues)).toContain('reason')
   })
 
+  it('the plan tools say which one changes only the days it names', async () => {
+    const { client, tokenId } = await connect(['training:read', 'routines:write'])
+    const { tools } = await client.listTools()
+    const description = (name: string) => tools.find((t) => t.name === name)?.description
+    expect(description('editPlan')).toContain('changes only the days it names')
+    expect(description('editPlan')).toContain('null clears')
+    expect(description('updatePlan')).toContain('replaces whole fields')
+    expect(description('updatePlan')).toContain('Prefer editPlan')
+    expect((await call('DELETE', `/v1/tokens/${tokenId}`, owner)).status).toBe(204)
+  })
+
   it('updateSettings states and enforces the scopes its owned fields need', async () => {
     const { client } = await connect(['settings:write'])
     const { tools } = await client.listTools()
@@ -695,6 +706,28 @@ describe('read tools', () => {
       },
     })
     expect(bad.isError).toBe(true)
+    // The server answers only invalid_input, so the tool says what to send instead.
+    const wholeWeek = await agent.client.callTool({
+      name: 'proposeChange',
+      arguments: {
+        id: newId(),
+        title: 'Pull on Friday',
+        why: 'x',
+        citation: 'x',
+        changes: [
+          {
+            name: 'updatePlan',
+            args: { id: ownerId, patch: { overrides: { '2026-12-04': routineId } } },
+          },
+        ],
+      },
+    })
+    expect(wholeWeek.isError).toBe(true)
+    expect(payload(wholeWeek)).toMatchObject({
+      error: 'invalid_input',
+      message: expect.stringContaining('editPlan'),
+    })
+    expect(tools.find((t) => t.name === 'proposeChange')?.description).toContain('editPlan')
 
     const listed = payload(await agent.client.callTool({ name: 'list_proposals', arguments: {} }))
     expect(listed.proposals).toMatchObject([

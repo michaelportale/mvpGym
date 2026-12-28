@@ -17,6 +17,7 @@ import {
   type FetchLike,
   FIELD_SCOPES,
   mutationReason,
+  proposalRefusal,
   type RowReader,
   trainingMutations,
   uuidv7,
@@ -260,6 +261,16 @@ function fieldScopeNote(name: string): string {
     : `${fields.map(([field, scope]) => `Changing ${field} also needs ${withReadScope(scope).join(' + ')}`).join('; ')}. `
 }
 
+/** What a mutation's name does not say. */
+const MUTATION_NOTES: Readonly<Record<string, string>> = {
+  updatePlan:
+    'It replaces whole fields: a week or overrides sent here drops every day it leaves out. ' +
+    'Prefer editPlan. ',
+  editPlan:
+    'It changes only the days it names: weekdays in week, dates in overrides and dayMarks, ' +
+    'muscles in aims; null clears one. mode, loop and adjustment are replaced whole. ',
+}
+
 function describeMutation(mutation: Mutation): string {
   const scopes = requiredScopes(mutation).join(' + ')
   if (mutation.name === 'proposeChange')
@@ -267,7 +278,8 @@ function describeMutation(mutation: Mutation): string {
       `The proposeChange mutation (scope ${scopes}): drafts a change for the owner to approve ` +
       'or decline in the app. It applies nothing, and an agent cannot approve. changes is a ' +
       'list of { name, args }: each one of the other mutations with its normal arguments, ' +
-      'whatever write scopes this token holds; heart-rate fields are refused. Say why in why ' +
+      'whatever write scopes this token holds; heart-rate fields are refused. Plan days, set ' +
+      'dates, day marks and aims go through editPlan, not updatePlan. Say why in why ' +
       'and name the rule or source in citation, in words the owner can check. To revise a ' +
       'pending proposal send a new one with supersedes set to its id. The optional reason ' +
       'is kept in the agent log. Row ids are client-chosen UUIDv7s (get them from new_ids).'
@@ -275,6 +287,7 @@ function describeMutation(mutation: Mutation): string {
   return (
     `The ${mutation.name} mutation (scope ${scopes}): the same validated write the app makes. ` +
     fieldScopeNote(mutation.name) +
+    (MUTATION_NOTES[mutation.name] ?? '') +
     'It applies at once, attributed to this agent; the owner can review and revert it. ' +
     'Say why in reason; the owner sees it beside the change. ' +
     'Row ids are client-chosen UUIDv7s (get them from new_ids). Set _meta.mutationId to a ' +
@@ -482,6 +495,14 @@ export async function createGymMcp(options: GymMcpOptions): Promise<GymMcp> {
       if (error === 'invalid_input' || error === 'invalid_json') {
         const local = mutation.args.safeParse(mutationArgs)
         if (!local.success) detail.issues = z.prettifyError(local.error)
+        else if (mutation.name === 'proposeChange') {
+          // The server sends only the code, which would not tell the agent what to do instead.
+          const { changes } = local.data as unknown as {
+            changes: { name: string; args: unknown }[]
+          }
+          const refusal = changes.map(proposalRefusal).find((words) => words !== null)
+          if (refusal !== undefined) detail.message = refusal
+        }
       }
       return failure(detail)
     }
