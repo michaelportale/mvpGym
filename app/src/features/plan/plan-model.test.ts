@@ -1,22 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import { nextUp, startFromRoutine, workoutOf } from '../train/session-model.ts'
-import { BENCH, CURL, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
-import { NOW, refusingEngine, TODAY, withPlan } from './plan-fixtures.ts'
+import { BENCH, CURL, history, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
+import { NOW, refusingEngine, setWeekdayRoutine, TODAY, withPlan } from './plan-fixtures.ts'
 import {
   addExerciseItem,
+  addExerciseItems,
   addItem,
   createRoutine,
   deleteRoutine,
   duplicateRoutine,
   heldPlanEdits,
   moveItem,
+  moveItemBy,
   moveRoutine,
   planRoutines,
   removeItem,
   renameRoutine,
   routineOf,
 } from './plan-model.ts'
-import { saveLoop, setMode } from './schedule-model.ts'
+import { planOf, saveLoop, setDay, setMode } from './schedule-model.ts'
 
 const deps = { newId }
 
@@ -84,14 +86,76 @@ describe('plan model: routines (P1)', () => {
     const a = routine(s.engine, [{ exerciseId: SQUAT }], 'A')
     const b = routine(s.engine, [{ exerciseId: BENCH }], 'B')
     const ctx = { nowIso: NOW, today: TODAY }
-    setMode(s.engine, 'rotation', { confirmed: false })
+    setMode(s.engine, 'rotation', { confirmed: false }, ctx)
     expect(saveLoop(s.engine, [a.routineId, b.routineId], ctx).status).toBe('saved')
     expect(nextUp(s.engine.view(), NOW)?.routineId).toBe(a.routineId)
-    expect(deleteRoutine(s.engine, a.routineId).status).toBe('saved')
+    expect(deleteRoutine(s.engine, a.routineId, ctx).status).toBe('saved')
     const view = s.engine.view()
     expect(view.list('routine_items').map((i) => i.routineId)).toEqual([b.routineId])
     expect(routineOf(view, a.routineId)).toBeNull()
     expect(nextUp(view, NOW)?.routineId).toBe(b.routineId)
+  })
+
+  it('deleteRoutine keeps the credit of the current pass', () => {
+    const s = withPlan(onDb())
+    const [a, b, c] = ['A', 'B', 'C'].map((name) => routine(s.engine, [], name).routineId) as [
+      string,
+      string,
+      string,
+    ]
+    const ctx = { nowIso: NOW, today: TODAY }
+    setMode(s.engine, 'rotation', { confirmed: false }, ctx)
+    saveLoop(s.engine, [a, b, c], { nowIso: '2026-12-01T08:00:00.000+01:00', today: '2026-12-01' })
+    history(s.engine, a, [], '2026-12-02')
+    history(s.engine, b, [], '2026-12-03')
+    history(s.engine, a, [], '2026-12-04')
+    expect(nextUp(s.engine.view(), NOW)?.routineId).toBe(c)
+    expect(deleteRoutine(s.engine, c, ctx).status).toBe('saved')
+    // A and B are both done, so the pass is complete and a new one starts at A.
+    expect(planOf(s.engine.view())?.loop).toEqual({ routineIds: [a, b], passStartedAt: NOW })
+    expect(nextUp(s.engine.view(), NOW)?.routineId).toBe(a)
+  })
+
+  it('deleteRoutine clears its weekdays and dates', () => {
+    const s = withPlan(onDb())
+    const a = routine(s.engine, [], 'A').routineId
+    const b = routine(s.engine, [], 'B').routineId
+    const ctx = { nowIso: NOW, today: TODAY }
+    setMode(s.engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(s.engine, 'mon', a, ctx)
+    setWeekdayRoutine(s.engine, 'tue', b, ctx)
+    setDay(s.engine, '2026-12-08', a, ctx)
+    expect(deleteRoutine(s.engine, a, ctx).status).toBe('saved')
+    const plan = planOf(s.engine.view())
+    expect(plan?.week).toMatchObject({ mon: null, tue: b })
+    expect(plan?.overrides['2026-12-08']).toBeUndefined()
+    expect(JSON.stringify(plan)).not.toContain(a)
+  })
+
+  it('deleteRoutine writes no plan change for an unused routine, or before the plan syncs', () => {
+    const ctx = { nowIso: NOW, today: TODAY }
+    for (const s of [withPlan(onDb()), onDb()]) {
+      const { routineId } = routine(s.engine, [])
+      expect(deleteRoutine(s.engine, routineId, ctx)).toEqual({ status: 'saved' })
+      expect(s.engine.pending().map((m) => m.name)).toEqual(['createRoutine', 'deleteRoutine'])
+    }
+  })
+
+  it('deleteRoutine leaves the plan alone when the delete fails', () => {
+    const s = withPlan(onDb())
+    const a = routine(s.engine, [], 'A').routineId
+    const ctx = { nowIso: NOW, today: TODAY }
+    setMode(s.engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(s.engine, 'mon', a, ctx)
+    const failing = {
+      ...s.engine,
+      mutate: (name: Parameters<typeof s.engine.mutate>[0], args: unknown) => {
+        if (name === 'deleteRoutine') throw new Error('storage full')
+        return s.engine.mutate(name, args)
+      },
+    }
+    expect(deleteRoutine(failing, a, ctx).status).toBe('failed')
+    expect(planOf(s.engine.view())?.week.mon).toBe(a)
   })
 
   it('addItem appends position', () => {
@@ -123,6 +187,64 @@ describe('plan model: routines (P1)', () => {
       SQUAT,
       SQUAT,
     ])
+  })
+
+  it('addExerciseItems appends in the order ticked, after what is there', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    expect(addExerciseItems(engine, routineId, [CURL, BENCH], 'kg', deps)).toEqual({
+      status: 'saved',
+    })
+    const items = routineOf(engine.view(), routineId)?.items ?? []
+    expect(items.map((i) => i.exerciseId)).toEqual([SQUAT, CURL, BENCH])
+    expect(items[1]).toMatchObject({ targetSets: 3, reps: { min: 8, max: 12 } })
+  })
+
+  it('addExerciseItems writes nothing for an empty list', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    const before = engine.pending().length
+    expect(addExerciseItems(engine, routineId, [], 'kg', deps)).toEqual({ status: 'unchanged' })
+    expect(engine.pending().length).toBe(before)
+  })
+
+  it('addExerciseItems adds all or none, so trying again adds nothing twice', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    const before = engine.pending().length
+    expect(addExerciseItems(engine, routineId, [BENCH, 'gone'], 'kg', deps).status).toBe('failed')
+    expect(routineOf(engine.view(), routineId)?.items.map((i) => i.exerciseId)).toEqual([SQUAT])
+    expect(engine.pending().length).toBe(before)
+  })
+
+  it('addExerciseItems on a deleted routine fails and queues nothing', () => {
+    const s = withPlan(onDb())
+    const { routineId } = routine(s.engine, [{ exerciseId: SQUAT }])
+    expect(deleteRoutine(s.engine, routineId, { nowIso: NOW, today: TODAY }).status).toBe('saved')
+    const before = s.engine.pending().length
+    expect(addExerciseItems(s.engine, routineId, [BENCH, CURL], 'kg', deps).status).toBe('failed')
+    expect(s.engine.pending().length).toBe(before)
+    expect(s.engine.view().list('routine_items')).toEqual([])
+  })
+
+  it('moveItemBy moves one place, says where it landed and stops at the edges', () => {
+    const { engine } = onDb()
+    const { routineId, itemIds } = routine(engine, [
+      { exerciseId: SQUAT },
+      { exerciseId: BENCH },
+      { exerciseId: CURL },
+    ])
+    const curl = itemIds[2] ?? ''
+    expect(moveItemBy(engine, curl, -1)).toEqual({ status: 'saved', position: 1 })
+    expect(routineOf(engine.view(), routineId)?.items.map((i) => i.exerciseId)).toEqual([
+      SQUAT,
+      CURL,
+      BENCH,
+    ])
+    const before = engine.pending().length
+    expect(moveItemBy(engine, itemIds[0] ?? '', -1)).toEqual({ status: 'unchanged' })
+    expect(moveItemBy(engine, itemIds[1] ?? '', 1)).toEqual({ status: 'unchanged' })
+    expect(engine.pending().length).toBe(before)
   })
 
   it('moveItem produces contiguous positions', () => {

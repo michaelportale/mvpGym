@@ -15,6 +15,7 @@ import {
   type Unit,
 } from '@mvpgym/core'
 import { routinesOf } from '../train/session-model.ts'
+import { type ScheduleCtx, unscheduleRoutine } from './schedule-model.ts'
 
 export type PlanWrite =
   | { status: 'saved' }
@@ -39,7 +40,8 @@ export function exerciseCountText(count: number): string {
   return `${count} ${count === 1 ? 'exercise' : 'exercises'}`
 }
 
-function attempt<T extends object>(run: () => T): T | { status: 'failed'; error: unknown } {
+/** Runs local writes, turning a throw into `failed`. */
+export function attempt<T extends object>(run: () => T): T | { status: 'failed'; error: unknown } {
   try {
     return run()
   } catch (error) {
@@ -113,12 +115,20 @@ export function duplicateRoutine(
   })
 }
 
-/** Removes the routine and its items. Schedules skip it when read; history keeps its workouts. */
-export function deleteRoutine(engine: SyncEngine, routineId: string): PlanWrite {
-  return attempt(() => {
-    engine.mutate('deleteRoutine', { id: routineId })
-    return { status: 'saved' as const }
-  })
+/**
+ * Clears the routine from the schedule, then removes it and its items, all or nothing. History
+ * keeps its workouts. A plan that has not synced yet has nothing to clear, so its refusal is no
+ * reason to stop.
+ */
+export function deleteRoutine(engine: SyncEngine, routineId: string, ctx: ScheduleCtx): PlanWrite {
+  return attempt(() =>
+    engine.transaction(() => {
+      const cleared = unscheduleRoutine(engine, routineId, ctx)
+      if (cleared.status === 'failed') throw cleared.error
+      engine.mutate('deleteRoutine', { id: routineId })
+      return { status: 'saved' as const }
+    }),
+  )
 }
 
 /** Moves a routine up (-1) or down (+1); at an edge nothing is written. */
@@ -180,6 +190,29 @@ export function addExerciseItem(
   })
 }
 
+/**
+ * Adds exercises in the given order after what is there, all or none, so trying again after a
+ * failure adds nothing twice.
+ */
+export function addExerciseItems(
+  engine: SyncEngine,
+  routineId: string,
+  exerciseIds: readonly string[],
+  unit: Unit,
+  deps: { newId: () => string },
+): PlanWrite | { status: 'unchanged' } {
+  if (exerciseIds.length === 0) return { status: 'unchanged' }
+  return attempt(() =>
+    engine.transaction(() => {
+      for (const exerciseId of exerciseIds) {
+        const added = addExerciseItem(engine, routineId, exerciseId, unit, deps)
+        if (added.status === 'failed') throw added.error
+      }
+      return { status: 'saved' as const }
+    }),
+  )
+}
+
 /** Moves an item to `toPosition` and numbers the routine's items 0..n. */
 export function moveItem(engine: SyncEngine, itemId: string, toPosition: number): PlanWrite {
   return attempt(() => {
@@ -193,6 +226,20 @@ export function moveItem(engine: SyncEngine, itemId: string, toPosition: number)
         engine.mutate('updateRoutineItem', { id, patch: { position } })
     return { status: 'saved' as const }
   })
+}
+
+/** Moves an item up (-1) or down (+1); at an edge nothing is written. */
+export function moveItemBy(
+  engine: SyncEngine,
+  itemId: string,
+  delta: number,
+): ReturnType<typeof moveRoutine> {
+  const view = engine.view()
+  const ids = itemsOf(view, String(view.read('routine_items', itemId)?.routineId)).map((i) => i.id)
+  const position = ids.indexOf(itemId) + delta
+  if (position < 0 || position >= ids.length) return { status: 'unchanged' }
+  const moved = moveItem(engine, itemId, position)
+  return moved.status === 'saved' ? { ...moved, position } : moved
 }
 
 export function removeItem(engine: SyncEngine, itemId: string): PlanWrite {

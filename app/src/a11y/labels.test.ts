@@ -19,8 +19,10 @@ import {
   rirChipLabel,
   rirWords,
   setRowLabel,
+  setsWords,
   speakable,
   warmupLabel,
+  weekDayLabel,
 } from './labels.ts'
 
 describe('a11y labels', () => {
@@ -44,6 +46,28 @@ describe('a11y labels', () => {
         previous: { load: { value: 100, unit: 'kg' }, basis: null, reps: 3 },
       }),
     ).toBe('Set 1, 102.5 kilograms, 1 rep, current, previous 100 kilograms, 3 reps')
+  })
+
+  it('a week row reads as one stop: date, workout, exercises, then its states', () => {
+    const day = { date: 'Wednesday 30 December', name: 'Pull', exercises: '5 exercises' }
+    const off = { today: false, done: false, changed: false }
+    expect(weekDayLabel({ ...day, ...off, today: true })).toBe(
+      'Wednesday 30 December, Pull, 5 exercises, today',
+    )
+    expect(weekDayLabel({ ...day, today: true, done: true, changed: true })).toBe(
+      'Wednesday 30 December, Pull, 5 exercises, today, done, changed',
+    )
+    expect(weekDayLabel({ ...day, ...off, name: 'Rest', exercises: null })).toBe(
+      'Wednesday 30 December, Rest',
+    )
+  })
+
+  it('planned sets read as words', () => {
+    const flat = { targetSets: 3, reps: { min: 8, max: 12 } }
+    expect(setsWords(flat)).toBe('3 sets of 8 to 12 reps')
+    expect(setsWords({ targetSets: 1, reps: { min: 5, max: 5 } })).toBe('1 set of 5 reps')
+    const pyramid = [{ reps: 12 }, { reps: 8 }, { reps: null }]
+    expect(setsWords({ ...flat, pyramid })).toBe('3 sets of 12, 8, max reps')
   })
 
   it('empty reps reads not set', () => {

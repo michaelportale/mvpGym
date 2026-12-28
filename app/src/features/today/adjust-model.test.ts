@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
-import { planOf, saveLoop, setMode, setWeekdayRoutine } from '../plan/schedule-model.ts'
+import { NOW, setWeekdayRoutine, TODAY, withPlan } from '../plan/plan-fixtures.ts'
+import { planOf, saveLoop, setMode } from '../plan/schedule-model.ts'
 import {
   BENCH,
   CURL,
@@ -15,6 +15,7 @@ import {
   acceptPreview,
   adjustInit,
   adjustPreview,
+  canUndoAdjustment,
   markPastDay,
   pastDays,
   reduceAdjust,
@@ -22,13 +23,15 @@ import {
 } from './adjust-model.ts'
 
 const ctx = { nowIso: NOW, today: TODAY }
+/** A plan set weeks ago: a weekday chosen today never plans days already past. */
+const LONG_AGO = { nowIso: '2026-10-01T09:00:00Z', today: '2026-10-01' }
 
 function loop() {
   const s = withPlan(onDb())
   const a = routine(s.engine, [{ exerciseId: SQUAT }], 'Push').routineId
   const b = routine(s.engine, [{ exerciseId: BENCH }], 'Pull').routineId
   const c = routine(s.engine, [{ exerciseId: CURL }], 'Legs').routineId
-  setMode(s.engine, 'rotation', { confirmed: false })
+  setMode(s.engine, 'rotation', { confirmed: false }, ctx)
   saveLoop(s.engine, [a, b, c], ctx)
   history(s.engine, a, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], TODAY)
   return { ...s, a, b, c }
@@ -54,7 +57,10 @@ describe('adjust ahead (§9)', () => {
     if (preview === null || preview === undefined) throw new Error('no preview')
     expect(acceptPreview(engine, preview, ctx).status).toBe('saved')
     expect(planOf(engine.view())?.overrides).toEqual({ '2026-12-07': c })
-    expect(undoAccepted(engine).status).toBe('saved')
+    expect(canUndoAdjustment(engine.view(), ctx)).toBe(true)
+    // Once its dates have passed there is nothing left to undo.
+    expect(canUndoAdjustment(engine.view(), { ...ctx, today: '2026-12-08' })).toBe(false)
+    expect(undoAccepted(engine, ctx).status).toBe('saved')
     expect(planOf(engine.view())?.overrides).toEqual({})
   })
 
@@ -95,8 +101,8 @@ describe('adjust ahead (§9)', () => {
   it('day marks save on tap and clear on reset', () => {
     const s = withPlan(onDb())
     const a = routine(s.engine, [{ exerciseId: SQUAT }], 'Push').routineId
-    setMode(s.engine, 'week', { confirmed: false })
-    setWeekdayRoutine(s.engine, 'mon', a)
+    setMode(s.engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(s.engine, 'mon', a, LONG_AGO)
     // A planned past day with no log is listed but never assumed missed.
     expect(pastDays(s.engine.view(), ctx)).toEqual([
       { date: '2026-11-30', label: 'Mon 30 Nov', name: 'Push', mark: null },
@@ -107,11 +113,31 @@ describe('adjust ahead (§9)', () => {
     expect(planOf(s.engine.view())?.dayMarks).toEqual({})
   })
 
+  it('a past date whose workout was trained before it needs no mark; others still do', () => {
+    const { engine, a, b } = loop()
+    const plan = planOf(engine.view())
+    if (plan === null) throw new Error('no plan')
+    engine.mutate('updatePlan', {
+      id: plan.id,
+      patch: {
+        overrides: { '2026-12-03': b, '2026-12-04': a },
+        adjustment: {
+          acceptedAt: '2026-12-01T08:00:00+01:00',
+          replacedOverrides: { '2026-12-03': null, '2026-12-04': null },
+        },
+      },
+    })
+    const dates = () => pastDays(engine.view(), ctx).map((day) => day.date)
+    expect(dates()).toEqual(['2026-12-03', '2026-12-04'])
+    history(engine, b, [{ exerciseId: BENCH, kg: 60, reps: 5 }], '2026-12-02')
+    expect(dates()).toEqual(['2026-12-04'])
+  })
+
   it('a UTC-stamped workout counts on the device local day it happened', () => {
     const s = withPlan(onDb())
     const a = routine(s.engine, [{ exerciseId: SQUAT }], 'Push').routineId
-    setMode(s.engine, 'week', { confirmed: false })
-    setWeekdayRoutine(s.engine, 'mon', a)
+    setMode(s.engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(s.engine, 'mon', a, LONG_AGO)
     // 23:30 UTC on Sunday 29 Nov is 00:30 on Monday 30 Nov at +01:00: Monday was trained.
     s.engine.mutate('startWorkout', {
       id: newId(),

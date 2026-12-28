@@ -6,11 +6,13 @@ import {
   addDays,
   BASE_KIND,
   canPlanRuns,
+  countable,
   dayIndex,
   exerciseLookup,
   type Goal,
   goalKind,
   growthFlag,
+  isDone,
   isLegWork,
   type LiftDay,
   localDayOf,
@@ -18,6 +20,7 @@ import {
   MIN_START_KM,
   type MissedOption,
   missedTraining,
+  offsetMinutesOf,
   type PLAN_REASONS,
   type PlacementNote,
   type PlannedRun,
@@ -40,9 +43,11 @@ import {
   type WeekStart,
   weekdayOf,
   weekStartDay,
+  withoutSpentDates,
 } from '@mvpgym/core'
 import { dayWords } from '../goals/goals-model.ts'
 import { planRoutines } from '../plan/plan-model.ts'
+import { workoutsOf } from '../train/session-model.ts'
 
 export type PlanCause = (typeof PLAN_REASONS)[number]
 
@@ -316,24 +321,38 @@ export interface WeekRow {
   current: boolean
 }
 
-/** The lifting days around a week, from the lifting plan. Empty when the plan has no dates. */
-function liftDays(view: RowReader, weekStart: string): LiftDay[] {
+/**
+ * The lifting days around a week: the dates planned and the days really trained, which a workout
+ * done early leaves off the plan. Empty when the lifting has no plan.
+ */
+function liftDays(
+  view: RowReader,
+  weekStart: string,
+  nowIso: string,
+): (LiftDay & { planned: boolean })[] {
   const row = view.list('plan')[0]
   const plan = row === undefined ? null : planRow.safeParse(row)
   if (!plan?.success || plan.data.mode === 'none') return []
+  const workouts = workoutsOf(view)
+  const dated = withoutSpentDates(plan.data, workouts, nowIso)
   const routines = planRoutines(view)
   const live = new Set(routines.map((r) => r.id))
   const exercise = exerciseLookup(view.list('exercises'))
+  const legWork = (parts: readonly { exerciseId: string }[]) =>
+    isLegWork(parts.map((part) => exercise(part.exerciseId)?.primary ?? []))
+  const offset = offsetMinutesOf(nowIso) ?? 0
+  const trained = countable(workouts, Date.parse(nowIso)).flatMap((w) => {
+    const done = w.sets.filter(isDone)
+    return done.length === 0 ? [] : [{ day: localDayOf(w.startedAt, offset), legs: legWork(done) }]
+  })
   // Two days before the week count too: Sunday's legs reach Monday's run.
   return Array.from({ length: 9 }, (_, i) => addDays(weekStart, i - 2)).flatMap((day) => {
-    const routine = routines.find((r) => r.id === scheduledOn(plan.data, day, live))
-    if (routine === undefined) return []
-    return [
-      {
-        day,
-        legs: isLegWork(routine.items.map((item) => exercise(item.exerciseId)?.primary ?? [])),
-      },
-    ]
+    const routine = routines.find((r) => r.id === scheduledOn(dated, day, live))
+    const lifts = trained.filter((t) => t.day === day).map((t) => t.legs)
+    if (routine !== undefined) lifts.push(legWork(routine.items))
+    return lifts.length === 0
+      ? []
+      : [{ day, legs: lifts.includes(true), planned: routine !== undefined }]
   })
 }
 
@@ -389,7 +408,7 @@ function weekRuns(
   const until = week.race ? addDays(week.race.day, -1) : addDays(week.start, 6)
   if (left.length === 0 || index(from) > index(until))
     return { rows: raceRow, leftOver: left.length, unknown: false }
-  const lifts = liftDays(view, week.start)
+  const lifts = liftDays(view, week.start, ctx.nowIso)
   const result = scheduleWeek({ weekStart: week.start, from, until, lifts, sessions: left })
   // Placements carry kinds, not runs: the longest planned run of a kind goes first.
   const byKind = (kind: PlannedRun['kind']) =>
@@ -562,11 +581,11 @@ export function runPlanView(view: RowReader, ctx: RunCtx, goalId: string): RunPl
         : []),
       'About 80% of running time easy, and at most one quality session a week. Easy means you can talk in full sentences. (Rule of thumb)',
       'Keep lifting in every phase, peak and taper included. On a shared day lift first; never lift and run in one session. (Evidence)',
-      ...(liftDays(view, current?.start ?? ctx.today).length === 0
-        ? [
+      ...(liftDays(view, current?.start ?? ctx.today, ctx.nowIso).some((lift) => lift.planned)
+        ? []
+        : [
             'Your lifting has no fixed days, so runs are placed without them. Keep long and quality runs a day clear of heavy legs.',
-          ]
-        : []),
+          ]),
     ],
     confidence: CONFIDENCE,
     missed:

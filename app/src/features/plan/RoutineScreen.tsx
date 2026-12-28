@@ -1,7 +1,7 @@
 import { pyramidLabel } from '@mvpgym/core'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { movedAnnouncement, moveLabel, moveRefusedAnnouncement } from '../../a11y/labels.ts'
+import { setsWords } from '../../a11y/labels.ts'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
@@ -15,37 +15,37 @@ import {
   Sheet,
   Text,
   TextField,
-  useAfterDismiss,
   useLatest,
 } from '../../ui/index.ts'
 import { lookupOf } from '../train/session-model.ts'
-import { newRowId, useStartSession, useUnit } from '../train/use-train.ts'
-import { CustomExerciseScreen } from './CustomExerciseScreen.tsx'
-import { ExercisePickerSheet } from './ExercisePickerSheet.tsx'
+import { newRowId, useStartSession } from '../train/use-train.ts'
+import { AddExercises } from './AddExercises.tsx'
+import { CardHeader, HeaderButton } from './CardHeader.tsx'
 import { ItemScreen } from './ItemScreen.tsx'
 import { RULE_NAMES } from './item-model.ts'
 import {
-  addExerciseItem,
   deleteRoutine,
   duplicateRoutine,
-  moveItem,
+  moveItemBy,
   renameRoutine,
   routineOf,
 } from './plan-model.ts'
+import { createSubmitGuard, deleteText } from './plan-sheet-model.ts'
+import { ReorderRows } from './ReorderRows.tsx'
 import { stationName } from './stations-model.ts'
-import { useWriteFeedback } from './use-plan.ts'
+import { scheduleCtx, useWriteFeedback } from './use-plan.ts'
 
 /** One routine: its exercises in order, add, reorder, start, rename, duplicate and delete. */
 export function RoutineScreen({ routineId }: { routineId: string }) {
   const host = useHost()
   const view = useView()
   const nav = useNav()
-  const afterPicker = useAfterDismiss()
-  const unit = useUnit()
   const announcer = useAnnouncer()
   const start = useStartSession()
   const feedback = useWriteFeedback()
-  const [picking, setPicking] = useState(false)
+  // A double tap would open two editors, the lower one still holding the exercise as it was.
+  const opening = useRef(createSubmitGuard())
+  const [reordering, setReordering] = useState(false)
   const [renaming, setRenaming, latestRenaming] = useLatest<string | null>(null)
   const routine = routineOf(view, routineId)
   const lookup = lookupOf(view)
@@ -58,25 +58,11 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
     )
   const name = routine.name
   const items = routine.items
+  const canReorder = items.length > 1
+  // Else reordering would come back by itself once there are two exercises again.
+  if (reordering && !canReorder) setReordering(false)
   const nameOf = (exerciseId: string) =>
     lookup(exerciseId)?.name ?? 'Exercise no longer in your library'
-
-  function add(exerciseId: string) {
-    setPicking(false)
-    const result = addExerciseItem(host.engine, routineId, exerciseId, unit, { newId: newRowId })
-    const added = lookupOf(host.engine.view())(exerciseId)?.name ?? 'Exercise'
-    feedback.report(result, `${added} added`)
-  }
-
-  function move(itemId: string, exerciseName: string, index: number, direction: 'up' | 'down') {
-    const to = index + (direction === 'up' ? -1 : 1)
-    if (to < 0 || to >= items.length) {
-      announcer.say(moveRefusedAnnouncement(exerciseName, direction))
-      return
-    }
-    if (feedback.report(moveItem(host.engine, itemId, to)))
-      announcer.say(movedAnnouncement(exerciseName, to + 1))
-  }
 
   function saveName() {
     const typed = latestRenaming()
@@ -101,12 +87,13 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
   async function remove() {
     const ok = await confirm({
       title: `Delete ${name}?`,
-      message: 'Its exercises go with it. Past workouts stay in your history.',
+      message: deleteText(host.engine.view(), routineId, scheduleCtx().today),
       confirmLabel: 'Delete',
       destructive: true,
     })
     if (!ok) return
-    if (feedback.report(deleteRoutine(host.engine, routineId), `${name} deleted`)) nav.pop()
+    if (feedback.report(deleteRoutine(host.engine, routineId, scheduleCtx()), `${name} deleted`))
+      nav.pop()
   }
 
   function startRoutine() {
@@ -123,67 +110,61 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
       )}
       {items.length > 0 && <Button title={`Start ${name}`} onPress={startRoutine} />}
       <Card>
+        <CardHeader title="Exercises">
+          {canReorder && (
+            <HeaderButton
+              title={reordering ? 'Done' : 'Reorder'}
+              accessibilityLabel={reordering ? 'Done reordering' : 'Reorder the exercises'}
+              onPress={() => setReordering(!reordering)}
+            />
+          )}
+        </CardHeader>
         {items.length === 0 && (
           <Empty title="No exercises yet" message="Add the first exercise for this routine." />
         )}
-        {items.map((item, index) => {
-          const exerciseName = nameOf(item.exerciseId)
-          const station = stationName(view, item.stationId)
-          const detail = [
-            pyramidLabel(item),
-            item.pyramid ? 'Pyramid' : RULE_NAMES[item.progression.kind],
-            station,
-          ]
-            .filter((part) => part !== null)
-            .join(' · ')
-          return (
-            <View key={item.id} style={styles.item}>
-              <ListRow
-                title={exerciseName}
-                detail={detail}
-                accessibilityHint="Edits sets, reps, rest and progression"
-                onPress={() => nav.push(<ItemScreen itemId={item.id} />)}
-              />
-              <View style={styles.actions}>
-                <Button
-                  variant="secondary"
-                  title="Up"
-                  accessibilityLabel={moveLabel(exerciseName, 'up')}
-                  disabled={index === 0}
-                  onPress={() => move(item.id, exerciseName, index, 'up')}
+        {canReorder && reordering ? (
+          <ReorderRows
+            rows={items.map((item) => ({ id: item.id, name: nameOf(item.exerciseId) }))}
+            onMove={(id, delta) => moveItemBy(host.engine, id, delta)}
+          />
+        ) : (
+          <View>
+            {items.map((item) => {
+              const rest = [
+                item.pyramid ? 'Pyramid' : RULE_NAMES[item.progression.kind],
+                stationName(view, item.stationId),
+              ].filter((part) => part !== null)
+              return (
+                <ListRow
+                  key={item.id}
+                  title={nameOf(item.exerciseId)}
+                  detail={[pyramidLabel(item), ...rest].join(' · ')}
+                  detailLabel={[setsWords(item), ...rest].join(', ')}
+                  accessibilityHint="Edits sets, reps, rest and progression"
+                  onPress={() =>
+                    opening.current(() => {
+                      nav.push(<ItemScreen itemId={item.id} />)
+                      return 'again'
+                    })
+                  }
                 />
-                <Button
-                  variant="secondary"
-                  title="Down"
-                  accessibilityLabel={moveLabel(exerciseName, 'down')}
-                  disabled={index === items.length - 1}
-                  onPress={() => move(item.id, exerciseName, index, 'down')}
-                />
-              </View>
-            </View>
-          )
-        })}
-        <Button variant="secondary" title="Add exercise" onPress={() => setPicking(true)} />
+              )
+            })}
+          </View>
+        )}
+        <AddExercises routineId={routineId} />
       </Card>
       <Card>
         <Button variant="secondary" title="Rename" onPress={() => setRenaming(name)} />
         <Button variant="secondary" title="Duplicate" onPress={duplicate} />
         <Button variant="destructive" title={`Delete ${name}`} onPress={() => void remove()} />
       </Card>
-      <ExercisePickerSheet
-        visible={picking}
-        title="Add exercise"
-        onClose={() => setPicking(false)}
-        onDismissed={afterPicker.dismissed}
-        onPick={add}
-        onNew={() => {
-          afterPicker.later(() =>
-            nav.push(<CustomExerciseScreen exerciseId={null} onCreated={add} />),
-          )
-          setPicking(false)
-        }}
-      />
-      <Sheet visible={renaming !== null} title="Rename routine" onClose={() => setRenaming(null)}>
+      <Sheet
+        visible={renaming !== null}
+        title="Rename routine"
+        liftForKeyboard
+        onClose={() => setRenaming(null)}
+      >
         <View style={styles.sheet}>
           {feedback.error !== null && <Text tone="danger">{feedback.error}</Text>}
           <TextField
@@ -202,7 +183,5 @@ export function RoutineScreen({ routineId }: { routineId: string }) {
 }
 
 const styles = StyleSheet.create({
-  item: { gap: spacing.sm },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   sheet: { gap: spacing.md, paddingBottom: spacing.lg },
 })

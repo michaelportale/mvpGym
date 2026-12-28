@@ -10,7 +10,7 @@ import { dayIndex, localDayOf } from './local-day.ts'
 import type { HrvBand } from './readiness.ts'
 import type { RowReader } from './replica.ts'
 import { longRunCapKm, missedTraining, type RunDay } from './run-plan.ts'
-import { addDays, scheduledOn, weekStartDay } from './schedule.ts'
+import { addDays, scheduledOn, weekStartDay, withoutSpentDates } from './schedule.ts'
 import { recommendNextTime } from './suggestions.ts'
 import { assembleRoutine, assembleWorkouts, exerciseLookup } from './training-rows.ts'
 import { cardioSessionRow, planRow, planVersionRow, settingsRow } from './training-schemas.ts'
@@ -136,7 +136,7 @@ export function coachStateFromRows(
   const items = view.list('routine_items')
   const routines = view.list('routines').map((row) => assembleRoutine(row, items))
   const planParsed = planRow.safeParse(view.list('plan')[0])
-  const plan = planParsed.success ? planParsed.data : null
+  const plan = planParsed.success ? withoutSpentDates(planParsed.data, workouts, ctx.nowIso) : null
   const live = new Set(routines.map((routine) => routine.id))
   const finishedDays = workouts
     .filter((workout) => workout.endedAt !== null)

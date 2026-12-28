@@ -1,7 +1,6 @@
 import type { RowReader, TrainingRow, TrainingTable } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
-import { NOW, TODAY, withPlan } from '../plan/plan-fixtures.ts'
-import { setWeekdayRoutine } from '../plan/schedule-model.ts'
+import { NOW, setWeekdayRoutine, TODAY, withPlan } from '../plan/plan-fixtures.ts'
 import { saveTodayWeighIn } from '../today/weigh-in-model.ts'
 import {
   BENCH,
@@ -229,7 +228,7 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
   it('weekly volume counts primary 1 and secondary ½ in the settings week, with planned beside it', () => {
     const s = withPlan(onDb(), { mode: 'week' })
     const { routineId } = routine(s.engine, [{ exerciseId: BENCH, sets: 4 }])
-    expect(setWeekdayRoutine(s.engine, 'sat', routineId).status).toBe('saved')
+    expect(setWeekdayRoutine(s.engine, 'sat', routineId, ctx).status).toBe('saved')
     history(
       s.engine,
       null,
@@ -286,7 +285,7 @@ describe('progress model: training (A8 §1.2–1.3, §1.6)', () => {
   it('weekly volume percent is real past the plan while the bar is capped at full', () => {
     const s = withPlan(onDb(), { mode: 'week' })
     const { routineId } = routine(s.engine, [{ exerciseId: BENCH, sets: 2 }])
-    setWeekdayRoutine(s.engine, 'sat', routineId)
+    setWeekdayRoutine(s.engine, 'sat', routineId, ctx)
     history(
       s.engine,
       null,

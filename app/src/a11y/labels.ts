@@ -61,6 +61,49 @@ export function setRowLabel(row: SetRowLabelInput): string {
   return parts.join(', ')
 }
 
+/**
+ * A day in the plan's week, one stop: "Wednesday 30 December, Pull, 5 exercises, today". Every
+ * state is read, though the row shows only the most telling one.
+ */
+export function weekDayLabel(day: {
+  /** "Wednesday 30 December" */
+  date: string
+  /** The workout, "Rest" or "Add workout". */
+  name: string
+  /** "5 exercises"; null when nothing is planned. */
+  exercises: string | null
+  today: boolean
+  done: boolean
+  changed: boolean
+}): string {
+  return [
+    day.date,
+    day.name,
+    day.exercises,
+    day.today && 'today',
+    day.done && 'done',
+    day.changed && 'changed',
+  ]
+    .filter((part) => part !== null && part !== false)
+    .join(', ')
+}
+
+/** An exercise's planned sets: "3 sets of 8 to 12 reps", "3 sets of 12, 8, max reps". */
+export function setsWords(item: {
+  targetSets: number
+  reps: { min: number; max: number }
+  pyramid?: readonly { reps: number | null }[] | null | undefined
+}): string {
+  const count = item.pyramid?.length ?? item.targetSets
+  const { min, max } = item.reps
+  const reps = item.pyramid
+    ? item.pyramid.map((set) => set.reps ?? 'max').join(', ')
+    : min === max
+      ? min
+      : `${min} to ${max}`
+  return `${count} ${count === 1 ? 'set' : 'sets'} of ${reps} reps`
+}
+
 export type MoveDirection = 'up' | 'down'
 
 /** A reorder control names what it moves: "Move Squat up". */

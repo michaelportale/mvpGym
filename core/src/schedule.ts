@@ -3,7 +3,7 @@
 // start. Dates are local 'YYYY-MM-DD' strings with UTC arithmetic; core never reads a clock.
 
 import type { z } from 'zod'
-import { dayFromIndex, dayIndex, offsetMinutesOf, type WeekStart } from './local-day.ts'
+import { dayFromIndex, dayIndex, localDayOf, offsetMinutesOf, type WeekStart } from './local-day.ts'
 import type { planRow } from './training-schemas.ts'
 
 export type Plan = z.output<typeof planRow>
@@ -26,6 +26,12 @@ export type PlanEdit<Reason extends string> =
 /** Days ahead (today included) a date override may be set. */
 export const OVERRIDE_WINDOW_DAYS = 14
 
+/** Days back a date override is kept, so a past day still reads as it was. */
+export const OVERRIDE_HISTORY_DAYS = 28
+
+/** The plan row holds at most this many overrides. */
+const MAX_OVERRIDES = 60
+
 /** Indexed by `Date#getUTCDay()`: 0 is Sunday. */
 const WEEKDAYS: readonly Weekday[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 
@@ -42,11 +48,6 @@ export function addDays(day: string, days: number): string {
   return dayFromIndex(index + days)
 }
 
-/** The local date a timestamp was written in: its date part, read with its own offset. */
-function dayOf(iso: string): string {
-  return iso.slice(0, 10)
-}
-
 function formatOffset(minutes: number): string {
   const sign = minutes < 0 ? '-' : '+'
   const abs = Math.abs(minutes)
@@ -61,18 +62,33 @@ export function startOfDayIso(day: string, nowIso: string): string {
 }
 
 /** Finished workouts that may count: ended, not open, and not stamped later than now. */
-function countable(
-  workouts: readonly ScheduleWorkout[],
+export function countable<W extends ScheduleWorkout>(
+  workouts: readonly W[],
   nowMs: number,
   activeWorkoutId: string | null = null,
-): (ScheduleWorkout & { endedAt: string })[] {
+): (W & { endedAt: string })[] {
   return workouts.filter(
-    (w): w is ScheduleWorkout & { endedAt: string } =>
+    (w): w is W & { endedAt: string } =>
       w.endedAt !== null &&
       w.id !== activeWorkoutId &&
       Date.parse(w.endedAt) <= nowMs &&
       Date.parse(w.startedAt) <= nowMs,
   )
+}
+
+/** Whether a workout on a routine was finished on a local day. */
+export function finishedOn(
+  workouts: readonly ScheduleWorkout[],
+  nowIso: string,
+  activeWorkoutId: string | null = null,
+): (routineId: string, day: string) => boolean {
+  const offset = offsetMinutesOf(nowIso) ?? 0
+  const finished = new Set(
+    countable(workouts, Date.parse(nowIso), activeWorkoutId).map(
+      (w) => `${localDayOf(w.startedAt, offset)} ${w.routineId}`,
+    ),
+  )
+  return (routineId, day) => finished.has(`${day} ${routineId}`)
 }
 
 /** Loop ids in order, first occurrence only, with routines that no longer exist dropped. */
@@ -158,24 +174,79 @@ export function scheduledOn(plan: Plan, day: string, live: ReadonlySet<string>):
     : null
 }
 
+/**
+ * The plan without the rotation dates Adjust ahead set whose workout was trained on an earlier day
+ * since: they are spent, and would offer it twice. A date set by hand stays, before or after it.
+ */
+export function withoutSpentDates(
+  plan: Plan,
+  workouts: readonly ScheduleWorkout[],
+  nowIso: string,
+  activeWorkoutId: string | null = null,
+): Plan {
+  const { adjustment } = plan
+  if (plan.mode !== 'rotation' || adjustment === null) return plan
+  const accepted = Date.parse(adjustment.acceptedAt)
+  const offset = offsetMinutesOf(nowIso) ?? 0
+  const since = countable(workouts, Date.parse(nowIso), activeWorkoutId).filter(
+    (w) => Date.parse(w.startedAt) >= accepted,
+  )
+  const spent = ([date, value]: [string, string]) => {
+    const replaced = adjustment.replacedOverrides[date]
+    // Off the list, or the same workout as before: the user set it.
+    if (replaced === undefined || replaced === value) return false
+    return since.some((w) => w.routineId === value && localDayOf(w.startedAt, offset) < date)
+  }
+  const overrides = Object.entries(plan.overrides).filter((entry) => !spent(entry))
+  return { ...plan, overrides: Object.fromEntries(overrides) }
+}
+
+/**
+ * The rotation session for `day`: its pin, else the first loop routine not done and not held for
+ * a later pin, else the earliest later pin.
+ */
+function rotationSession(
+  plan: Plan,
+  pass: Pass,
+  live: ReadonlySet<string>,
+  day: string,
+  ignorePin: boolean,
+): Omit<NextSession, 'doneToday'> | null {
+  const pin = scheduledOn(plan, day, live)
+  if (pin !== null && !ignorePin) return { routineId: pin, reason: 'override', on: day }
+  const later = Object.keys(plan.overrides)
+    .filter((on) => on > day)
+    .sort()
+    .flatMap((on) => {
+      const routineId = scheduledOn(plan, on, live)
+      return routineId === null ? [] : [{ routineId, on }]
+    })
+  const held = new Set(later.map((l) => l.routineId))
+  const next = pass.loop.find((r) => !pass.done.has(r) && !held.has(r))
+  if (next !== undefined) return { routineId: next, reason: 'loop', on: day }
+  return later[0] === undefined ? null : { ...later[0], reason: 'override' }
+}
+
 /** What to train next, or null when nothing is scheduled. Never throws on dangling ids. */
 export function nextSession(
-  plan: Plan,
+  saved: Plan,
   routines: readonly { id: string }[],
   workouts: readonly ScheduleWorkout[],
   ctx: ScheduleContext,
 ): NextSession | null {
   if (dayIndex(ctx.today) === null) throw new RangeError(`invalid day: ${ctx.today}`)
   const live = new Set(routines.map((r) => r.id))
+  const plan = withoutSpentDates(saved, workouts, ctx.nowIso, ctx.activeWorkoutId)
+  const finished = finishedOn(workouts, ctx.nowIso, ctx.activeWorkoutId)
+  const finishedToday = (routineId: string) => finished(routineId, ctx.today)
   if (plan.mode === 'week') {
-    const finished = countable(workouts, Date.parse(ctx.nowIso), ctx.activeWorkoutId)
     let doneToday = false
     for (let d = 0; d < OVERRIDE_WINDOW_DAYS; d++) {
       const on = addDays(ctx.today, d)
       const { routineId, pinned } = weekRoutineOn(plan, on, live)
       if (routineId === null) continue
       if (d === 0) {
-        doneToday = finished.some((w) => w.routineId === routineId && dayOf(w.startedAt) === on)
+        doneToday = finishedToday(routineId)
         if (!doneToday) return { routineId, reason: pinned ? 'override' : 'weekday', on, doneToday }
         continue
       }
@@ -185,19 +256,16 @@ export function nextSession(
   }
   if (plan.mode === 'rotation') {
     const pass = currentPass(plan, routines, workouts, ctx.nowIso, ctx.activeWorkoutId)
-    const pinnedLater = new Set<string>()
-    let earliestPin: { routineId: string; on: string } | null = null
-    for (const [on, value] of Object.entries(plan.overrides).sort(([a], [b]) => (a < b ? -1 : 1))) {
-      if (value === 'rest' || on < ctx.today || !pass.loop.includes(value)) continue
-      if (pass.done.has(value)) continue
-      if (on === ctx.today) return { routineId: value, reason: 'override', on, doneToday: false }
-      pinnedLater.add(value)
-      earliestPin ??= { routineId: value, on }
+    if (plan.overrides[ctx.today] === 'rest') {
+      let on = addDays(ctx.today, 1)
+      while (plan.overrides[on] === 'rest') on = addDays(on, 1)
+      const after = rotationSession(plan, pass, live, on, false)
+      return after && { ...after, reason: 'rest', doneToday: false }
     }
-    const next = pass.loop.find((r) => !pass.done.has(r) && !pinnedLater.has(r))
-    if (next !== undefined)
-      return { routineId: next, reason: 'loop', on: ctx.today, doneToday: false }
-    return earliestPin && { ...earliestPin, reason: 'override', doneToday: false }
+    // A finished pin is spent: the loop carries on.
+    const pin = scheduledOn(plan, ctx.today, live)
+    const session = rotationSession(plan, pass, live, ctx.today, pin !== null && finishedToday(pin))
+    return session && { ...session, doneToday: false }
   }
   return null
 }
@@ -231,9 +299,10 @@ export function weekTally(
   const first = weekStartDay(opts.today, opts.weekStart)
   const days = Array.from({ length: 7 }, (_, d) => addDays(first, d))
   const inWeek = new Set(days)
+  const offset = offsetMinutesOf(opts.nowIso) ?? 0
   const trained = new Set(
     countable(workouts, Date.parse(opts.nowIso))
-      .map((w) => dayOf(w.startedAt))
+      .map((w) => localDayOf(w.startedAt, offset))
       .filter((day) => inWeek.has(day)),
   ).size
   if (plan.mode === 'none') return { kind: 'none', trained }
@@ -277,14 +346,124 @@ export function startOver(
   return { ok: true, patch: { loop: { ...plan.loop, passStartedAt: ctx.nowIso } } }
 }
 
-/** One routine (or none, a rest day) per weekday (owner decision D11). */
-export function setWeekday(plan: Plan, day: Weekday, routineId: string | null): PlanPatch {
-  return { week: { ...plan.week, [day]: routineId } }
+/**
+ * Overrides ready to write: history older than OVERRIDE_HISTORY_DAYS is dropped and the row's cap
+ * always holds. Over the cap the oldest history goes first, then the farthest dates ahead.
+ */
+export function pruneOverrides(overrides: Plan['overrides'], today: string): Plan['overrides'] {
+  const oldest = addDays(today, -OVERRIDE_HISTORY_DAYS)
+  const days = Object.keys(overrides)
+    .filter((day) => day >= oldest)
+    .sort()
+  const spare = [
+    ...days.filter((day) => day < today),
+    ...days.filter((day) => day >= today).reverse(),
+  ]
+  const dropped = new Set(spare.slice(0, Math.max(0, days.length - MAX_OVERRIDES)))
+  return Object.fromEntries(
+    days.filter((day) => !dropped.has(day)).map((day) => [day, overrides[day] as string]),
+  )
 }
 
 /**
- * Sets a date to a routine, rest, or back to as planned (null). Only today through today + 13;
- * overrides for past dates are pruned.
+ * The patch for dates edited by hand. They leave the adjustment's restore list, so its undo leaves
+ * them alone; with no date left there is nothing to undo.
+ */
+function editedDates(
+  plan: Plan,
+  overrides: Plan['overrides'],
+  dates: readonly string[],
+  today: string,
+): PlanPatch {
+  const patch: PlanPatch = { overrides: pruneOverrides(overrides, today) }
+  const { adjustment } = plan
+  if (adjustment === null) return patch
+  const all = Object.entries(adjustment.replacedOverrides)
+  const kept = all.filter(([day]) => !dates.includes(day))
+  if (kept.length === all.length) return patch
+  patch.adjustment =
+    kept.length === 0 ? null : { ...adjustment, replacedOverrides: Object.fromEntries(kept) }
+  return patch
+}
+
+/** What an edit of the schedule reads: today's workout, finished or under way, keeps today. */
+export interface WeekdayContext {
+  today: string
+  nowIso: string
+  workouts: readonly ScheduleWorkout[]
+}
+
+/** Whether a workout on a routine started today, finished or still open. */
+function startedToday(routineId: string, { today, nowIso, workouts }: WeekdayContext): boolean {
+  const now = Date.parse(nowIso)
+  const offset = offsetMinutesOf(nowIso) ?? 0
+  return workouts.some(
+    (w) =>
+      w.routineId === routineId &&
+      Date.parse(w.startedAt) <= now &&
+      localDayOf(w.startedAt, offset) === today,
+  )
+}
+
+/** In week mode, today's workout once it was started and `next` would replace it, else null. */
+function trainedToday(
+  plan: Plan,
+  next: string | null,
+  live: ReadonlySet<string>,
+  ctx: WeekdayContext,
+): string | null {
+  const planned = plan.mode === 'week' ? scheduledOn(plan, ctx.today, live) : null
+  if (planned === null || planned === next) return null
+  return startedToday(planned, ctx) ? planned : null
+}
+
+/**
+ * One routine (or none, a rest day) per weekday (owner decision D11). In week mode the weekday's
+ * past dates, and today once its workout is started, are first recorded as they read now, so a new
+ * plan never rewrites history. A deleted routine is recorded as Rest: its id would read as the new
+ * weekday plan. If today's workout is then discarded, today still holds it as a date override.
+ */
+export function setWeekday(
+  plan: Plan,
+  day: Weekday,
+  routineId: string | null,
+  live: ReadonlySet<string>,
+  ctx: WeekdayContext,
+): PlanPatch {
+  const { today } = ctx
+  const patch: PlanPatch = { week: { ...plan.week, [day]: routineId } }
+  if (plan.mode !== 'week') return patch
+  const overrides = { ...plan.overrides }
+  for (let back = 1; back <= OVERRIDE_HISTORY_DAYS; back++) {
+    const date = addDays(today, -back)
+    if (weekdayOf(date) === day) overrides[date] = scheduledOn(plan, date, live) ?? 'rest'
+  }
+  const trained = weekdayOf(today) === day ? trainedToday(plan, routineId, live, ctx) : null
+  if (trained !== null) overrides[today] = trained
+  return { ...patch, ...editedDates(plan, overrides, trained === null ? [] : [today], today) }
+}
+
+/**
+ * Plans a date's weekday every week; the date itself goes back to that plan, unless it is past or
+ * today with its workout started.
+ */
+export function assignEvery(
+  plan: Plan,
+  date: string,
+  routineId: string | null,
+  live: ReadonlySet<string>,
+  ctx: WeekdayContext,
+): PlanPatch {
+  const { today } = ctx
+  const patch = setWeekday(plan, weekdayOf(date), routineId, live, ctx)
+  if (date < today) return patch
+  if (date === today && trainedToday(plan, routineId, live, ctx) !== null) return patch
+  const { [date]: _cleared, ...overrides } = patch.overrides ?? plan.overrides
+  return { ...patch, ...editedDates({ ...plan, ...patch }, overrides, [date], today) }
+}
+
+/**
+ * Sets a date to a routine, rest, or back to as planned (null). Only today through today + 13.
  */
 export function setOverride(
   plan: Plan,
@@ -292,22 +471,106 @@ export function setOverride(
   value: string | 'rest' | null,
   today: string,
 ): PlanEdit<'outside_window'> {
+  if (!inWindow(date, today)) return { ok: false, reason: 'outside_window' }
+  const { [date]: _replaced, ...overrides } = plan.overrides
+  if (value !== null) overrides[date] = value
+  return { ok: true, patch: editedDates(plan, overrides, [date], today) }
+}
+
+/** Whether `date` is from `back` days before today through today + 13. */
+function inWindow(date: string, today: string, back = 0): boolean {
   const from = dayIndex(today)
   const at = dayIndex(date)
   if (from === null) throw new RangeError(`invalid day: ${today}`)
-  if (at === null || at < from || at >= from + OVERRIDE_WINDOW_DAYS) {
-    return { ok: false, reason: 'outside_window' }
-  }
-  const overrides = Object.fromEntries(
-    Object.entries(plan.overrides).filter(([day]) => day >= today && day !== date),
-  )
-  if (value !== null) overrides[date] = value
-  return { ok: true, patch: { overrides } }
+  return at !== null && at >= from - back && at < from + OVERRIDE_WINDOW_DAYS
 }
 
-/** Switching keeps the saved loop and weekdays; leaving a running loop should ask first. */
-export function switchMode(plan: Plan, mode: PlanMode): { patch: PlanPatch; confirm: boolean } {
-  const leavingLoop =
-    plan.mode === 'rotation' && mode !== 'rotation' && plan.loop.routineIds.length > 0
-  return { patch: { mode }, confirm: leavingLoop }
+/**
+ * Moves a date's session to a date from today through today + 13. Dates from today on swap, an
+ * empty target leaving Rest behind; a past date becomes Rest, so it is not also counted as missed.
+ */
+export function moveSession(
+  plan: Plan,
+  from: string,
+  to: string,
+  live: ReadonlySet<string>,
+  today: string,
+): PlanEdit<'outside_window' | 'nothing_to_move'> {
+  if (!inWindow(to, today) || !inWindow(from, today, OVERRIDE_HISTORY_DAYS))
+    return { ok: false, reason: 'outside_window' }
+  const moved = scheduledOn(plan, from, live)
+  if (moved === null || from === to) return { ok: false, reason: 'nothing_to_move' }
+  const overrides = { ...plan.overrides }
+  const put = (date: string, routineId: string | null) => {
+    delete overrides[date]
+    // What the weekday already plans needs no override. A past Rest is always recorded.
+    const asPlanned =
+      plan.mode === 'week' && date >= today && scheduledOn({ ...plan, overrides }, date, live)
+    if (asPlanned !== routineId) overrides[date] = routineId ?? 'rest'
+  }
+  put(from, from < today ? null : scheduledOn(plan, to, live))
+  put(to, moved)
+  return { ok: true, patch: editedDates(plan, overrides, [from, to], today) }
+}
+
+/**
+ * Clears a routine about to be deleted from the week, the date overrides and the adjustment, but
+ * not the loop (`saveLoop` keeps the pass's credit). Past days it was planned on become Rest.
+ * Only what changes is in the patch, so it is empty for a routine used nowhere.
+ */
+export function clearRoutine(plan: Plan, routineId: string, today: string): PlanPatch {
+  const patch: PlanPatch = {}
+  const overrides = { ...plan.overrides }
+  const weekdays = WEEKDAYS.filter((day) => plan.week[day] === routineId)
+  if (weekdays.length > 0) {
+    patch.week = { ...plan.week, ...Object.fromEntries(weekdays.map((day) => [day, null])) }
+    if (plan.mode === 'week') {
+      for (let back = 1; back <= OVERRIDE_HISTORY_DAYS; back++) {
+        const date = addDays(today, -back)
+        if (weekdays.includes(weekdayOf(date))) overrides[date] ??= 'rest'
+      }
+    }
+  }
+  for (const [date, value] of Object.entries(overrides)) {
+    if (value !== routineId) continue
+    if (date < today) overrides[date] = 'rest'
+    else delete overrides[date]
+  }
+  const changed =
+    Object.keys(overrides).length !== Object.keys(plan.overrides).length ||
+    Object.entries(overrides).some(([date, value]) => plan.overrides[date] !== value)
+  if (changed) patch.overrides = pruneOverrides(overrides, today)
+  const replaced = Object.entries(plan.adjustment?.replacedOverrides ?? {})
+  if (plan.adjustment !== null && replaced.some(([, value]) => value === routineId)) {
+    patch.adjustment = {
+      ...plan.adjustment,
+      replacedOverrides: Object.fromEntries(
+        replaced.map(([date, value]) => [date, value === routineId ? null : value]),
+      ),
+    }
+  }
+  return patch
+}
+
+/**
+ * Switching keeps the saved loop, the weekdays, past dates and a date set for today once its
+ * workout is started. It clears the other dates set from today on, with the adjustment's undo.
+ * Leaving a running loop or clearing dates should ask first.
+ */
+export function switchMode(
+  plan: Plan,
+  mode: PlanMode,
+  ctx: WeekdayContext,
+): { patch: PlanPatch; confirm: boolean; clearsDates: boolean } {
+  if (mode === plan.mode) return { patch: {}, confirm: false, clearsDates: false }
+  const { today } = ctx
+  const kept = Object.entries(plan.overrides).filter(
+    ([date, value]) => date < today || (date === today && startedToday(value, ctx)),
+  )
+  const clearsDates = kept.length < Object.keys(plan.overrides).length
+  const patch: PlanPatch = { mode }
+  if (clearsDates) patch.overrides = pruneOverrides(Object.fromEntries(kept), today)
+  if (plan.adjustment !== null) patch.adjustment = null
+  const leavingLoop = plan.mode === 'rotation' && plan.loop.routineIds.length > 0
+  return { patch, confirm: leavingLoop || clearsDates, clearsDates }
 }

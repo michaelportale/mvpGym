@@ -1,6 +1,7 @@
 // Home tab helpers: what was done today, and the plain lines for the next session and the tally.
-// "Today" is the device's local date, passed in; timestamps are read by their own date part.
+// "Today" is the device's local date, passed in; a timestamp falls on its local day (localDayOf).
 
+import { localDayOf } from './local-day.ts'
 import { type ExerciseLookup, findPrEvents, type PrEvent } from './prs.ts'
 import type { NextSession, WeekTally } from './schedule.ts'
 import { weekdayOf } from './schedule.ts'
@@ -22,11 +23,14 @@ export function todaySummary(
   workouts: readonly Workout[],
   today: string,
   lookup: ExerciseLookup,
+  deviceOffsetMinutes: number,
 ): TodaySummary | null {
-  const finished = workouts.filter((w) => isFinished(w) && w.endedAt?.slice(0, 10) === today)
+  const isToday = (stamp: string | null) =>
+    stamp !== null && localDayOf(stamp, deviceOffsetMinutes) === today
+  const finished = workouts.filter((w) => isFinished(w) && isToday(w.endedAt))
   if (finished.length === 0) return null
   const ids = new Set(finished.map((w) => w.id))
-  const sets = finished.flatMap((w) => w.sets.filter((s) => s.completedAt?.slice(0, 10) === today))
+  const sets = finished.flatMap((w) => w.sets.filter((s) => isToday(s.completedAt)))
   const volume = workoutVolumeKg(sets, lookup)
   return {
     workouts: finished.map((w) => ({
@@ -77,7 +81,7 @@ export function nextSessionLine(
     case 'weekday':
       return { title: `Next: ${name}`, detail: `Today · ${on}` }
     case 'loop':
-      return { title: `Next: ${name}`, detail: 'Next in your loop' }
+      return { title: `Next: ${name}`, detail: 'Next in your rotation' }
     case 'override':
       return {
         title: `Next: ${name}`,
@@ -90,14 +94,19 @@ export function nextSessionLine(
   }
 }
 
-/** "3 of 5 this week", "2 of 3 this pass", or trained days when there is no plan. */
+const trainedDays = (days: number) => `${days} ${days === 1 ? 'day' : 'days'} trained this week`
+
+/** "3 of 5 this week", "2 of 3 this pass", or trained days when nothing is planned. */
 export function tallyLine(tally: WeekTally): string {
   switch (tally.kind) {
     case 'week':
-      return `${tally.trained} of ${tally.planned} this week`
+      if (tally.planned > 0) return `${tally.trained} of ${tally.planned} this week`
+      return tally.trained === 0 ? 'Nothing planned this week' : trainedDays(tally.trained)
     case 'pass':
-      return tally.total === 0 ? 'Your loop is empty' : `${tally.done} of ${tally.total} this pass`
+      return tally.total === 0
+        ? 'Your rotation is empty'
+        : `${tally.done} of ${tally.total} this pass`
     case 'none':
-      return `${tally.trained} ${tally.trained === 1 ? 'day' : 'days'} trained this week`
+      return trainedDays(tally.trained)
   }
 }

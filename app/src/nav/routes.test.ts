@@ -4,6 +4,8 @@ import {
   initialTab,
   notificationRoute,
   onScreen,
+  onTop,
+  openStack,
   popStack,
   popToRoot,
   pushStack,
@@ -82,9 +84,36 @@ describe('routes', () => {
     expect(popToRoot(['root', 'a', 'b'])).toEqual(['root'])
   })
 
+  it('an ordinary tab tap keeps the stack; opening a tab at its root drops what lies on it', () => {
+    const stacks = { plan: ['plan', 'routine'], train: ['train', 'summary'] }
+    expect(openStack(stacks, 'train', 'keep', () => 'new')).toEqual(stacks)
+    expect(openStack(stacks, 'train', 'root', () => 'new')).toEqual({
+      plan: ['plan', 'routine'],
+      train: ['train'],
+    })
+    // Already at its root: the same root, not a new one.
+    expect(openStack({ train: ['train'] }, 'train', 'root', () => 'new')).toEqual({
+      train: ['train'],
+    })
+  })
+
+  it('a tab not visited yet opens on a new root either way', () => {
+    const stacks: Partial<Record<'plan' | 'train', string[]>> = { plan: ['plan'] }
+    for (const at of ['keep', 'root'] as const)
+      expect(openStack(stacks, 'train', at, () => 'new')).toEqual({
+        plan: ['plan'],
+        train: ['new'],
+      })
+  })
+
   it('only the top entry of the current tab is on screen (hidden tabs do not recompute)', () => {
     expect(onScreen('train', 'train', 1, 2)).toBe(true)
     expect(onScreen('train', 'train', 0, 2)).toBe(false)
     expect(onScreen('today', 'train', 0, 1)).toBe(false)
+  })
+
+  it('the top of a hidden tab keeps its say about being dropped; a covered screen has none', () => {
+    expect(onTop(1, 2)).toBe(true)
+    expect(onTop(0, 2)).toBe(false)
   })
 })

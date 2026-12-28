@@ -49,7 +49,7 @@ describe('todaySummary', () => {
       set(100, '2026-12-07T00:20:00-05:00'),
       set(100, null),
     ])
-    const summary = todaySummary([yesterday, late], TODAY, lookup)
+    const summary = todaySummary([yesterday, late], TODAY, lookup, -300)
     expect(summary).not.toBeNull()
     expect(summary?.workingSets).toBe(2)
     expect(summary?.volumeKg).toBe(1000)
@@ -62,23 +62,32 @@ describe('todaySummary', () => {
     const today = workout('w2', '2026-12-07T10:00:00-05:00', '2026-12-07T11:00:00-05:00', [
       set(110, '2026-12-07T10:10:00-05:00'),
     ])
-    const summary = todaySummary([yesterday, today], TODAY, lookup)
+    const summary = todaySummary([yesterday, today], TODAY, lookup, -300)
     expect(summary?.prs.map((pr) => [pr.workoutId, pr.metric]).sort()).toEqual([
       ['w2', 'e1rm'],
       ['w2', 'load'],
       ['w2', 'volume'],
     ])
     // Yesterday's first-ever sets are not today's PRs.
-    expect(todaySummary([yesterday], '2026-12-06', lookup)?.prs).toEqual([])
+    expect(todaySummary([yesterday], '2026-12-06', lookup, -300)?.prs).toEqual([])
+  })
+
+  it('todaySummary counts a UTC-stamped workout on its local day', () => {
+    // 01:30 UTC on the 8th is 20:30 on the 7th at UTC-5.
+    const evening = workout('w4', '2026-12-08T01:30:00Z', '2026-12-08T02:30:00Z', [
+      set(100, '2026-12-08T01:40:00Z'),
+    ])
+    expect(todaySummary([evening], TODAY, lookup, -300)?.workingSets).toBe(1)
+    expect(todaySummary([evening], '2026-12-08', lookup, -300)).toBeNull()
   })
 
   it('todaySummary is empty with no workout today', () => {
-    expect(todaySummary([], TODAY, lookup)).toBeNull()
-    expect(todaySummary([yesterday], TODAY, lookup)).toBeNull()
+    expect(todaySummary([], TODAY, lookup, -300)).toBeNull()
+    expect(todaySummary([yesterday], TODAY, lookup, -300)).toBeNull()
     const open = workout('w3', '2026-12-07T10:00:00-05:00', null, [
       set(100, '2026-12-07T10:10:00-05:00'),
     ])
-    expect(todaySummary([open], TODAY, lookup)).toBeNull()
+    expect(todaySummary([open], TODAY, lookup, -300)).toBeNull()
   })
 })
 
@@ -100,7 +109,7 @@ describe('home lines', () => {
         { routineId: 'a', reason: 'loop', on: TODAY, doneToday: false },
         true,
         'Next: Push',
-        'Next in your loop',
+        'Next in your rotation',
       ],
       [
         { routineId: 'b', reason: 'override', on: TODAY, doneToday: false },
@@ -130,7 +139,7 @@ describe('home lines', () => {
         { routineId: 'gone', reason: 'loop', on: TODAY, doneToday: false },
         true,
         'Next: Untitled routine',
-        'Next in your loop',
+        'Next in your rotation',
       ],
     ]
     for (const [next, hasRoutines, title, detail] of cases) {
@@ -142,8 +151,10 @@ describe('home lines', () => {
 
   it('tallyLine reads the week, the pass or trained days', () => {
     expect(tallyLine({ kind: 'week', trained: 3, planned: 5 })).toBe('3 of 5 this week')
+    expect(tallyLine({ kind: 'week', trained: 0, planned: 0 })).toBe('Nothing planned this week')
+    expect(tallyLine({ kind: 'week', trained: 2, planned: 0 })).toBe('2 days trained this week')
     expect(tallyLine({ kind: 'pass', done: 2, total: 3 })).toBe('2 of 3 this pass')
-    expect(tallyLine({ kind: 'pass', done: 0, total: 0 })).toBe('Your loop is empty')
+    expect(tallyLine({ kind: 'pass', done: 0, total: 0 })).toBe('Your rotation is empty')
     expect(tallyLine({ kind: 'none', trained: 1 })).toBe('1 day trained this week')
     expect(tallyLine({ kind: 'none', trained: 0 })).toBe('0 days trained this week')
   })

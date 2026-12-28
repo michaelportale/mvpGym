@@ -21,7 +21,7 @@ import { AdjustScreen } from './AdjustScreen.tsx'
 import { type AgentChange, agentBanner } from './agent-model.ts'
 import { CoverageScreen } from './CoverageScreen.tsx'
 import { GoalsTodayCard } from './GoalsTodayCard.tsx'
-import { homeView, tapChip } from './home-model.ts'
+import { chipText, homeView, tapChip } from './home-model.ts'
 import { NutritionTodayCard } from './NutritionTodayCard.tsx'
 import { useHomeCtx } from './use-today.ts'
 import { WeighInCard } from './WeighInCard.tsx'
@@ -58,7 +58,7 @@ export function TodayScreen() {
             Session in progress
           </Text>
           <Text>{home.resume.title}</Text>
-          <Button title="Resume" onPress={() => nav.switchTab('train')} />
+          <Button title="Resume" onPress={() => nav.openRoot('train')} />
         </Card>
       )}
       {home.next !== null && (
@@ -85,23 +85,26 @@ export function TodayScreen() {
               />
             </>
           )}
-          {home.next.kind === 'first' && (
-            <Button
-              variant="secondary"
-              title="Open Plan"
-              accessibilityHint="Make a routine in the Plan tab"
-              onPress={() => nav.switchTab('plan')}
-            />
+          {(home.next.kind === 'first' || home.next.kind === 'nothing') && (
+            <>
+              {home.next.detail !== null && (
+                <Text variant="secondary" tone="secondary">
+                  {home.next.detail}
+                </Text>
+              )}
+              <Button
+                title={home.next.action}
+                accessibilityHint="Opens the Plan tab"
+                onPress={() => nav.switchTab('plan')}
+              />
+            </>
           )}
           {home.chips.length > 0 && (
             <View style={styles.chips}>
               {home.chips.map((chip) => (
                 <Chip
                   key={chip.routineId}
-                  label={
-                    chip.done ? `${chip.name}, done` : chip.next ? `${chip.name}, next` : chip.name
-                  }
-                  selected={chip.done}
+                  {...chipText(chip)}
                   onPress={() =>
                     show(
                       start.run(
@@ -124,7 +127,7 @@ export function TodayScreen() {
         <Button
           variant="secondary"
           title="Adjust ahead"
-          accessibilityHint="Mark past planned days, or lay the rest of your loop on the dates you have"
+          accessibilityHint="Mark past planned days, or lay the rest of your rotation on the dates you have"
           onPress={() => nav.push(<AdjustScreen />)}
         />
       )}

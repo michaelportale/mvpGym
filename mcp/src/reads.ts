@@ -35,6 +35,7 @@ import {
   weekdayOf,
   weekStartDay,
   weighInRow,
+  withoutSpentDates,
   workoutIdsOn,
 } from '@mvpgym/core'
 
@@ -248,7 +249,8 @@ export function muscleBalanceRead(view: RowReader, clock: Clock, days: number) {
 
 /** Each of the next 7 local days with its dated routine, and what to train next. */
 export function scheduleNext7(view: RowReader, clock: Clock) {
-  const current = plan(view)
+  const saved = plan(view)
+  const current = saved && withoutSpentDates(saved, workouts(view), nowIso(clock))
   const all = routines(view)
   const names = new Map(all.map((r) => [r.id, r.name]))
   const live = new Set(names.keys())

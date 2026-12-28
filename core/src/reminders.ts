@@ -4,17 +4,19 @@
 //
 // Rules:
 // - A reminder fires at the chosen local time on each planned day: in week mode a day with a
-//   routine, in rotation every day not pinned to rest. None mode plans nothing.
+//   routine, in rotation a day Today names a session for, with what is logged by now.
+//   None mode plans nothing.
 // - The nudge fires on a planned day with nothing logged, at the later of 20:00 or the reminder
 //   time + 2 h, and only if that is no later than 21:30.
 // - Never on a rest day, on a day already logged, or today while a workout is open.
 // - Rotation: only the second day off in a row is a miss (and nudged).
 // - After three misses in a row, nudges stop until a workout is logged. With no workout ever
-//   logged there is no streak to count.
+//   logged there is no streak to count. Past days are judged by the plan as it is now, so setting
+//   a rotation's workout for a later date can start nudges again.
 // - An alert time already passed is never planned.
 
-import { dayIndex, localDate, MS_PER_DAY } from './local-day.ts'
-import { addDays, currentPass, type Plan, type ScheduleWorkout, scheduledOn } from './schedule.ts'
+import { dayIndex, isoAtOffset, localDate, localDayOf, MS_PER_DAY } from './local-day.ts'
+import { addDays, nextSession, type Plan, type ScheduleWorkout, scheduledOn } from './schedule.ts'
 
 export interface ReminderSettings {
   on: boolean
@@ -76,22 +78,25 @@ export function planReminders(input: ReminderInput): PlannedAlert[] {
   const { plan, settings } = input
   const reminderMinutes = minutesOfTime(settings.time)
   if (!settings.on || plan.mode === 'none') return []
-  const today = localDate(input.nowMs, input.offsetOn(localDate(input.nowMs, 0)))
+  const offset = input.offsetOn(localDate(input.nowMs, 0))
+  const today = localDate(input.nowMs, offset)
+  const nowIso = isoAtOffset(input.nowMs, offset)
   const live = new Set(input.routines.map((r) => r.id))
   const names = new Map(input.routines.map((r) => [r.id, r.name]))
-  const logged = new Set(input.workouts.map((w) => w.startedAt.slice(0, 10)))
+  const logged = new Set(input.workouts.map((w) => localDayOf(w.startedAt, offset)))
   const at = (day: string, minutes: number) =>
     (dayIndex(day) as number) * MS_PER_DAY + minutes * MINUTE - input.offsetOn(day) * MINUTE
 
-  const nextInLoop =
-    plan.mode === 'rotation'
-      ? currentPass(plan, input.routines, input.workouts, new Date(input.nowMs).toISOString()).next
-      : null
-  /** The routine a day is planned for, 'loop' for an unpinned rotation day, or null for rest. */
+  /** The routine a day is planned for, or null for none. */
   const plannedOn = (day: string): string | null => {
     if (plan.mode === 'week') return scheduledOn(plan, day, live)
     if (plan.overrides[day] === 'rest') return null
-    return scheduledOn(plan, day, live) ?? 'loop'
+    const next = nextSession(plan, input.routines, input.workouts, {
+      today: day,
+      nowIso,
+      activeWorkoutId: input.activeWorkoutId,
+    })
+    return next?.on === day ? next.routineId : null
   }
   const isMiss = (day: string): boolean => {
     if (plannedOn(day) === null || logged.has(day)) return false
@@ -117,8 +122,7 @@ export function planReminders(input: ReminderInput): PlannedAlert[] {
     const planned = plannedOn(day)
     if (planned === null) continue
     const busy = logged.has(day) || (d === 0 && input.activeWorkoutId !== null)
-    const routineName = planned === 'loop' ? names.get(nextInLoop ?? '') : names.get(planned)
-    const what = routineName ?? 'Your next session'
+    const what = names.get(planned) ?? 'Your next session'
     const reminderAt = at(day, reminderMinutes)
     if (!busy && reminderAt > input.nowMs) {
       alerts.push({

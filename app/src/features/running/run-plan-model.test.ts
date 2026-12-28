@@ -1,9 +1,11 @@
 import { addDays, planVersionRow } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { withPlan } from '../plan/plan-fixtures.ts'
+import { writePlan } from '../plan/schedule-model.ts'
 import {
   BENCH,
   onDb as bare,
+  history,
   newId,
   routine,
   type Session,
@@ -253,6 +255,114 @@ describe('running plan model (step 7d)', () => {
       title: 'Marathon plan · week 1 of 13',
       lines: ['Today: Quality run 8.8 km', 'Sat: Easy run 8.8 km', 'Sun: Long run 17.6 km'],
     })
+  })
+
+  it('does not keep runs clear of a leg day already trained before its date', () => {
+    let s = onDb()
+    runner(s)
+    const legs = routine(s.engine, [{ exerciseId: SQUAT }], 'Legs').routineId
+    s = withPlan(s, {
+      mode: 'rotation',
+      loop: { routineIds: [legs], passStartedAt: '2026-11-23T00:00:00+00:00' },
+      overrides: { '2026-11-26': legs },
+      adjustment: {
+        acceptedAt: '2026-11-23T08:00:00+00:00',
+        replacedOverrides: { '2026-11-26': null },
+      },
+    })
+    const id = goal(s, { kind: 'marathon', eventDate: '2027-02-21' })
+    makePlan(s.engine, CTX, id, 'created', {}, deps)
+    const notes = () => {
+      const shown = runPlanView(s.engine.view(), CTX, id)
+      if (shown.status !== 'planned') throw new Error('expected a plan')
+      return shown.thisWeek.flatMap((r) => r.notes).filter((note) => /leg/i.test(note))
+    }
+    expect(notes()).not.toEqual([])
+    history(s.engine, legs, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], '2026-11-24')
+    expect(notes()).toEqual([])
+  })
+
+  it('keeps the quality run a day clear of legs trained before their date', () => {
+    const planned = (session: 'legs' | 'mixed' | 'push') => {
+      let s = onDb()
+      runner(s)
+      const legs = routine(s.engine, [{ exerciseId: SQUAT }], 'Legs').routineId
+      s = withPlan(s, {
+        mode: 'rotation',
+        loop: { routineIds: [legs], passStartedAt: '2026-11-22T00:00:00+00:00' },
+        overrides: { '2026-11-25': legs },
+        adjustment: {
+          acceptedAt: '2026-11-22T08:00:00+00:00',
+          replacedOverrides: { '2026-11-25': null },
+        },
+      })
+      const id = goal(s, { kind: 'marathon', eventDate: '2027-02-21' })
+      makePlan(s.engine, CTX, id, 'created', {}, deps)
+      const day = '2026-11-24'
+      const squat = { exerciseId: SQUAT, kg: 100, reps: 5 }
+      const bench = { exerciseId: BENCH, kg: 60, reps: 5 }
+      if (session === 'legs') history(s.engine, legs, [squat], day)
+      // A second workout that day, without legs, does not hide them.
+      if (session === 'mixed') {
+        history(s.engine, legs, [squat], day)
+        history(s.engine, null, [bench], day)
+      }
+      // The Legs routine with other exercises done in it: no leg work.
+      if (session === 'push') history(s.engine, legs, [bench], day)
+      const shown = runPlanView(s.engine.view(), CTX, id)
+      if (shown.status !== 'planned') throw new Error('expected a plan')
+      return shown.thisWeek.map((r) => `${r.kind} ${r.day}`)
+    }
+    const clear = ['easy 2026-11-25', 'quality 2026-11-27', 'long 2026-11-29']
+    expect(planned('legs')).toEqual(clear)
+    expect(planned('mixed')).toEqual(clear)
+    expect(planned('push')).toContain('quality 2026-11-25')
+  })
+
+  it('says the lifting has no fixed days until a date is set, whatever was trained', () => {
+    let s = onDb()
+    runner(s)
+    const push = routine(s.engine, [{ exerciseId: BENCH }], 'Push').routineId
+    const legs = routine(s.engine, [{ exerciseId: SQUAT }], 'Legs').routineId
+    s = withPlan(s, {
+      mode: 'rotation',
+      loop: { routineIds: [push, legs], passStartedAt: '2026-11-22T00:00:00+00:00' },
+    })
+    const id = goal(s, { kind: 'marathon', eventDate: '2027-02-21' })
+    makePlan(s.engine, CTX, id, 'created', {}, deps)
+    history(s.engine, push, [{ exerciseId: BENCH, kg: 60, reps: 5 }], '2026-11-23')
+    const says = () => {
+      const shown = runPlanView(s.engine.view(), CTX, id)
+      if (shown.status !== 'planned') throw new Error('expected a plan')
+      return shown.notes.some((note) => note.includes('no fixed days'))
+    }
+    expect(says()).toBe(true)
+    writePlan(s.engine, () => ({ overrides: { '2026-11-27': legs } }))
+    expect(says()).toBe(false)
+  })
+
+  it('reads a trained leg day on the local day, but not one under way or stamped ahead', () => {
+    const planned = (startedAt: string, endedAt: string | null) => {
+      let s = onDb()
+      runner(s)
+      s = withPlan(s, { mode: 'rotation' })
+      const id = goal(s, { kind: 'marathon', eventDate: '2027-02-21' })
+      const ctx: RunCtx = {
+        today: '2026-11-25',
+        nowIso: '2026-11-25T12:00:00.000-05:00',
+        offsetMinutes: -300,
+      }
+      makePlan(s.engine, ctx, id, 'created', {}, deps)
+      const workoutId = history(s.engine, null, [{ exerciseId: SQUAT, kg: 100, reps: 5 }])
+      s.engine.mutate('updateWorkout', { id: workoutId, patch: { startedAt, endedAt } })
+      const shown = runPlanView(s.engine.view(), ctx, id)
+      if (shown.status !== 'planned') throw new Error('expected a plan')
+      return shown.thisWeek.find((r) => r.kind === 'quality')?.day
+    }
+    // 02:00 UTC on Wednesday is Tuesday evening at UTC-5.
+    expect(planned('2026-11-25T02:00:00Z', '2026-11-25T03:00:00Z')).toBe('2026-11-27')
+    expect(planned('2026-11-25T02:00:00Z', null)).toBe('2026-11-25')
+    expect(planned('2026-11-25T18:00:00Z', '2026-11-25T19:00:00Z')).toBe('2026-11-25')
   })
 
   it('takes a run already done this week off the list, and caps the rest at 110% of what was run', () => {

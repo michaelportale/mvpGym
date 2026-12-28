@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
-import { ScrollView, StyleSheet, View } from 'react-native'
+import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { SquawkButton } from '../components/SquawkButton.tsx'
 import { SyncBadge } from '../components/SyncBadge.tsx'
 import { useNav } from '../nav/nav-context.ts'
 import { colors, MIN_TARGET, spacing } from '../theme/tokens.ts'
+import { useFieldInView } from './field-in-view.ts'
 import { ChevronLeftIcon, GearIcon } from './icons.tsx'
 import { Tap } from './Tap.tsx'
 import { Text } from './Text.tsx'
@@ -17,6 +18,10 @@ export interface ScreenProps {
   scroll?: boolean
   /** F3: show the squawk button (Train and Progress), naming this screen in the note. */
   squawk?: string
+  /** Replaces the header's Back, for a screen that asks before it is left. */
+  onBack?: () => void
+  /** Pinned under the scrolling content, and above the keyboard while it is up. */
+  footer?: ReactNode
   children: ReactNode
 }
 
@@ -24,27 +29,47 @@ export interface ScreenProps {
  * A screen inside the navigator: safe area, a header with Back below a stack's root and the
  * Settings gear on a tab root, a large title, then the content (scrolling, keyboard-aware).
  */
-export function Screen({ title, sync = false, scroll = true, squawk, children }: ScreenProps) {
+export function Screen({
+  title,
+  sync = false,
+  scroll = true,
+  squawk,
+  onBack,
+  footer,
+  children,
+}: ScreenProps) {
   const nav = useNav()
   const insets = useSafeAreaInsets()
   const bottom = nav.hasTabBar ? 0 : insets.bottom
+  const pinned = footer !== undefined
+  // A hidden screen stays mounted, and the keyboard is then up for another one.
+  const makesRoom = pinned && nav.onScreen
+  const fieldInView = useFieldInView(makesRoom)
+  const inset = pinned ? 0 : bottom
   const content = scroll ? (
     <ScrollView
+      {...fieldInView}
       style={styles.fill}
-      contentContainerStyle={[styles.content, { paddingBottom: bottom + spacing.xl }]}
+      contentContainerStyle={[styles.content, { paddingBottom: inset + spacing.xl }]}
       keyboardShouldPersistTaps="handled"
-      automaticallyAdjustKeyboardInsets
+      automaticallyAdjustKeyboardInsets={!pinned}
     >
       {children}
     </ScrollView>
   ) : (
-    <View style={[styles.fill, styles.content, { paddingBottom: bottom }]}>{children}</View>
+    <View style={[styles.fill, styles.content, { paddingBottom: inset }]}>{children}</View>
   )
   return (
-    <View style={[styles.fill, { paddingTop: insets.top }]}>
+    // With a footer the whole screen gives way to the keyboard, so the footer rides on top of it.
+    <KeyboardAvoidingView
+      behavior="padding"
+      enabled={makesRoom}
+      keyboardVerticalOffset={-bottom}
+      style={[styles.fill, { paddingTop: insets.top }]}
+    >
       <View style={styles.bar}>
         {nav.canGoBack && (
-          <Tap onPress={nav.pop} accessibilityLabel="Back" style={styles.barButton}>
+          <Tap onPress={onBack ?? nav.pop} accessibilityLabel="Back" style={styles.barButton}>
             <ChevronLeftIcon color={colors.accent} />
           </Tap>
         )}
@@ -61,7 +86,10 @@ export function Screen({ title, sync = false, scroll = true, squawk, children }:
         {title}
       </Text>
       {content}
-    </View>
+      {pinned && (
+        <View style={[styles.footer, { paddingBottom: bottom + spacing.md }]}>{footer}</View>
+      )}
+    </KeyboardAvoidingView>
   )
 }
 
@@ -81,5 +109,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
+  footer: {
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.separator,
+  },
   content: { paddingHorizontal: spacing.lg, gap: spacing.lg },
 })

@@ -5,6 +5,7 @@ import { BENCH, history, newId, onDb, routine, SQUAT } from '../train/train-fixt
 import {
   canSave,
   type ItemContext,
+  isEdited,
   itemErrors,
   itemTargets,
   openDraft,
@@ -281,5 +282,37 @@ describe('item sheet model (P1, P2)', () => {
     })
     expect(openDraft(stored, 'lb').loadTexts).toEqual(['100', ''])
     expect(openDraft(stored, 'kg').loadTexts).toEqual(['45.4', ''])
+  })
+
+  it('is edited only while something typed or changed would be lost', () => {
+    const stored = item()
+    const opened = openDraft(stored, 'kg')
+    expect(isEdited(stored, opened, 'kg')).toBe(false)
+    const more = reduceItem(opened, { type: 'repsMax', delta: 1 }, ctx())
+    expect(isEdited(stored, more, 'kg')).toBe(true)
+    const back = reduceItem(more, { type: 'repsMax', delta: -1 }, ctx())
+    expect(isEdited(stored, back, 'kg')).toBe(false)
+    // The same number written another way is no change; half-typed text is.
+    const same = reduceItem(opened, { type: 'step', text: '2.50' }, ctx())
+    expect(isEdited(stored, same, 'kg')).toBe(false)
+    const cleared = reduceItem(opened, { type: 'step', text: '' }, ctx())
+    expect(isEdited(stored, cleared, 'kg')).toBe(true)
+  })
+
+  it('a row that was already invalid is not an edit', () => {
+    const stored = item({ targetSets: 0 })
+    expect(canSave(openDraft(stored, 'kg'))).toBe(false)
+    expect(isEdited(stored, openDraft(stored, 'kg'), 'kg')).toBe(false)
+  })
+
+  it('a change synced in while the editor is open is not undone by Save', () => {
+    const { engine } = onDb()
+    const { routineId, itemIds } = routine(engine, [{ exerciseId: BENCH, sets: 3 }])
+    const read = () => routineOf(engine.view(), routineId)?.items[0] as RoutineItem
+    const opened = read()
+    const draft = reduceItem(openDraft(opened, 'kg'), { type: 'rest', value: 90 }, ctx())
+    engine.mutate('updateRoutineItem', { id: itemIds[0], patch: { targetSets: 5 } })
+    expect(saveItem(engine, opened, draft)).toEqual({ status: 'saved' })
+    expect(read()).toMatchObject({ targetSets: 5, restSeconds: 90 })
   })
 })

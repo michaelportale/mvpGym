@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
+import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Chip, Screen, Stepper, Text } from '../../ui/index.ts'
 import type { ScheduleWrite } from '../plan/schedule-model.ts'
@@ -30,6 +31,7 @@ const MARKS: readonly DayMark[] = ['missed', 'rest', 'unlogged']
 export function AdjustScreen() {
   const host = useHost()
   const view = useView()
+  const nav = useNav()
   const announcer = useAnnouncer()
   const ctx = useHomeCtx()
   const [draft, setDraft] = useState(adjustInit)
@@ -85,7 +87,18 @@ export function AdjustScreen() {
         </Card>
       )}
       {preview === null ? (
-        <Text>Adjust ahead works with a rotation loop. Set one up under Plan, How you train.</Text>
+        <Card>
+          <Text>
+            Adjust ahead lays out a rotation. With a fixed week, open the day in Plan and choose
+            Move.
+          </Text>
+          <Button
+            variant="secondary"
+            title="Open Plan"
+            accessibilityHint="Opens the Plan tab"
+            onPress={() => nav.switchTab('plan')}
+          />
+        </Card>
       ) : (
         <>
           <Card>
@@ -188,7 +201,7 @@ export function AdjustScreen() {
             {preview.remaining.length > 1 && (
               <>
                 <Text variant="secondary" tone="secondary">
-                  Drop from this plan (the loop itself is unchanged):
+                  Drop from this plan (your rotation itself is unchanged):
                 </Text>
                 <View style={styles.row}>
                   {preview.remaining.map((r) => (
@@ -216,12 +229,12 @@ export function AdjustScreen() {
           </Card>
         </>
       )}
-      {canUndoAdjustment(view) && (
+      {canUndoAdjustment(view, ctx) && (
         <Button
           variant="secondary"
           title="Undo last adjustment"
           accessibilityHint="Restores only the dates it changed"
-          onPress={() => report(undoAccepted(host.engine), 'Adjustment undone')}
+          onPress={() => report(undoAccepted(host.engine, ctx), 'Adjustment undone')}
         />
       )}
       <WhyThisSheet id={why ? 'session-duration' : null} onClose={() => setWhy(false)} />

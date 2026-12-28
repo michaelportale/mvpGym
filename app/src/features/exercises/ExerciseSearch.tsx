@@ -102,7 +102,8 @@ export function ExtraMatches({
 
 /**
  * Picker mode of the Exercises list, for a sheet: search, chips, ranked rows, "Did you mean" and
- * similar exercises. Tapping a row calls `onPick` with its id and clears the search.
+ * similar exercises. Tapping a row calls `onPick` with its id and clears the search; with `ticked`
+ * the rows are ticked on and off instead, and the search and chips stay.
  * `blankHeader` shows above the rows only while the search and chips are empty.
  */
 export function ExercisePickerList({
@@ -110,12 +111,17 @@ export function ExercisePickerList({
   rowHint,
   blankHeader,
   excludeId,
+  ticked,
+  already = [],
 }: {
   onPick: (exerciseId: string) => void
   rowHint?: string
   blankHeader?: ReactNode
   /** Left out of the list (the exercise a swap replaces). */
   excludeId?: string
+  ticked?: readonly string[]
+  /** Exercises the routine has; they say so and can be added again. */
+  already?: readonly string[]
 }) {
   const view = useView()
   const [text, setText] = useState('')
@@ -129,11 +135,13 @@ export function ExercisePickerList({
     <ListRow
       key={item.id}
       title={item.name}
-      detail={item.detail}
+      detail={already.includes(item.id) ? `${item.detail} · In this routine` : item.detail}
       value={item.tag ?? undefined}
+      selected={ticked?.includes(item.id)}
       accessibilityHint={rowHint}
       onPress={() => {
         onPick(item.id)
+        if (ticked !== undefined) return
         setText('')
         setFilters(NO_FILTERS)
       }}
@@ -146,8 +154,11 @@ export function ExercisePickerList({
         value={text}
         onChangeText={setText}
         autoCorrect={false}
+        // Also hides the suggestion bar, which takes a row's worth of the list.
+        spellCheck={false}
         autoCapitalize="none"
         returnKeyType="search"
+        clearButtonMode="while-editing"
       />
       <ExerciseChips chips={list.chips} filters={filters} onFilters={setFilters} />
       {blank && blankHeader}
