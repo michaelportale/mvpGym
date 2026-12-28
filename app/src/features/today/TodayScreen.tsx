@@ -58,7 +58,7 @@ export function TodayScreen() {
             Session in progress
           </Text>
           <Text>{home.resume.title}</Text>
-          <Button title="Resume" onPress={() => nav.switchTab('train')} />
+          <Button title="Resume" onPress={() => nav.openRoot('train')} />
         </Card>
       )}
       {home.next !== null && (

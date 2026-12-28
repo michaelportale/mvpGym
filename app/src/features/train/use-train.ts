@@ -102,7 +102,7 @@ export function useStartSession(show?: () => void) {
       opened = start()
     })
     if (outcome.status === 'started') {
-      if (opened) (show ?? (() => nav.switchTab('train')))()
+      if (opened) (show ?? (() => nav.openRoot('train')))()
       return outcome
     }
     if (outcome.status === 'failed') haptics.play('write-failed')

@@ -60,6 +60,25 @@ export function popToRoot<T>(stack: readonly T[]): T[] {
   return stack.slice(0, 1)
 }
 
+/**
+ * The stacks after opening `tab`. `keep` shows it as it was left, as an ordinary tab tap does;
+ * `root` drops what lies on its root. A tab not visited yet starts on `newRoot`.
+ */
+export function openStack<K extends string, T>(
+  stacks: Partial<Record<K, T[]>>,
+  tab: K,
+  at: 'keep' | 'root',
+  newRoot: () => T,
+): Partial<Record<K, T[]>> {
+  const stack = stacks[tab] ?? [newRoot()]
+  return { ...stacks, [tab]: at === 'root' ? popToRoot(stack) : stack }
+}
+
+/** True for the top of its own stack, also while its tab is hidden. */
+export function onTop(index: number, length: number): boolean {
+  return index === length - 1
+}
+
 /** True for the one stack entry on screen: the top of the current tab's stack. */
 export function onScreen<T extends string>(
   stack: T,
@@ -67,5 +86,5 @@ export function onScreen<T extends string>(
   index: number,
   length: number,
 ): boolean {
-  return stack === current && index === length - 1
+  return stack === current && onTop(index, length)
 }

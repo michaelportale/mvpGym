@@ -13,8 +13,9 @@ import {
   activeWorkoutId,
   initialTab,
   onScreen,
+  onTop,
+  openStack,
   popStack,
-  popToRoot,
   pushStack,
   type TabId,
   visibleTabs,
@@ -60,22 +61,36 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
     [rootOf],
   )
 
+  const open = useCallback(
+    (tab: TabId, at: 'keep' | 'root') =>
+      setStacks((prev) => openStack(prev, tab, at, () => rootOf(tab))),
+    [rootOf],
+  )
+
+  const openRoot = useCallback(
+    (tab: TabId) => {
+      if (!built.includes(tab)) return
+      // Shown first, so a screen that holds its tab asks about edits that are in sight.
+      open(tab, 'keep')
+      setCurrent(tab)
+      guards.leave(tab, () => open(tab, 'root'))
+    },
+    [built, guards, open],
+  )
+
   const switchTab = useCallback(
     (tab: TabId) => {
       if (!built.includes(tab)) return
-      if (tab === current)
-        guards.leave(tab, () => update(tab, popToRoot)) // a second tap on the selected tab goes to its root
-      else {
-        setStacks((prev) => (prev[tab] ? prev : { ...prev, [tab]: [rootOf(tab)] }))
-        setCurrent(tab)
-      }
+      if (tab === current) return openRoot(tab) // a second tap on the selected tab goes to its root
+      open(tab, 'keep')
+      setCurrent(tab)
     },
-    [built, current, guards, rootOf, update],
+    [built, current, open, openRoot],
   )
 
   // Each entry's push and pop act on its own stack, even if called after a tab switch.
   const navFor = useCallback(
-    (id: StackId, index: number, shown = true): Nav => {
+    (id: StackId, index: number, shown = true, top = true): Nav => {
       const push = (element: ReactElement) => {
         const key = nextKey.current++
         update(id, (stack) => pushStack(stack, { key, element }))
@@ -88,11 +103,13 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
         canGoBack: index > 0,
         openSettings: index === 0 && hasTabBar ? () => push(<SettingsScreen />) : null,
         switchTab,
+        openRoot,
         hasTabBar,
         onScreen: shown,
+        onTop: top,
       }
     },
-    [built, guards, switchTab, update],
+    [built, guards, openRoot, switchTab, update],
   )
   const hasTabBar = built.length > 0
 
@@ -102,7 +119,12 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
         {(Object.keys(stacks) as StackId[]).map((id) => (
           <View key={id} style={[styles.fill, id !== current && styles.hidden]}>
             {(stacks[id] ?? []).map((entry, index, stack) => {
-              const nav = navFor(id, index, onScreen(id, current, index, stack.length))
+              const nav = navFor(
+                id,
+                index,
+                onScreen(id, current, index, stack.length),
+                onTop(index, stack.length),
+              )
               return (
                 <View
                   key={entry.key}

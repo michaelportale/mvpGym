@@ -105,7 +105,7 @@ export function WorkoutDetailScreen({ workoutId }: { workoutId: string }) {
             <Text tone="secondary" accessibilityLiveRegion="polite">
               In progress. Continue it in Train; it can be corrected here once it is finished.
             </Text>
-            <Button title="Open Train" onPress={() => nav.switchTab('train')} />
+            <Button title="Open Train" onPress={() => nav.openRoot('train')} />
           </>
         )}
       </Card>

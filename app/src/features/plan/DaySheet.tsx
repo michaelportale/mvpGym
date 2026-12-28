@@ -67,7 +67,7 @@ export function DaySheet({
   const ctx = useHomeCtx()
   const feedback = useWriteFeedback()
   const after = useAfterDismiss()
-  const start = useStartSession(() => after.later(() => nav.switchTab('train')))
+  const start = useStartSession(() => after.later(() => nav.openRoot('train')))
   const shown = useRef<{ title: string; content: ReactNode }>({ title: '', content: null })
   if (sheet === null) return null
   const { date } = sheet
