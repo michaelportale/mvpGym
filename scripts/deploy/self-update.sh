@@ -31,7 +31,6 @@ JOB=dev.gym-next.updater
 JOB_PLIST="$HOME/Library/LaunchAgents/$JOB.plist"
 SLUG=michaelportale/mvpGym
 TRIES=3
-DONE=
 # These three are only for the test.
 LOCK_WAIT=${SELF_UPDATE_LOCK_WAIT:-300}
 ORIGIN=${SELF_UPDATE_ORIGIN:-https://github.com/$SLUG.git}
@@ -49,7 +48,6 @@ export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
 # Ends the run. The log and the status get only what is new, not a line every 5 minutes.
 finish() { # message
   local last=
-  DONE=1
   [[ ! -f $U/status ]] || last=$(<"$U/status")
   if [[ $mode == check ]]; then
     print -r -- "update: $1"
@@ -149,6 +147,7 @@ update() {
       notify_once "unhealthy $LIVE" "The server is not healthy on ${LIVE:0:7}."
       finish "the server is not healthy on ${LIVE:0:7}, the newest there is. Look at it by hand"
     fi
+    rm -f -- "$U/notified" # so that the next problem is told, even one of the same kind
     finish "up to date: nothing the server runs changed between ${LIVE:0:7} and ${MAIN:0:7}"
   fi
   (( code == 1 )) || by_hand "cannot tell what changed since ${LIVE:0:7}"
@@ -211,6 +210,7 @@ EOF
     fi
     sleep 1
   done
+  rm -f -- "$JOB_PLIST" # or launchd would load it at the next login
   print "update: NOT ON: launchd did not take the job. Run it again."
   exit 1
 }
@@ -232,8 +232,15 @@ no_deploy_running() {
 
 case $mode in
   run | check)
-    trap '[[ -n $DONE ]] || { notify_once stopped "A run stopped unexpectedly."; finish "stopped unexpectedly. See ~/Library/Logs/gym-next/updater.log"; }' EXIT
-    update
+    # In a shell of its own: when set -e ends a function, zsh skips the EXIT trap.
+    set +e
+    (set -e; update)
+    code=$?
+    set -e
+    if (( code != 0 )); then
+      notify_once stopped "A run stopped unexpectedly. See updates.sh status."
+      finish "stopped unexpectedly. See ~/Library/Logs/gym-next/updater.log"
+    fi
     ;;
   on)
     no_deploy_running

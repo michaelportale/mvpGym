@@ -2,6 +2,7 @@
 // from main, a throwaway origin, and stand-ins for launchctl, npm, gh and GitHub's check results.
 import { spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -96,9 +97,14 @@ beforeEach(() => {
     writeFileSync(at(`bin/${name}`), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   tool(
     'npm',
-    `echo "npm sees \${GH_TOKEN:-no token}" >> '${at('token-seen')}'
+    `pwd > '${at('stage')}'
+echo "npm sees \${GH_TOKEN:-no token}" >> '${at('token-seen')}'
 [ -z "$STAND_IN_PAUSE_NOW" ] || : > '${paused()}'
 [ -z "$STAND_IN_NPM_DOWN" ]`,
+  )
+  tool(
+    'git',
+    '[ -z "$STAND_IN_GIT_DOWN" ] || [ "$3" != rev-parse ] || exit 128\nexec /usr/bin/git "$@"',
   )
   tool('sleep', ':')
   tool('notify', `echo "$*" >> '${at('notes')}'`)
@@ -449,6 +455,37 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/self-update.sh', () => {
     expect(existsSync(join(host.gymNext, 'bin/self-update.sh'))).toBe(true)
   })
 
+  it('tells of a second change of the schema too', () => {
+    const second = merge({ 'server/src/db.ts': db(2) })
+    update()
+    deployByHand(second)
+    expect(update().output).toContain('up to date')
+    merge({ 'server/src/db.ts': db(3) })
+    update()
+    expect(lines('notes')).toHaveLength(2)
+  })
+
+  it('tells when a run stops for a reason it does not know', () => {
+    const broken = () => update('run', { STAND_IN_GIT_DOWN: '1' })
+    expect(broken().output).toContain('stopped unexpectedly')
+    broken()
+    expect(lines('notes')).toHaveLength(1)
+    expect(update('status').output).toContain('stopped unexpectedly')
+  })
+
+  it('leaves no build behind when the host refuses the copy', () => {
+    const sha = merge({ 'server/src/main.ts': '2' })
+    const releases = join(host.gymNext, 'releases')
+    chmodSync(releases, 0o555)
+    try {
+      expect(deployByHand(sha).status).not.toBe(0)
+    } finally {
+      chmodSync(releases, 0o755)
+    }
+    expect(lines('stage')).toHaveLength(1)
+    expect(existsSync(lines('stage')[0] ?? '')).toBe(false)
+  })
+
   it('leaves a live commit that is not on main to a person', () => {
     git('checkout', '-q', '-b', 'side')
     writeFileSync(join(work, 'server/src/main.ts'), 'side')
@@ -485,6 +522,10 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/self-update.sh', () => {
     expect(update('on', { STAND_IN_BOOTSTRAP: 'never' }).status).not.toBe(0)
     expect(update('status').output).toContain('update: off')
     expect(existsSync(paused())).toBe(true)
+    // launchd would load what is left there at the next login.
+    expect(existsSync(join(host.home, 'Library/LaunchAgents/dev.gym-next.updater.plist'))).toBe(
+      false,
+    )
   })
 
   it('is off until turned on, and off again', () => {

@@ -85,6 +85,7 @@ say "deploying $(git log -1 --format='%h %s' "$SHA")"
 # 1. Build the release locally: server code plus production dependencies, none of which needs an
 # install script.
 STAGE=$(mktemp -d)
+# When set -e ends a function, zsh skips this trap, so on_host calls below end with "|| exit".
 trap 'rm -rf -- "$STAGE"' EXIT
 # An older commit may not have all of them: going back must work.
 git archive "$SHA" ${(f)"$(git ls-tree --name-only "$SHA" -- $RELEASE_PATHS)"} | tar -x -C "$STAGE"
@@ -96,13 +97,13 @@ PART="$SHA.$$.partial" # its own name: two deploys may copy the same commit at o
 if on_host "test -d ~/'$G'/releases/$SHA"; then
   say "release $SHA is already on the host"
 else
-  on_host "mkdir -p ~/'$G'/releases/$PART"
+  on_host "mkdir -p ~/'$G'/releases/$PART" || exit
   if [[ $DEPLOY_HOST == local ]]; then
     rsync -a --delete "$STAGE/" "$HOME/$G/releases/$PART/"
   else
     rsync -a --delete "$STAGE/" "$DEPLOY_HOST:${G// /\\ }/releases/$PART/"
   fi
-  on_host "cd ~/'$G'/releases && if test -d $SHA; then rm -rf $PART; else mv $PART $SHA; fi"
+  on_host "cd ~/'$G'/releases && if test -d $SHA; then rm -rf $PART; else mv $PART $SHA; fi" || exit
 fi
 
 # 3. On the host: back up, switch, restart, check; roll back when the check fails. GitHub is told
