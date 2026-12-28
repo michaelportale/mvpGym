@@ -1,6 +1,7 @@
 import { addDays, planVersionRow } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { withPlan } from '../plan/plan-fixtures.ts'
+import { writePlan } from '../plan/schedule-model.ts'
 import {
   BENCH,
   onDb as bare,
@@ -316,6 +317,28 @@ describe('running plan model (step 7d)', () => {
     expect(planned('legs')).toEqual(clear)
     expect(planned('mixed')).toEqual(clear)
     expect(planned('push')).toContain('quality 2026-11-25')
+  })
+
+  it('says the lifting has no fixed days until a date is set, whatever was trained', () => {
+    let s = onDb()
+    runner(s)
+    const push = routine(s.engine, [{ exerciseId: BENCH }], 'Push').routineId
+    const legs = routine(s.engine, [{ exerciseId: SQUAT }], 'Legs').routineId
+    s = withPlan(s, {
+      mode: 'rotation',
+      loop: { routineIds: [push, legs], passStartedAt: '2026-11-22T00:00:00+00:00' },
+    })
+    const id = goal(s, { kind: 'marathon', eventDate: '2027-02-21' })
+    makePlan(s.engine, CTX, id, 'created', {}, deps)
+    history(s.engine, push, [{ exerciseId: BENCH, kg: 60, reps: 5 }], '2026-11-23')
+    const says = () => {
+      const shown = runPlanView(s.engine.view(), CTX, id)
+      if (shown.status !== 'planned') throw new Error('expected a plan')
+      return shown.notes.some((note) => note.includes('no fixed days'))
+    }
+    expect(says()).toBe(true)
+    writePlan(s.engine, () => ({ overrides: { '2026-11-27': legs } }))
+    expect(says()).toBe(false)
   })
 
   it('reads a trained leg day on the local day, but not one under way or stamped ahead', () => {

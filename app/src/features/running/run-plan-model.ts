@@ -325,7 +325,11 @@ export interface WeekRow {
  * The lifting days around a week: the dates planned and the days really trained, which a workout
  * done early leaves off the plan. Empty when the lifting has no plan.
  */
-function liftDays(view: RowReader, weekStart: string, nowIso: string): LiftDay[] {
+function liftDays(
+  view: RowReader,
+  weekStart: string,
+  nowIso: string,
+): (LiftDay & { planned: boolean })[] {
   const row = view.list('plan')[0]
   const plan = row === undefined ? null : planRow.safeParse(row)
   if (!plan?.success || plan.data.mode === 'none') return []
@@ -346,7 +350,9 @@ function liftDays(view: RowReader, weekStart: string, nowIso: string): LiftDay[]
     const routine = routines.find((r) => r.id === scheduledOn(dated, day, live))
     const lifts = trained.filter((t) => t.day === day).map((t) => t.legs)
     if (routine !== undefined) lifts.push(legWork(routine.items))
-    return lifts.length === 0 ? [] : [{ day, legs: lifts.includes(true) }]
+    return lifts.length === 0
+      ? []
+      : [{ day, legs: lifts.includes(true), planned: routine !== undefined }]
   })
 }
 
@@ -575,11 +581,11 @@ export function runPlanView(view: RowReader, ctx: RunCtx, goalId: string): RunPl
         : []),
       'About 80% of running time easy, and at most one quality session a week. Easy means you can talk in full sentences. (Rule of thumb)',
       'Keep lifting in every phase, peak and taper included. On a shared day lift first; never lift and run in one session. (Evidence)',
-      ...(liftDays(view, current?.start ?? ctx.today, ctx.nowIso).length === 0
-        ? [
+      ...(liftDays(view, current?.start ?? ctx.today, ctx.nowIso).some((lift) => lift.planned)
+        ? []
+        : [
             'Your lifting has no fixed days, so runs are placed without them. Keep long and quality runs a day clear of heavy legs.',
-          ]
-        : []),
+          ]),
     ],
     confidence: CONFIDENCE,
     missed:
