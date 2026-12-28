@@ -38,8 +38,8 @@ export { minutesText } from './today-text.ts'
 export type NextCard =
   | { kind: 'start'; routineId: string; title: string; detail: string; estimate: string | null }
   | { kind: 'rest'; title: string }
-  | { kind: 'first'; title: string }
-  | { kind: 'nothing'; title: string }
+  /** Nothing to train yet; `action` names the way to Plan. */
+  | { kind: 'first' | 'nothing'; title: string; detail: string | null; action: string }
 
 export interface LoopChip {
   routineId: string
@@ -105,7 +105,14 @@ function resumeOf(view: RowReader) {
 
 function nextOf(view: RowReader, plan: Plan | null, ctx: HomeCtx): NextCard {
   const routines = routinesOf(view)
-  if (routines.length === 0) return { kind: 'first', title: 'Make your first routine' }
+  const action = plan?.mode === 'rotation' ? 'Set your rotation' : 'Set your week'
+  if (routines.length === 0)
+    return {
+      kind: 'first',
+      title: 'Plan your first workout',
+      detail: 'Pick a ready-made one or build your own.',
+      action,
+    }
   const next =
     plan === null
       ? null
@@ -119,7 +126,7 @@ function nextOf(view: RowReader, plan: Plan | null, ctx: HomeCtx): NextCard {
     nameOf: (id) => routines.find((r) => r.id === id)?.name,
     hasRoutines: true,
   })
-  if (next === null) return { kind: 'nothing', title: line.title }
+  if (next === null) return { kind: 'nothing', title: line.title, detail: null, action }
   if (next.reason === 'rest') return { kind: 'rest', title: line.title }
   const routine = routines.find((r) => r.id === next.routineId)
   const lookup = lookupOf(view)

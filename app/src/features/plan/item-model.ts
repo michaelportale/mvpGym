@@ -417,6 +417,17 @@ export function itemPatch(original: RoutineItem, draft: ItemDraft): Partial<Rout
   return patch as Partial<RoutineItem>
 }
 
+/**
+ * Whether leaving now would lose something: a changed field, or text not (yet) a valid number,
+ * which the item itself never holds. A row that was invalid when opened does not count.
+ */
+export function isEdited(original: RoutineItem, draft: ItemDraft, unit: Unit): boolean {
+  return (
+    Object.keys(itemPatch(original, draft)).length > 0 ||
+    (!canSave(draft) && canSave(openDraft(original, unit)))
+  )
+}
+
 export function saveItem(
   engine: SyncEngine,
   original: RoutineItem,

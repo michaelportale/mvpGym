@@ -7,6 +7,7 @@ import { SettingsScreen } from '../features/settings/SettingsScreen.tsx'
 import { TABS, type TabDef } from '../features/tabs.tsx'
 import { colors, sizes, spacing } from '../theme/tokens.ts'
 import { ErrorBoundary, Tap, Text } from '../ui/index.ts'
+import { createLeaveGuards } from './leave-guards.ts'
 import { type Nav, NavContext } from './nav-context.ts'
 import {
   activeWorkoutId,
@@ -36,6 +37,7 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
   const built = useMemo(() => visibleTabs(tabs.map((t) => t.id)), [tabs])
   const defs = useMemo(() => new Map(tabs.map((t) => [t.id, t])), [tabs])
   const nextKey = useRef(1)
+  const [guards] = useState(createLeaveGuards)
   const rootOf = useCallback(
     (id: StackId): Entry => {
       const Root = id === 'settings' ? SettingsScreen : defs.get(id)?.Root
@@ -62,13 +64,13 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
     (tab: TabId) => {
       if (!built.includes(tab)) return
       if (tab === current)
-        update(tab, popToRoot) // a second tap on the selected tab goes to its root
+        guards.leave(tab, () => update(tab, popToRoot)) // a second tap on the selected tab goes to its root
       else {
         setStacks((prev) => (prev[tab] ? prev : { ...prev, [tab]: [rootOf(tab)] }))
         setCurrent(tab)
       }
     },
-    [built, current, rootOf, update],
+    [built, current, guards, rootOf, update],
   )
 
   // Each entry's push and pop act on its own stack, even if called after a tab switch.
@@ -82,6 +84,7 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
       return {
         push,
         pop: () => update(id, popStack),
+        holdLeave: (ask) => guards.hold(id, ask),
         canGoBack: index > 0,
         openSettings: index === 0 && hasTabBar ? () => push(<SettingsScreen />) : null,
         switchTab,
@@ -89,7 +92,7 @@ export function Navigator({ tabs = TABS }: { tabs?: readonly TabDef[] }) {
         onScreen: shown,
       }
     },
-    [built, switchTab, update],
+    [built, guards, switchTab, update],
   )
   const hasTabBar = built.length > 0
 

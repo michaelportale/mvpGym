@@ -117,6 +117,11 @@ export function chooseChip<Kind extends keyof SearchFilters>(
   return { ...filters, [kind]: filters[kind] === value ? null : value }
 }
 
+/** Ticks an exercise, last in the order, or takes its tick off. */
+export function toggleTick(ticked: readonly string[], id: string): readonly string[] {
+  return ticked.includes(id) ? ticked.filter((other) => other !== id) : [...ticked, id]
+}
+
 /** Rows a picker sheet shows at once; the sheet is not virtualised, so the rest are counted. */
 export const PICKER_LIMIT = 40
 

@@ -1497,7 +1497,12 @@ function NoteSheet({
   const [text, setText, latestText] = useLatest('')
   useEffect(() => setText(group?.item?.note ?? ''), [group, setText])
   return (
-    <Sheet visible={group !== null} title={group ? `${group.name} note` : 'Note'} onClose={onClose}>
+    <Sheet
+      visible={group !== null}
+      title={group ? `${group.name} note` : 'Note'}
+      onClose={onClose}
+      liftForKeyboard
+    >
       <View style={styles.sheet}>
         <Text variant="secondary" tone="secondary">
           Saved to the routine, so it shows next time too.

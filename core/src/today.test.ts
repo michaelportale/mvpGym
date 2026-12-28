@@ -142,6 +142,8 @@ describe('home lines', () => {
 
   it('tallyLine reads the week, the pass or trained days', () => {
     expect(tallyLine({ kind: 'week', trained: 3, planned: 5 })).toBe('3 of 5 this week')
+    expect(tallyLine({ kind: 'week', trained: 0, planned: 0 })).toBe('Nothing planned this week')
+    expect(tallyLine({ kind: 'week', trained: 2, planned: 0 })).toBe('2 days trained this week')
     expect(tallyLine({ kind: 'pass', done: 2, total: 3 })).toBe('2 of 3 this pass')
     expect(tallyLine({ kind: 'pass', done: 0, total: 0 })).toBe('Your rotation is empty')
     expect(tallyLine({ kind: 'none', trained: 1 })).toBe('1 day trained this week')

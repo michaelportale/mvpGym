@@ -60,15 +60,45 @@ describe('Today (§6)', () => {
   it('no routines shows the first-routine prompt without NaN or undefined', () => {
     const { engine } = withPlan(onDb())
     const home = homeView(engine.view(), ctx)
-    expect(home.next).toEqual({ kind: 'first', title: 'Make your first routine' })
+    expect(home.next).toEqual({
+      kind: 'first',
+      title: 'Plan your first workout',
+      detail: 'Pick a ready-made one or build your own.',
+      action: 'Set your week',
+    })
     expect(home.summary).toEqual({ kind: 'none', title: 'Nothing logged today' })
     expect(home.glance).toBeNull()
     expect(text(home)).not.toMatch(/NaN|undefined/)
     // With no plan row at all (before the first sync) it still reads cleanly.
     const bare = homeView(onDb().engine.view(), ctx)
-    expect(bare.next).toEqual({ kind: 'first', title: 'Make your first routine' })
+    expect(bare.next).toEqual({
+      kind: 'first',
+      title: 'Plan your first workout',
+      detail: 'Pick a ready-made one or build your own.',
+      action: 'Set your week',
+    })
     expect(bare.tally).toBeNull()
     expect(text(bare)).not.toMatch(/NaN|undefined/)
+  })
+
+  it('with nothing scheduled, leads to the week, or to the rotation when that is followed', () => {
+    const { engine, a } = three()
+    const nothing = { kind: 'nothing', title: 'Nothing scheduled', detail: null }
+    expect(homeView(engine.view(), ctx).next).toEqual({ ...nothing, action: 'Set your week' })
+    setMode(engine, 'week', { confirmed: false }, ctx)
+    expect(homeView(engine.view(), ctx).next).toEqual({ ...nothing, action: 'Set your week' })
+    setMode(engine, 'rotation', { confirmed: false }, ctx)
+    expect(homeView(engine.view(), ctx).next).toEqual({ ...nothing, action: 'Set your rotation' })
+    saveLoop(engine, [a], ctx)
+    expect(homeView(engine.view(), ctx).next).toMatchObject({ kind: 'start', routineId: a })
+  })
+
+  it('a week with nothing planned says so instead of counting out of none', () => {
+    const { engine, a } = three()
+    setMode(engine, 'week', { confirmed: false }, ctx)
+    expect(homeView(engine.view(), ctx).tally).toBe('Nothing planned this week')
+    history(engine, a, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], TODAY)
+    expect(homeView(engine.view(), ctx).tally).toBe('1 day trained this week')
   })
 
   it('rest day names the next training day', () => {

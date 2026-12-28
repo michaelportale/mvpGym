@@ -2,6 +2,20 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-27: The Plan tab opens on your week
+
+- Why: planning a week meant making routines first and then finding the schedule on another screen, and a change to the schedule could rewrite days that had passed.
+- Plan shows this week or next as seven dated days. An empty day offers your routines, six starter workouts and **Build my own**; a planned one can be started, swapped, moved, rested or edited. A new workout is made and planned in one step, so a refused day leaves nothing behind.
+- The rotation, resting today and set dates sit on the same tab, and the separate schedule screen is gone. "Next" there is the session Today names. The app now says rotation, not loop.
+- Past days stay as they were for 28 days when a weekday changes, a session moves or a routine is deleted. Deleting a routine also takes it out of the rotation, the weekdays and the dates.
+- A rotation's rest day names the next session, a workout set for today comes first until it is done, and an evening workout stamped in UTC counts on its local day. Changing how you train clears dates set from today on.
+- **Add exercises** ticks several, across searches and filters, and adds them together or not at all. Exercises already in the routine say so. Reordering a routine is a mode, as it is for the list of routines.
+- The exercise editor keeps **Save** on screen, above the keyboard. Back, or a second tap on the Plan tab, asks before dropping unsaved changes; other tabs keep them.
+- Today leads to Plan when nothing is scheduled, and a week without planned days no longer reads "0 of 0". Adjust ahead says what to do with a fixed week.
+- Fixed: VoiceOver could not read a sheet opened after another had closed, and the keyboard covered the Squawk and session note sheets.
+- Known limit: two devices that both change the schedule before syncing can still overwrite each other's change.
+- Checked in the iPhone simulator, also at the largest text size. Not checked with VoiceOver on a real iPhone.
+
 ## 2026-12-26: Review before the server is public, and WHOOP for more than one account
 
 - Why: two fresh reviews before the server is public and new accounts connect their own WHOOP. They found no way for one account to reach another's data, and these defects.

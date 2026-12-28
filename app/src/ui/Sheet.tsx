@@ -30,9 +30,11 @@ export interface SheetProps {
   error?: string | null
   /**
    * Rises above the keyboard. For a short sheet with a field, which the keyboard would cover
-   * whole; without it only the scrolled content is inset.
+   * whole, or one with a footer; without it only the scrolled content is inset.
    */
   liftForKeyboard?: boolean
+  /** Pinned under the scrolling content; with `liftForKeyboard` it stays above the keyboard. */
+  footer?: ReactNode
   children: ReactNode
 }
 
@@ -50,6 +52,7 @@ export function Sheet({
   step,
   error,
   liftForKeyboard = false,
+  footer,
   children,
 }: SheetProps) {
   const prefs = usePrefs()
@@ -70,7 +73,13 @@ export function Sheet({
       onRequestClose={onClose}
       onDismiss={onDismissed}
     >
-      <KeyboardAvoidingView behavior="padding" enabled={liftForKeyboard} style={styles.backdrop}>
+      <KeyboardAvoidingView
+        behavior="padding"
+        enabled={liftForKeyboard}
+        // The keyboard covers the home indicator's inset, which would only waste room above it.
+        keyboardVerticalOffset={-insets.bottom}
+        style={styles.backdrop}
+      >
         <View pointerEvents="none" style={styles.scrim} />
         <Tap
           style={StyleSheet.absoluteFill}
@@ -104,9 +113,12 @@ export function Sheet({
             key={step}
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets={!liftForKeyboard}
+            // Over a footer the keyboard leaves few rows to see, so scrolling them puts it away.
+            keyboardDismissMode={footer === undefined ? 'none' : 'on-drag'}
           >
             {children}
           </ScrollView>
+          {footer}
         </View>
       </KeyboardAvoidingView>
     </Modal>

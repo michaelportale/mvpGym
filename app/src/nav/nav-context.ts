@@ -1,4 +1,5 @@
-import { createContext, type ReactElement, use } from 'react'
+import { createContext, type ReactElement, use, useEffect } from 'react'
+import type { AskToLeave } from './leave-guards.ts'
 import type { TabId } from './routes.ts'
 
 /** What a screen can do with the navigator; each stack entry gets its own value. */
@@ -7,6 +8,11 @@ export interface Nav {
   push(screen: ReactElement): void
   /** Pop the current tab's top screen (never the root). */
   pop(): void
+  /**
+   * Asks this screen before a second tap on its own tab drops it for the tab's root; returns how to
+   * stop. Other tabs need no asking, as a hidden screen keeps its state.
+   */
+  holdLeave(ask: AskToLeave): () => void
   /** True below a stack's root: the header shows Back. */
   canGoBack: boolean
   /** Push Settings; null where there is no gear (pushed screens, or Settings as the root). */
@@ -26,6 +32,7 @@ export interface Nav {
 const DETACHED: Nav = {
   push: () => {},
   pop: () => {},
+  holdLeave: () => () => {},
   canGoBack: false,
   openSettings: null,
   switchTab: () => {},
@@ -36,3 +43,11 @@ const DETACHED: Nav = {
 export const NavContext = createContext<Nav>(DETACHED)
 
 export const useNav = (): Nav => use(NavContext)
+
+/** Has the navigator call `ask` instead of dropping this screen (see Nav.holdLeave). */
+export function useHoldLeave(ask: AskToLeave): void {
+  const { holdLeave, onScreen } = useNav()
+  // Every render, so the question is always about what the screen holds now.
+  // A covered screen has no say.
+  useEffect(() => (onScreen ? holdLeave(ask) : undefined))
+}

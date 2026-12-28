@@ -1099,6 +1099,17 @@ temporary keychain in the job. Until fixed, upload locally with `build-testfligh
   notifications, keep-awake, photos, files, Apple Health), and `features/<area>/` with a pure
   `*-model.ts` per screen tested under Node. Tabs: Today, Plan, Train, Progress, Exercises;
   Settings is pushed from the header gear.
+- Plan tab: `week-model.ts` holds the dated week and `schedule-model.ts` the rotation and what
+  every Plan screen shares. Their rules are the pure functions in `core/src/schedule.ts`; the
+  starter workouts are in `core/src/starters.ts`. The whole schedule is one plan row, so when two
+  devices change it before syncing, one change can overwrite the other. What belongs together (a
+  workout and its day, several added exercises, a deleted routine and its dates) is written in
+  one `engine.transaction`. Past days are recorded as overrides for `OVERRIDE_HISTORY_DAYS`, so
+  an edit does not rewrite them.
+- Unsaved edits: a screen passes `onBack` to `Screen` and calls `useHoldLeave`, which has the
+  navigator ask it (`nav/leave-guards.ts`) before a second tap on its tab drops it. Nothing
+  else drops a screen: there is no edge swipe, and a hidden tab stays mounted. `Screen`'s `footer`
+  is pinned above the keyboard, and the focused field is scrolled into what is left.
 - The session token is stored with the origin that issued it and attached only to requests to
   that origin (`tokenFor`); changing the server address checks `/health` and signs out first.
 - Phone-only data, never synced: session drafts and UI state, progress photos (stored by file

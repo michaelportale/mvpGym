@@ -85,13 +85,19 @@ export function TodayScreen() {
               />
             </>
           )}
-          {home.next.kind === 'first' && (
-            <Button
-              variant="secondary"
-              title="Open Plan"
-              accessibilityHint="Make a routine in the Plan tab"
-              onPress={() => nav.switchTab('plan')}
-            />
+          {(home.next.kind === 'first' || home.next.kind === 'nothing') && (
+            <>
+              {home.next.detail !== null && (
+                <Text variant="secondary" tone="secondary">
+                  {home.next.detail}
+                </Text>
+              )}
+              <Button
+                title={home.next.action}
+                accessibilityHint="Opens the Plan tab"
+                onPress={() => nav.switchTab('plan')}
+              />
+            </>
           )}
           {home.chips.length > 0 && (
             <View style={styles.chips}>

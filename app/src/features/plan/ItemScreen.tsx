@@ -5,11 +5,11 @@ import {
   type RoutineItem,
   ruleValue,
 } from '@mvpgym/core'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { pyramidLoadLabel } from '../../a11y/labels.ts'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
-import { useNav } from '../../nav/nav-context.ts'
+import { useHoldLeave, useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import {
   Button,
@@ -37,8 +37,8 @@ import {
   canSave,
   type ItemAction,
   type ItemDraft,
+  isEdited,
   itemErrors,
-  itemPatch,
   itemTargets,
   openDraft,
   PYRAMID_RULE_NOTE,
@@ -48,6 +48,7 @@ import {
   saveItem,
 } from './item-model.ts'
 import { removeItem, routineOf } from './plan-model.ts'
+import { createSubmitGuard } from './plan-sheet-model.ts'
 import { stationChoices, stationName } from './stations-model.ts'
 
 const PRESET_NAMES: Readonly<Record<(typeof PYRAMID_PRESETS)[number]['id'], string>> = {
@@ -83,6 +84,8 @@ export function ItemScreen({ itemId }: { itemId: string }) {
 }
 
 function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercise: Exercise }) {
+  // The row as it was opened: what syncs in meanwhile is not an edit, and Save leaves it alone.
+  const [opened] = useState(engineItem)
   const host = useHost()
   const view = useView()
   const nav = useNav()
@@ -90,7 +93,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const announcer = useAnnouncer()
   const haptics = useHaptics()
   // Save reads the latest draft: fast typing then Save loses nothing.
-  const [draft, setDraft, latestDraft] = useLatest<ItemDraft>(() => openDraft(engineItem, unit))
+  const [draft, setDraft, latestDraft] = useLatest<ItemDraft>(() => openDraft(opened, unit))
   const [error, setError] = useState<string | null>(null)
   const [replacing, setReplacing] = useState(false)
   const workouts = workoutsOf(view)
@@ -107,7 +110,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const rules = ruleOptions(draft, ctx)
   const stations = stationChoices(view, exercise.id)
   const currentStation = stationName(view, item.stationId)
-  const edited = Object.keys(itemPatch(engineItem, draft)).length > 0
+  const edited = isEdited(opened, draft, unit)
   const targets = itemTargets(item, exercise, workouts)
   const restDefault =
     trainingSettings(view).restSeconds ?? ruleValue('rest-defaults', 'restSeconds')
@@ -117,15 +120,35 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
     return next <= 0 ? null : next
   }
 
-  function save() {
-    const result = saveItem(host.engine, engineItem, latestDraft())
+  // One for every way out, so a double tap neither asks twice nor leaves two screens.
+  const leaving = useRef(createSubmitGuard())
+
+  function leave(go: () => void) {
+    leaving.current(async () => {
+      const ok =
+        !isEdited(opened, latestDraft(), unit) ||
+        (await confirm({
+          title: 'Discard changes?',
+          message: `Your changes to ${exercise.name} are not saved.`,
+          confirmLabel: 'Discard',
+          destructive: true,
+        }))
+      if (ok) go()
+      return ok
+    })
+  }
+  useHoldLeave(leave)
+
+  /** True once the screen is left. */
+  function save(): boolean {
+    const result = saveItem(host.engine, opened, latestDraft())
     if (result.status === 'saved' || result.status === 'unchanged') {
       if (result.status === 'saved') {
         haptics.play('saved')
         announcer.success(`${exercise.name} saved`)
       }
       nav.pop()
-      return
+      return true
     }
     const message =
       result.status === 'invalid'
@@ -134,6 +157,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
     if (result.status === 'failed') haptics.play('write-failed')
     setError(message)
     announcer.failure(message)
+    return false
   }
 
   /** C2 "Replace": a preview of the item with the new exercise; only Accept writes it. */
@@ -160,31 +184,40 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
     }
   }
 
-  async function remove() {
+  async function remove(): Promise<boolean> {
     const ok = await confirm({
       title: `Remove ${exercise.name}?`,
       message: 'It leaves this routine. Past workouts keep it.',
       confirmLabel: 'Remove',
       destructive: true,
     })
-    if (!ok) return
+    if (!ok) return false
     const result = removeItem(host.engine, engineItem.id)
     if (result.status === 'saved') {
       announcer.success(`${exercise.name} removed`)
       nav.pop()
-    } else {
-      haptics.play('write-failed')
-      setError('Could not remove it on this phone. Try again.')
+      return true
     }
+    haptics.play('write-failed')
+    setError('Could not remove it on this phone. Try again.')
+    return false
   }
 
   return (
-    <Screen title={exercise.name}>
-      {error !== null && (
-        <Text tone="danger" accessibilityLiveRegion="polite">
-          {error}
-        </Text>
-      )}
+    <Screen
+      title={exercise.name}
+      onBack={() => leave(nav.pop)}
+      footer={
+        <>
+          {error !== null && (
+            <Text tone="danger" accessibilityLiveRegion="polite">
+              {error}
+            </Text>
+          )}
+          <Button title="Save" disabled={!canSave(draft)} onPress={() => leaving.current(save)} />
+        </>
+      }
+    >
       <Card>
         <Text accessibilityLabel={`Next session: ${targets.spoken}`}>
           Next session: {targets.text}
@@ -457,7 +490,6 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
         />
       </Card>
 
-      <Button title="Save" disabled={!canSave(draft)} onPress={save} />
       <Button
         variant="secondary"
         title="Replace exercise"
@@ -469,7 +501,11 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
         }
         onPress={() => setReplacing(true)}
       />
-      <Button variant="destructive" title="Remove from routine" onPress={() => void remove()} />
+      <Button
+        variant="destructive"
+        title="Remove from routine"
+        onPress={() => leaving.current(remove)}
+      />
       <ReplacementSheet
         source={replacing ? { exerciseId: exercise.id, name: exercise.name } : null}
         onClose={() => setReplacing(false)}

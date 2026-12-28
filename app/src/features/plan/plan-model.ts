@@ -190,6 +190,29 @@ export function addExerciseItem(
   })
 }
 
+/**
+ * Adds exercises in the given order after what is there, all or none, so trying again after a
+ * failure adds nothing twice.
+ */
+export function addExerciseItems(
+  engine: SyncEngine,
+  routineId: string,
+  exerciseIds: readonly string[],
+  unit: Unit,
+  deps: { newId: () => string },
+): PlanWrite | { status: 'unchanged' } {
+  if (exerciseIds.length === 0) return { status: 'unchanged' }
+  return attempt(() =>
+    engine.transaction(() => {
+      for (const exerciseId of exerciseIds) {
+        const added = addExerciseItem(engine, routineId, exerciseId, unit, deps)
+        if (added.status === 'failed') throw added.error
+      }
+      return { status: 'saved' as const }
+    }),
+  )
+}
+
 /** Moves an item to `toPosition` and numbers the routine's items 0..n. */
 export function moveItem(engine: SyncEngine, itemId: string, toPosition: number): PlanWrite {
   return attempt(() => {
@@ -203,6 +226,20 @@ export function moveItem(engine: SyncEngine, itemId: string, toPosition: number)
         engine.mutate('updateRoutineItem', { id, patch: { position } })
     return { status: 'saved' as const }
   })
+}
+
+/** Moves an item up (-1) or down (+1); at an edge nothing is written. */
+export function moveItemBy(
+  engine: SyncEngine,
+  itemId: string,
+  delta: number,
+): ReturnType<typeof moveRoutine> {
+  const view = engine.view()
+  const ids = itemsOf(view, String(view.read('routine_items', itemId)?.routineId)).map((i) => i.id)
+  const position = ids.indexOf(itemId) + delta
+  if (position < 0 || position >= ids.length) return { status: 'unchanged' }
+  const moved = moveItem(engine, itemId, position)
+  return moved.status === 'saved' ? { ...moved, position } : moved
 }
 
 export function removeItem(engine: SyncEngine, itemId: string): PlanWrite {

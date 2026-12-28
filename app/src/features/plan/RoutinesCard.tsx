@@ -23,6 +23,8 @@ export function RoutinesCard() {
   const routines = planRoutines(view)
   const inWeek = planOf(view)?.mode === 'week'
   const canReorder = routines.length > 1
+  // Else reordering would come back by itself once there are two routines again.
+  if (reordering && !canReorder) setReordering(false)
 
   function detail(id: string, count: number): string {
     // Saved weekdays mean nothing to a rotation, so they show only while the week is followed.

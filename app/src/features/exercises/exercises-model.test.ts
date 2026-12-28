@@ -8,6 +8,7 @@ import {
   loggedExerciseIds,
   PICKER_LIMIT,
   pickerList,
+  toggleTick,
 } from './exercises-model.ts'
 
 function withCustom(name: string) {
@@ -134,5 +135,12 @@ describe('exercises list model (P5)', () => {
     const all = pickerList([], everything)
     const without = pickerList([], everything, id)
     expect(without.rows.length + without.hidden).toBe(all.rows.length + all.hidden - 1)
+  })
+
+  it('ticks keep the order they were made in, and a second tap takes one off', () => {
+    const ticked = ['c', 'a', 'b'].reduce<readonly string[]>(toggleTick, [])
+    expect(ticked).toEqual(['c', 'a', 'b'])
+    expect(toggleTick(ticked, 'a')).toEqual(['c', 'b'])
+    expect(toggleTick(toggleTick(ticked, 'a'), 'a')).toEqual(['c', 'b', 'a'])
   })
 })

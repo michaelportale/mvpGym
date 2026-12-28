@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useAnnouncer, useHost, useView } from '../../app-context.tsx'
 import { WhyLink, WhyThisSheet } from '../../components/WhyThis.tsx'
+import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import { Button, Card, Chip, Screen, Stepper, Text } from '../../ui/index.ts'
 import type { ScheduleWrite } from '../plan/schedule-model.ts'
@@ -30,6 +31,7 @@ const MARKS: readonly DayMark[] = ['missed', 'rest', 'unlogged']
 export function AdjustScreen() {
   const host = useHost()
   const view = useView()
+  const nav = useNav()
   const announcer = useAnnouncer()
   const ctx = useHomeCtx()
   const [draft, setDraft] = useState(adjustInit)
@@ -85,7 +87,18 @@ export function AdjustScreen() {
         </Card>
       )}
       {preview === null ? (
-        <Text>Adjust ahead works with a rotation. Set one up under Plan, How you train.</Text>
+        <Card>
+          <Text>
+            Adjust ahead lays out a rotation. With a fixed week, open the day in Plan and choose
+            Move.
+          </Text>
+          <Button
+            variant="secondary"
+            title="Open Plan"
+            accessibilityHint="Opens the Plan tab"
+            onPress={() => nav.switchTab('plan')}
+          />
+        </Card>
       ) : (
         <>
           <Card>

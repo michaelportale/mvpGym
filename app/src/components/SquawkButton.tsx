@@ -45,7 +45,7 @@ export function SquawkButton({ screen }: { screen: string }) {
       >
         <SquawkIcon color={colors.textSecondary} />
       </Tap>
-      <Sheet visible={open} title="Squawk" onClose={() => setOpen(false)}>
+      <Sheet visible={open} title="Squawk" onClose={() => setOpen(false)} liftForKeyboard>
         <View style={styles.sheet}>
           <TextField
             label="What annoyed you? (optional)"

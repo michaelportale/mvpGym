@@ -90,16 +90,19 @@ export function nextSessionLine(
   }
 }
 
-/** "3 of 5 this week", "2 of 3 this pass", or trained days when there is no plan. */
+const trainedDays = (days: number) => `${days} ${days === 1 ? 'day' : 'days'} trained this week`
+
+/** "3 of 5 this week", "2 of 3 this pass", or trained days when nothing is planned. */
 export function tallyLine(tally: WeekTally): string {
   switch (tally.kind) {
     case 'week':
-      return `${tally.trained} of ${tally.planned} this week`
+      if (tally.planned > 0) return `${tally.trained} of ${tally.planned} this week`
+      return tally.trained === 0 ? 'Nothing planned this week' : trainedDays(tally.trained)
     case 'pass':
       return tally.total === 0
         ? 'Your rotation is empty'
         : `${tally.done} of ${tally.total} this pass`
     case 'none':
-      return `${tally.trained} ${tally.trained === 1 ? 'day' : 'days'} trained this week`
+      return trainedDays(tally.trained)
   }
 }

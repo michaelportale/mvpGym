@@ -4,12 +4,14 @@ import { BENCH, CURL, history, newId, onDb, routine, SQUAT } from '../train/trai
 import { NOW, refusingEngine, setWeekdayRoutine, TODAY, withPlan } from './plan-fixtures.ts'
 import {
   addExerciseItem,
+  addExerciseItems,
   addItem,
   createRoutine,
   deleteRoutine,
   duplicateRoutine,
   heldPlanEdits,
   moveItem,
+  moveItemBy,
   moveRoutine,
   planRoutines,
   removeItem,
@@ -185,6 +187,54 @@ describe('plan model: routines (P1)', () => {
       SQUAT,
       SQUAT,
     ])
+  })
+
+  it('addExerciseItems appends in the order ticked, after what is there', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    expect(addExerciseItems(engine, routineId, [CURL, BENCH], 'kg', deps)).toEqual({
+      status: 'saved',
+    })
+    const items = routineOf(engine.view(), routineId)?.items ?? []
+    expect(items.map((i) => i.exerciseId)).toEqual([SQUAT, CURL, BENCH])
+    expect(items[1]).toMatchObject({ targetSets: 3, reps: { min: 8, max: 12 } })
+  })
+
+  it('addExerciseItems writes nothing for an empty list', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    const before = engine.pending().length
+    expect(addExerciseItems(engine, routineId, [], 'kg', deps)).toEqual({ status: 'unchanged' })
+    expect(engine.pending().length).toBe(before)
+  })
+
+  it('addExerciseItems adds all or none, so trying again adds nothing twice', () => {
+    const { engine } = onDb()
+    const { routineId } = routine(engine, [{ exerciseId: SQUAT }])
+    const before = engine.pending().length
+    expect(addExerciseItems(engine, routineId, [BENCH, 'gone'], 'kg', deps).status).toBe('failed')
+    expect(routineOf(engine.view(), routineId)?.items.map((i) => i.exerciseId)).toEqual([SQUAT])
+    expect(engine.pending().length).toBe(before)
+  })
+
+  it('moveItemBy moves one place, says where it landed and stops at the edges', () => {
+    const { engine } = onDb()
+    const { routineId, itemIds } = routine(engine, [
+      { exerciseId: SQUAT },
+      { exerciseId: BENCH },
+      { exerciseId: CURL },
+    ])
+    const curl = itemIds[2] ?? ''
+    expect(moveItemBy(engine, curl, -1)).toEqual({ status: 'saved', position: 1 })
+    expect(routineOf(engine.view(), routineId)?.items.map((i) => i.exerciseId)).toEqual([
+      SQUAT,
+      CURL,
+      BENCH,
+    ])
+    const before = engine.pending().length
+    expect(moveItemBy(engine, itemIds[0] ?? '', -1)).toEqual({ status: 'unchanged' })
+    expect(moveItemBy(engine, itemIds[1] ?? '', 1)).toEqual({ status: 'unchanged' })
+    expect(engine.pending().length).toBe(before)
   })
 
   it('moveItem produces contiguous positions', () => {
