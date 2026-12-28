@@ -9,7 +9,7 @@ import {
   type Weekday,
 } from '@mvpgym/core'
 import { createSqliteReplica } from '../../storage/sqlite-replica.ts'
-import { routinesOf } from '../train/session-model.ts'
+import { routinesOf, workoutsOf } from '../train/session-model.ts'
 import { newId, relaunch, type Session } from '../train/train-fixtures.ts'
 import { type ScheduleCtx, writePlan } from './schedule-model.ts'
 
@@ -33,7 +33,8 @@ export function setWeekdayRoutine(
   ctx: ScheduleCtx,
 ) {
   const live = new Set(routinesOf(engine.view()).map((r) => r.id))
-  return writePlan(engine, (plan) => setWeekday(plan, day, routineId, live, ctx.today))
+  const workouts = workoutsOf(engine.view())
+  return writePlan(engine, (plan) => setWeekday(plan, day, routineId, live, { ...ctx, workouts }))
 }
 
 let draws = 0

@@ -21,6 +21,7 @@ import {
 } from '@mvpgym/core'
 import { words } from '../plan/custom-exercise-model.ts'
 import { loopState, planOf, rotationView } from '../plan/schedule-model.ts'
+import { planDay } from '../plan/week-model.ts'
 import { loadText, wallTime } from '../train/format.ts'
 import {
   activeWorkout,
@@ -126,7 +127,16 @@ function nextOf(view: RowReader, plan: Plan | null, ctx: HomeCtx): NextCard {
     nameOf: (id) => routines.find((r) => r.id === id)?.name,
     hasRoutines: true,
   })
-  if (next === null) return { kind: 'nothing', title: line.title, detail: null, action }
+  if (next === null) {
+    if (planDay(view, ctx.today, ctx)?.done)
+      return {
+        kind: 'nothing',
+        title: 'Done for today',
+        detail: 'Nothing else is scheduled.',
+        action,
+      }
+    return { kind: 'nothing', title: line.title, detail: null, action }
+  }
   if (next.reason === 'rest') return { kind: 'rest', title: line.title }
   const routine = routines.find((r) => r.id === next.routineId)
   const lookup = lookupOf(view)
@@ -150,7 +160,12 @@ function unitOf(view: RowReader): 'kg' | 'lb' {
 
 function summaryOf(view: RowReader, ctx: HomeCtx): SummaryCard {
   const lookup = lookupOf(view)
-  const summary = todaySummary(workoutsOf(view), ctx.today, lookup)
+  const summary = todaySummary(
+    workoutsOf(view),
+    ctx.today,
+    lookup,
+    offsetMinutesOf(ctx.nowIso) ?? 0,
+  )
   if (summary === null) return { kind: 'none', title: 'Nothing logged today' }
   const routines = routinesOf(view)
   const names = summary.workouts.map(

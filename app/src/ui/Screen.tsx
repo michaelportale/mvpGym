@@ -42,7 +42,9 @@ export function Screen({
   const insets = useSafeAreaInsets()
   const bottom = nav.hasTabBar ? 0 : insets.bottom
   const pinned = footer !== undefined
-  const fieldInView = useFieldInView(pinned)
+  // A hidden screen stays mounted, and the keyboard is then up for another one.
+  const makesRoom = pinned && nav.onScreen
+  const fieldInView = useFieldInView(makesRoom)
   const inset = pinned ? 0 : bottom
   const content = scroll ? (
     <ScrollView
@@ -61,7 +63,7 @@ export function Screen({
     // With a footer the whole screen gives way to the keyboard, so the footer rides on top of it.
     <KeyboardAvoidingView
       behavior="padding"
-      enabled={pinned}
+      enabled={makesRoom}
       keyboardVerticalOffset={-bottom}
       style={[styles.fill, { paddingTop: insets.top }]}
     >

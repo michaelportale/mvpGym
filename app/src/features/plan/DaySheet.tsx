@@ -89,8 +89,8 @@ export function DaySheet({
     })
   }
 
-  function finish(outcome: Parameters<typeof feedback.report>[0], said: string): boolean {
-    if (!feedback.report(outcome, said)) return false
+  function finish(outcome: Parameters<typeof feedback.report>[0], said: string): true | 'refused' {
+    if (!feedback.report(outcome, said)) return 'refused'
     haptics.play('saved')
     close()
     return true
@@ -273,7 +273,7 @@ function DayStep({
     exerciseCountText(day.count),
     day.isToday ? 'Today' : null,
     day.done ? 'Done' : null,
-    day.changed ? 'Changed just this day' : null,
+    day.changed && !day.done ? 'Changed just this day' : null,
   ]
   return (
     <View style={styles.content}>

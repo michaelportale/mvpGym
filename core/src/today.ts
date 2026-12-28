@@ -1,6 +1,7 @@
 // Home tab helpers: what was done today, and the plain lines for the next session and the tally.
-// "Today" is the device's local date, passed in; timestamps are read by their own date part.
+// "Today" is the device's local date, passed in; a timestamp falls on its local day (localDayOf).
 
+import { localDayOf } from './local-day.ts'
 import { type ExerciseLookup, findPrEvents, type PrEvent } from './prs.ts'
 import type { NextSession, WeekTally } from './schedule.ts'
 import { weekdayOf } from './schedule.ts'
@@ -22,11 +23,14 @@ export function todaySummary(
   workouts: readonly Workout[],
   today: string,
   lookup: ExerciseLookup,
+  deviceOffsetMinutes: number,
 ): TodaySummary | null {
-  const finished = workouts.filter((w) => isFinished(w) && w.endedAt?.slice(0, 10) === today)
+  const isToday = (stamp: string | null) =>
+    stamp !== null && localDayOf(stamp, deviceOffsetMinutes) === today
+  const finished = workouts.filter((w) => isFinished(w) && isToday(w.endedAt))
   if (finished.length === 0) return null
   const ids = new Set(finished.map((w) => w.id))
-  const sets = finished.flatMap((w) => w.sets.filter((s) => s.completedAt?.slice(0, 10) === today))
+  const sets = finished.flatMap((w) => w.sets.filter((s) => isToday(s.completedAt)))
   const volume = workoutVolumeKg(sets, lookup)
   return {
     workouts: finished.map((w) => ({

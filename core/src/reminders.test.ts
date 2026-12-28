@@ -107,6 +107,48 @@ describe('planReminders', () => {
     expect(nudges).not.toContain('2026-12-06')
   })
 
+  it('names the workout Today will name on that day', () => {
+    // Push is held for Thursday the 10th, so until then the next one is Pull.
+    const held = planRow.parse({ ...loopPlan(), overrides: { '2026-12-10': PUSH } })
+    const reminders = ofKind(planReminders(input({ plan: held })), 'reminder')
+    const named = Object.fromEntries(reminders.map((a) => [a.day, a.body.split(' ')[0]]))
+    expect(named).toMatchObject({
+      '2026-12-05': 'Pull',
+      '2026-12-09': 'Pull',
+      '2026-12-10': 'Push',
+      '2026-12-11': 'Push',
+    })
+  })
+
+  it('plans nothing on a rotation day before the only dates left, or with nothing in the rotation', () => {
+    const dated = planRow.parse({
+      ...loopPlan(),
+      overrides: { '2026-12-07': PULL, '2026-12-08': PUSH },
+    })
+    const alerts = planReminders(input({ plan: dated, workouts: [workoutOn('2026-11-01')] }))
+    expect(alerts[0]).toMatchObject({ day: '2026-12-07', body: 'Pull is planned for today.' })
+    const empty = planRow.parse({ id: USER, mode: 'rotation' })
+    expect(planReminders(input({ plan: empty }))).toEqual([])
+  })
+
+  it('counts a UTC-stamped workout on its local day', () => {
+    // 01:30 UTC on Tuesday the 8th is 20:30 on Monday at UTC-5, so Tuesday is still to come.
+    const late = {
+      ...workoutOn('2026-12-08'),
+      startedAt: '2026-12-08T01:30:00Z',
+      endedAt: '2026-12-08T02:30:00Z',
+    }
+    const alerts = planReminders(
+      input({
+        plan: weekPlan({ mon: PUSH, tue: PULL }),
+        workouts: [late],
+        nowMs: Date.parse('2026-12-08T02:40:00Z'),
+        offsetOn: () => -300,
+      }),
+    )
+    expect(alerts[0]).toMatchObject({ kind: 'reminder', day: '2026-12-08' })
+  })
+
   it('nudges stop after three consecutive misses until a workout is logged', () => {
     // Every day planned; nothing logged since the 1st (a Tuesday), so the 2nd..4th are misses.
     const daily = weekPlan({

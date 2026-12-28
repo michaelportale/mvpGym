@@ -217,7 +217,8 @@ export function dayActions(day: WeekDay) {
     rest: planned && !day.past,
     edit: planned,
     add: !planned,
-    backToPlan: day.changed,
+    // A finished day stays as it was trained.
+    backToPlan: day.changed && !day.done,
   }
 }
 

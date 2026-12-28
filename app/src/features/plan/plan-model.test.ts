@@ -217,6 +217,16 @@ describe('plan model: routines (P1)', () => {
     expect(engine.pending().length).toBe(before)
   })
 
+  it('addExerciseItems on a deleted routine fails and queues nothing', () => {
+    const s = withPlan(onDb())
+    const { routineId } = routine(s.engine, [{ exerciseId: SQUAT }])
+    expect(deleteRoutine(s.engine, routineId, { nowIso: NOW, today: TODAY }).status).toBe('saved')
+    const before = s.engine.pending().length
+    expect(addExerciseItems(s.engine, routineId, [BENCH, CURL], 'kg', deps).status).toBe('failed')
+    expect(s.engine.pending().length).toBe(before)
+    expect(s.engine.view().list('routine_items')).toEqual([])
+  })
+
   it('moveItemBy moves one place, says where it landed and stops at the edges', () => {
     const { engine } = onDb()
     const { routineId, itemIds } = routine(engine, [

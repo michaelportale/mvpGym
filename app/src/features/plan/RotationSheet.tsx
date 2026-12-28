@@ -66,8 +66,8 @@ export function RotationSheet({
     onSheet(closeSheet)
   }
 
-  function finish(outcome: Parameters<typeof feedback.report>[0], said: string): boolean {
-    if (!feedback.report(outcome, said)) return false
+  function finish(outcome: Parameters<typeof feedback.report>[0], said: string): true | 'refused' {
+    if (!feedback.report(outcome, said)) return 'refused'
     haptics.play('saved')
     close()
     return true

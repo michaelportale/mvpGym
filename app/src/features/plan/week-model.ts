@@ -3,10 +3,9 @@
 import {
   addDays,
   assignEvery,
-  localDayOf,
+  finishedOn,
   moveSession,
   OVERRIDE_WINDOW_DAYS,
-  offsetMinutesOf,
   type Plan,
   type RowReader,
   type SyncEngine,
@@ -14,6 +13,7 @@ import {
   type Weekday,
   weekdayOf,
   weekStartDay,
+  withoutSpentDates,
 } from '@mvpgym/core'
 import { workoutsOf } from '../train/session-model.ts'
 import { planRoutines } from './plan-model.ts'
@@ -73,23 +73,18 @@ const liveIds = (view: RowReader) => new Set(planRoutines(view).map((r) => r.id)
 
 /** Reads any date of the plan as a row; null until the plan has synced. */
 function dayReader(view: RowReader, ctx: ScheduleCtx): ((date: string) => WeekDay) | null {
-  const plan = planOf(view)
-  if (plan === null) return null
+  const saved = planOf(view)
+  if (saved === null) return null
+  const plan = withoutSpentDates(saved, workoutsOf(view), ctx.nowIso)
   const routines = new Map(planRoutines(view).map((r) => [r.id, r]))
   const live = new Set(routines.keys())
-  const offset = offsetMinutesOf(ctx.nowIso) ?? 0
-  const now = Date.parse(ctx.nowIso)
-  const finished = new Set(
-    workoutsOf(view)
-      .filter((w) => w.endedAt !== null && Date.parse(w.endedAt) <= now)
-      .map((w) => `${localDayOf(w.startedAt, offset)} ${w.routineId}`),
-  )
+  const finished = finishedOn(workoutsOf(view), ctx.nowIso)
   return (date) => {
     const routineId = scheduledOn(plan, date, live)
     const routine = routineId === null ? undefined : routines.get(routineId)
     const isToday = date === ctx.today
     const past = date < ctx.today
-    const done = routineId !== null && finished.has(`${date} ${routineId}`)
+    const done = routineId !== null && finished(routineId, date)
     const changed = !past && isSet(plan, date, live)
     return {
       date,
@@ -133,11 +128,12 @@ export function weekdayHolds(view: RowReader, date: string): { id: string; name:
 }
 
 /**
- * The first date a choice for every week shows: the date itself if not past, else its weekday from
- * today on. Dates with their own change keep it, so those are passed over.
+ * The first date a choice for every week shows: the date itself if still to come, else its weekday
+ * from today on. Dates with their own change keep it, so those are passed over; once the choice is
+ * saved, today has one only when it was already trained.
  */
 export function firstDate(view: RowReader, date: string, today: string): string {
-  if (date >= today) return date
+  if (date > today) return date
   const plan = planOf(view)
   const live = liveIds(view)
   let first = date
@@ -194,8 +190,19 @@ export function assignDay(
     return { status: 'refused', reason: WORKOUT_DELETED }
   if (scope === 'every')
     return writePlan(engine, (plan) =>
-      assignEvery(plan, date, value === 'rest' ? null : value, live, ctx.today),
+      assignEvery(plan, date, value === 'rest' ? null : value, live, {
+        ...ctx,
+        workouts: workoutsOf(engine.view()),
+      }),
     )
+  if (plan !== null && value !== 'rest' && date === ctx.today) {
+    // A rotation counts a finished workout as spent, and a week already shows it.
+    const trained = finishedOn(workoutsOf(engine.view()), ctx.nowIso)(value, date)
+    if (trained && (plan.mode === 'rotation' || scheduledOn(plan, date, live) === value)) {
+      const name = planRoutines(engine.view()).find((r) => r.id === value)?.name
+      return { status: 'refused', reason: `${name} is already done today.` }
+    }
+  }
   // The weekday's own routine is the plan again, not a change to it.
   const planned = plan?.mode === 'week' && scheduledOn({ ...plan, overrides: {} }, date, live)
   return setDay(engine, date, value === planned ? null : value, ctx)
@@ -251,7 +258,10 @@ export function moveDay(
   })
 }
 
-/** The dates set to a routine or Rest, today onward: a rotation's "Set for a date". */
+/**
+ * The dates set to a routine or Rest, today onward: a rotation's "Set for a date". One whose workout
+ * is done is spent, so there is nothing left to drop.
+ */
 export function pinnedDates(
   view: RowReader,
   ctx: ScheduleCtx,
@@ -261,7 +271,7 @@ export function pinnedDates(
   return Object.keys(planOf(view)?.overrides ?? {})
     .sort()
     .map(dayOf)
-    .filter((day) => day.changed)
+    .filter((day) => day.changed && !day.done)
     .map(({ date, name }) => ({ date, label: dayLabel(date, ctx.today), name }))
 }
 

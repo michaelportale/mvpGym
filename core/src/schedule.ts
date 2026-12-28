@@ -76,6 +76,21 @@ function countable(
   )
 }
 
+/** Whether a workout on a routine was finished on a local day. */
+export function finishedOn(
+  workouts: readonly ScheduleWorkout[],
+  nowIso: string,
+  activeWorkoutId: string | null = null,
+): (routineId: string, day: string) => boolean {
+  const offset = offsetMinutesOf(nowIso) ?? 0
+  const finished = new Set(
+    countable(workouts, Date.parse(nowIso), activeWorkoutId).map(
+      (w) => `${localDayOf(w.startedAt, offset)} ${w.routineId}`,
+    ),
+  )
+  return (routineId, day) => finished.has(`${day} ${routineId}`)
+}
+
 /** Loop ids in order, first occurrence only, with routines that no longer exist dropped. */
 function liveLoop(plan: Plan, routines: readonly { id: string }[]): string[] {
   const live = new Set(routines.map((r) => r.id))
@@ -160,6 +175,33 @@ export function scheduledOn(plan: Plan, day: string, live: ReadonlySet<string>):
 }
 
 /**
+ * The plan without the rotation dates Adjust ahead set whose workout was trained on an earlier day
+ * since: they are spent, and would offer it twice. A date set by hand stays, before or after it.
+ */
+export function withoutSpentDates(
+  plan: Plan,
+  workouts: readonly ScheduleWorkout[],
+  nowIso: string,
+  activeWorkoutId: string | null = null,
+): Plan {
+  const { adjustment } = plan
+  if (plan.mode !== 'rotation' || adjustment === null) return plan
+  const accepted = Date.parse(adjustment.acceptedAt)
+  const offset = offsetMinutesOf(nowIso) ?? 0
+  const since = countable(workouts, Date.parse(nowIso), activeWorkoutId).filter(
+    (w) => Date.parse(w.startedAt) >= accepted,
+  )
+  const spent = ([date, value]: [string, string]) => {
+    const replaced = adjustment.replacedOverrides[date]
+    // Off the list, or the same workout as before: the user set it.
+    if (replaced === undefined || replaced === value) return false
+    return since.some((w) => w.routineId === value && localDayOf(w.startedAt, offset) < date)
+  }
+  const overrides = Object.entries(plan.overrides).filter((entry) => !spent(entry))
+  return { ...plan, overrides: Object.fromEntries(overrides) }
+}
+
+/**
  * The rotation session for `day`: its pin, else the first loop routine not done and not held for
  * a later pin, else the earliest later pin.
  */
@@ -187,17 +229,16 @@ function rotationSession(
 
 /** What to train next, or null when nothing is scheduled. Never throws on dangling ids. */
 export function nextSession(
-  plan: Plan,
+  saved: Plan,
   routines: readonly { id: string }[],
   workouts: readonly ScheduleWorkout[],
   ctx: ScheduleContext,
 ): NextSession | null {
   if (dayIndex(ctx.today) === null) throw new RangeError(`invalid day: ${ctx.today}`)
   const live = new Set(routines.map((r) => r.id))
-  const finished = countable(workouts, Date.parse(ctx.nowIso), ctx.activeWorkoutId)
-  const offset = offsetMinutesOf(ctx.nowIso) ?? 0
-  const finishedToday = (routineId: string) =>
-    finished.some((w) => w.routineId === routineId && localDayOf(w.startedAt, offset) === ctx.today)
+  const plan = withoutSpentDates(saved, workouts, ctx.nowIso, ctx.activeWorkoutId)
+  const finished = finishedOn(workouts, ctx.nowIso, ctx.activeWorkoutId)
+  const finishedToday = (routineId: string) => finished(routineId, ctx.today)
   if (plan.mode === 'week') {
     let doneToday = false
     for (let d = 0; d < OVERRIDE_WINDOW_DAYS; d++) {
@@ -345,18 +386,39 @@ function editedDates(
   return patch
 }
 
+/** What a weekday edit reads: a workout finished today keeps today as it was. */
+export interface WeekdayContext {
+  today: string
+  nowIso: string
+  workouts: readonly ScheduleWorkout[]
+}
+
+/** In week mode, today's workout once it is finished and `next` would replace it, else null. */
+function trainedToday(
+  plan: Plan,
+  next: string | null,
+  live: ReadonlySet<string>,
+  ctx: WeekdayContext,
+): string | null {
+  const planned = plan.mode === 'week' ? scheduledOn(plan, ctx.today, live) : null
+  if (planned === null || planned === next) return null
+  return finishedOn(ctx.workouts, ctx.nowIso)(planned, ctx.today) ? planned : null
+}
+
 /**
  * One routine (or none, a rest day) per weekday (owner decision D11). In week mode the weekday's
- * past dates are first recorded as they read now, so a new plan never rewrites history. A deleted
- * routine is recorded as Rest: its id would read as the new weekday plan.
+ * past dates, and today once its workout is finished, are first recorded as they read now, so a new
+ * plan never rewrites history. A deleted routine is recorded as Rest: its id would read as the new
+ * weekday plan.
  */
 export function setWeekday(
   plan: Plan,
   day: Weekday,
   routineId: string | null,
   live: ReadonlySet<string>,
-  today: string,
+  ctx: WeekdayContext,
 ): PlanPatch {
+  const { today } = ctx
   const patch: PlanPatch = { week: { ...plan.week, [day]: routineId } }
   if (plan.mode !== 'week') return patch
   const overrides = { ...plan.overrides }
@@ -364,19 +426,26 @@ export function setWeekday(
     const date = addDays(today, -back)
     if (weekdayOf(date) === day) overrides[date] = scheduledOn(plan, date, live) ?? 'rest'
   }
-  return { ...patch, overrides: pruneOverrides(overrides, today) }
+  const trained = weekdayOf(today) === day ? trainedToday(plan, routineId, live, ctx) : null
+  if (trained !== null) overrides[today] = trained
+  return { ...patch, ...editedDates(plan, overrides, trained === null ? [] : [today], today) }
 }
 
-/** Plans a date's weekday every week; the date itself, if not past, goes back to that plan. */
+/**
+ * Plans a date's weekday every week; the date itself goes back to that plan, unless it is past or
+ * already trained today.
+ */
 export function assignEvery(
   plan: Plan,
   date: string,
   routineId: string | null,
   live: ReadonlySet<string>,
-  today: string,
+  ctx: WeekdayContext,
 ): PlanPatch {
-  const patch = setWeekday(plan, weekdayOf(date), routineId, live, today)
+  const { today } = ctx
+  const patch = setWeekday(plan, weekdayOf(date), routineId, live, ctx)
   if (date < today) return patch
+  if (date === today && trainedToday(plan, routineId, live, ctx) !== null) return patch
   const { [date]: _cleared, ...overrides } = patch.overrides ?? plan.overrides
   return { ...patch, ...editedDates(plan, overrides, [date], today) }
 }

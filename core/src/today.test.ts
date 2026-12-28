@@ -49,7 +49,7 @@ describe('todaySummary', () => {
       set(100, '2026-12-07T00:20:00-05:00'),
       set(100, null),
     ])
-    const summary = todaySummary([yesterday, late], TODAY, lookup)
+    const summary = todaySummary([yesterday, late], TODAY, lookup, -300)
     expect(summary).not.toBeNull()
     expect(summary?.workingSets).toBe(2)
     expect(summary?.volumeKg).toBe(1000)
@@ -62,23 +62,32 @@ describe('todaySummary', () => {
     const today = workout('w2', '2026-12-07T10:00:00-05:00', '2026-12-07T11:00:00-05:00', [
       set(110, '2026-12-07T10:10:00-05:00'),
     ])
-    const summary = todaySummary([yesterday, today], TODAY, lookup)
+    const summary = todaySummary([yesterday, today], TODAY, lookup, -300)
     expect(summary?.prs.map((pr) => [pr.workoutId, pr.metric]).sort()).toEqual([
       ['w2', 'e1rm'],
       ['w2', 'load'],
       ['w2', 'volume'],
     ])
     // Yesterday's first-ever sets are not today's PRs.
-    expect(todaySummary([yesterday], '2026-12-06', lookup)?.prs).toEqual([])
+    expect(todaySummary([yesterday], '2026-12-06', lookup, -300)?.prs).toEqual([])
+  })
+
+  it('todaySummary counts a UTC-stamped workout on its local day', () => {
+    // 01:30 UTC on the 8th is 20:30 on the 7th at UTC-5.
+    const evening = workout('w4', '2026-12-08T01:30:00Z', '2026-12-08T02:30:00Z', [
+      set(100, '2026-12-08T01:40:00Z'),
+    ])
+    expect(todaySummary([evening], TODAY, lookup, -300)?.workingSets).toBe(1)
+    expect(todaySummary([evening], '2026-12-08', lookup, -300)).toBeNull()
   })
 
   it('todaySummary is empty with no workout today', () => {
-    expect(todaySummary([], TODAY, lookup)).toBeNull()
-    expect(todaySummary([yesterday], TODAY, lookup)).toBeNull()
+    expect(todaySummary([], TODAY, lookup, -300)).toBeNull()
+    expect(todaySummary([yesterday], TODAY, lookup, -300)).toBeNull()
     const open = workout('w3', '2026-12-07T10:00:00-05:00', null, [
       set(100, '2026-12-07T10:10:00-05:00'),
     ])
-    expect(todaySummary([open], TODAY, lookup)).toBeNull()
+    expect(todaySummary([open], TODAY, lookup, -300)).toBeNull()
   })
 })
 

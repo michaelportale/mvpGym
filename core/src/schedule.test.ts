@@ -49,6 +49,12 @@ function done(routineId: string | null, startedAt: string, endedAt: string): Sch
 const loopPlan = (routineIds: string[], passStartedAt = '2026-12-01T00:00:00-05:00') =>
   plan({ mode: 'rotation', loop: { routineIds, passStartedAt } })
 const ctx = { today: TODAY, nowIso: NOW, activeWorkoutId: null }
+/** A weekday edit made that evening, with the workouts logged by then. */
+const on = (today: string, workouts: ScheduleWorkout[] = []) => ({
+  today,
+  nowIso: `${today}T18:00:00-05:00`,
+  workouts,
+})
 
 describe('currentPass', () => {
   it('no workouts gives the first loop routine', () => {
@@ -196,10 +202,10 @@ describe('loop edits', () => {
   })
 
   it('setWeekday stores one routine id or null per day', () => {
-    const patch = setWeekday(plan(), 'tue', A, live, TODAY)
+    const patch = setWeekday(plan(), 'tue', A, live, on(TODAY))
     expect(apply(plan(), patch).week.tue).toBe(A)
     expect(
-      apply(apply(plan(), patch), setWeekday(plan(), 'tue', null, live, TODAY)).week.tue,
+      apply(apply(plan(), patch), setWeekday(plan(), 'tue', null, live, on(TODAY))).week.tue,
     ).toBeNull()
   })
 
@@ -415,6 +421,117 @@ function patchOf(edit: ReturnType<typeof moveSession> | ReturnType<typeof setOve
   return edit.patch
 }
 
+describe('an adjusted rotation trained ahead of its dates', () => {
+  // Adjust ahead, accepted on Monday, laid Push on Mon, Pull on Wed and Legs on Fri.
+  const FRI = '2026-12-11'
+  const laid = { [TODAY]: A, [WED]: B, [FRI]: C }
+  const adjusted = (more: Partial<Plan> = {}): Plan => ({
+    ...loopPlan([A, B, C]),
+    overrides: laid,
+    adjustment: {
+      acceptedAt: '2026-12-07T08:00:00-05:00',
+      replacedOverrides: { [TODAY]: null, [WED]: null, [FRI]: null },
+    },
+    ...more,
+  })
+  const ws = [
+    done(A, '2026-12-07T10:00:00-05:00', '2026-12-07T11:00:00-05:00'),
+    done(B, '2026-12-08T10:00:00-05:00', '2026-12-08T11:00:00-05:00'),
+  ]
+  const nextOn = (p: Plan, today: string, workouts = ws) =>
+    nextSession(p, routines, workouts, { ...ctx, today, nowIso: `${today}T18:00:00-05:00` })
+
+  it('does not offer a workout again on the date it was laid on', () => {
+    const legs = { routineId: C, reason: 'override', on: FRI, doneToday: false }
+    expect(nextOn(adjusted(), '2026-12-08')).toEqual(legs)
+    expect(nextOn(adjusted(), WED)).toEqual(legs)
+  })
+
+  it('still trains a date set by hand, even for a workout done this pass', () => {
+    // Set after the adjustment, so the date has left its restore list.
+    const base = adjusted()
+    const byHand = apply(base, patchOf(setOverride(base, WED, B, '2026-12-08')))
+    const pull = { routineId: B, reason: 'override', on: WED }
+    expect(nextOn(byHand, '2026-12-08')).toMatchObject(pull)
+    expect(nextOn(byHand, WED)).toMatchObject(pull)
+    // Set before it, and laid on the same workout: still the user's date.
+    const { adjustment } = adjusted()
+    if (adjustment === null) throw new Error('no adjustment')
+    const replacedOverrides = { ...adjustment.replacedOverrides, [WED]: B }
+    const before = adjusted({ adjustment: { ...adjustment, replacedOverrides } })
+    expect(nextOn(before, WED)).toMatchObject(pull)
+  })
+
+  it('keeps a date whose workout was last trained before the adjustment', () => {
+    const earlier = done(B, '2026-11-30T10:00:00-05:00', '2026-11-30T11:00:00-05:00')
+    expect(nextOn(adjusted(), WED, [earlier])).toMatchObject({ routineId: B, on: WED })
+  })
+
+  it('goes on to the next pass once every laid workout is done', () => {
+    const c = done(C, '2026-12-09T10:00:00-05:00', '2026-12-09T11:00:00-05:00')
+    expect(nextOn(adjusted(), FRI, [...ws, c])).toMatchObject({ routineId: A, reason: 'loop' })
+  })
+})
+
+describe('changing the weekday of a day already trained', () => {
+  const NEXT_WED = '2026-12-16'
+  const base = weekPlan({ wed: A, fri: C })
+  const push = done(A, `${WED}T07:00:00-05:00`, `${WED}T08:00:00-05:00`)
+  const next = (p: Plan) =>
+    nextSession(p, routines, [push], { ...ctx, today: WED, nowIso: `${WED}T18:00:00-05:00` })
+
+  it.each([
+    ['another workout', B],
+    ['Rest', null],
+  ])('to %s keeps today and starts next week, from either Wednesday', (_to, value) => {
+    for (const patch of [
+      setWeekday(base, 'wed', value, live, on(WED, [push])),
+      assignEvery(base, NEXT_WED, value, live, on(WED, [push])),
+      assignEvery(base, WED, value, live, on(WED, [push])),
+    ]) {
+      const after = apply(base, patch)
+      expect(after.week.wed).toBe(value)
+      expect(scheduledOn(after, WED, live)).toBe(A)
+      expect(scheduledOn(after, NEXT_WED, live)).toBe(value)
+      expect(next(after)).toMatchObject({ routineId: C, reason: 'rest', doneToday: true })
+      // And it still reads so tomorrow, after another change.
+      const later = apply(after, setWeekday(after, 'wed', C, live, on('2026-12-10', [push])))
+      expect(scheduledOn(later, WED, live)).toBe(A)
+    }
+  })
+
+  it('keeps a workout set just for today that was trained', () => {
+    const swapped = weekPlan({ wed: B }, { [WED]: A })
+    const after = apply(swapped, assignEvery(swapped, WED, C, live, on(WED, [push])))
+    expect(scheduledOn(after, WED, live)).toBe(A)
+    expect(scheduledOn(after, NEXT_WED, live)).toBe(C)
+  })
+
+  it('follows the new plan today when its own workout is not finished', () => {
+    const open = { ...push, endedAt: null }
+    const other = done(B, `${WED}T07:00:00-05:00`, `${WED}T08:00:00-05:00`)
+    for (const workouts of [[], [open], [other]]) {
+      const after = apply(base, assignEvery(base, WED, C, live, on(WED, workouts)))
+      expect(scheduledOn(after, WED, live)).toBe(C)
+    }
+  })
+
+  it('records nothing for today when the workout stays the same', () => {
+    const swapped = weekPlan({ wed: B }, { [WED]: A })
+    for (const plan of [base, swapped]) {
+      const { overrides } = assignEvery(plan, WED, A, live, on(WED, [push]))
+      expect(overrides?.[WED]).toBeUndefined()
+    }
+  })
+
+  it('takes today off the adjustment restore list, so undo leaves it', () => {
+    const adjusted = { ...base, adjustment: adjustment({ [WED]: C, '2026-12-11': null }) }
+    expect(setWeekday(adjusted, 'wed', B, live, on(WED, [push])).adjustment).toEqual(
+      adjustment({ '2026-12-11': null }),
+    )
+  })
+})
+
 describe('past days', () => {
   it('past rest survives an unrelated edit', () => {
     const base = weekPlan({ mon: A }, { [TODAY]: 'rest' })
@@ -450,7 +567,7 @@ describe('past days', () => {
 
   it('setWeekday keeps past days as they were', () => {
     const base = weekPlan({ mon: A })
-    const next = apply(base, setWeekday(base, 'mon', B, live, WED))
+    const next = apply(base, setWeekday(base, 'mon', B, live, on(WED)))
     expect(next.overrides).toEqual({
       '2026-12-07': A,
       '2026-11-30': A,
@@ -459,7 +576,7 @@ describe('past days', () => {
     })
     expect(scheduledOn(next, '2026-12-14', live)).toBe(B)
 
-    const empty = setWeekday(weekPlan({}), 'mon', B, live, WED).overrides
+    const empty = setWeekday(weekPlan({}), 'mon', B, live, on(WED)).overrides
     expect(empty).toEqual({
       '2026-12-07': 'rest',
       '2026-11-30': 'rest',
@@ -467,19 +584,16 @@ describe('past days', () => {
       '2026-11-16': 'rest',
     })
     const moved = weekPlan({ mon: A }, { '2026-11-30': C })
-    expect(setWeekday(moved, 'mon', B, live, WED).overrides).toMatchObject({
+    expect(setWeekday(moved, 'mon', B, live, on(WED)).overrides).toMatchObject({
       '2026-11-30': C,
       '2026-12-07': A,
     })
     // Today is not past: it follows the new plan.
-    expect(Object.keys(setWeekday(base, 'mon', B, live, TODAY).overrides ?? {}).sort()).toEqual([
-      '2026-11-09',
-      '2026-11-16',
-      '2026-11-23',
-      '2026-11-30',
-    ])
-    expect(setWeekday(loopPlan([A]), 'mon', B, live, WED).overrides).toBeUndefined()
-    expect(setWeekday(plan(), 'mon', B, live, WED).overrides).toBeUndefined()
+    expect(Object.keys(setWeekday(base, 'mon', B, live, on(TODAY)).overrides ?? {}).sort()).toEqual(
+      ['2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30'],
+    )
+    expect(setWeekday(loopPlan([A]), 'mon', B, live, on(WED)).overrides).toBeUndefined()
+    expect(setWeekday(plan(), 'mon', B, live, on(WED)).overrides).toBeUndefined()
   })
 })
 
@@ -488,8 +602,8 @@ describe('past days of a deleted routine', () => {
     // The 30th is also a dead pin, which falls back to its weekday when read.
     const base = weekPlan({ mon: GONE }, { '2026-11-30': GONE })
     for (const patch of [
-      setWeekday(base, 'mon', B, live, WED),
-      assignEvery(base, '2026-12-14', B, live, WED),
+      setWeekday(base, 'mon', B, live, on(WED)),
+      assignEvery(base, '2026-12-14', B, live, on(WED)),
     ]) {
       const next = apply(base, patch)
       for (const date of ['2026-12-07', '2026-11-30', '2026-11-23', '2026-11-16'])
@@ -503,7 +617,7 @@ describe('a past date override naming a deleted routine', () => {
   it('keeps reading as its weekday did after the weekday is set again', () => {
     const base = weekPlan({ mon: A }, { '2026-11-30': GONE })
     expect(scheduledOn(base, '2026-11-30', live)).toBe(A)
-    const next = apply(base, setWeekday(base, 'mon', B, live, WED))
+    const next = apply(base, setWeekday(base, 'mon', B, live, on(WED)))
     expect(scheduledOn(next, '2026-11-30', live)).toBe(A)
   })
 })
@@ -511,11 +625,11 @@ describe('a past date override naming a deleted routine', () => {
 describe('assignEvery', () => {
   it("clears the tapped date's override only when it is today or later", () => {
     const base = weekPlan({ mon: A }, { '2026-12-07': C, '2026-12-14': C, '2026-12-21': 'rest' })
-    const ahead = apply(base, assignEvery(base, '2026-12-14', B, live, WED))
+    const ahead = apply(base, assignEvery(base, '2026-12-14', B, live, on(WED)))
     expect(ahead.week.mon).toBe(B)
     expect(ahead.overrides['2026-12-14']).toBeUndefined()
     expect(ahead.overrides).toMatchObject({ '2026-12-07': C, '2026-12-21': 'rest' })
-    const past = apply(base, assignEvery(base, '2026-12-07', B, live, WED))
+    const past = apply(base, assignEvery(base, '2026-12-07', B, live, on(WED)))
     expect(past.week.mon).toBe(B)
     expect(past.overrides).toMatchObject({ '2026-12-07': C, '2026-12-14': C })
   })
@@ -525,12 +639,12 @@ describe('assignEvery', () => {
       ...weekPlan({}, { [WED]: A }),
       adjustment: adjustment({ [WED]: C, '2026-12-10': null }),
     }
-    expect(assignEvery(base, WED, B, live, TODAY).adjustment).toEqual(
+    expect(assignEvery(base, WED, B, live, on(TODAY)).adjustment).toEqual(
       adjustment({ '2026-12-10': null }),
     )
     // An untouched list is not written.
-    expect('adjustment' in assignEvery(base, '2026-12-11', B, live, TODAY)).toBe(false)
-    expect('adjustment' in setWeekday(base, 'wed', B, live, TODAY)).toBe(false)
+    expect('adjustment' in assignEvery(base, '2026-12-11', B, live, on(TODAY))).toBe(false)
+    expect('adjustment' in setWeekday(base, 'wed', B, live, on(TODAY))).toBe(false)
   })
 })
 

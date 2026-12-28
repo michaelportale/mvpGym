@@ -1,5 +1,6 @@
 import type { Plan, Weekday } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
+import { homeView } from '../today/home-model.ts'
 import {
   BENCH,
   CURL,
@@ -12,7 +13,8 @@ import {
 } from '../train/train-fixtures.ts'
 import { withPlan } from './plan-fixtures.ts'
 import { deleteRoutine } from './plan-model.ts'
-import { planOf } from './schedule-model.ts'
+import { assignedText, dayActions } from './plan-sheet-model.ts'
+import { planOf, rotationView } from './schedule-model.ts'
 import {
   assignDay,
   backToPlan,
@@ -46,10 +48,18 @@ interface Setup {
   week?: Partial<Record<Weekday, 'a' | 'b'>>
   overrides?: Record<string, string>
   loop?: ('a' | 'b')[]
+  adjustment?: Plan['adjustment']
   sunday?: boolean
 }
 
-function setup({ mode = 'week', week = {}, overrides = {}, loop = [], sunday }: Setup = {}) {
+function setup({
+  mode = 'week',
+  week = {},
+  overrides = {},
+  loop = [],
+  adjustment = null,
+  sunday,
+}: Setup = {}) {
   let s = onDb()
   if (sunday) s = withSettings(s, { weekStart: 'sunday' })
   const ids: Record<string, string> = {
@@ -64,6 +74,7 @@ function setup({ mode = 'week', week = {}, overrides = {}, loop = [], sunday }: 
     week: { ...none, ...idsOf(week) },
     overrides: idsOf(overrides),
     loop: { routineIds: loop.map((id) => ids[id]), passStartedAt: null },
+    adjustment,
   })
   const { engine } = s
   const a = ids.a as string
@@ -283,6 +294,83 @@ describe('changing a day', () => {
   })
 })
 
+describe('changing the weekday of a day already trained', () => {
+  const NEXT_WED = '2026-12-16'
+  const TOMORROW = { nowIso: `${THU}T09:00:00.000+01:00`, today: THU }
+
+  for (const [from, date] of [
+    ['next Wednesday', NEXT_WED],
+    ['today', TODAY],
+  ] as const)
+    for (const to of ['Pull', 'Rest'] as const)
+      it(`to ${to} from ${from} leaves today done and says when it starts`, () => {
+        const s = setup({ week: { wed: 'a' } })
+        s.train(s.a, TODAY)
+        const today = () => homeView(s.engine.view(), ctx).next
+        expect(assignDay(s.engine, date, to === 'Rest' ? 'rest' : s.b, 'every', ctx)).toEqual({
+          status: 'saved',
+        })
+        expect(s.on(TODAY)).toMatchObject({ name: 'Push', state: 'done' })
+        expect(s.on(NEXT_WED)).toMatchObject({ name: to, changed: false })
+        // With Rest every week nothing is left to name as next.
+        expect(today()).toEqual(
+          to === 'Pull'
+            ? { kind: 'rest', title: 'Done for today. Next: Pull · Wednesday 16 Dec' }
+            : {
+                kind: 'nothing',
+                title: 'Done for today',
+                detail: 'Nothing else is scheduled.',
+                action: 'Set your week',
+              },
+        )
+        expect(planDay(s.engine.view(), TODAY, TOMORROW)).toMatchObject({
+          name: 'Push',
+          state: 'done',
+        })
+        const starts = firstDate(s.engine.view(), date, TODAY)
+        expect(starts).toBe(NEXT_WED)
+        expect(weekShowing(s.engine.view(), date, 'every', TODAY)).toBe(1)
+        expect(assignedText(to, date, 'every', starts)).toBe(
+          date === TODAY ? `${to}, every Wednesday from Wed 16 Dec` : `${to}, every Wednesday`,
+        )
+        // Nothing offers to undo the finished day.
+        expect(dayActions(s.on(TODAY)).backToPlan).toBe(false)
+      })
+
+  it('today still changes at once when it is not trained yet', () => {
+    const s = setup({ week: { wed: 'a' } })
+    assignDay(s.engine, TODAY, s.b, 'every', ctx)
+    expect(s.on(TODAY).name).toBe('Pull')
+    expect(firstDate(s.engine.view(), TODAY, TODAY)).toBe(TODAY)
+  })
+})
+
+describe('setting today to a workout already trained today', () => {
+  it('is refused in a rotation, where it would change nothing', () => {
+    const s = setup({ mode: 'rotation', loop: ['a', 'b'] })
+    s.train(s.a, TODAY)
+    const before = s.engine.pending().length
+    expect(assignDay(s.engine, TODAY, s.a, 'just', ctx)).toEqual({
+      status: 'refused',
+      reason: 'Push is already done today.',
+    })
+    expect(s.engine.pending()).toHaveLength(before)
+    // Another day, or another workout today, is a change.
+    expect(assignDay(s.engine, THU, s.a, 'just', ctx).status).toBe('saved')
+    expect(assignDay(s.engine, TODAY, s.b, 'just', ctx).status).toBe('saved')
+  })
+
+  it('is refused in a fixed week only when today holds it already', () => {
+    const s = setup({ week: { wed: 'a' } })
+    s.train(s.a, TODAY)
+    s.train(s.b, TODAY)
+    expect(assignDay(s.engine, TODAY, s.a, 'just', ctx).status).toBe('refused')
+    // Trained off plan: setting it makes today read as done with it.
+    expect(assignDay(s.engine, TODAY, s.b, 'just', ctx)).toEqual({ status: 'saved' })
+    expect(s.on(TODAY)).toMatchObject({ name: 'Pull', done: true })
+  })
+})
+
 describe('a day on its own', () => {
   it('planDay reads any date as its week row does', () => {
     const s = setup({ week: { mon: 'a' }, overrides: { [FRI]: 'b' } })
@@ -474,6 +562,27 @@ describe('where a routine is used', () => {
       { date: FRI, label: 'Fri 11 Dec', name: 'Pull' },
     ])
     expect(pinnedDates(onDb().engine.view(), ctx)).toEqual([])
+  })
+
+  it('pinnedDates and setDates drop a date once its workout is done', () => {
+    const s = setup({
+      mode: 'rotation',
+      loop: ['a', 'b'],
+      overrides: { [TODAY]: 'a', [FRI]: 'b' },
+      adjustment: {
+        acceptedAt: `${MON}T08:00:00.000+01:00`,
+        replacedOverrides: { [FRI]: null },
+      },
+    })
+    const listed = () => pinnedDates(s.engine.view(), ctx).map((day) => day.date)
+    expect(listed()).toEqual([TODAY, FRI])
+    // Trained today; and Friday's workout, laid by Adjust ahead, trained yesterday.
+    s.train(s.a, TODAY)
+    expect(listed()).toEqual([FRI])
+    s.train(s.b, TUE)
+    expect(listed()).toEqual([])
+    expect(setDates(s.engine.view(), ctx).find((day) => day.date === FRI)?.name).toBeNull()
+    expect(rotationView(s.engine.view(), ctx)?.dated).toBeNull()
   })
 
   it('setDates offers the next 14 days, naming what is already set', () => {
