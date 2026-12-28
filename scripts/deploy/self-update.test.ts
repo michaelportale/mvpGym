@@ -94,19 +94,44 @@ beforeEach(() => {
   mkdirSync(join(work, 'scripts/deploy'), { recursive: true })
   const tool = (name: string, body: string) =>
     writeFileSync(at(`bin/${name}`), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
-  tool('npm', '[ -z "$STAND_IN_NPM_DOWN" ]')
+  tool(
+    'npm',
+    `echo "npm sees \${GH_TOKEN:-no token}" >> '${at('token-seen')}'
+[ -z "$STAND_IN_PAUSE_NOW" ] || : > '${paused()}'
+[ -z "$STAND_IN_NPM_DOWN" ]`,
+  )
   tool('sleep', ':')
   tool('notify', `echo "$*" >> '${at('notes')}'`)
-  tool('launchctl', `echo "$*" >> '${at('launchctl')}'`)
+  // The updater's job is loaded while the file "loaded" exists. Starting the server again makes the
+  // process that runs the one its plist names.
+  tool(
+    'launchctl',
+    `echo "$*" >> '${at('launchctl')}'
+case "$*" in
+  bootstrap*updater.plist)
+    if [ "$STAND_IN_BOOTSTRAP" = never ]; then exit 5; fi
+    if [ "$STAND_IN_BOOTSTRAP" = second ] && [ ! -e '${at('once')}' ]; then : > '${at('once')}'; exit 5; fi
+    : > '${at('loaded')}' ;;
+  bootstrap*) rm -f '${at('running')}' ;;
+  bootout*updater) rm -f '${at('loaded')}' ;;
+  print*updater) [ -e '${at('loaded')}' ] ;;
+esac`,
+  )
   tool('lsof', 'echo 4242')
   const running = `$(grep -o '[^>]*/releases/[0-9a-f]*/server/src/main.ts' '${plist()}')`
-  tool('ps', `echo "/x/node ${running}"`)
+  tool(
+    'ps',
+    `if [ -e '${at('running')}' ]; then cat '${at('running')}'; else echo "/x/node ${running}"; fi`,
+  )
   // The server answers unless the release that is running holds a file named "broken".
   tool(
     'curl',
     `case "$*" in
   *api.github.com*) echo "$*" >> '${at('asked')}'; cat '${at('checks.json')}' ;;
   *) main="${running}"
+     if [ -e "\${main%/src/main.ts}/hangs" ]; then
+       case "$*" in *"-m "*) printf 000; exit 28 ;; *) exec /bin/sleep 60 ;; esac
+     fi
      if [ -e "\${main%/src/main.ts}/broken" ]; then printf 500; else printf 200; fi ;;
 esac`,
   )
@@ -126,7 +151,7 @@ esac`,
     'scripts/backup.ts': '1',
     'scripts/restore-check.ts': '1',
     'scripts/gym-admin.ts': '1',
-    'scripts/deploy/nightly-backup.sh': `echo backup >> '${at('backups')}'; echo "backup ok"\n[ -z "$STAND_IN_BACKUP_DOWN" ]`,
+    'scripts/deploy/nightly-backup.sh': `echo backup >> '${at('backups')}'; echo "backup sees \${GH_TOKEN:-no token}" >> '${at('token-seen')}'; echo "backup ok"\n[ -z "$STAND_IN_BACKUP_DOWN" ]`,
   })
   mkdirSync(join(host.gymNext, 'bin'))
   host.writePlist({})
@@ -220,6 +245,76 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/self-update.sh', () => {
     expect(live()).toBe(next)
   })
 
+  it('rolls back a release that takes connections and never answers', () => {
+    const was = live()
+    merge({ 'server/hangs': '1' })
+    expect(update().output).toContain('rolling back')
+    expect(live()).toBe(was)
+  })
+
+  it('does not try a bad release again because of a merge that changes only the app', () => {
+    merge({ 'server/broken': '1' })
+    update()
+    merge({ 'app/a.ts': '1' })
+    expect(update().output).toContain('gave up')
+    expect(lines('backups')).toHaveLength(1)
+    expect(lines('notes')).toHaveLength(1)
+  })
+
+  it('goes on after a deploy that was cut off before the restart', () => {
+    const was = live()
+    const cut = merge({ 'server/src/main.ts': '2' })
+    update()
+    writeFileSync(at('running'), `/x/node /x/releases/${was}/server/src/main.ts\n`)
+    expect(live()).toBe(cut)
+    const next = merge({ 'server/broken': '1' })
+    expect(next).not.toBe(cut)
+    // Back to what was really running, not to the release that never started.
+    expect(update().output).toContain('rolling back')
+    expect(live()).toBe(was)
+    expect(recorded()).toBe(null)
+  })
+
+  it('says so when the live release is the newest but not healthy', () => {
+    merge({ 'app/a.ts': '1' })
+    writeFileSync(join(host.gymNext, 'releases', live() ?? '', 'server/broken'), '')
+    expect(update().output).toContain('not healthy')
+    expect(lines('notes')).toHaveLength(1)
+  })
+
+  it('gives the token to nothing but the report to GitHub', () => {
+    mkdirSync(join(host.gymNext, 'updater'), { recursive: true })
+    writeFileSync(join(host.gymNext, 'updater/github-token'), 'github_pat_secret\n')
+    const sha = merge({ 'server/src/main.ts': '2' })
+    expect(update().output).not.toContain('github_pat_secret')
+    expect(live()).toBe(sha)
+    expect(lines('token-seen')).toEqual(['npm sees no token', 'backup sees no token'])
+    expect(lines('gh-token')).toContain('github_pat_secret')
+  })
+
+  it('repairs its clone', () => {
+    update()
+    const clone = join(host.gymNext, 'updater/repo')
+    writeFileSync(join(clone, '.git/index.lock'), '')
+    const second = merge({ 'server/src/main.ts': '2' })
+    update()
+    update()
+    expect(live()).toBe(second)
+    rmSync(clone, { recursive: true })
+    expect(update().output).not.toContain('by hand')
+    const third = merge({ 'server/src/main.ts': '3' })
+    update()
+    expect(live()).toBe(third)
+  }, 15_000)
+
+  it('stops when it is paused during the run', () => {
+    const was = live()
+    merge({ 'server/src/main.ts': '2' })
+    update('run', { STAND_IN_PAUSE_NOW: '1' })
+    expect(live()).toBe(was)
+    expect(lines('backups')).toEqual([])
+  })
+
   it.each(['STAND_IN_NPM_DOWN', 'STAND_IN_BACKUP_DOWN'])('tries again after %s', (down) => {
     const was = live()
     const sha = merge({ 'server/src/main.ts': '2' })
@@ -262,6 +357,54 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/self-update.sh', () => {
     expect(lines('notes')).toEqual([])
   })
 
+  it.each(['on', 'off'])('turning it %s waits for a deploy, so none is cut off', (command) => {
+    const lock = join(host.gymNext, 'deploy.lock')
+    const script = join(REPO, 'scripts/deploy/self-update.sh')
+    const held = run(
+      'zsh',
+      [
+        '-c',
+        `zmodload zsh/system; : >>'${lock}'; zsystem flock '${lock}'; zsh '${script}' ${command}`,
+      ],
+      env({ SELF_UPDATE_LOCK_WAIT: '1' }),
+    )
+    expect(held.status).not.toBe(0)
+    expect(held.output).toContain('a deploy is running')
+    expect(lines('launchctl')).toEqual([])
+  })
+
+  it('turning it off stops a run that has not reached the server yet', () => {
+    mkdirSync(join(host.gymNext, 'updater'), { recursive: true })
+    const lock = join(host.gymNext, 'updater/run.lock')
+    const script = join(REPO, 'scripts/deploy/self-update.sh')
+    const held = run(
+      'zsh',
+      ['-c', `zmodload zsh/system; : >>'${lock}'; zsystem flock '${lock}'; zsh '${script}' off`],
+      env({ SELF_UPDATE_LOCK_WAIT: '1' }),
+    )
+    expect(held.status).not.toBe(0)
+    expect(lines('launchctl')).toEqual([])
+    // deploy-server.sh looks at this once more before it touches the server.
+    expect(existsSync(paused())).toBe(true)
+    expect(update('off').status).toBe(0)
+    expect(existsSync(paused())).toBe(false)
+  })
+
+  it('lets only one deploy at a time touch the server', () => {
+    const was = live()
+    const sha = merge({ 'server/src/main.ts': '2' })
+    const lock = join(host.gymNext, 'deploy.lock')
+    const script = join(work, 'scripts/deploy/deploy-server.sh')
+    const held = run(
+      'zsh',
+      ['-c', `zmodload zsh/system; : >>'${lock}'; zsystem flock '${lock}'; zsh '${script}' ${sha}`],
+      env({ DEPLOY_HOST: 'local' }),
+    )
+    expect(held.status).toBe(75)
+    expect(live()).toBe(was)
+    expect(lines('backups')).toEqual([])
+  })
+
   it('never replaces a release other than the one it compared with', () => {
     const old = live()
     const sha = merge({ 'server/src/main.ts': '2' })
@@ -271,7 +414,9 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/self-update.sh', () => {
       [join(work, 'scripts/deploy/deploy-server.sh'), sha],
       env({ DEPLOY_HOST: 'local', FROM: old }),
     )
-    expect(late.status).toBe(75)
+    expect(late.status).toBe(76)
+    // It withdrew the record of the deploy that came first, and has to put it back.
+    expect(recorded()).toBe(sha)
     expect(lines('backups')).toHaveLength(1)
   })
 
@@ -331,6 +476,15 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/self-update.sh', () => {
     const sha = merge({ 'server/src/main.ts': '2' })
     expect(update('run', { STAND_IN_GH_DOWN: '1' }).status).toBe(0)
     expect(live()).toBe(sha)
+  })
+
+  it('is on only when launchd took the job', () => {
+    expect(update('on', { STAND_IN_BOOTSTRAP: 'second' }).status).toBe(0)
+    expect(update('status').output).toContain('update: on')
+    writeFileSync(paused(), '')
+    expect(update('on', { STAND_IN_BOOTSTRAP: 'never' }).status).not.toBe(0)
+    expect(update('status').output).toContain('update: off')
+    expect(existsSync(paused())).toBe(true)
   })
 
   it('is off until turned on, and off again', () => {

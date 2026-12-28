@@ -1066,14 +1066,18 @@ The host asks GitHub; GitHub has no way in. A run:
    rollback cannot undo one), a changed `.nvmrc`, and a live commit that is unknown or not on `main`.
 5. Runs that commit's `deploy-server.sh` with `DEPLOY_HOST=local`, which does the same backup, health
    check and rollback without SSH. `FROM` names the release it means to replace, so it never undoes
-   a deploy that finished meanwhile. A release that was rolled back is not tried again; any other
-   failure is tried three times, because each try makes a backup and 30 are kept.
+   a deploy that finished meanwhile. Server code that was rolled back is not tried again, also not in
+   a later commit that leaves it as it is. Any other failure is tried three times, because each try
+   makes a backup and 30 are kept.
+6. Notifies when the newest release is live but not healthy.
 
 Deploying anything but the newest `main` by hand creates `updates-paused`, or the next run would undo
-a rollback. `updates.sh on` ends the pause. The price of this: whoever can merge to `main` can run
+a rollback. `updates.sh on` ends the pause. `on` and `off` wait for a
+deploy to end, as stopping one half way could leave the server stopped. A deploy cut off before the
+restart is put right by the next one. The price of this: whoever can merge to `main` can run
 code on the host with nobody in between, so a stolen GitHub account could. The host holds one GitHub
 credential, a fine-grained token for this repository with Deployments: write, in
-`updater/github-token` (mode 600). It cannot change code, tags, workflows or secrets; stolen, it
+`updater/github-token` (mode 600), read only by `server-state.sh`. It cannot change code, tags, workflows or secrets; stolen, it
 could make GitHub build an app before the server is ready. Not caught: a release that is healthy but
 wrong. `scripts/deploy/self-update.test.ts` runs all of this on a stand-in host.
 

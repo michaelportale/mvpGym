@@ -15,6 +15,12 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 API='repos/{owner}/{repo}/deployments' # gh fills in the repository
 say() { echo "server: $*" >&2; }
+# The host keeps its token in a file (self-update.sh), so that only this script holds it and not npm
+# or the backup, which run in the same deploy.
+if [[ -z ${GH_TOKEN:-} && -s ${GH_TOKEN_FILE:-} ]]; then
+  GH_TOKEN=$(<"$GH_TOKEN_FILE")
+  export GH_TOKEN
+fi
 usage() { sed -n '7,12s/^#   //p' "$0" >&2; exit 2; }
 
 post() { gh api -X POST "$1" --input - "${@:2}"; }

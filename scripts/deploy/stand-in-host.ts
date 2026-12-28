@@ -159,6 +159,7 @@ const fs = require('node:fs')
 const { spawnSync } = require('node:child_process')
 const file = ${JSON.stringify(join(dir, 'deployments.json'))}
 if (process.env.STAND_IN_GH_DOWN) { console.error('gh: could not connect'); process.exit(1) }
+if (process.env.GH_TOKEN) fs.appendFileSync(file.replace('deployments.json', 'gh-token'), process.env.GH_TOKEN + '\\n')
 const args = process.argv.slice(2)
 const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []
 const path = args.find((a) => a.startsWith('repos/'))

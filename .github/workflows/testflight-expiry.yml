@@ -13,7 +13,8 @@ permissions:
   issues: write
 
 jobs:
-  check:
+  # Not named "check": that is the required check of a commit, and self-update.sh reads it by name.
+  expiry:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Only to see whether the release secrets are set.

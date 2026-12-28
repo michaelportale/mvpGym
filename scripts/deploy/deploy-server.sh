@@ -7,7 +7,8 @@
 # Reads DEPLOY_HOST (ssh target, e.g. user@host) from .deploy.env at the repo root (git-ignored).
 # DEPLOY_HOST=local deploys to this machine without SSH: the host updating itself (self-update.sh),
 # which also sets FROM, the commit it expects to replace.
-# Exits with 75 when another deploy is running or came first, and 70 after a failed health check.
+# Exits with 75 when another deploy is running or updates were paused, 76 when another deploy came
+# first, and 70 after a failed health check.
 # Deploying anything but the newest main pauses the host's own updates, which would undo it.
 # Host layout (under ~/Library/Application Support/gym-next): node/<version>/, releases/<sha>/,
 # data/app.db, bin/nightly-backup.sh (installed from this repo's scripts/deploy/nightly-backup.sh
@@ -35,19 +36,31 @@ RELEASE_PATHS=(core server mcp package.json package-lock.json scripts/backup.ts
 # Both run a command line in a shell, as ssh does with its arguments joined by spaces.
 on_host() { if [[ $DEPLOY_HOST == local ]]; then /bin/sh -c "$*"; else ssh "$DEPLOY_HOST" "$@"; fi }
 
-# "live-commit <sha>" and "live-healthy", each when true. The API does not report a commit, so this
-# asks the process that holds the server's port: its command line names the release folder. The
-# launchd plist would not do, as a deploy cut short leaves it naming a release never started.
-if [[ ${1:-} == --live ]]; then
-  on_host zsh -s <<'REMOTE'
+# For the host: prints the commit the running server was started from, or nothing. The API does not
+# report one, so this asks the process that holds the server's port: its command line names the
+# release folder. The launchd plist would not do, as a deploy cut short leaves it naming a release
+# that never started.
+HOST_LIB=$(cat <<'LIB'
 PB=${PLISTBUDDY:-/usr/libexec/PlistBuddy} # PLISTBUDDY is only for the test, as in invite.sh
-PORT=$($PB -c 'Print :EnvironmentVariables:PORT' "$HOME/Library/LaunchAgents/dev.gym-next.server.plist") || exit 1
-for pid in $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t); do
-  if [[ $(ps -ww -o command= -p $pid) =~ '/releases/([0-9a-f]{40})/server/src/main\.ts$' ]]; then
-    print -r -- "live-commit $match[1]"
-    break
-  fi
-done
+PLIST="$HOME/Library/LaunchAgents/dev.gym-next.server.plist"
+PORT=$($PB -c 'Print :EnvironmentVariables:PORT' "$PLIST") || exit 1
+running_commit() {
+  local pid
+  for pid in $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t); do
+    if [[ $(ps -ww -o command= -p $pid) =~ '/releases/([0-9a-f]{40})/server/src/main\.ts$' ]]; then
+      print -r -- "$match[1]"
+      return 0
+    fi
+  done
+}
+LIB
+)
+
+# "live-commit <sha>" and "live-healthy", each when true.
+if [[ ${1:-} == --live ]]; then
+  { print -r -- "$HOST_LIB"; cat <<'REMOTE'; } | on_host zsh -s
+live=$(running_commit)
+[[ -z $live ]] || print -r -- "live-commit $live"
 for _ in {1..5}; do
   if [[ $(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/openapi.json") == 200 ]]; then
     print live-healthy
@@ -107,23 +120,31 @@ if ! "$ROOT/scripts/deploy/server-state.sh" forget; then
 fi
 PAUSE=
 [[ -n ${FROM:-} || $SHA == $(git rev-parse -q --verify origin/main) ]] || PAUSE=1
-on_host SHA="$SHA" HEALTH_PATH="$HEALTH_PATH" KEEP="$KEEP_RELEASES" FROM="${FROM:-}" PAUSE="$PAUSE" zsh -s <<'REMOTE'
+code=0
+{ print -r -- "$HOST_LIB"; cat <<'REMOTE'; } |
 set -eu
 G="$HOME/Library/Application Support/gym-next"
-PLIST="$HOME/Library/LaunchAgents/dev.gym-next.server.plist"
 ARG=':ProgramArguments:1'
 WRAPPER="$G/releases/$SHA/scripts/deploy/run-server.sh"
-PB=${PLISTBUDDY:-/usr/libexec/PlistBuddy} # PLISTBUDDY is only for the test, as in invite.sh
 say() { print -r -- "host: $*" }
 # One deploy at a time. The lock goes with this shell, however it ends.
 zmodload zsh/system
 : >>"$G/deploy.lock"
 zsystem flock -t 0 "$G/deploy.lock" || { say "another deploy is running: not deploying"; exit 75; }
-PORT=$($PB -c 'Print :EnvironmentVariables:PORT' "$PLIST")
+[[ -z $FROM || ! -e $G/updates-paused ]] || { say "updates were paused: not deploying"; exit 75; }
 OLD=$($PB -c "Print $ARG" "$PLIST")
 NEW="$G/releases/$SHA/server/src/main.ts"
+# A deploy cut off before the restart leaves the plist naming a release that never ran. Going back
+# must lead to the one that is running.
+RUNNING=$(running_commit)
+if [[ -n $RUNNING && ${OLD:h:h:h:t} != "$RUNNING" && -x $G/releases/$RUNNING/scripts/deploy/run-server.sh ]]; then
+  say "an earlier deploy was cut off; ${RUNNING:0:7} is still running"
+  OLD="$G/releases/$RUNNING/server/src/main.ts"
+  $PB -c "Set :ProgramArguments:0 $G/releases/$RUNNING/scripts/deploy/run-server.sh" "$PLIST"
+  $PB -c "Set $ARG $OLD" "$PLIST"
+fi
 [[ -z $FROM || ${OLD:h:h:h:t} == "$FROM" ]] ||
-  { say "another deploy came first: not deploying"; exit 75; }
+  { say "another deploy came first: not deploying"; exit 76; }
 if [[ -n $PAUSE ]]; then
   : >"$G/updates-paused"
   say "this is not the newest main, so the host's own updates are paused. To go on: scripts/deploy/updates.sh on"
@@ -134,7 +155,8 @@ fi
 healthy() { # path
   for _ in {1..15}; do
     sleep 1
-    [[ $(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT$1") == 200 ]] &&
+    # -m: a server that takes the connection and never answers is not healthy either.
+    [[ $(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT$1") == 200 ]] &&
       return 0
   done
   return 1
@@ -206,6 +228,15 @@ for old in ${(f)"$(ls -1t | grep -v -e '\.partial$' -e "^$running\$" | tail -n +
   [[ -n $old && -d $old ]] && rm -rf -- "$G/releases/$old" && say "pruned release $old"
 done
 REMOTE
+  on_host SHA="$SHA" HEALTH_PATH="$HEALTH_PATH" KEEP="$KEEP_RELEASES" FROM="${FROM:-}" PAUSE="$PAUSE" zsh -s || code=$?
+if (( code == 76 )); then
+  # The record withdrawn above was the other deploy's. Put it back.
+  live=$("$ROOT/scripts/deploy/deploy-server.sh" --live)
+  if [[ $live == "live-commit "*live-healthy ]]; then
+    "$ROOT/scripts/deploy/server-state.sh" record "${${live%%$'\n'*}#live-commit }" || true
+  fi
+fi
+(( code == 0 )) || exit $code
 "$ROOT/scripts/deploy/server-state.sh" record "$SHA" ||
   say "could not record on GitHub which commit is live. Do it before the next app change is merged: scripts/deploy/server-state.sh record $SHA"
 say "done"
