@@ -62,13 +62,13 @@ export function startOfDayIso(day: string, nowIso: string): string {
 }
 
 /** Finished workouts that may count: ended, not open, and not stamped later than now. */
-function countable(
-  workouts: readonly ScheduleWorkout[],
+export function countable<W extends ScheduleWorkout>(
+  workouts: readonly W[],
   nowMs: number,
   activeWorkoutId: string | null = null,
-): (ScheduleWorkout & { endedAt: string })[] {
+): (W & { endedAt: string })[] {
   return workouts.filter(
-    (w): w is ScheduleWorkout & { endedAt: string } =>
+    (w): w is W & { endedAt: string } =>
       w.endedAt !== null &&
       w.id !== activeWorkoutId &&
       Date.parse(w.endedAt) <= nowMs &&
@@ -553,8 +553,9 @@ export function clearRoutine(plan: Plan, routineId: string, today: string): Plan
 }
 
 /**
- * Switching keeps the saved loop, weekdays, past days and today once its workout is started, and
- * clears the other dates set from today on with the adjustment's undo. Leaving a running loop or clearing dates should ask first.
+ * Switching keeps the saved loop, the weekdays, past dates and a date set for today once its
+ * workout is started. It clears the other dates set from today on, with the adjustment's undo.
+ * Leaving a running loop or clearing dates should ask first.
  */
 export function switchMode(
   plan: Plan,
