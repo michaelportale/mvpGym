@@ -1,6 +1,6 @@
 // ship.sh, run for real in a throwaway repository with its own origin, against a stand-in host.
 // deploy-server.sh and build-testflight.sh are stand-ins, except that the list of files a release
-// holds comes from the real deploy-server.sh. Nothing here can reach a real host or Apple.
+// holds and the state of the live server come from the real deploy-server.sh. Nothing here can reach a real host or Apple.
 import { spawn, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
@@ -83,9 +83,13 @@ beforeEach(() => {
   for (const name of ['ship.sh', 'server-state.sh', 'upload-claim.sh'])
     copyFileSync(join(REPO, 'scripts/deploy', name), join(scripts, name))
   writeFakeGh(host.dir)
+  // A copy, because the script reads .deploy.env, which names the real host, from its own repository.
+  const real = join(host.dir, 'real/scripts/deploy')
+  mkdirSync(real, { recursive: true })
+  copyFileSync(join(REPO, 'scripts/deploy/deploy-server.sh'), join(real, 'deploy-server.sh'))
   tool(
     join(scripts, 'deploy-server.sh'),
-    `[ "$1" != --paths ] || exec zsh '${REPO}/scripts/deploy/deploy-server.sh' --paths
+    `case "$1" in --*) exec zsh '${join(host.dir, 'real/scripts/deploy/deploy-server.sh')}' "$1" ;; esac
 echo "deploy $1" >> '${calls}'
 case "$STAND_IN_DEPLOY" in
   fail) echo "backup failed: not deploying"; exit 1 ;;

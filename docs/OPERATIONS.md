@@ -268,9 +268,35 @@ with "The server is not ready". Then either run `ship.sh` as above, which does e
 1. `git switch main && git pull && ./scripts/deploy/deploy-server.sh`
 2. Open the failed `release` run on GitHub and choose **Re-run all jobs**.
 
+With [the server updating itself](#let-the-server-update-itself) neither is needed: the run waits up
+to 25 minutes for it.
+
 The two do not upload the same commit twice. If a run was cut off while uploading, look for the build
 in App Store Connect before running it again. Setup, cost and how to upload a commit again are in
 [ARCHITECTURE.md](ARCHITECTURE.md) (Release automation).
+
+## Let the server update itself
+
+When this is on, the host deploys each merge to `main` that changes the server, with the same backup,
+health check and rollback, within about 5 minutes of the checks passing. It is off until you turn it on.
+
+Once, on the host: `brew install gh`. Then, from the Mac:
+
+1. `./scripts/deploy/deploy-server.sh` from an up-to-date `main` puts the updater on the host.
+2. On GitHub: Settings (your own) → Developer settings → Fine-grained tokens → Generate new token.
+   Repository access: only this repository. Permissions: **Deployments: Read and write**, nothing
+   else. When it expires, server updates go on but app releases wait for you: make a new one.
+3. `./scripts/deploy/updates.sh token` asks for it, hidden, and stores it on the host.
+4. `./scripts/deploy/updates.sh check` says what a run would do and changes nothing on the server.
+5. `./scripts/deploy/updates.sh on`
+
+`updates.sh status` says whether it is on and what it did last; the log on the host is
+`~/Library/Logs/gym-next/updater.log`. **To turn it off: `./scripts/deploy/updates.sh off`.** Deploys
+by hand work the same either way.
+
+- Changes to the database schema or the Node version wait for you: run `ship.sh`.
+- To go back to an older release: `./scripts/deploy/deploy-server.sh <commit>`. That also pauses the
+  updates. Turn them on again once `main` holds a fix.
 
 ## Restore drill
 

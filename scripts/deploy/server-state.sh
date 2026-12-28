@@ -5,6 +5,7 @@
 # ship.sh. It is public and holds the commit and the time, never the server's address.
 #
 #   server-state.sh ready <commit>         can the live server take the app of this commit?
+#   server-state.sh wait <commit> <min>    the same, asking again until it can or the time is up
 #   server-state.sh live                   print the recorded commit
 #   server-state.sh record <commit>        the server is healthy on this commit
 #   server-state.sh forget                 a deploy is starting: trust no commit until the next record
@@ -14,7 +15,13 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 API='repos/{owner}/{repo}/deployments' # gh fills in the repository
 say() { echo "server: $*" >&2; }
-usage() { sed -n '7,11s/^#   //p' "$0" >&2; exit 2; }
+# The host keeps its token in a file (self-update.sh), so that only this script holds it and not npm
+# or the backup, which run in the same deploy.
+if [[ -z ${GH_TOKEN:-} && -s ${GH_TOKEN_FILE:-} ]]; then
+  GH_TOKEN=$(<"$GH_TOKEN_FILE")
+  export GH_TOKEN
+fi
+usage() { sed -n '7,12s/^#   //p' "$0" >&2; exit 2; }
 
 post() { gh api -X POST "$1" --input - "${@:2}"; }
 
@@ -48,7 +55,9 @@ ready() { # commit
   local live code=0
   if ! live=$(live); then
     :
-  elif ! git cat-file -e "$live^{commit}" 2>/dev/null; then
+  # A checkout made before the deploy may not have the commit yet.
+  elif ! git cat-file -e "$live^{commit}" 2>/dev/null &&
+    ! git fetch -q --no-tags origin "$live" 2>/dev/null; then
     say "the live commit ${live:0:7} is not in this repository"
   # A server newer than the app is fine: phones keep an older app for days after every deploy.
   elif git merge-base --is-ancestor "$1" "$live"; then
@@ -64,7 +73,20 @@ ready() { # commit
   return 1
 }
 
+# Asks twice a minute. Only the first and last answers are printed.
+wait_ready() { # commit, minutes
+  local left=$(( $2 * 2 ))
+  ready "$1" && return 0
+  say "waiting up to $2 minutes for a deploy"
+  while (( left-- > 0 )); do
+    sleep 30
+    if ready "$1" 2>/dev/null; then break; fi
+  done
+  ready "$1"
+}
+
 case ${1:-}:$# in
+  wait:3) wait_ready "$2" "$3" ;;
   live:1) live ;;
   ready:2) ready "$2" ;;
   same:3) same "$2" "$3" ;;

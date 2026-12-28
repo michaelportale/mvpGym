@@ -27,30 +27,11 @@ say() { print -r -- "ship: $*" }
 stop() { say "STOPPED: $*"; exit 1 }
 
 # Sets LIVE to the commit the running server was started from, empty when that cannot be read, and
-# HEALTHY to 1 when it answers as deploy-server.sh expects. The API does not report a commit, so
-# this asks the process that holds the server's port: its command line names the release folder.
-# The launchd plist would not do, as a deploy cut short leaves it naming a release never started.
+# HEALTHY to 1 when it answers as deploy-server.sh expects.
 read_server() {
   local out line
   LIVE= HEALTHY=
-  out=$(ssh "$DEPLOY_HOST" zsh -s <<'REMOTE'
-PB=${PLISTBUDDY:-/usr/libexec/PlistBuddy} # PLISTBUDDY is only for the test, as in invite.sh
-PORT=$($PB -c 'Print :EnvironmentVariables:PORT' "$HOME/Library/LaunchAgents/dev.gym-next.server.plist") || exit 1
-for pid in $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t); do
-  if [[ $(ps -ww -o command= -p $pid) =~ '/releases/([0-9a-f]{40})/server/src/main\.ts$' ]]; then
-    print -r -- "live-commit $match[1]"
-    break
-  fi
-done
-for _ in {1..5}; do
-  if [[ $(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/openapi.json") == 200 ]]; then
-    print live-healthy
-    break
-  fi
-  sleep 1
-done
-REMOTE
-  ) || say "could not read the server on the host"
+  out=$("$HERE/deploy-server.sh" --live) || say "could not read the server on the host"
   for line in ${(f)out}; do
     case $line in
       "live-commit "*) LIVE=${line#live-commit } ;;

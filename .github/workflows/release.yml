@@ -33,7 +33,7 @@ jobs:
     # Only main ships, also on manual dispatch.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 35
     permissions:
       contents: read
       deployments: read
@@ -82,9 +82,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The host updates itself some minutes after this commit's checks pass (self-update.sh). A
+          # deploy by hand in that time counts as well. Waiting costs Linux minutes, not macOS ones.
           # No pipe here: GitHub's default shell has no pipefail, so one would hide the answer.
           code=0
-          scripts/deploy/server-state.sh ready "$GITHUB_SHA" >"$RUNNER_TEMP/server" 2>&1 || code=$?
+          scripts/deploy/server-state.sh wait "$GITHUB_SHA" 25 >"$RUNNER_TEMP/server" 2>&1 || code=$?
           cat "$RUNNER_TEMP/server"
           if (( code )); then
             echo "::error title=The server is not ready::Nothing was built. $(tail -2 "$RUNNER_TEMP/server" | tr '\n' ' ')." \
