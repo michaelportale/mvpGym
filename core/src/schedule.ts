@@ -380,15 +380,28 @@ export function withoutEditedDates(
   return kept.length === 0 ? null : { ...adjustment, replacedOverrides: Object.fromEntries(kept) }
 }
 
-/** The patch for dates edited by hand. */
+/** The dates whose override differs, dropped ones included. */
+function changedDates(before: Plan['overrides'], after: Plan['overrides']): string[] {
+  return Object.keys({ ...before, ...after }).filter((date) => before[date] !== after[date])
+}
+
+/**
+ * The patch for dates edited by hand. Dates pruned with them leave the restore list too, as they do
+ * when the edit is applied (plan-edit.ts): otherwise the whole list would have to be sent, over one
+ * another device may have accepted since.
+ */
 function editedDates(
   plan: Plan,
   overrides: Plan['overrides'],
   dates: readonly string[],
   today: string,
 ): PlanPatch {
-  const patch: PlanPatch = { overrides: pruneOverrides(overrides, today) }
-  const adjustment = withoutEditedDates(plan.adjustment, dates)
+  const pruned = pruneOverrides(overrides, today)
+  const patch: PlanPatch = { overrides: pruned }
+  const adjustment = withoutEditedDates(plan.adjustment, [
+    ...dates,
+    ...changedDates(plan.overrides, pruned),
+  ])
   if (adjustment !== plan.adjustment) patch.adjustment = adjustment
   return patch
 }
@@ -523,7 +536,8 @@ export function moveSession(
 /**
  * Clears a routine about to be deleted from the week, the date overrides and the adjustment, but
  * not the loop (`saveLoop` keeps the pass's credit). Past days it was planned on become Rest.
- * Only what changes is in the patch, so it is empty for a routine used nowhere.
+ * Past dates it changes leave the restore list, which no longer restores them; dates ahead stay on
+ * it. Only what changes is in the patch, so it is empty for a routine used nowhere.
  */
 export function clearRoutine(plan: Plan, routineId: string, today: string): PlanPatch {
   const patch: PlanPatch = {}
@@ -543,14 +557,17 @@ export function clearRoutine(plan: Plan, routineId: string, today: string): Plan
     if (date < today) overrides[date] = 'rest'
     else delete overrides[date]
   }
-  const changed =
-    Object.keys(overrides).length !== Object.keys(plan.overrides).length ||
-    Object.entries(overrides).some(([date, value]) => plan.overrides[date] !== value)
-  if (changed) patch.overrides = pruneOverrides(overrides, today)
-  const replaced = Object.entries(plan.adjustment?.replacedOverrides ?? {})
-  if (plan.adjustment !== null && replaced.some(([, value]) => value === routineId)) {
+  if (changedDates(plan.overrides, overrides).length > 0)
+    patch.overrides = pruneOverrides(overrides, today)
+  const past = changedDates(plan.overrides, patch.overrides ?? plan.overrides).filter(
+    (date) => date < today,
+  )
+  const adjustment = withoutEditedDates(plan.adjustment, past)
+  if (adjustment !== plan.adjustment) patch.adjustment = adjustment
+  const replaced = Object.entries(adjustment?.replacedOverrides ?? {})
+  if (adjustment !== null && replaced.some(([, value]) => value === routineId)) {
     patch.adjustment = {
-      ...plan.adjustment,
+      ...adjustment,
       replacedOverrides: Object.fromEntries(
         replaced.map(([date, value]) => [date, value === routineId ? null : value]),
       ),

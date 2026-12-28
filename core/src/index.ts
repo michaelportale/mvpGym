@@ -82,7 +82,6 @@ export {
   NUTRITION_TARGET_FIELDS,
   nutritionDayRow,
   PROPOSAL_STATUSES,
-  planEditPatch,
   planRow,
   planVersionRow,
   proposalInput,

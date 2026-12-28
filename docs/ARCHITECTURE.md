@@ -1120,7 +1120,9 @@ temporary keychain in the job. Until fixed, upload locally with `build-testfligh
   `adjustment.replacedOverrides`: an `editPlan` that sends `overrides` without `adjustment` takes
   the dates it names out of that list (`adjustment` is null once it is empty). A client that
   writes `overrides` through `updatePlan` must do so itself. Otherwise a date the user set can
-  count as spent, and undoing the adjustment would overwrite it.
+  count as spent, and undoing the adjustment would overwrite it. Accepting Adjust ahead sends every
+  date on its new list, so the list and the dates agree. If two devices both accept before syncing,
+  all their dates stay and Undo removes only the later one's.
 - Compatibility: update the server before the app, because an older server refuses `editPlan` and
   the app would hold its schedule changes as failed. The plan row itself is unchanged, so an older
   app keeps syncing.

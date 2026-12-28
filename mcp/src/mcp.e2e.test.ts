@@ -226,6 +226,7 @@ describe('write tools', () => {
     const description = (name: string) => tools.find((t) => t.name === name)?.description
     expect(description('editPlan')).toContain('changes only the days it names')
     expect(description('editPlan')).toContain('null clears')
+    expect(description('editPlan')).toContain('send days and sets together')
     expect(description('updatePlan')).toContain('replaces whole fields')
     expect(description('updatePlan')).toContain('Prefer editPlan')
     expect((await call('DELETE', `/v1/tokens/${tokenId}`, owner)).status).toBe(204)

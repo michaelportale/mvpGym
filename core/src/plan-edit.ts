@@ -37,6 +37,10 @@ export function planChanges(plan: Plan, patch: PlanPatch): PlanEditPatch | null 
   }
   if (next.mode !== plan.mode) edit.mode = next.mode
   if (!same(next.loop, plan.loop)) edit.loop = next.loop
+  // A new undo list holds only if its dates do: another device may have changed one meanwhile.
+  if (next.adjustment !== null && next.adjustment.acceptedAt !== plan.adjustment?.acceptedAt)
+    for (const date of Object.keys(next.adjustment.replacedOverrides))
+      edit.overrides = { ...edit.overrides, [date]: next.overrides[date] ?? null }
   // Applying the dates already takes them off the undo list. The adjustment is sent only when that
   // is not the result wanted, because it replaces the whole list.
   if (!same(applyPlanEdit(plan, edit).adjustment, next.adjustment))

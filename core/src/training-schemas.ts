@@ -29,6 +29,9 @@ function maxKeys(max: number) {
   return (record: object) => Object.keys(record).length <= max
 }
 
+/** For a map whose keys say what to change: naming none is a mistake, not a change. */
+const namesAKey = (record: object) => Object.keys(record).length > 0
+
 const MAX_DISPLAY_NAME_BYTES = 256
 
 export const displayNameSchema = z
@@ -630,22 +633,36 @@ export const planEditPatch = z
         sat: editedWeekday,
         sun: editedWeekday,
       })
-      .describe('Only the weekdays to change; null is a rest day')
+      .refine(namesAKey, { message: 'Name a weekday to change' })
+      .meta({
+        description: 'Only the weekdays to change; null is a rest day',
+        minProperties: 1,
+      })
       .optional(),
     loop: planRow.shape.loop.unwrap().optional(),
     overrides: z
       .record(daySchema, routineOrRest.nullable())
       .refine(maxKeys(120))
-      .describe('Only the dates to change; null puts a date back to as planned')
+      .refine(namesAKey, { message: 'Name a date to change' })
+      .meta({
+        description: 'Only the dates to change; null puts a date back to as planned',
+        minProperties: 1,
+      })
       .optional(),
     aims: z
       .partialRecord(z.enum(MUSCLES), muscleAim.nullable())
-      .describe('Only the muscles to change; null clears an aim')
+      .refine(namesAKey, { message: 'Name a muscle to change' })
+      .meta({
+        description:
+          'Only the muscles to change, each aim replaced whole (days and sets); null clears an aim',
+        minProperties: 1,
+      })
       .optional(),
     dayMarks: z
       .record(daySchema, dayMark.nullable())
       .refine(maxKeys(800))
-      .describe('Only the days to change; null clears a mark')
+      .refine(namesAKey, { message: 'Name a day to change' })
+      .meta({ description: 'Only the days to change; null clears a mark', minProperties: 1 })
       .optional(),
     adjustment: planRow.shape.adjustment.unwrap().optional(),
   })

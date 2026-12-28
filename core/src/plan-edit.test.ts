@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { acceptAdjustment, markDay, type Proposal, undoAdjustment } from './adjust.ts'
 import { resetAim, setAim } from './coverage.ts'
 import { applyPlanEdit, type PlanEditPatch, planChanges } from './plan-edit.ts'
@@ -222,6 +223,49 @@ describe('planChanges and applyPlanEdit', () => {
     expect(applyPlanEdit(after, last).adjustment).toBeNull()
   })
 
+  it('a new adjustment names every date on its list, changed or not', () => {
+    const plan = planOf({
+      mode: 'rotation',
+      overrides: { [day(1)]: B },
+      adjustment: { acceptedAt: accepted, replacedOverrides: { [day(1)]: null } },
+    })
+    const edit = editOf(plan, patchOf(acceptAdjustment(proposal, plan, acceptCtx)))
+    expect(edit.overrides).toEqual({ [day(1)]: B, [day(4)]: C })
+  })
+
+  describe('an adjustment with dates too old to keep', () => {
+    const old = (fields: object = {}) =>
+      planOf({
+        mode: 'rotation',
+        overrides: { [day(-30)]: A, [day(-10)]: B },
+        adjustment: {
+          acceptedAt: accepted,
+          replacedOverrides: { [day(-30)]: null, [day(-10)]: null },
+        },
+        ...fields,
+      })
+
+    it('is not sent with a date set by hand', () => {
+      const plan = old()
+      const edit = editOf(plan, patchOf(setOverride(plan, day(6), C, today)))
+      expect(edit).toEqual({ overrides: { [day(6)]: C, [day(-30)]: null } })
+      expect(applyPlanEdit(plan, edit).adjustment?.replacedOverrides).toEqual({
+        [day(-10)]: null,
+      })
+    })
+
+    it('is not sent when a workout is deleted', () => {
+      const plan = old({ overrides: { [day(-30)]: A, [day(-10)]: B, [day(-5)]: C } })
+      expect(editOf(plan, clearRoutine(plan, C, today))).toEqual({
+        overrides: { [day(-30)]: null, [day(-5)]: 'rest' },
+      })
+      // A past date Undo can no longer restore, resting now, leaves the list with the old one.
+      expect(editOf(plan, clearRoutine(plan, B, today))).toEqual({
+        overrides: { [day(-30)]: null, [day(-10)]: 'rest' },
+      })
+    })
+  })
+
   it('clearing what is already gone changes nothing', () => {
     const plan = planOf(busy)
     const edit = {
@@ -278,6 +322,10 @@ describe('planEditPatch', () => {
     ['an unknown mark', { dayMarks: { [day(-1)]: 'skipped' } }],
     ['an unknown muscle', { aims: { wings: { days: 1 } } }],
     ['no mode', { mode: null }],
+    ['a week that names no day', { week: {} }],
+    ['set dates that name none', { overrides: {} }],
+    ['aims that name no muscle', { aims: {} }],
+    ['day marks that name no day', { mode: 'week', dayMarks: {} }],
     ['too many dates', { overrides: Object.fromEntries(run(0, 121).map((d) => [d, null])) }],
     ['too many marks', { dayMarks: Object.fromEntries(run(0, 801).map((d) => [d, null])) }],
   ])('refuses %s', (_name, patch) => {
@@ -290,10 +338,10 @@ describe('planEditPatch', () => {
 })
 
 describe('schedule edits that meet on the server', () => {
-  async function world() {
+  async function world(fields: object = {}) {
     const server = createFakeServer({
       settings: settingsRow.parse({ id: USER, displayName: 'Sim', unit: 'kg' }),
-      plan: planOf(),
+      plan: planOf(fields),
     })
     const device = async (seed: number) => {
       let tick = Date.parse(nowIso) + seed * 1000
@@ -356,6 +404,101 @@ describe('schedule edits that meet on the server', () => {
       expect(planIn(devices[0])).toEqual(planIn(devices[1]))
     })
 
+  const inOrder = [
+    ['in order', false],
+    ['reversed', true],
+  ] as const
+  const accept = (dates: [number, string][]) => (p: Plan) =>
+    patchOf(
+      acceptAdjustment(
+        {
+          assignments: dates.map(([n, routineId]) => ({
+            date: day(n),
+            routineId,
+            estimateS: 0,
+            deferredItems: [],
+          })),
+          deferredRoutines: [],
+          fingerprint: null,
+        },
+        p,
+        acceptCtx,
+      ),
+    )
+
+  it.each(inOrder)(
+    'accepting again and a date set by hand agree with the undo list, arriving %s',
+    async (_n, handFirst) => {
+      const [x, y] = await world({
+        mode: 'rotation',
+        overrides: { [day(1)]: A, [day(3)]: B },
+        adjustment: {
+          acceptedAt: accepted,
+          replacedOverrides: { [day(1)]: null, [day(3)]: null },
+        },
+      })
+      write(
+        x,
+        accept([
+          [1, A],
+          [3, B],
+          [5, C],
+        ]),
+      )
+      write(y, (p) => patchOf(setOverride(p, day(3), C, today)))
+      const order = handFirst ? [y, x] : [x, y]
+      for (const engine of [...order, ...order]) await engine.sync()
+      // Whoever arrives last holds day 3: Undo takes it only when Adjust ahead set it.
+      const expected = handFirst
+        ? {
+            overrides: { [day(1)]: A, [day(3)]: B, [day(5)]: C },
+            adjustment: {
+              acceptedAt: nowIso,
+              replacedOverrides: { [day(1)]: null, [day(3)]: null, [day(5)]: null },
+            },
+          }
+        : {
+            overrides: { [day(1)]: A, [day(3)]: C, [day(5)]: C },
+            adjustment: {
+              acceptedAt: nowIso,
+              replacedOverrides: { [day(1)]: null, [day(5)]: null },
+            },
+          }
+      for (const engine of [x, y]) {
+        expect(planIn(engine).overrides).toEqual(expected.overrides)
+        expect(planIn(engine).adjustment).toEqual(expected.adjustment)
+      }
+    },
+  )
+
+  it('an edit that drops old dates keeps the adjustment another phone just accepted', async () => {
+    const [x, y] = await world({
+      mode: 'rotation',
+      overrides: { [day(-30)]: A, [day(-10)]: B },
+      adjustment: {
+        acceptedAt: accepted,
+        replacedOverrides: { [day(-30)]: null, [day(-10)]: null },
+      },
+    })
+    write(
+      y,
+      accept([
+        [1, A],
+        [3, B],
+      ]),
+    )
+    write(x, (p) => patchOf(setOverride(p, day(6), C, today)))
+    for (const engine of [y, x, y]) await engine.sync()
+    for (const engine of [x, y])
+      expect(planIn(engine)).toMatchObject({
+        overrides: { [day(1)]: A, [day(3)]: B, [day(6)]: C },
+        adjustment: {
+          acceptedAt: nowIso,
+          replacedOverrides: { [day(1)]: null, [day(3)]: null },
+        },
+      })
+  })
+
   it('approving a proposal for Friday keeps the Tuesday set since', async () => {
     const [owner, other] = await world()
     const proposalId = id(80)
@@ -378,4 +521,13 @@ describe('schedule edits that meet on the server', () => {
     for (const engine of [owner, other])
       expect(planIn(engine)).toMatchObject({ week: { tue: A, fri: B } })
   })
+})
+
+it('the wire schema says that a named map needs a key', () => {
+  const { properties } = z.toJSONSchema(planEditPatch, { io: 'input' })
+  for (const field of ['week', 'overrides', 'aims', 'dayMarks'])
+    expect(properties?.[field], field).toMatchObject({
+      minProperties: 1,
+      description: expect.stringMatching(/^Only the /),
+    })
 })

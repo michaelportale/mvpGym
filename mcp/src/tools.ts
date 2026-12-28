@@ -268,7 +268,8 @@ const MUTATION_NOTES: Readonly<Record<string, string>> = {
     'Prefer editPlan. ',
   editPlan:
     'It changes only the days it names: weekdays in week, dates in overrides and dayMarks, ' +
-    'muscles in aims; null clears one. mode, loop and adjustment are replaced whole. ',
+    'muscles in aims; null clears one. The aim of a named muscle is replaced whole, so ' +
+    'send days and sets together. mode, loop and adjustment are replaced whole. ',
 }
 
 function describeMutation(mutation: Mutation): string {
