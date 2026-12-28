@@ -1020,7 +1020,21 @@ migrate a database that was not the one backed up. `scripts/deploy/nightly-backu
 stand-in host (stub `age`, temporary `HOME` and iCloud folder); like the `invite.sh` test it
 needs zsh.
 
-Shipping: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
+Shipping both: `scripts/deploy/ship.sh [--dry-run]` deploys the server if it needs it, checks it,
+then builds the app and uploads it, in that order because an older server refuses the new app's
+edits. It runs the two scripts below, which also work alone. Neither of them checks the branch
+(one deploys a ref, the other builds what is checked out), so it ships only when the commit checked
+out is `origin/main`. First it runs `build-testflight.sh --check` (settings, clean tree, Xcode
+sign-in), so a build that would be refused stops before the deploy. It then compares the live
+commit with that one over the paths a release holds (`deploy-server.sh --paths`), tests left out and `deploy-server.sh` itself added,
+and deploys when they differ or when it cannot tell. No API route reports the commit: it is read
+over SSH from the command line of the process on the server's port, which names the release folder,
+and not from the launchd plist, which a deploy cut short leaves naming a release that never
+started. Unless the server then answers `/openapi.json` on the host, and after a deploy runs that
+commit, nothing is built. A dry run stops before the deploy; it does ask origin, the host and
+Apple. `scripts/deploy/ship.test.ts` runs it with stand-ins for both scripts and the host.
+
+The scripts: `scripts/deploy/deploy-server.sh [ref]` builds a release of `core`, `server` and `mcp`
 locally (production dependencies), copies it to the host, takes a backup, points the launchd
 agent at it, restarts and checks `/openapi.json`. The agent runs the release's own
 `scripts/deploy/run-server.sh` (Node in `GYM_NEXT_NODE`), which sources `secrets.env` (WHOOP
@@ -1028,7 +1042,7 @@ settings and vault key, mode 600, written on the host by `scripts/deploy/whoop-s
 deploys never touch it) when present and execs Node. On failure it restores the previous plist
 (the previous release and its wrapper) and
 says to restore the backup if a migration ran. It keeps three releases.
-`scripts/deploy/build-testflight.sh [--no-upload]` archives the app with the server address and a
+`scripts/deploy/build-testflight.sh [--no-upload | --check]` archives the app with the server address and a
 UTC-time build number written into `app/app.json` for the build only, checks both in the archive,
 and uploads with the Xcode account. Before an upload with that account it checks Xcode's App Store
 Connect sign-in with an empty stand-in archive that cannot be signed, so an expired sign-in fails in seconds and not after the

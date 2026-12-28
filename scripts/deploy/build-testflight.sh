@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Build the iPhone app at the current commit and upload it to TestFlight.
-# Usage: scripts/deploy/build-testflight.sh [--no-upload]
+# Usage: scripts/deploy/build-testflight.sh [--no-upload | --check]
+# --check runs the checks an upload starts with (settings, clean tree, Xcode sign-in) and stops
+# before building anything; ship.sh uses it before it deploys the server.
 #
 # Reads from .deploy.env at the repo root (git-ignored), else from the environment:
 #   SERVER_URL   the server address built into the app (expo.extra.serverUrl)
@@ -136,6 +138,7 @@ check_sign_in() {
   fi
 }
 (( ! UPLOAD || ${#AUTH} )) || check_sign_in
+[[ ${1:-} != --check ]] || { say "--check: ready to build"; exit 0; }
 
 node -e '
   const fs = require("node:fs")

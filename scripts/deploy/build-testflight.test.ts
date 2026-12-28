@@ -164,6 +164,23 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/build-testflight.sh', () => {
     expect(calls()).toEqual(['npm', 'npx', 'archive', 'npm', 'npx', 'archive'])
   })
 
+  it('--check runs every check and builds nothing', () => {
+    const ready = setUp(SIGNED_IN)
+    const run = ready.build(['--check'])
+    expect(run.status).toBe(0)
+    expect(run.output).toContain('App Store Connect sign-in works')
+    expect(ready.calls()).toEqual(['export'])
+    expect(ready.appJson()).toBe(APP_JSON)
+
+    writeFileSync(join(ready.dir, 'repo/stray'), '')
+    const dirty = ready.build(['--check'])
+    expect(dirty.status).toBe(1)
+    expect(dirty.output).toContain('commit or stash')
+
+    const expired = setUp('echo "error: exportArchive Failed to Use Accounts"; exit 70')
+    expect(expired.build(['--check']).status).toBe(1)
+  })
+
   it('leaves no check running when it is interrupted', async () => {
     const { script, env, dir } = setUp('echo $$ > "$LOGS/pid"; exec sleep 25')
     const pidFile = join(dir, 'P.xcdistributionlogs/pid')
