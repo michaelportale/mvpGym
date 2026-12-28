@@ -9,6 +9,7 @@ Newest first. Facts only; see git history for detail.
 - A date set by hand leaves Adjust ahead's undo list on the server; a client no longer has to do it. A merge past 60 dates or 400 day marks drops the earliest, so another device never gets an edit refused.
 - Agents get `editPlan` as a tool. A new proposal that sends plan days, day marks, aims or the adjustment through `updatePlan` is refused, and the tool says to use `editPlan`. Proposals already waiting can still be approved, and can still overwrite.
 - Still last one wins: the same day changed twice, the mode, the order of the rotation, and Adjust ahead accepted or undone. One workout moved to two different days on two devices shows on both.
+- The app sends every schedule change this way, and one that changes nothing sends nothing. A proposed schedule change reads in words, such as "Fri: Pull", not ids.
 - `updatePlan` is unchanged, for older apps and edits already queued; until every device has the new app, an older one can still overwrite. Update the server before the app: an older server refuses `editPlan`. No migration.
 
 ## 2026-12-27: The Plan tab opens on your week
