@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-28: One command ships the server and the app
+
+- Why: a release meant running two scripts by hand in the right order, and an older server refuses the new app's edits.
+- `scripts/deploy/ship.sh` deploys the server only when something it runs changed since the live commit, or when it cannot tell. It then checks that the server is healthy and, after a deploy, on that commit, and only then builds and uploads the app. `--dry-run` says what it would do.
+- It ships only `origin/main`, and makes the build's own checks (settings, clean tree, Xcode sign-in) before the deploy.
+- Both scripts still work alone. `build-testflight.sh --check` stops after its checks, and `deploy-server.sh --paths` prints what a release holds.
+- Tested with stand-ins only. Not yet run against the real host or TestFlight.
+
 ## 2026-12-28: Schedule edits send only what changed
 
 - Why: every schedule edit carried the whole week or every set date, so the last one to reach the server undid the others. It happened with two devices, and on one phone when an agent's proposal was approved after another day was changed.

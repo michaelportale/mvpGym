@@ -1,7 +1,7 @@
 # Operations
 
 Running your own mvpGym server: private testing, accounts, inviting someone to the app, the HTTP
-API, passkeys, public access and the backup restore drill. The design and the recovery steps are in [ARCHITECTURE.md](ARCHITECTURE.md).
+API, passkeys, public access, shipping a new version and the backup restore drill. The design and the recovery steps are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Private testing
 
@@ -246,6 +246,20 @@ They see none of your data, though the numbers the server gives their own change
 much everybody writes. After one of you gives the other a friend code, each sees the other's
 display name, main lifts, recent PRs, workout total, sessions per week and weekly streak. Whoever
 runs the server can read every account in the database and its backups.
+
+## Ship a new version
+
+From an up-to-date `main` on the Mac that holds `.deploy.env` and the Xcode sign-in:
+
+```sh
+./scripts/deploy/ship.sh --dry-run   # says what it would do, changes nothing
+./scripts/deploy/ship.sh
+```
+
+It deploys the server only if something it runs changed, checks it, then builds the app and uploads
+it to TestFlight. If the server is not healthy it stops before the build. If only the build fails,
+run it again: the server is not deployed twice. How it decides is in
+[ARCHITECTURE.md](ARCHITECTURE.md) (Shipping).
 
 ## Restore drill
 

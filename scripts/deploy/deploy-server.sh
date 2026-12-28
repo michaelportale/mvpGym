@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Deploy the server at a git ref to the private host over SSH, with backup, health check and
 # automatic rollback. Usage: scripts/deploy/deploy-server.sh [ref]   (default: origin/main)
+#        scripts/deploy/deploy-server.sh --paths   (print the files a release holds, and stop)
 #
 # Reads DEPLOY_HOST (ssh target, e.g. user@host) from .deploy.env at the repo root (git-ignored).
 # Host layout (under ~/Library/Application Support/gym-next): node/<version>/, releases/<sha>/,
@@ -17,6 +18,13 @@ setopt pipefail
 
 ROOT=${0:A:h:h:h}
 cd "$ROOT"
+
+# What a release holds. ship.sh asks for this list to decide whether the server needs a deploy.
+RELEASE_PATHS=(core server mcp package.json package-lock.json scripts/backup.ts
+  scripts/restore-check.ts scripts/gym-admin.ts scripts/deploy/run-server.sh
+  scripts/deploy/nightly-backup.sh)
+[[ ${1:-} != --paths ]] || { print -rl -- $RELEASE_PATHS; exit 0; }
+
 [[ -f .deploy.env ]] && source ./.deploy.env
 : "${DEPLOY_HOST:?set DEPLOY_HOST in .deploy.env}"
 HEALTH_PATH=${HEALTH_PATH:-/openapi.json}
@@ -32,8 +40,7 @@ say "deploying $(git log -1 --format='%h %s' "$SHA")"
 # 1. Build the release locally: server code plus production dependencies.
 STAGE=$(mktemp -d)
 trap 'rm -rf -- "$STAGE"' EXIT
-git archive "$SHA" core server mcp package.json package-lock.json scripts/backup.ts \
-  scripts/restore-check.ts scripts/gym-admin.ts scripts/deploy/run-server.sh scripts/deploy/nightly-backup.sh | tar -x -C "$STAGE"
+git archive "$SHA" $RELEASE_PATHS | tar -x -C "$STAGE"
 (cd "$STAGE" && npm ci --omit=dev --silent --no-audit --no-fund)
 
 # 2. Copy it to the host. A release folder is never changed after it is copied.
