@@ -105,6 +105,10 @@ if [ "$1" = --check ]; then
   exit 0
 fi
 git -C '${repo}' ls-remote origin 'refs/tags/testflight/*' >> '${claims}'
+case "$STAND_IN_BUILD" in
+  stopped-building) kill -INT $PPID; sleep 1; exit 1 ;;
+  stopped-uploading) echo "testflight: archived: /x"; kill -INT $PPID; sleep 1; exit 1 ;;
+esac
 [ "$STAND_IN_BUILD" != fail ] || { echo "testflight: archive failed"; exit 1; }
 echo "testflight: uploaded build 202612280915; TestFlight emails you when it has processed"`,
   )
@@ -322,6 +326,18 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/ship.sh', () => {
   it('gives the claim up when the build fails', () => {
     expect(ship([], { STAND_IN_BUILD: 'fail' }).status).toBe(1)
     expect(tags()).toBe('')
+  })
+
+  it('stopped with Ctrl-C while building, gives the claim up', () => {
+    expect(ship([], { STAND_IN_BUILD: 'stopped-building' }).status).not.toBe(0)
+    expect(tags()).toBe('')
+  })
+
+  it('stopped with Ctrl-C while uploading, keeps the claim, as Apple may have the build', () => {
+    const run = ship([], { STAND_IN_BUILD: 'stopped-uploading' })
+    expect(run.status).not.toBe(0)
+    expect(run.output).toContain('App Store Connect')
+    expect(tags()).toContain(git('rev-parse', 'HEAD'))
   })
 
   it('tells GitHub what is live when it finds the server ready without a deploy', () => {

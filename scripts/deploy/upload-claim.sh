@@ -6,7 +6,7 @@
 #
 #   upload-claim.sh check <commit>                  is it free? Changes nothing.
 #   upload-claim.sh claim <commit> <who>            claim it; prints the claim's ID
-#   upload-claim.sh holds <commit> <id>             does this claim still stand?
+#   upload-claim.sh holds <commit> <id>             does this claim still stand? 1: no, 2: unknown
 #   upload-claim.sh uploaded <commit> <id> <what>   turn the claim into the record of the upload
 #   upload-claim.sh release <commit> <id>           give it up, after a failed build
 #
@@ -71,12 +71,13 @@ case $command in
     ;;
   holds)
     [[ -n $id ]] || usage
-    now=$(git ls-remote origin "$ref") || exit 1
+    now=$(git ls-remote origin "$ref") || exit 2
     [[ ${now%%[[:space:]]*} == "$id" ]]
     ;;
   uploaded)
     [[ -n $id && -n ${4:-} ]] || usage
-    git push -q --force-with-lease="$ref:$id" origin "+$(tag_object "$4"):$ref" >&2
+    # No "+" before the tag: it would push over somebody else's claim, whatever the lease says.
+    git push -q --force-with-lease="$ref:$id" origin "$(tag_object "$4"):$ref" >&2
     ;;
   release)
     [[ -n $id ]] || usage

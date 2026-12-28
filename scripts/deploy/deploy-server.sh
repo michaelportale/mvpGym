@@ -56,8 +56,16 @@ fi
 # 3. On the host: back up, switch, restart, check; roll back when the check fails. GitHub is told
 # which commit is live, so that release.yml never builds an app this server cannot take: nothing
 # while this runs or if it fails, and the new commit once it is healthy.
-"$ROOT/scripts/deploy/server-state.sh" forget ||
-  say "could not record on GitHub that a deploy is starting; continuing"
+# If GitHub cannot be told, it goes on naming the commit before this one. That is safe when this is
+# the newest main, which has all that commit had, but not when going back to an older one.
+if ! "$ROOT/scripts/deploy/server-state.sh" forget; then
+  say "could not record on GitHub that a deploy is starting"
+  if [[ $SHA != $(git rev-parse -q --verify origin/main) && ${UNRECORDED:-} != 1 ]]; then
+    say "not deployed: this is not the newest main, and GitHub could go on building the app for a newer server than this one"
+    say "check gh (gh auth status), or deploy anyway: UNRECORDED=1 scripts/deploy/deploy-server.sh $REF"
+    exit 1
+  fi
+fi
 ssh "$DEPLOY_HOST" SHA="$SHA" HEALTH_PATH="$HEALTH_PATH" KEEP="$KEEP_RELEASES" zsh -s <<'REMOTE'
 set -eu
 G="$HOME/Library/Application Support/gym-next"
@@ -138,5 +146,5 @@ for old in ${(f)"$(ls -1t | grep -v -e '\.partial$' -e "^$running\$" | tail -n +
 done
 REMOTE
 "$ROOT/scripts/deploy/server-state.sh" record "$SHA" ||
-  say "could not record on GitHub that $SHA is live, so GitHub will not build the app for it. Once gh works: scripts/deploy/server-state.sh record $SHA"
+  say "could not record on GitHub which commit is live. Do it before the next app change is merged: scripts/deploy/server-state.sh record $SHA"
 say "done"

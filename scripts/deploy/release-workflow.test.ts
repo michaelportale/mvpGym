@@ -60,15 +60,44 @@ it.each([
 })
 
 it.each([
-  ['free', 0, 0, 'id=abc\n'],
+  ['free', 0, 0, 'id=abc\nattempt=1\n'],
   ['already uploaded', 3, 0, ''],
   ['being built', 4, 1, ''],
   ['unknown, as origin cannot be read', 1, 1, ''],
 ])('claim: when the commit is %s', (_, exit, status, output) => {
   script('upload-claim.sh', `[ ${exit} != 0 ] || echo abc; echo "claim: why" >&2; exit ${exit}`)
-  const run = runStep('Claim this commit', { WHO: 'GitHub' })
+  const run = runStep('Claim this commit', { WHO: 'GitHub', ATTEMPT: '1', CHECKED_IN: '1' })
   expect(run.status).toBe(status)
   expect(run.output).toBe(output)
+})
+
+it('claim: refuses when only the failed jobs were run again, so the server check is an old one', () => {
+  script('upload-claim.sh', 'echo abc')
+  const run = runStep('Claim this commit', { WHO: 'GitHub', ATTEMPT: '2', CHECKED_IN: '1' })
+  expect(run.status).toBe(1)
+  expect(run.log).toContain('Re-run all jobs')
+  expect(run.output).toBe('')
+})
+
+it.each([
+  ['1', 0],
+  ['2', 1],
+])('build: attempt %s of a run whose claim is from attempt 1 exits with %i', (attempt, status) => {
+  const env = { ATTEMPT: attempt, CLAIMED_IN: '1' }
+  expect(runStep('Check that the claim is from this attempt', env).status).toBe(status)
+})
+
+it.each([
+  ['somebody else holds the commit', 1, 0],
+  ['origin cannot be read', 2, 1],
+])('record: after a failed build, when %s', (_, exit, status) => {
+  script('upload-claim.sh', `echo "called $1"; [ "$1" != holds ] || exit ${exit}`)
+  const run = runStep('Record the upload, or free the commit', {
+    CLAIM: 'abc',
+    UPLOADED: 'failure',
+  })
+  expect(run.status).toBe(status)
+  expect(run.log).not.toContain('called release')
 })
 
 it.each([
@@ -93,4 +122,30 @@ it('names the missing secrets and does not go on without them', () => {
   const run = runStep('Check release secrets', { ...env, HAS_SERVER_URL: 'false' })
   expect(run.output).toBe('ready=false\n')
   expect(run.log).toContain('missing secrets: SERVER_URL')
+})
+
+/** Each job's text, by name. */
+const jobs = Object.fromEntries(
+  (workflow.split('\njobs:\n')[1] ?? '')
+    .split(/^ {2}(?=\w+:\n)/m)
+    .slice(1)
+    .map((job) => [job.slice(0, job.indexOf(':')), job]),
+)
+
+it('starts only from main, and each job only after the one that decides', () => {
+  const triggers = /^on:\n([\s\S]*?)^\S/m.exec(workflow)?.[1] ?? ''
+  expect(triggers.match(/^ {2}\w+:/gm)).toEqual(['  push:', '  workflow_dispatch:'])
+  expect(triggers).toContain('branches: [main]')
+  expect(Object.keys(jobs)).toEqual(['gate', 'claim', 'testflight', 'record'])
+  expect(jobs.gate).toContain("\n    if: github.ref == 'refs/heads/main'\n")
+  expect(jobs.claim).toContain("\n    if: needs.gate.outputs.ready == 'true'\n")
+  expect(jobs.testflight).toContain("\n    if: needs.claim.outputs.id != ''\n")
+})
+
+it('gives no job both the secrets and the right to write', () => {
+  expect(workflow).toContain('\npermissions: {}\n')
+  for (const [name, job] of Object.entries(jobs)) {
+    const secret = /\{\{ secrets\.|environment:/.test(job)
+    expect([name, secret && job.includes(': write')]).toEqual([name, false])
+  }
 })

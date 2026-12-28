@@ -23,7 +23,7 @@ on:
 
 permissions: {}
 
-# One release at a time; never cancel one mid-upload (a newer push waits its turn).
+# One release at a time; never cancel one mid-upload. The newest waiting run replaces an older one.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -42,6 +42,7 @@ jobs:
       deployment: false
     outputs:
       ready: ${{ steps.secrets.outputs.ready }}
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Check release secrets
         id: secrets
@@ -86,7 +87,7 @@ jobs:
           scripts/deploy/server-state.sh ready "$GITHUB_SHA" >"$RUNNER_TEMP/server" 2>&1 || code=$?
           cat "$RUNNER_TEMP/server"
           if (( code )); then
-            echo "::error title=The server is not ready, so nothing was built::$(tail -2 "$RUNNER_TEMP/server" | tr '\n' ' ')." \
+            echo "::error title=The server is not ready::Nothing was built. $(tail -2 "$RUNNER_TEMP/server" | tr '\n' ' ')." \
               "Then open this run and choose Re-run all jobs. scripts/deploy/ship.sh does both at once."
             exit 1
           fi
@@ -101,6 +102,7 @@ jobs:
       contents: write
     outputs:
       id: ${{ steps.claim.outputs.id }}
+      attempt: ${{ steps.claim.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,12 +111,19 @@ jobs:
         id: claim
         env:
           WHO: "GitHub: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          ATTEMPT: ${{ github.run_attempt }}
+          CHECKED_IN: ${{ needs.gate.outputs.attempt }}
+        # "Re-run failed jobs" keeps the answer of a gate that passed, perhaps days ago.
         run: |
+          if [[ $ATTEMPT != "$CHECKED_IN" ]]; then
+            echo "::error title=Not built::The server was checked in an earlier attempt. Choose Re-run all jobs."
+            exit 1
+          fi
           code=0
           id=$(scripts/deploy/upload-claim.sh claim "$GITHUB_SHA" "$WHO" 2>"$RUNNER_TEMP/claim") || code=$?
           cat "$RUNNER_TEMP/claim"
           case $code in
-            0) echo "id=$id" >>"$GITHUB_OUTPUT" ;;
+            0) printf 'id=%s\nattempt=%s\n' "$id" "$ATTEMPT" >>"$GITHUB_OUTPUT" ;;
             3) echo "::notice title=Already uploaded::$(tr '\n' ' ' <"$RUNNER_TEMP/claim")" ;;
             *) echo "::error title=Not built::$(tr '\n' ' ' <"$RUNNER_TEMP/claim")"; exit 1 ;;
           esac
@@ -136,19 +145,20 @@ jobs:
       # Pinned so an image update cannot change the Xcode a release builds with; bump on purpose.
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
+      # "Re-run failed jobs" starts here with a claim that the failed attempt gave up.
+      - name: Check that the claim is from this attempt
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+          CLAIMED_IN: ${{ needs.claim.outputs.attempt }}
+        run: |
+          if [[ $ATTEMPT != "$CLAIMED_IN" ]]; then
+            echo "::error title=Not built::This attempt has not claimed the commit. Choose Re-run all jobs."
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # "Re-run failed jobs" starts here with a claim that the failed attempt gave up.
-      - name: Check that this run still holds the commit
-        env:
-          CLAIM: ${{ needs.claim.outputs.id }}
-        run: |
-          scripts/deploy/upload-claim.sh holds "$GITHUB_SHA" "$CLAIM" || {
-            echo "::error title=Not built::This run no longer holds the commit. Choose Re-run all jobs, not only the failed ones."
-            exit 1
-          }
 
       # No cache: nothing another workflow saved is used beside the key.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -207,7 +217,12 @@ jobs:
         run: |
           if [[ $UPLOADED == success ]]; then
             scripts/deploy/upload-claim.sh uploaded "$GITHUB_SHA" "$CLAIM" "uploaded by GitHub: $RUN_URL"
-          elif scripts/deploy/upload-claim.sh holds "$GITHUB_SHA" "$CLAIM"; then
+            exit 0
+          fi
+          code=0
+          scripts/deploy/upload-claim.sh holds "$GITHUB_SHA" "$CLAIM" || code=$?
+          (( code < 2 )) || exit 1
+          if (( code == 0 )); then
             scripts/deploy/upload-claim.sh release "$GITHUB_SHA" "$CLAIM"
-            echo "::warning title=No confirmed upload::If the log says \"upload not confirmed\", look for the build in App Store Connect first. Then choose Re-run all jobs."
+            echo "::warning title=No confirmed upload::If the upload had started, look for the build in App Store Connect first. Then choose Re-run all jobs."
           fi

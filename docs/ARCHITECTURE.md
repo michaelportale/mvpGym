@@ -1067,7 +1067,9 @@ decide before a macOS runner starts:
 2. `claim` creates the tag `testflight/<commit>` with `scripts/deploy/upload-claim.sh`. Only one
    claim can exist, and `ship.sh` makes the same one, so a commit is not uploaded by both. A commit
    older than one already claimed is refused, as it would reach testers as the newest build. After
-   the upload the tag stays and names the build. A failed build deletes it (`record` job).
+   the upload the tag stays and names the build. A failed build deletes it (`record` job), also one
+   cut off while uploading, so look in App Store Connect before running that one again. `ship.sh`
+   stopped by hand while uploading keeps it.
    `build-testflight.sh` run alone neither checks nor makes a claim. To upload a commit again on
    purpose, or free a claim left by a Mac that was switched off:
    `git push origin :refs/tags/testflight/<commit>`.
@@ -1076,6 +1078,8 @@ How GitHub knows what is live: it never contacts the server, which may be privat
 `deploy-server.sh` records the commit as a GitHub deployment in the environment `server`, with the
 Mac's `gh` sign-in, after its health check. It withdraws the previous record before it switches, so
 a failed, rolled back or interrupted deploy leaves GitHub with no live commit and no app is built.
+If GitHub cannot be told, only the newest `main` is deployed, unless `UNRECORDED=1` is set: going back
+to an older commit would leave GitHub naming the newer one.
 `ship.sh` records the live commit when it finds it healthy without a deploy. The record is public:
 anyone can see which commit is live and since when, so also that a fix is not deployed yet. It does
 not hold the server's address. It is a record, not a live check: a server that has stopped, or was

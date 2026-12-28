@@ -147,10 +147,26 @@ exit "\${STAND_IN_SWITCH:-0}" ;; esac`,
     expect(state('ready', old).status).toBe(1)
   })
 
-  it('deploys without GitHub, and says it could not record it', () => {
-    const done = deploy(change('server/a.ts'), { STAND_IN_GH_DOWN: '1' })
+  it('deploys the newest main without GitHub, and says it could not record it', () => {
+    const sha = change('server/a.ts')
+    run('git', ['push', '-q', 'origin', 'HEAD:main'])
+    const done = deploy(sha, { STAND_IN_GH_DOWN: '1' })
     expect(done.status).toBe(0)
     expect(done.output).toContain('could not record')
     expect(existsSync(join(host.dir, 'deployments.json'))).toBe(false)
+  })
+
+  it('does not go back to an older commit while GitHub would still name the newer one', () => {
+    const older = change('server/a.ts')
+    const newer = change('server/a.ts')
+    run('git', ['push', '-q', 'origin', 'HEAD:main'])
+    state('record', newer)
+    const refused = deploy(older, { STAND_IN_GH_DOWN: '1' })
+    expect(refused.status).toBe(1)
+    expect(refused.output).toContain('UNRECORDED=1')
+    expect(existsSync(join(host.dir, 'at-switch'))).toBe(false)
+    const forced = deploy(older, { STAND_IN_GH_DOWN: '1', UNRECORDED: '1' })
+    expect(forced.status).toBe(0)
+    expect(forced.output).toContain(`server-state.sh record ${older}`)
   })
 })

@@ -141,8 +141,14 @@ if [[ -z $DEPLOY && $("$HERE/server-state.sh" live 2>/dev/null || true) != "$LIV
 fi
 
 # 4. Build and upload, unless GitHub (release.yml) has this commit or is building it.
-CLAIM= LOG=
+CLAIM= LOG= FAILED=
 clean_up() {
+  # Stopped by hand after the archive was made: Apple may have the build already.
+  if [[ -n $CLAIM && -z $FAILED ]] && grep -q '^testflight: archived:' "$LOG" 2>/dev/null; then
+    say "stopped during the upload, so $SHORT stays claimed. Look for the build in App Store Connect."
+    say "if it is not there: git push origin :refs/tags/testflight/$SHA"
+    CLAIM=
+  fi
   [[ -z $LOG ]] || rm -f -- "$LOG"
   [[ -z $CLAIM ]] || "$HERE/upload-claim.sh" release "$SHA" "$CLAIM" ||
     say "could not free $SHORT for another build: git push origin :refs/tags/testflight/$SHA"
@@ -162,7 +168,6 @@ elif (( claimed )); then
   stop "the app was not built: see the claim above."
 fi
 LOG=$(mktemp)
-FAILED=
 # The script's own last line names the build.
 "$HERE/build-testflight.sh" | tee "$LOG" || FAILED=1
 BUILD=$(sed -n 's/^testflight: uploaded build \([0-9]*\);.*/\1/p' "$LOG")

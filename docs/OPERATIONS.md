@@ -268,7 +268,8 @@ with "The server is not ready". Then either run `ship.sh` as above, which does e
 1. `git switch main && git pull && ./scripts/deploy/deploy-server.sh`
 2. Open the failed `release` run on GitHub and choose **Re-run all jobs**.
 
-The two never upload the same commit twice. Setup, cost and how to upload a commit again are in
+The two do not upload the same commit twice. If a run was cut off while uploading, look for the build
+in App Store Connect before running it again. Setup, cost and how to upload a commit again are in
 [ARCHITECTURE.md](ARCHITECTURE.md) (Release automation).
 
 ## Restore drill
