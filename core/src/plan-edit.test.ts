@@ -499,6 +499,26 @@ describe('schedule edits that meet on the server', () => {
       })
   })
 
+  it.each([
+    ['one of its dates', { [day(1)]: null, [day(3)]: null }],
+    ['its last date', { [day(1)]: null }],
+  ])('keeping by hand %s spares the adjustment another phone just accepted', async (_n, list) => {
+    const [x, y] = await world({
+      mode: 'rotation',
+      overrides: { [day(1)]: A, [day(3)]: B },
+      adjustment: { acceptedAt: accepted, replacedOverrides: list },
+    })
+    write(y, accept([[4, C]]))
+    // The same workout as before: only the undo list changes on this phone.
+    write(x, (p) => patchOf(setOverride(p, day(1), A, today)))
+    for (const engine of [y, x, y]) await engine.sync()
+    for (const engine of [x, y])
+      expect(planIn(engine)).toMatchObject({
+        overrides: { [day(1)]: A, [day(4)]: C },
+        adjustment: { acceptedAt: nowIso, replacedOverrides: { [day(4)]: null } },
+      })
+  })
+
   it('approving a proposal for Friday keeps the Tuesday set since', async () => {
     const [owner, other] = await world()
     const proposalId = id(80)
