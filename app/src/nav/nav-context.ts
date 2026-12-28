@@ -21,8 +21,9 @@ export interface Nav {
   /** Switch tabs, keeping what was open there; on the current tab, go to its root. */
   switchTab(tab: TabId): void
   /**
-   * Show a tab at its root, e.g. Train for the open session. A screen there with unsaved edits is
-   * shown and asked first; if it stays, the tab stays on it.
+   * Show a tab at its root, e.g. Train for the open session. Everything above the root is dropped.
+   * Only a top screen that holds with `useHoldLeave` is shown and asked first; if it stays, the tab
+   * stays on it. Any other unsaved edits are lost.
    */
   openRoot(tab: TabId): void
   /** True when the tab bar is on screen (it then owns the bottom safe-area inset). */

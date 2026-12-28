@@ -5,11 +5,11 @@ import {
   type RoutineItem,
   ruleValue,
 } from '@mvpgym/core'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { pyramidLoadLabel } from '../../a11y/labels.ts'
 import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
-import { useHoldLeave, useNav } from '../../nav/nav-context.ts'
+import { useNav } from '../../nav/nav-context.ts'
 import { spacing } from '../../theme/tokens.ts'
 import {
   Button,
@@ -48,8 +48,8 @@ import {
   saveItem,
 } from './item-model.ts'
 import { removeItem, routineOf } from './plan-model.ts'
-import { createSubmitGuard } from './plan-sheet-model.ts'
 import { stationChoices, stationName } from './stations-model.ts'
+import { useLeaveEdits } from './use-leave-edits.ts'
 
 const PRESET_NAMES: Readonly<Record<(typeof PYRAMID_PRESETS)[number]['id'], string>> = {
   ascending: 'Ascending',
@@ -120,24 +120,10 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
     return next <= 0 ? null : next
   }
 
-  // One for every way out, so a double tap neither asks twice nor leaves two screens.
-  const leaving = useRef(createSubmitGuard())
-
-  function leave(go: () => void) {
-    leaving.current(async () => {
-      const ok =
-        !isEdited(opened, latestDraft(), unit) ||
-        (await confirm({
-          title: 'Discard changes?',
-          message: `Your changes to ${exercise.name} are not saved.`,
-          confirmLabel: 'Discard',
-          destructive: true,
-        }))
-      if (ok) go()
-      return ok
-    })
-  }
-  useHoldLeave(leave)
+  const { submit, leave } = useLeaveEdits(
+    () => isEdited(opened, latestDraft(), unit),
+    `Your changes to ${exercise.name} are not saved.`,
+  )
 
   /** True once the screen is left. */
   function save(): boolean {
@@ -214,7 +200,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
               {error}
             </Text>
           )}
-          <Button title="Save" disabled={!canSave(draft)} onPress={() => leaving.current(save)} />
+          <Button title="Save" disabled={!canSave(draft)} onPress={() => submit(save)} />
         </>
       }
     >
@@ -501,11 +487,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
         }
         onPress={() => setReplacing(true)}
       />
-      <Button
-        variant="destructive"
-        title="Remove from routine"
-        onPress={() => leaving.current(remove)}
-      />
+      <Button variant="destructive" title="Remove from routine" onPress={() => submit(remove)} />
       <ReplacementSheet
         source={replacing ? { exerciseId: exercise.id, name: exercise.name } : null}
         onClose={() => setReplacing(false)}

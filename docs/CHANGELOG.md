@@ -14,7 +14,7 @@ Newest first. Facts only; see git history for detail.
 - Reminders name the workout Today names. A rotation day with nothing due, because the workouts left are set for later dates or the rotation is empty, gets no reminder. Today's summary and reminders also count a UTC-stamped workout on its local day.
 - Starting or resuming a workout always shows it. Before, Train could still show the last workout's summary.
 - **Add exercises** ticks several, across searches and filters, and adds them together or not at all. Exercises already in the routine say so. Reordering a routine is a mode, as it is for the list of routines.
-- The exercise editor keeps **Save** on screen, above the keyboard. Back, or a second tap on the Plan tab, asks before dropping unsaved changes; other tabs keep them.
+- The exercise editor keeps **Save** on screen, above the keyboard. There, and when you make or edit an exercise of your own, Back or a second tap on the tab asks before dropping unsaved changes; so does resuming or starting a workout when Train holds them. Switching tabs keeps them.
 - Today leads to Plan when nothing is scheduled, and a week without planned days no longer reads "0 of 0". Adjust ahead says what to do with a fixed week.
 - Fixed: VoiceOver could not read a sheet opened after another had closed, and the keyboard covered the Squawk and session note sheets.
 - Known limit: two devices that both change the schedule before syncing can still overwrite each other's change.

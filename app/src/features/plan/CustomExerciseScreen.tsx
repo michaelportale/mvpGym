@@ -20,10 +20,12 @@ import {
   deleteCustom,
   EQUIPMENT_NAMES,
   formOf,
+  isFormEdited,
   ownExercises,
   saveCustom,
   words,
 } from './custom-exercise-model.ts'
+import { useLeaveEdits } from './use-leave-edits.ts'
 
 const LOAD_KINDS = [
   { id: 'external', name: 'Added weight' },
@@ -50,9 +52,18 @@ export function CustomExerciseScreen({
   const haptics = useHaptics()
   const existing =
     exerciseId === null ? undefined : ownExercises(view).find((e) => e.id === exerciseId)
-  // Save reads the latest form: fast typing then Save loses nothing.
-  const [form, setForm, latestForm] = useLatest<CustomForm>(() =>
+  const gone = exerciseId !== null && existing === undefined
+  const [opened] = useState<CustomForm>(() =>
     existing === undefined ? blankForm() : formOf(existing),
+  )
+  // Save reads the latest form: fast typing then Save loses nothing.
+  const [form, setForm, latestForm] = useLatest<CustomForm>(() => opened)
+  // Deleted, here or elsewhere: there is nothing left to save the changes to.
+  const { submit, leave } = useLeaveEdits(
+    () => !gone && isFormEdited(opened, latestForm()),
+    exerciseId === null
+      ? 'This new exercise is not saved.'
+      : `Your changes to ${opened.name} are not saved.`,
   )
   const [tried, setTried] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -60,12 +71,14 @@ export function CustomExerciseScreen({
   const shown = tried ? errors : {}
   const set = (patch: Partial<CustomForm>) => setForm((f) => ({ ...f, ...patch }))
 
-  function fail(text: string) {
+  function fail(text: string): false {
     setMessage(text)
     announcer.failure(text)
+    return false
   }
 
-  function save() {
+  /** True once the screen is left. */
+  function save(): boolean {
     setTried(true)
     const typed = latestForm()
     const result = saveCustom(host.engine, typed, exerciseId, { newId: newRowId })
@@ -77,17 +90,18 @@ export function CustomExerciseScreen({
     announcer.success(`${typed.name.trim()} saved`)
     nav.pop()
     if (exerciseId === null) onCreated?.(result.id)
+    return true
   }
 
-  async function remove() {
-    if (exerciseId === null) return
+  async function remove(): Promise<boolean> {
+    if (exerciseId === null) return false
     const ok = await confirm({
       title: `Delete ${form.name}?`,
       message: 'Past workouts keep it in your history.',
       confirmLabel: 'Delete',
       destructive: true,
     })
-    if (!ok) return
+    if (!ok) return false
     const result = deleteCustom(host.engine, exerciseId)
     if (result.status === 'in_use') return fail(result.message)
     if (result.status === 'failed') {
@@ -96,9 +110,10 @@ export function CustomExerciseScreen({
     }
     announcer.success(`${form.name} deleted`)
     nav.pop()
+    return true
   }
 
-  if (exerciseId !== null && existing === undefined)
+  if (gone)
     return (
       <Screen title="Exercise">
         <Text tone="secondary">This exercise isn't in your library any more.</Text>
@@ -106,7 +121,10 @@ export function CustomExerciseScreen({
     )
 
   return (
-    <Screen title={exerciseId === null ? 'New exercise' : 'Edit exercise'}>
+    <Screen
+      title={exerciseId === null ? 'New exercise' : 'Edit exercise'}
+      onBack={() => leave(nav.pop)}
+    >
       {message !== null && (
         <Text tone="danger" accessibilityLiveRegion="polite">
           {message}
@@ -227,9 +245,9 @@ export function CustomExerciseScreen({
           onChangeText={(steps) => set({ steps })}
         />
       </Card>
-      <Button title="Save" onPress={save} />
+      <Button title="Save" onPress={() => submit(save)} />
       {exerciseId !== null && (
-        <Button variant="destructive" title="Delete exercise" onPress={() => void remove()} />
+        <Button variant="destructive" title="Delete exercise" onPress={() => submit(remove)} />
       )}
     </Screen>
   )

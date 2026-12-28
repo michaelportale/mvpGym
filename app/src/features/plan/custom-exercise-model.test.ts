@@ -8,6 +8,7 @@ import {
   checkForm,
   deleteCustom,
   formOf,
+  isFormEdited,
   ownExercises,
   saveCustom,
 } from './custom-exercise-model.ts'
@@ -66,6 +67,30 @@ describe('custom exercise model (P4)', () => {
     expect(checkForm(engine.view(), edited, id)).toEqual({})
     expect(saveCustom(engine, edited, id, deps).status).toBe('saved')
     expect(engine.pending().at(-1)?.args).toEqual({ id, patch: { role: 'squat' } })
+  })
+
+  it('is edited only when saving would store something else', () => {
+    const blank = blankForm()
+    expect(isFormEdited(blank, blankForm())).toBe(false)
+    expect(isFormEdited(blank, { ...blank, name: '  ', steps: '\n ' })).toBe(false)
+    expect(isFormEdited(blank, { ...blank, name: 'B' })).toBe(true)
+    expect(isFormEdited(blank, { ...blank, primary: ['quads'] })).toBe(true)
+
+    const opened = form({ secondary: ['glutes', 'calves'], steps: 'Brace\nSit back' })
+    expect(isFormEdited(opened, { ...opened, name: ' Belt Squat ' })).toBe(false)
+    expect(isFormEdited(opened, { ...opened, steps: 'Brace\n\nSit back\n' })).toBe(false)
+    // Unticked and ticked again: the same muscles in another order.
+    expect(isFormEdited(opened, { ...opened, secondary: ['calves', 'glutes'] })).toBe(false)
+    // A main muscle never counts as another one too.
+    expect(isFormEdited(opened, { ...opened, secondary: ['quads', 'glutes', 'calves'] })).toBe(
+      false,
+    )
+    expect(isFormEdited(opened, { ...opened, secondary: ['glutes'] })).toBe(true)
+    expect(isFormEdited(opened, { ...opened, steps: 'Sit back\nBrace' })).toBe(true)
+    expect(isFormEdited(opened, { ...opened, perSide: true })).toBe(true)
+    // The first main muscle leads: it is the one shown in lists.
+    const two = form({ primary: ['quads', 'glutes'] })
+    expect(isFormEdited(two, { ...two, primary: ['glutes', 'quads'] })).toBe(true)
   })
 
   it('delete shows the routine count sentence on in_use', () => {

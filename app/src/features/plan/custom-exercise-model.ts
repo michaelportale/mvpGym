@@ -115,6 +115,18 @@ function fieldsOf(form: CustomForm) {
   }
 }
 
+/** Whether leaving now would lose something: what a save would store differs from what was opened. */
+export function isFormEdited(opened: CustomForm, form: CustomForm): boolean {
+  const stored = (f: CustomForm) =>
+    JSON.stringify({
+      ...fieldsOf(f),
+      name: f.name.trim(),
+      // Ticked again in another order is no change; the order of the main ones is, the first leads.
+      secondary: f.secondary.filter((m) => !f.primary.includes(m)).sort(),
+    })
+  return stored(opened) !== stored(form)
+}
+
 /** Creates (editingId null) or edits an exercise; an edit writes only the touched fields. */
 export function saveCustom(
   engine: SyncEngine,
