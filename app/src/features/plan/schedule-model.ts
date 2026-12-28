@@ -312,7 +312,8 @@ export function setDay(
 /**
  * Rests today, or goes back to the rotation; the loop keeps its place either way. `date` is the day
  * the user saw, so a button left on screen past midnight never changes the new day. Resting over a
- * workout set for today returns `confirm` until called again with that workout as `replacing`.
+ * workout set for today returns `confirm` until called again with that workout as `replacing`; one
+ * already trained today is spent, so there is nothing to ask.
  */
 export function restToday(
   engine: SyncEngine,
@@ -326,9 +327,12 @@ export function restToday(
   // Without a plan the write itself says so; that reason comes first.
   if (plan !== null) {
     if (date !== ctx.today) return { status: 'refused', reason: NEW_DAY }
-    const set = plan.overrides[date]
-    if ((set === 'rest') === rest) return { status: 'unchanged' }
-    const workout = routinesOf(engine.view()).find((r) => r.id === set)
+    if ((plan.overrides[date] === 'rest') === rest) return { status: 'unchanged' }
+    const view = engine.view()
+    const routines = routinesOf(view)
+    const next = nextSession(plan, routines, workoutsOf(view), { ...ctx, activeWorkoutId: null })
+    const set = next?.reason === 'override' && next.on === date ? next.routineId : null
+    const workout = routines.find((r) => r.id === set)
     if (rest && workout !== undefined && workout.id !== replacing)
       return { status: 'confirm', replacing: { id: workout.id, name: workout.name } }
   }

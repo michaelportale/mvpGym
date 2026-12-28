@@ -232,6 +232,17 @@ describe('the rotation and Today agree', () => {
     expect(planOf(engine.view())?.overrides).toEqual({ [TODAY]: 'rest' })
   })
 
+  it('rest today does not ask about a set workout already trained today', () => {
+    const { engine, a, c } = rotating()
+    for (const set of [a, c]) {
+      setDay(engine, TODAY, set, ctx)
+      expect(restToday(engine, REST, ctx).status).toBe('confirm')
+      history(engine, set, [{ exerciseId: SQUAT, kg: 100, reps: 5 }], TODAY)
+      expect(restToday(engine, REST, ctx)).toEqual({ status: 'saved' })
+      expect(planOf(engine.view())?.overrides).toEqual({ [TODAY]: 'rest' })
+    }
+  })
+
   it('resting or going back is refused once the day shown is no longer today', () => {
     const { engine } = rotating()
     restToday(engine, REST, ctx)

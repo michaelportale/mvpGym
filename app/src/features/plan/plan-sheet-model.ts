@@ -29,14 +29,17 @@ import {
   type weekdayHolds,
 } from './week-model.ts'
 
-/** False: nothing changed. True: done, take no more. 'again': it worked, and more can follow. */
-type Submitted = boolean | 'again'
+/**
+ * False: nothing happened. True: done, take no more. 'again': it worked, and more can follow.
+ * 'refused': it did not, and saying so can change the button that was tapped.
+ */
+type Submitted = boolean | 'again' | 'refused'
 
 /**
  * Lets one submit through at a time, and none after one that finished: a double tap, or a tap while
  * the sheet slides away, does nothing. Each opening of a sheet takes a new guard. After 'again' (a
- * step taken, or a change on a card that stays) it only pauses, so the second tap of a double tap
- * does not land on whatever has moved under the finger.
+ * step taken, or a change on a card that stays) or 'refused' it only pauses, so the second tap of a
+ * double tap does not land on whatever has changed under the finger.
  */
 export type SubmitGuard = (submit: () => Submitted | Promise<Submitted>) => void
 
@@ -48,7 +51,7 @@ export function createSubmitGuard(): SubmitGuard {
   let pausedUntil = 0
   const settle = (result: Submitted) => {
     busy = result === true
-    if (result === 'again') pausedUntil = performance.now() + TAP_PAUSE_MS
+    if (typeof result === 'string') pausedUntil = performance.now() + TAP_PAUSE_MS
   }
   return (submit) => {
     if (busy || performance.now() < pausedUntil) return

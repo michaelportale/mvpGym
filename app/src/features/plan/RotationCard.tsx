@@ -41,7 +41,7 @@ export function RotationCard() {
   const stacked = useWindowDimensions().fontScale >= STACK_FONT_SCALE
   const [reordering, setReordering] = useState(false)
   const [sheet, setSheet] = useState<RotationSheetState | null>(null)
-  // One for every change made on the card: a save can flip a label or move a row under the finger.
+  // One for every change made on the card: a tap can flip a label or move a row under the finger.
   const submit = useRef(createSubmitGuard())
   const rotation = rotationView(view, ctx)
   if (rotation === null) return null
@@ -53,13 +53,16 @@ export function RotationCard() {
   const restShown = rotation.resting && loop.length > 0
   const pinned = pinnedDates(view, ctx).filter((day) => !(restShown && day.date === ctx.today))
 
-  function save(outcome: Parameters<typeof feedback.report>[0], said: string): 'again' | false {
-    if (!feedback.report(outcome, said)) return false
+  function save(outcome: Parameters<typeof feedback.report>[0], said: string): 'again' | 'refused' {
+    if (!feedback.report(outcome, said)) return 'refused'
     haptics.play('saved')
     return 'again'
   }
 
-  async function rest(asked: { date: string; rest: boolean }): Promise<'again' | false> {
+  async function rest(asked: {
+    date: string
+    rest: boolean
+  }): Promise<ReturnType<typeof save> | false> {
     let outcome = restToday(host.engine, asked, scheduleCtx())
     // Asks again if another workout was set for today while the question was open.
     while (outcome.status === 'confirm') {
@@ -80,7 +83,7 @@ export function RotationCard() {
     setSheet(next)
   }
 
-  async function startOver(): Promise<'again' | false> {
+  async function startOver(): Promise<ReturnType<typeof save> | false> {
     const ok = await confirm({
       title: 'Start the rotation over?',
       message: 'Nothing you trained before now counts toward the new pass.',

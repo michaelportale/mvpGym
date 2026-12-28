@@ -414,6 +414,27 @@ describe('submit guard where more can follow', () => {
     expect(change).toHaveBeenCalledTimes(2)
   })
 
+  it('ignores a double tap after a refusal, whose message can flip the button, then retries', () => {
+    const submit = createSubmitGuard()
+    submit(() => 'refused')
+    const retry = vi.fn(() => 'again' as const)
+    vi.advanceTimersByTime(TAP_PAUSE_MS - 1)
+    submit(retry)
+    expect(retry).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    submit(retry)
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('takes the next tap at once after a cancelled question', async () => {
+    const submit = createSubmitGuard()
+    submit(async () => false)
+    await Promise.resolve()
+    const next = vi.fn(() => 'again' as const)
+    submit(next)
+    expect(next).toHaveBeenCalledOnce()
+  })
+
   it('counts the pause from when a confirmed change is made, not from the first tap', async () => {
     const submit = createSubmitGuard()
     let answer: (result: 'again') => void = () => {}
