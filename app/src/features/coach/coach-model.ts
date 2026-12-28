@@ -5,18 +5,25 @@
 import {
   type CoachSignals,
   coachFromRows,
+  MUSCLES,
+  type PlanEditPatch,
   proposalRow,
   type RowReader,
   type SyncEngine,
+  trainingMutations,
 } from '@mvpgym/core'
 import type { z } from 'zod'
 import { describeMutation } from '../../sync/failure-text.ts'
+import { words } from '../plan/custom-exercise-model.ts'
+import { dateLabel, MODE_NAMES, weekdayLabel, weekdaysOf } from '../plan/schedule-model.ts'
+import { DAY_MARK_NAMES } from '../today/adjust-model.ts'
 
 type Described = Parameters<typeof describeMutation>[0]
 
 import { distance, type RunCtx, todayRuns } from '../running/run-plan-model.ts'
 
 export type Proposal = z.output<typeof proposalRow>
+type Change = Proposal['changes'][number]
 
 /** The plan's evidence tags in words. */
 const TAG = {
@@ -103,8 +110,76 @@ function targetName(view: RowReader, id: unknown): string | null {
   return null
 }
 
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`
+
+const PLAN_CHANGES: readonly string[] = ['editPlan', 'updatePlan']
+
+/**
+ * A schedule patch in words, one part per day, or null for one this build cannot read. It is read
+ * as approving it would: a week in `updatePlan` rests the weekdays it leaves out, and its other maps
+ * replace all that was there.
+ */
+function planDetails(
+  change: Change,
+  view: RowReader,
+  nameOf: (routineId: string) => string,
+): string[] | null {
+  const parsed = trainingMutations
+    .find((mutation) => mutation.name === change.name)
+    ?.args.safeParse(change.args)
+  if (parsed?.success !== true) return null
+  // Both plan mutations take these fields; only which of them may be left out differs.
+  const args: unknown = parsed.data
+  const { patch } = args as { patch: PlanEditPatch }
+  const { mode, week = {}, loop, overrides, dayMarks, aims, adjustment } = patch
+  const replaced =
+    change.name === 'updatePlan'
+      ? Object.entries({ 'set dates': overrides, 'day marks': dayMarks, aims }).filter(
+          ([, map]) => map !== undefined,
+        )
+      : []
+  const details = replaced.map(([what]) => `Replaces all ${what}`)
+  if (mode !== undefined) details.push(`How you train: ${MODE_NAMES[mode]}`)
+  for (const day of weekdaysOf(view)) {
+    const id = week[day]
+    if (id !== undefined)
+      details.push(`${weekdayLabel(day)}: ${id === null ? 'Rest day' : nameOf(id)}`)
+  }
+  if (loop !== undefined)
+    details.push(`Rotation: ${loop.routineIds.map(nameOf).join(', ') || 'no workouts'}`)
+  const byDate = <V>(days: Record<string, V> = {}) =>
+    Object.entries(days).sort(([a], [b]) => a.localeCompare(b))
+  for (const [date, id] of byDate(overrides)) {
+    const what = id === null ? 'as planned' : id === 'rest' ? 'Rest' : nameOf(id)
+    details.push(`${dateLabel(date)}: ${what}`)
+  }
+  for (const [date, mark] of byDate(dayMarks))
+    details.push(
+      `${dateLabel(date)}: ${mark === null ? 'mark cleared' : `marked ${DAY_MARK_NAMES[mark]}`}`,
+    )
+  for (const muscle of MUSCLES) {
+    const aim = aims?.[muscle]
+    if (aim === undefined) continue
+    const parts = [
+      ...(aim?.days === undefined ? [] : [count(aim.days, 'day')]),
+      ...(aim?.sets === undefined ? [] : [count(aim.sets, 'set')]),
+    ]
+    details.push(`${words(muscle)} aim: ${parts.join(', ') || 'default'}`)
+  }
+  if (adjustment !== undefined)
+    details.push(`Adjust ahead: ${adjustment === null ? 'nothing to undo' : 'can be undone'}`)
+  for (const [what, map = {}] of replaced)
+    if (Object.keys(map).length === 0)
+      details.push(`${what.charAt(0).toUpperCase()}${what.slice(1)}: none`)
+  return details
+}
+
 /** "Routine edit: Legs · name: Legs A": what the change is, what it touches, and its values. */
-function changeLine(change: Proposal['changes'][number], view: RowReader): string {
+function changeLine(
+  change: Change,
+  view: RowReader,
+  nameOf: (routineId: string) => string,
+): string {
   const args = change.args
   // A name this build does not know is worded as "A change".
   const what = describeMutation({ name: change.name, args } as Described, view)
@@ -115,12 +190,31 @@ function changeLine(change: Proposal['changes'][number], view: RowReader): strin
     typeof patch === 'object' && patch !== null
       ? Object.entries(patch as Record<string, unknown>)
       : Object.entries(args).filter(([key]) => key !== 'id' && key !== 'name')
-  const details = fields.slice(0, MAX_DETAILS).map(([key, value]) => `${key}: ${short(value)}`)
-  if (fields.length > MAX_DETAILS) details.push(`and ${fields.length - MAX_DETAILS} more`)
+  const plan = PLAN_CHANGES.includes(change.name)
+  const all =
+    (plan ? planDetails(change, view, nameOf) : null) ??
+    fields.map(([key, value]) => `${key}: ${short(value)}`)
+  // A hidden day would be approved unseen, so a schedule change lists them all.
+  const limit = plan ? all.length : MAX_DETAILS
+  const details = all.slice(0, limit)
+  if (all.length > limit) details.push(`and ${all.length - limit} more`)
   return [target === null ? what : `${what}: ${target}`, ...details].join(' · ')
 }
 
 function card(proposal: Proposal, view: RowReader): ProposalCard {
+  // A workout this proposal makes is not on the phone until it is approved.
+  const made = new Map(
+    proposal.changes
+      .filter((change) => change.name === 'createRoutine')
+      .map(({ args }) => [args.id, args.name]),
+  )
+  const nameOf = (id: string) => {
+    const name = view.read('routines', id)?.name ?? made.get(id)
+    if (name !== undefined) return String(name)
+    // Approving leaves that day empty, so the name alone would mislead.
+    const deleted = view.readArchived('routines', id)?.name
+    return deleted === undefined ? 'a deleted workout' : `${deleted} (deleted)`
+  }
   return {
     id: proposal.id,
     title: proposal.title,
@@ -128,7 +222,7 @@ function card(proposal: Proposal, view: RowReader): ProposalCard {
     citation: proposal.citation,
     status: proposal.status,
     version: proposal.version > 1 ? `Version ${proposal.version}` : null,
-    changes: proposal.changes.map((change) => changeLine(change, view)),
+    changes: proposal.changes.map((change) => changeLine(change, view, nameOf)),
     deletes: proposal.changes.some((change) => DELETES.test(change.name)),
   }
 }

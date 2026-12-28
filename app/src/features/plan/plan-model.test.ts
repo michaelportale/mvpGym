@@ -296,4 +296,20 @@ describe('plan model: routines (P1)', () => {
     engine.discard(held[0]?.id ?? '')
     expect(heldPlanEdits(engine)).toEqual([])
   })
+
+  it('a refused schedule edit is listed as your schedule', async () => {
+    const id = newId()
+    const engine = refusingEngine('unknown_mutation', [
+      { id, op: 'put', table: 'plan', row: { id, mode: 'week' } },
+    ])
+    await engine.sync()
+    expect(setDay(engine, TODAY, 'rest', { nowIso: NOW, today: TODAY })).toEqual({
+      status: 'saved',
+    })
+    await engine.sync()
+    expect(engine.pending().map((m) => m.name)).toEqual(['editPlan'])
+    expect(heldPlanEdits(engine).map((held) => held.text)).toEqual([
+      "Your change to your schedule wasn't saved by the server: unknown_mutation",
+    ])
+  })
 })

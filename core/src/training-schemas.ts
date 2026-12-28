@@ -29,6 +29,9 @@ function maxKeys(max: number) {
   return (record: object) => Object.keys(record).length <= max
 }
 
+/** For a map whose keys say what to change: naming none is a mistake, not a change. */
+const namesAKey = (record: object) => Object.keys(record).length > 0
+
 const MAX_DISPLAY_NAME_BYTES = 256
 
 export const displayNameSchema = z
@@ -572,6 +575,7 @@ const muscleAim = z.strictObject({
   days: z.int().min(0).max(7).optional(),
   sets: z.int().min(0).max(100).optional(),
 })
+const dayMark = z.enum(['missed', 'rest', 'unlogged'])
 
 /**
  * One row per user (id = user id), like settings. Routine ids are not foreign keys: a deleted
@@ -599,10 +603,7 @@ export const planRow = z.strictObject({
     .default({ routineIds: [], passStartedAt: null }),
   overrides: z.record(daySchema, routineOrRest).refine(maxKeys(60)).default({}),
   aims: z.partialRecord(z.enum(MUSCLES), muscleAim).default({}),
-  dayMarks: z
-    .record(daySchema, z.enum(['missed', 'rest', 'unlogged']))
-    .refine(maxKeys(400))
-    .default({}),
+  dayMarks: z.record(daySchema, dayMark).refine(maxKeys(400)).default({}),
   adjustment: z
     .strictObject({
       acceptedAt: timestamp,
@@ -611,6 +612,62 @@ export const planRow = z.strictObject({
     .nullable()
     .default(null),
 })
+
+const editedWeekday = rowId.nullable().optional()
+
+/**
+ * A change to the plan row that names only what it changes, so edits from two devices merge
+ * (plan-edit.ts applies it). An edit can clear a full map and fill it again, so each map takes
+ * twice the keys the row holds.
+ */
+export const planEditPatch = z
+  .strictObject({
+    mode: planRow.shape.mode.unwrap().optional(),
+    week: z
+      .strictObject({
+        mon: editedWeekday,
+        tue: editedWeekday,
+        wed: editedWeekday,
+        thu: editedWeekday,
+        fri: editedWeekday,
+        sat: editedWeekday,
+        sun: editedWeekday,
+      })
+      .refine(namesAKey, { message: 'Name a weekday to change' })
+      .meta({
+        description: 'Only the weekdays to change; null is a rest day',
+        minProperties: 1,
+      })
+      .optional(),
+    loop: planRow.shape.loop.unwrap().optional(),
+    overrides: z
+      .record(daySchema, routineOrRest.nullable())
+      .refine(maxKeys(120))
+      .refine(namesAKey, { message: 'Name a date to change' })
+      .meta({
+        description: 'Only the dates to change; null puts a date back to as planned',
+        minProperties: 1,
+      })
+      .optional(),
+    aims: z
+      .partialRecord(z.enum(MUSCLES), muscleAim.nullable())
+      .refine(namesAKey, { message: 'Name a muscle to change' })
+      .meta({
+        description:
+          'Only the muscles to change, each aim replaced whole (days and sets); null clears an aim',
+        minProperties: 1,
+      })
+      .optional(),
+    dayMarks: z
+      .record(daySchema, dayMark.nullable())
+      .refine(maxKeys(800))
+      .refine(namesAKey, { message: 'Name a day to change' })
+      .meta({ description: 'Only the days to change; null clears a mark', minProperties: 1 })
+      .optional(),
+    adjustment: planRow.shape.adjustment.unwrap().optional(),
+  })
+  .refine((changes) => Object.keys(changes).length > 0, { message: 'Supply fields to update' })
+  .meta({ minProperties: 1 })
 
 export const weighInRow = z.strictObject({
   id: rowId,

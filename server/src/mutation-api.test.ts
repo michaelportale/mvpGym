@@ -305,6 +305,21 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
       row: { id: aliceId, ...planDefaults, mode: 'rotation' },
     },
   )
+  await verify(
+    'editPlan',
+    { id: aliceId, patch: { overrides: { '2026-12-03': 'rest' } } },
+    {
+      table: 'plan',
+      id: aliceId,
+      op: 'put',
+      row: {
+        id: aliceId,
+        ...planDefaults,
+        mode: 'rotation',
+        overrides: { '2026-12-03': 'rest' },
+      },
+    },
+  )
   const put = (table: string, row: { id: string } & Record<string, unknown>) => ({
     table,
     id: row.id,
@@ -593,6 +608,21 @@ it('returns the original receipt when UUID case differs on a batch retry', async
   })
 })
 
+it('a retried plan edit is not applied again over a newer one', async () => {
+  const mutationId = id(31)
+  const tuesday = { id: aliceId, patch: { week: { tue: routine.id } } }
+  const first = await accepted(await mutate('editPlan', tuesday, alice, mutationId))
+  const cleared = { id: aliceId, patch: { week: { tue: null, fri: routine.id } } }
+  const second = await accepted(await mutate('editPlan', cleared))
+  expect(await accepted(await mutate('editPlan', tuesday, alice, mutationId))).toEqual(first)
+  expect((await pull(second.appliedSeq)).changes).toEqual([])
+  expect((await pull(first.appliedSeq)).changes).toMatchObject([
+    { table: 'plan', row: { week: { tue: null, fri: routine.id } } },
+  ])
+  const reused = await mutate('editPlan', cleared, alice, mutationId)
+  expect(reused.status).toBe(409)
+})
+
 it('blocks another owner from editing, deleting or linking to guessed private rows', async () => {
   await accepted(await mutate('createExercise', exercise))
   await accepted(await mutate('createRoutine', routine))
@@ -602,6 +632,7 @@ it('blocks another owner from editing, deleting or linking to guessed private ro
     ['startWorkout', workout],
     ['updateSettings', { id: aliceId, patch: { displayName: 'Hijacked' } }],
     ['updatePlan', { id: aliceId, patch: { mode: 'week' } }],
+    ['editPlan', { id: aliceId, patch: { week: { mon: null } } }],
     ['setNutritionTarget', { id: aliceId, dayType: 'rest', field: 'kcal', value: 1 }],
   ] as const
   for (const [name, args] of attempts) {

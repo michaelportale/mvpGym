@@ -408,7 +408,10 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
 - `proposeChange` (token scope `proposals:write`) checks every change against its own mutation
   schema and stores the row; it applies nothing. A proposal may hold any direct mutation,
   whatever write scopes its author holds, because the owner decides. It may not hold another
-  proposal mutation or a heart-rate field. Reading a proposal reads the values it proposes, so
+  proposal mutation or a heart-rate field. Nor may it propose `updatePlan` with `week`,
+  `overrides`, `dayMarks`, `aims` or `adjustment`: approved later, that would undo plan days
+  changed in between, so those go through `editPlan`. One already waiting can still be approved.
+  Reading a proposal reads the values it proposes, so
   the pull feed shows one to a token only when the token holds the read side of every write
   scope its changes need (a proposed weigh-in needs `body:read`); the owner sees all.
 - `decideProposal` needs the action `proposals:decide`, which only an owner session holds: no
@@ -530,8 +533,11 @@ still-unacknowledged mutations on top (rebase). The server is the single orderin
 
 **Conflicts.** Creating a new row (workout, set, routine) never conflicts because ids are
 client UUIDv7s. Edits to existing sets, routines and settings resolve last-writer-wins per
-field in server order (`seq`). Deletes are soft tombstones (`deleted_at` on rows + tombstone
-entries in `changes`). Why not CRDTs: the only concurrent edits in this domain are routine edits
+field in server order (`seq`). The plan row holds a whole schedule in a few fields, so `editPlan`
+goes finer: last-writer-wins per weekday, date, day mark and muscle aim, while `mode`, `loop` and
+`adjustment` are still replaced whole. A merge past the row's limits (60 dates, 400 day marks)
+drops the earliest dates instead of refusing the edit. Deletes are soft tombstones (`deleted_at`
+on rows + tombstone entries in `changes`). Why not CRDTs: the only concurrent edits in this domain are routine edits
 by a person and an agent (or rare multi-device corrections); per-field last-writer-wins in
 server order is correct for that and needs no library.
 
@@ -1101,16 +1107,25 @@ temporary keychain in the job. Until fixed, upload locally with `build-testfligh
   Settings is pushed from the header gear.
 - Plan tab: `week-model.ts` holds the dated week and `schedule-model.ts` the rotation and what
   every Plan screen shares. Their rules are the pure functions in `core/src/schedule.ts`; the
-  starter workouts are in `core/src/starters.ts`. The whole schedule is one plan row, so when two
-  devices change it before syncing, one change can overwrite the other. What belongs together (a
+  starter workouts are in `core/src/starters.ts`. The whole schedule is one plan row, so a change
+  is sent as `editPlan` (`plan-edit.ts`): `planChanges` finds what a rule's patch changes and
+  `applyPlanEdit` merges it into the row the server holds, so changes to different days both
+  stay. `updatePlan` replaces whole fields and is kept for older apps and edits already queued:
+  one of those can still overwrite another device's change. What belongs together (a
   workout and its day, several added exercises, a deleted routine and its dates) is written in
   one `engine.transaction`. Past days, and today once its workout is started, are recorded as
   overrides for `OVERRIDE_HISTORY_DAYS`, so an edit does not rewrite them. In a rotation, a date
   Adjust ahead set is ignored once its workout was trained on an earlier day
   (`withoutSpentDates`); one set by hand is not. The two are told apart by
-  `adjustment.replacedOverrides`, so a client that writes `overrides` directly must also take the
-  dates it changes out of that list (`adjustment` is null once it is empty). Otherwise a date the
-  user set can count as spent, and undoing the adjustment would overwrite it.
+  `adjustment.replacedOverrides`: an `editPlan` that sends `overrides` without `adjustment` takes
+  the dates it names out of that list (`adjustment` is null once it is empty). A client that
+  writes `overrides` through `updatePlan` must do so itself. Otherwise a date the user set can
+  count as spent, and undoing the adjustment would overwrite it. Accepting Adjust ahead sends every
+  date on its new list, so the list and the dates agree. If two devices both accept before syncing,
+  all their dates stay and Undo removes only the later one's.
+- Compatibility: update the server before the app, because an older server refuses `editPlan` and
+  the app would hold its schedule changes as failed. The plan row itself is unchanged, so an older
+  app keeps syncing.
 - Unsaved edits: a screen passes `onBack` to `Screen` and calls `useHoldLeave`, which has the
   navigator ask it (`nav/leave-guards.ts`) before a second tap on its tab drops it. No other
   navigation drops a screen: there is no edge swipe, and a hidden tab stays mounted. A sync can

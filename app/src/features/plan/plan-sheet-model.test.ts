@@ -296,7 +296,7 @@ describe('placeWorkout', () => {
     const placed = placeWorkout(s.engine, { kind: 'starter', id: 'pull' }, every(s, FRI), deps)
     expect(placed).toMatchObject({ status: 'saved', name: 'Pull' })
     expect(s.day(FRI)).toMatchObject({ name: 'Pull', count: 5 })
-    expect(s.engine.pending().at(-1)?.name).toBe('updatePlan')
+    expect(s.engine.pending().at(-1)?.name).toBe('editPlan')
   })
 
   it('a new workout is made empty, then planned, and its id comes back', () => {

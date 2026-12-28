@@ -133,7 +133,7 @@ export function aimDaysOf(draft: AimsDraft, muscle: Muscle): number {
   return draft[muscle]?.days ?? ruleValue('coverage-aims', 'defaultDays')
 }
 
-/** Save: the whole draft replaces the plan's aims in one write. */
+/** Save: the plan's aims become the draft, in one write. */
 export function saveAims(engine: SyncEngine, draft: AimsDraft): ScheduleWrite {
   return writePlan(engine, () => ({ aims: draft }))
 }

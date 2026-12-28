@@ -68,8 +68,11 @@ interface Scenario {
   tapDuringPull: number
   /** Probability that a tap is a contract-v2 op (per-day body rows, plan, stations, drop sets). */
   v2Ops: number
+  /** Probability that a contract-v2 op is an `editPlan`. */
+  planEdits?: number
 }
 const DEFAULT: Scenario = { tapDuringPull: 0, v2Ops: 0 }
+const PLAN_EDITS: Scenario = { tapDuringPull: 0.25, v2Ops: 0.4, planEdits: 0.5 }
 
 function createClient(
   server: FakeServer,
@@ -171,7 +174,8 @@ function randomOp(client: Client, rng: () => number, nowMs: number, scenario: Sc
   const workout = pick(workouts)
   const set = pick(sets)
   // Checked first and short-circuited, so runs without v2 ops draw the same numbers as before.
-  const v2 = scenario.v2Ops > 0 && rng() < scenario.v2Ops ? v2Op(view, pick, newId, rng) : null
+  const v2 =
+    scenario.v2Ops > 0 && rng() < scenario.v2Ops ? v2Op(view, pick, newId, rng, scenario) : null
   if (v2) ({ name, args } = v2)
   else if (roll < 0.15 || !workout) {
     name = 'startWorkout'
@@ -224,9 +228,21 @@ function v2Op(
   pick: <T>(items: readonly T[]) => T | undefined,
   newId: () => string,
   rng: () => number,
+  { planEdits = 0 }: Scenario,
 ): Op {
   const day = pick(DAYS) as string
   const int = (n: number) => Math.floor(rng() * n)
+  // Short-circuited like v2Ops, so the runs without plan edits draw the same numbers as before.
+  if (planEdits > 0 && rng() < planEdits) {
+    // Few keys on purpose, so two clients edit the same day as well as different ones.
+    const weekday = pick(['mon', 'tue', 'fri']) as string
+    const patch = [
+      { week: { [weekday]: rng() < 0.8 ? newId() : null } },
+      { overrides: { [day]: rng() < 0.5 ? newId() : 'rest' } },
+      { overrides: { [day]: null } },
+    ][int(3)]
+    return { name: 'editPlan', args: { id: ACCOUNT, patch } }
+  }
   const station = pick(view.list('stations'))
   const supplement = pick(view.list('supplements'))
   const parent = pick(view.list('sets').filter((s) => s.kind === 'working'))
@@ -317,6 +333,12 @@ function v2Op(
           }
         : { name: 'removeMeasurement', args: { day } }
   }
+}
+
+function planEditKind(patch: unknown): string {
+  const { overrides } = patch as { overrides?: Record<string, string | null> }
+  if (overrides === undefined) return 'weekday'
+  return Object.values(overrides)[0] === null ? 'clear date' : 'set date'
 }
 
 async function simulate(seed: number, scenario: Scenario = DEFAULT) {
@@ -447,6 +469,11 @@ describe('deterministic sync simulator', () => {
     assertConverged(server, clients)
   })
 
+  it.each(SEEDS)('seed %i converges with plan edits racing on one plan row', async (seed) => {
+    const { server, clients } = await simulate(seed, PLAN_EDITS)
+    assertConverged(server, clients)
+  })
+
   it('the contract-v2 mix applies every v2 op and races two clients onto one day', async () => {
     const applied = new Set<string>()
     let raced = false
@@ -479,6 +506,24 @@ describe('deterministic sync simulator', () => {
       'logSet:drop',
     ])
       expect(applied, name).toContain(name)
+    expect(raced).toBe(true)
+  })
+
+  it('the plan edit mix sets weekdays and dates, clears dates and races two clients', async () => {
+    const applied = new Set<string>()
+    let raced = false
+    for (const seed of SEEDS.slice(0, 10)) {
+      const { clients } = await simulate(seed, PLAN_EDITS)
+      const kinds = clients.map((client) => {
+        const left = new Set(client.engine.pending().map((m) => m.id))
+        return client.enqueued
+          .filter((e) => e.name === 'editPlan' && !left.has(e.mutationId))
+          .map((e) => planEditKind(e.args.patch))
+      })
+      for (const kind of kinds.flat()) applied.add(kind)
+      if (kinds.every((k) => k.length > 0)) raced = true
+    }
+    expect([...applied].sort()).toEqual(['clear date', 'set date', 'weekday'])
     expect(raced).toBe(true)
   })
 

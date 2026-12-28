@@ -169,6 +169,7 @@ describe('training mutations', () => {
   it('exports exactly the scoped descriptors with strict input schemas', () => {
     const contractV2 = {
       updatePlan: 'routines:write',
+      editPlan: 'routines:write',
       createStation: 'routines:write',
       updateStation: 'routines:write',
       deleteStation: 'routines:write',

@@ -256,6 +256,8 @@ const PLAN_MUTATIONS = new Set([
   'addRoutineItem',
   'updateRoutineItem',
   'deleteRoutineItem',
+  'editPlan',
+  // Queued by an app version from before editPlan.
   'updatePlan',
   'createStation',
   'updateStation',
@@ -263,7 +265,7 @@ const PLAN_MUTATIONS = new Set([
 ])
 
 function routineNameFor(m: PendingMutation, view: RowReader): string {
-  if (m.name === 'updatePlan') return 'your schedule'
+  if (m.name === 'editPlan' || m.name === 'updatePlan') return 'your schedule'
   if (m.name.endsWith('Station')) return 'a station'
   const args = (m.args ?? {}) as Record<string, unknown>
   if (typeof args.name === 'string' && m.name === 'createRoutine') return args.name

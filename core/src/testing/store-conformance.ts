@@ -396,6 +396,52 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(() => run('updatePlan', { id: plan.id, patch: { mode: 'weekly' } })).toThrow(ZodError)
     })
 
+    it('edits only the plan days it names and clears them with null', () => {
+      const { run, codeOf, list } = setup()
+      const [plan] = list('plan')
+      if (!plan) throw new Error('store has no plan row')
+      const edit = (patch: object) => run('editPlan', { id: plan.id, patch })
+      edit({
+        mode: 'week',
+        week: { mon: id(1) },
+        overrides: { '2026-12-01': id(1), '2026-12-02': 'rest' },
+        dayMarks: { '2026-11-29': 'missed' },
+        aims: { chest: { days: 2 } },
+        adjustment: {
+          acceptedAt: T,
+          replacedOverrides: { '2026-12-01': null, '2026-12-02': null },
+        },
+      })
+      edit({
+        week: { fri: id(2) },
+        overrides: { '2026-12-01': null, '2026-12-04': id(2) },
+        aims: { lats: { sets: 10 } },
+      })
+      expect(list('plan')[0]).toMatchObject({
+        id: plan.id,
+        mode: 'week',
+        week: { mon: id(1), tue: null, fri: id(2) },
+        loop: { routineIds: [], passStartedAt: null },
+        aims: { chest: { days: 2 }, lats: { sets: 10 } },
+        dayMarks: { '2026-11-29': 'missed' },
+      })
+      expect(list('plan')[0]?.overrides).toEqual({ '2026-12-02': 'rest', '2026-12-04': id(2) })
+      // The date edited by hand left the undo list.
+      expect(list('plan')[0]?.adjustment).toEqual({
+        acceptedAt: T,
+        replacedOverrides: { '2026-12-02': null },
+      })
+      edit({ week: { mon: null }, dayMarks: { '2026-11-29': null, '2026-11-28': null } })
+      expect(list('plan')[0]).toMatchObject({ week: { mon: null, fri: id(2) }, dayMarks: {} })
+      const before = list('plan')
+      expect(() => edit({})).toThrow(ZodError)
+      expect(() => edit({ week: { mon: 'rest' } })).toThrow(ZodError)
+      expect(codeOf('editPlan', { id: id(77), patch: { week: { mon: null } } })).toBe(
+        'row_not_found',
+      )
+      expect(list('plan')).toEqual(before)
+    })
+
     it('links sets and routine items only to live stations and keeps archived ones', () => {
       const { run, codeOf, list } = setup()
       run('createStation', station(1))

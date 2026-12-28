@@ -1,6 +1,7 @@
 // Test support for the Plan model tests: the plan row as a pull delivers it, and an engine whose
 // pushes the server refuses. Not shipped code: only *.test.ts files import it.
 import {
+  type Change,
   createMemoryReplicaStorage,
   createSyncEngine,
   type SyncEngine,
@@ -39,11 +40,11 @@ export function setWeekdayRoutine(
 
 let draws = 0
 
-/** An engine bound to a server that refuses every push with `code`, and pulls nothing. */
-export function refusingEngine(code: string): SyncEngine {
+/** An engine bound to a server that refuses every push with `code`, and pulls only `changes`. */
+export function refusingEngine(code: string, changes: Change[] = []): SyncEngine {
   const transport: SyncTransport = {
     push: async () => ({ kind: 'rejected', status: 409, code }),
-    pull: async () => ({ kind: 'ok', historyId: 'h', cursor: 0, hasMore: false, changes: [] }),
+    pull: async () => ({ kind: 'ok', historyId: 'h', cursor: 0, hasMore: false, changes }),
   }
   const engine = createSyncEngine({
     storage: createMemoryReplicaStorage(),

@@ -1,4 +1,6 @@
+import { createMemoryReplicaStorage, createSyncEngine } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
+import { createFakeServer } from '../../../../core/src/testing/fake-server.ts'
 import { nextUp, startFromRoutine } from '../train/session-model.ts'
 import { BENCH, CURL, history, newId, onDb, routine, SQUAT } from '../train/train-fixtures.ts'
 import { NOW, setWeekdayRoutine, TODAY, withPlan } from './plan-fixtures.ts'
@@ -17,7 +19,7 @@ import {
   setDay,
   setMode,
 } from './schedule-model.ts'
-import { pinnedDates, planDay } from './week-model.ts'
+import { assignDay, moveDay, pinnedDates, planDay } from './week-model.ts'
 
 const ctx = { nowIso: NOW, today: TODAY }
 
@@ -184,6 +186,100 @@ describe('schedule model (P3)', () => {
     expect(setMode(engine, 'week', { confirmed: false }, ctx)).toEqual(waiting)
     expect(restToday(engine, { date: TODAY, rest: true }, ctx)).toEqual(waiting)
     expect(addToLoop(engine, a, ctx)).toEqual(waiting)
+  })
+})
+
+describe('a schedule edit sends only what changed', () => {
+  const MON = '2026-12-07'
+  const TUE = '2026-12-08'
+  const FRI = '2026-12-11'
+
+  /** What the edit queued, by name and patch. */
+  function queued(engine: ReturnType<typeof three>['engine'], edit: () => unknown) {
+    const before = engine.pending().length
+    edit()
+    return engine
+      .pending()
+      .slice(before)
+      .map((m) => [m.name, (m.args as { patch: unknown }).patch])
+  }
+
+  it('names only the weekday and the dates it changes', () => {
+    const { engine, a, b } = three()
+    setMode(engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(engine, 'mon', a, ctx)
+    expect(queued(engine, () => assignDay(engine, TUE, b, 'every', ctx))).toEqual([
+      // The past Tuesdays are pinned as they were, so the new workout does not rewrite them.
+      [
+        'editPlan',
+        {
+          week: { tue: b },
+          overrides: {
+            '2026-11-10': 'rest',
+            '2026-11-17': 'rest',
+            '2026-11-24': 'rest',
+            '2026-12-01': 'rest',
+          },
+        },
+      ],
+    ])
+    expect(queued(engine, () => assignDay(engine, FRI, a, 'just', ctx))).toEqual([
+      ['editPlan', { overrides: { [FRI]: a } }],
+    ])
+    expect(queued(engine, () => moveDay(engine, MON, TUE, ctx))).toEqual([
+      ['editPlan', { overrides: { [MON]: b, [TUE]: a } }],
+    ])
+    expect(queued(engine, () => setDay(engine, FRI, null, ctx))).toEqual([
+      ['editPlan', { overrides: { [FRI]: null } }],
+    ])
+  })
+
+  it('an edit that changes nothing is saved and queues nothing', () => {
+    const { engine, a } = three()
+    setMode(engine, 'week', { confirmed: false }, ctx)
+    setWeekdayRoutine(engine, 'mon', a, ctx)
+    setDay(engine, FRI, 'rest', ctx)
+    const before = engine.pending().length
+    expect(assignDay(engine, MON, a, 'every', ctx)).toEqual({ status: 'saved' })
+    expect(setDay(engine, FRI, 'rest', ctx)).toEqual({ status: 'saved' })
+    expect(setDay(engine, TUE, null, ctx)).toEqual({ status: 'saved' })
+    expect(engine.pending()).toHaveLength(before)
+  })
+
+  it.each([
+    ['every', 'in order', [0, 1]],
+    ['every', 'reversed', [1, 0]],
+    ['just', 'in order', [0, 1]],
+    ['just', 'reversed', [1, 0]],
+  ] as const)('two phones setting different days (%s) keep both, %s', async (scope, _n, order) => {
+    const [a, b] = [newId(), newId()]
+    const row = (id: string, name: string, position: number) => ({ id, name, note: null, position })
+    const server = createFakeServer({ plan: { id: newId(), mode: 'week' } })
+    const phone = async (seed: number) => {
+      let draws = seed * 100
+      const engine = createSyncEngine({
+        storage: createMemoryReplicaStorage(),
+        transport: server.transportFor(seed, { unavailable: 0, dropResponse: 0 }),
+        now: () => Date.parse(NOW),
+        random: () => new Uint8Array(10).fill(draws++ % 256),
+      })
+      engine.bindUser('user')
+      await engine.sync()
+      return engine
+    }
+    const first = await phone(1)
+    first.mutate('createRoutine', row(a, 'Push', 0))
+    first.mutate('createRoutine', row(b, 'Pull', 1))
+    await first.sync()
+    const phones = [first, await phone(2)] as const
+    expect(assignDay(phones[0], TUE, a, scope, ctx)).toEqual({ status: 'saved' })
+    expect(assignDay(phones[1], FRI, b, scope, ctx)).toEqual({ status: 'saved' })
+    for (const i of [...order, ...order]) await phones[i].sync()
+    for (const engine of phones) {
+      expect(engine.pending()).toEqual([])
+      expect(planDay(engine.view(), TUE, ctx)?.name).toBe('Push')
+      expect(planDay(engine.view(), FRI, ctx)?.name).toBe('Pull')
+    }
   })
 })
 

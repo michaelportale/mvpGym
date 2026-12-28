@@ -1,5 +1,5 @@
 // The Plan tab's week: seven dated days with what each holds, and the changes a day offers. The
-// rules are core's (schedule.ts); every change is one updatePlan.
+// rules are core's (schedule.ts); every change is one editPlan.
 import {
   addDays,
   assignEvery,
