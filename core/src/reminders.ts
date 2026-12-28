@@ -11,7 +11,8 @@
 // - Never on a rest day, on a day already logged, or today while a workout is open.
 // - Rotation: only the second day off in a row is a miss (and nudged).
 // - After three misses in a row, nudges stop until a workout is logged. With no workout ever
-//   logged there is no streak to count.
+//   logged there is no streak to count. Past days are judged by the plan as it is now, so setting
+//   a rotation's workout for a later date can start nudges again.
 // - An alert time already passed is never planned.
 
 import { dayIndex, isoAtOffset, localDate, localDayOf, MS_PER_DAY } from './local-day.ts'
