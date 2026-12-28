@@ -536,8 +536,8 @@ export function moveSession(
 /**
  * Clears a routine about to be deleted from the week, the date overrides and the adjustment, but
  * not the loop (`saveLoop` keeps the pass's credit). Past days it was planned on become Rest.
- * Past dates it changes leave the restore list, which no longer restores them; dates ahead stay on
- * it. Only what changes is in the patch, so it is empty for a routine used nowhere.
+ * Dates it changes leave the restore list, except those ahead that still have a workout or a Rest
+ * to put back. Only what changes is in the patch, so it is empty for a routine used nowhere.
  */
 export function clearRoutine(plan: Plan, routineId: string, today: string): PlanPatch {
   const patch: PlanPatch = {}
@@ -559,10 +559,14 @@ export function clearRoutine(plan: Plan, routineId: string, today: string): Plan
   }
   if (changedDates(plan.overrides, overrides).length > 0)
     patch.overrides = pruneOverrides(overrides, today)
-  const past = changedDates(plan.overrides, patch.overrides ?? plan.overrides).filter(
-    (date) => date < today,
+  const restores = (date: string) => {
+    const replaced = plan.adjustment?.replacedOverrides[date] ?? null
+    return date >= today && replaced !== null && replaced !== routineId
+  }
+  const settled = changedDates(plan.overrides, patch.overrides ?? plan.overrides).filter(
+    (date) => !restores(date),
   )
-  const adjustment = withoutEditedDates(plan.adjustment, past)
+  const adjustment = withoutEditedDates(plan.adjustment, settled)
   if (adjustment !== plan.adjustment) patch.adjustment = adjustment
   const replaced = Object.entries(adjustment?.replacedOverrides ?? {})
   if (adjustment !== null && replaced.some(([, value]) => value === routineId)) {

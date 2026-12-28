@@ -41,12 +41,16 @@ export function planChanges(plan: Plan, patch: PlanPatch): PlanEditPatch | null 
   const kept = next.adjustment?.replacedOverrides ?? {}
   const accepted =
     next.adjustment !== null && next.adjustment.acceptedAt !== plan.adjustment?.acceptedAt
+  // Undo clears the list and puts dates back. It names only those, or it would rewrite a day it
+  // does not change, such as a past one moved on another device.
+  const undone =
+    next.adjustment === null && listed.some((date) => plan.overrides[date] !== next.overrides[date])
   // Dates to name even when they look unchanged. A new undo list holds only if its dates do, and
   // another device may have changed one. A date leaving the old list says so by itself, without
   // replacing a list another device may have accepted since.
   const named = accepted
     ? Object.keys(kept)
-    : next.mode === plan.mode
+    : next.mode === plan.mode && !undone
       ? listed.filter((date) => !Object.hasOwn(kept, date))
       : []
   for (const date of named)

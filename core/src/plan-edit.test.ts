@@ -519,6 +519,52 @@ describe('schedule edits that meet on the server', () => {
       })
   })
 
+  it('undoing leaves alone a past day another phone changed since', async () => {
+    const [x, y] = await world({
+      mode: 'rotation',
+      overrides: { [day(-1)]: A, [day(2)]: B },
+      adjustment: { acceptedAt: accepted, replacedOverrides: { [day(-1)]: null, [day(2)]: null } },
+    })
+    write(y, () => ({ overrides: { [day(-1)]: 'rest', [day(2)]: B, [day(4)]: A } }))
+    write(x, (p) => patchOf(undoAdjustment(p, today)))
+    for (const engine of [y, x, y]) await engine.sync()
+    for (const engine of [x, y]) {
+      expect(planIn(engine).overrides).toEqual({ [day(-1)]: 'rest', [day(4)]: A })
+      expect(planIn(engine).adjustment).toBeNull()
+    }
+  })
+
+  describe('deleting a workout Adjust ahead laid on a coming day', () => {
+    const laid = {
+      mode: 'rotation',
+      overrides: { [day(1)]: A, [day(3)]: B },
+      adjustment: { acceptedAt: accepted, replacedOverrides: { [day(1)]: null, [day(3)]: null } },
+    }
+
+    it('keeps a day set by hand on another phone off the undo list', async () => {
+      const [x, y] = await world(laid)
+      write(y, (p) => patchOf(setOverride(p, day(1), C, today)))
+      write(x, (p) => clearRoutine(p, B, today))
+      for (const engine of [y, x, y]) await engine.sync()
+      for (const engine of [x, y]) {
+        expect(planIn(engine).overrides).toEqual({ [day(1)]: C })
+        expect(planIn(engine).adjustment).toBeNull()
+      }
+    })
+
+    it('spares the adjustment another phone just accepted', async () => {
+      const [x, y] = await world(laid)
+      write(y, accept([[5, C]]))
+      write(x, (p) => clearRoutine(p, B, today))
+      for (const engine of [y, x, y]) await engine.sync()
+      for (const engine of [x, y])
+        expect(planIn(engine).adjustment).toMatchObject({
+          acceptedAt: nowIso,
+          replacedOverrides: { [day(5)]: null },
+        })
+    })
+  })
+
   it('approving a proposal for Friday keeps the Tuesday set since', async () => {
     const [owner, other] = await world()
     const proposalId = id(80)
