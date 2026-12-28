@@ -1053,6 +1053,30 @@ when `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` are set, signs and uploads
 Store Connect API key instead of the Xcode account. There is no public deployment. GitHub
 Actions runs typecheck, lint and tests on PRs.
 
+The server updating itself: `scripts/deploy/self-update.sh`, installed on the host by each deploy and
+off until `scripts/deploy/updates.sh on` starts it (launchd `dev.gym-next.updater`, every 5 minutes).
+The host asks GitHub; GitHub has no way in. A run:
+
+1. Stops while `updates-paused` exists or another deploy holds `deploy.lock`, which every deploy takes.
+2. Fetches `main` over public HTTPS into its own clone and stops until the checks `check` and `guard`
+   passed on exactly that commit. Nothing from a commit runs on the host before that.
+3. Stops when nothing the server runs changed. If GitHub's record of the live commit is wrong or
+   missing it is written again, from the process that is really running.
+4. Leaves to a person, with one desktop notification: another number of migrations in `db.ts` (a
+   rollback cannot undo one), a changed `.nvmrc`, and a live commit that is unknown or not on `main`.
+5. Runs that commit's `deploy-server.sh` with `DEPLOY_HOST=local`, which does the same backup, health
+   check and rollback without SSH. `FROM` names the release it means to replace, so it never undoes
+   a deploy that finished meanwhile. A release that was rolled back is not tried again; any other
+   failure is tried three times, because each try makes a backup and 30 are kept.
+
+Deploying anything but the newest `main` by hand creates `updates-paused`, or the next run would undo
+a rollback. `updates.sh on` ends the pause. The price of this: whoever can merge to `main` can run
+code on the host with nobody in between, so a stolen GitHub account could. The host holds one GitHub
+credential, a fine-grained token for this repository with Deployments: write, in
+`updater/github-token` (mode 600). It cannot change code, tags, workflows or secrets; stolen, it
+could make GitHub build an app before the server is ready. Not caught: a release that is healthy but
+wrong. `scripts/deploy/self-update.test.ts` runs all of this on a stand-in host.
+
 Release automation: `.github/workflows/release.yml` runs `build-testflight.sh` on a `macos-26`
 runner (Xcode pinned with `DEVELOPER_DIR`, now 26.6) for every push to `main` that touches what the
 app is built from: `app/`, `core/` (tests and Markdown left out) or either lockfile. It can also be
@@ -1060,9 +1084,10 @@ started by hand from `main`. One release runs at a time and none is cancelled mi
 decide before a macOS runner starts:
 
 1. `gate` names any of the five secrets that is missing and ends the run with a notice. It then asks
-   `scripts/deploy/server-state.sh ready` whether the live server can take this commit's app: it can
+   `scripts/deploy/server-state.sh wait` whether the live server can take this commit's app: it can
    when the live commit includes this one, or when nothing the server runs differs between them (the
-   rule `ship.sh` uses). Otherwise the run fails with what to do. Update the server, then choose
+   rule `ship.sh` uses). It asks again for 25 minutes, long enough for the checks to pass and the
+   host to update itself, or for a deploy by hand. Then the run fails with what to do. Update the server, then choose
    **Re-run all jobs** on that run, or run `ship.sh`, which deploys and uploads itself.
 2. `claim` creates the tag `testflight/<commit>` with `scripts/deploy/upload-claim.sh`. Only one
    claim can exist, and `ship.sh` makes the same one, so a commit is not uploaded by both. A commit
@@ -1113,9 +1138,8 @@ Owner setup, once, in this order:
    → add `main`.
 2. App Store Connect → Users and Access → Integrations → Team Keys: generate a key. Only the Account
    Holder or an Admin can; the first time the Account Holder must request access there. Download the
-   `.p8` (only once) and note the key ID and the issuer ID. Role: **Admin** is the lowest that should
-   work with this workflow, and that is unproven until a run succeeds. Uploading needs only
-   Developer, but the runner has no signing certificate, so the export signs with a cloud-managed
+   `.p8` (only once) and note the key ID and the issuer ID. Role: **Admin**. It built, signed and
+   uploaded here on 2026-12-28. No lower role has been tried. Uploading needs only Developer, but the runner has no signing certificate, so the export signs with a cloud-managed
    one. Apple gives that to Admin, and to other people by a permission that a team key reportedly
    cannot have; App Manager keys are reported to fail with "Cloud signing permission error". An Admin
    key can also manage users and every app. To use a lesser key, sign with a stored certificate
@@ -1127,9 +1151,8 @@ Owner setup, once, in this order:
 4. Run `scripts/deploy/deploy-server.sh` once from an up-to-date `main`, which makes the first record
    of what is live.
 5. Start one run by hand (Actions → release → Run workflow, or
-   `gh workflow run release.yml --ref main`) and confirm the build reaches TestFlight. Until then the
-   automation is unproven. Watch its duration and raise `timeout-minutes` (60) if it runs past about
-   40 minutes.
+   `gh workflow run release.yml --ref main`) and confirm the build reaches TestFlight. The first one
+   took 16 minutes on macOS; raise `timeout-minutes` (60) if it ever runs past about 40.
 
 Risk: each fresh runner has no development certificate, so the archive step may create a new
 Apple Development certificate per run, and a team has a small cap on them; after a few releases

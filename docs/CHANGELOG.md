@@ -2,6 +2,16 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-28: The server can update itself after a merge
+
+- Why: a merge that changed the server still needed a deploy by hand, and the app release waited for it.
+- The host fetches `main` every 5 minutes and, once the required checks passed on that commit, deploys it with the existing backup, health check and rollback (`self-update.sh`). GitHub never reaches in. Off until `updates.sh on`.
+- Schema and Node changes stay manual. A rolled back release is not tried again, and a rollback by hand pauses the updates.
+- The release workflow waits up to 25 minutes for the server, on Linux, instead of failing at once.
+- Every deploy takes a lock on the host, and installs packages without running their install scripts.
+- The first release from GitHub worked: built, signed with an Admin key and uploaded in 16 minutes.
+- Tested on a stand-in host only. Not yet turned on.
+
 ## 2026-12-28: GitHub ships the app only when the server is ready
 
 - Why: `release.yml` could upload an app that the live server refuses, and nothing stopped GitHub and `ship.sh` from uploading the same commit.
@@ -11,7 +21,6 @@ Newest first. Facts only; see git history for detail.
 - The secrets belong in the environment `testflight`, limited to `main`. The job with the key has a read-only token and restores no cache. Docs now name Admin as the lowest key role that should work; App Manager was the earlier guess.
 - Decided: a GitHub record and not a commit in `/health`, because the server may be private and GitHub could then never read it.
 - Tested with stand-ins, and the tag on the real GitHub. No key exists yet, so no build or upload has run there.
-- Next, not approved: `docs/plans/2026-12-28-server-self-update.md`.
 
 ## 2026-12-28: One command ships the server and the app
 

@@ -16,10 +16,14 @@ const hasZsh = spawnSync('zsh', ['-c', 'exit 0']).status === 0
 export const skipWithoutZsh = !hasZsh && !process.env.CI
 const REAL_PLISTBUDDY = '/usr/libexec/PlistBuddy'
 
-/** `PlistBuddy -c 'Print :A:B' file`, for machines without it: strings in nested dicts and arrays. */
+/**
+ * `PlistBuddy -c 'Print :A:B' file`, for machines without it: strings in nested dicts and arrays.
+ * `Set :A:B value` changes a string that is there.
+ */
 const FAKE_PLISTBUDDY = `
 const [, , , command, file] = process.argv
-const keys = /^Print :(.*)$/.exec(command)[1].split(':')
+const [, verb, path, , given] = /^(Print|Set) :([^ ]*)( (.*))?$/.exec(command)
+const keys = path.split(':')
 const tokens = require('node:fs').readFileSync(file, 'utf8')
   .match(/<(key|string)>[^<]*<\\/\\1>|<\\/?(dict|array)>/g)
 let at = 0
@@ -41,7 +45,18 @@ function value() {
   }
   return text(t)
 }
-let found = value()
+const root = value()
+let found = root
+if (verb === 'Set') {
+  for (const key of keys.slice(0, -1)) found = found[key]
+  found[keys.at(-1)] = given
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const xml = (v) => typeof v === 'string' ? '<string>' + esc(v) + '</string>'
+    : Array.isArray(v) ? '<array>' + v.map(xml).join('') + '</array>'
+    : '<dict>' + Object.entries(v).map(([k, x]) => '<key>' + esc(k) + '</key>' + xml(x)).join('') + '</dict>'
+  require('node:fs').writeFileSync(file, '<plist version="1.0">' + xml(root) + '</plist>')
+  process.exit(0)
+}
 for (const key of keys) found = found?.[key]
 if (typeof found !== 'string') { console.error('Print: Entry, ":' + keys.join(':') + '", Does Not Exist'); process.exit(1) }
 console.log(found)

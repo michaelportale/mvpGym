@@ -90,6 +90,36 @@ describe.skipIf(skipWithoutZsh)('scripts/deploy/server-state.sh ready', () => {
     expect(run.output).toContain('fffffff')
   })
 
+  it('waits for a deploy that finishes later, and stops waiting in the end', () => {
+    const sha = change('server/a.ts')
+    const script = join(repo, 'scripts/deploy/server-state.sh')
+    const sleep = join(host.dir, 'bin/sleep')
+    writeFileSync(sleep, `#!/bin/sh\nexec bash '${script}' record ${sha} >/dev/null\n`, {
+      mode: 0o755,
+    })
+    expect(state('wait', sha, '1').status).toBe(0)
+    state('forget')
+    writeFileSync(sleep, '#!/bin/sh\n', { mode: 0o755 })
+    const late = state('wait', sha, '1')
+    expect(late.status).toBe(1)
+    expect(late.output).toContain('NOT READY')
+  })
+
+  it('fetches a live commit that is newer than its checkout', () => {
+    const app = change('app/a.ts')
+    run('git', ['init', '-q', '--bare', '-b', 'main', join(host.dir, 'origin.git')])
+    run('git', ['push', '-q', join(host.dir, 'origin.git'), 'HEAD:main'])
+    const checkout = join(host.dir, 'checkout')
+    run('git', ['clone', '-q', join(host.dir, 'origin.git'), checkout])
+    const live = change('server/a.ts')
+    run('git', ['push', '-q', join(host.dir, 'origin.git'), 'HEAD:main'])
+    state('record', live)
+    const script = join(repo, 'scripts/deploy/server-state.sh')
+    const asked = run('sh', ['-c', `cd '${checkout}' && bash '${script}' ready ${app}`])
+    expect(asked.output).toContain('which includes')
+    expect(asked.status).toBe(0)
+  })
+
   it('is not ready when GitHub cannot be asked', () => {
     const sha = change('server/a.ts')
     state('record', sha)
@@ -125,6 +155,7 @@ exit "\${STAND_IN_SWITCH:-0}" ;; esac`,
       ...['core/a.ts', 'server/a.ts', 'mcp/a.ts', 'package.json', 'package-lock.json'],
       ...['scripts/backup.ts', 'scripts/restore-check.ts', 'scripts/gym-admin.ts'],
       ...['scripts/deploy/run-server.sh', 'scripts/deploy/nightly-backup.sh'],
+      'scripts/deploy/self-update.sh',
     )
     run('git', ['init', '-q', '--bare', join(host.dir, 'origin.git')])
     run('git', ['remote', 'add', 'origin', join(host.dir, 'origin.git')])
