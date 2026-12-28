@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { withPlan } from '../plan/plan-fixtures.ts'
 import { planOf } from '../plan/schedule-model.ts'
 import {
+  BENCH,
   onDb as bare,
   newId,
   routine,
@@ -231,7 +232,7 @@ describe('a proposed schedule change in words', () => {
     const s = planned()
     s.engine.mutate('deleteRoutine', { id: s.push })
     expect(lineFor(s, { week: { mon: s.push, tue: newId() } })).toBe(
-      'Schedule change · Mon: Push · Tue: a deleted workout',
+      'Schedule change · Mon: Push (deleted) · Tue: a deleted workout',
     )
   })
 
@@ -245,12 +246,27 @@ describe('a proposed schedule change in words', () => {
     expect(linesOf(s.engine.view())[1]).toBe('Schedule change · Sat: Legs')
   })
 
-  it('lists at most eight days', () => {
+  it('lists every day, however many, and at most eight fields of another change', () => {
     const s = planned()
     const dates = Array.from({ length: 11 }, (_, i) => `2026-12-${10 + i}`)
     const line = lineFor(s, { overrides: Object.fromEntries(dates.map((d) => [d, 'rest'])) })
-    expect(line?.split(' · ')).toHaveLength(10)
-    expect(line).toMatch(/Thu 17 Dec: Rest · and 3 more$/)
+    expect(line?.split(' · ')).toHaveLength(12)
+    expect(line).toMatch(/Sun 20 Dec: Rest$/)
+    const item = {
+      id: newId(),
+      routineId: s.push,
+      position: 0,
+      exerciseId: BENCH,
+      targetSets: 2,
+      reps: { min: 5, max: 5 },
+      targetRir: null,
+      restSeconds: 120,
+      progression: { kind: 'none' },
+      note: null,
+      group: null,
+    }
+    propose(s, [{ name: 'addRoutineItem', args: item }])
+    expect(linesOf(s.engine.view()).at(-1)).toMatch(/ · and 2 more$/)
   })
 
   it('an older proposal with a whole week reads the same way', () => {
@@ -259,9 +275,24 @@ describe('a proposed schedule change in words', () => {
     expect(linesOf(waiting(s, { week }))).toEqual([
       'Schedule change · Mon: Push · Tue: Rest day · Wed: Rest day · Thu: Rest day · Fri: Pull · Sat: Rest day · Sun: Rest day',
     ])
-    // Whole fields: an empty one clears everything it held.
+  })
+
+  it('an older proposal says what it replaces, and rests the weekdays it leaves out', () => {
+    const s = planned()
+    const fields = {
+      overrides: { '2026-12-28': s.push },
+      dayMarks: { '2026-12-01': 'missed' },
+      aims: { chest: { days: 1 } },
+    }
+    expect(linesOf(waiting(s, fields))).toEqual([
+      'Schedule change · Replaces all set dates · Replaces all day marks · Replaces all aims · Mon 28 Dec: Push · Tue 1 Dec: marked Missed · Chest aim: 1 day',
+    ])
     expect(linesOf(waiting(planned(), { overrides: {}, dayMarks: {}, aims: {} }))).toEqual([
-      'Schedule change · Set dates: none · Day marks: none · Aims: none',
+      'Schedule change · Replaces all set dates · Replaces all day marks · Replaces all aims · Set dates: none · Day marks: none · Aims: none',
+    ])
+    const other = planned()
+    expect(linesOf(waiting(other, { week: { fri: other.pull } }))).toEqual([
+      'Schedule change · Mon: Rest day · Tue: Rest day · Wed: Rest day · Thu: Rest day · Fri: Pull · Sat: Rest day · Sun: Rest day',
     ])
   })
 })

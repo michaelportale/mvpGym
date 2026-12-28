@@ -6,10 +6,11 @@ import {
   type CoachSignals,
   coachFromRows,
   MUSCLES,
-  planEditPatch,
+  type PlanEditPatch,
   proposalRow,
   type RowReader,
   type SyncEngine,
+  trainingMutations,
 } from '@mvpgym/core'
 import type { z } from 'zod'
 import { describeMutation } from '../../sync/failure-text.ts'
@@ -111,20 +112,33 @@ function targetName(view: RowReader, id: unknown): string | null {
 
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`
 
+const PLAN_CHANGES: readonly string[] = ['editPlan', 'updatePlan']
+
 /**
- * A schedule patch in words, one part per day, or null for one this build cannot read. `editPlan`
- * and `updatePlan` patches have the same shape; `updatePlan` replaces whole fields, so an empty one
- * clears what was there.
+ * A schedule patch in words, one part per day, or null for one this build cannot read. It is read
+ * as approving it would: a week in `updatePlan` rests the weekdays it leaves out, and its other maps
+ * replace all that was there.
  */
 function planDetails(
   change: Change,
   view: RowReader,
   nameOf: (routineId: string) => string,
 ): string[] | null {
-  const parsed = planEditPatch.safeParse(change.args.patch)
-  if (!parsed.success) return null
-  const { mode, week = {}, loop, overrides, dayMarks, aims, adjustment } = parsed.data
-  const details: string[] = []
+  const parsed = trainingMutations
+    .find((mutation) => mutation.name === change.name)
+    ?.args.safeParse(change.args)
+  if (parsed?.success !== true) return null
+  // Both plan mutations take these fields; only which of them may be left out differs.
+  const args: unknown = parsed.data
+  const { patch } = args as { patch: PlanEditPatch }
+  const { mode, week = {}, loop, overrides, dayMarks, aims, adjustment } = patch
+  const replaced =
+    change.name === 'updatePlan'
+      ? Object.entries({ 'set dates': overrides, 'day marks': dayMarks, aims }).filter(
+          ([, map]) => map !== undefined,
+        )
+      : []
+  const details = replaced.map(([what]) => `Replaces all ${what}`)
   if (mode !== undefined) details.push(`How you train: ${MODE_NAMES[mode]}`)
   for (const day of weekdaysOf(view)) {
     const id = week[day]
@@ -154,11 +168,9 @@ function planDetails(
   }
   if (adjustment !== undefined)
     details.push(`Adjust ahead: ${adjustment === null ? 'nothing to undo' : 'can be undone'}`)
-  if (change.name === 'updatePlan') {
-    const maps = { 'Set dates': overrides, 'Day marks': dayMarks, Aims: aims }
-    for (const [what, map] of Object.entries(maps))
-      if (map !== undefined && Object.keys(map).length === 0) details.push(`${what}: none`)
-  }
+  for (const [what, map = {}] of replaced)
+    if (Object.keys(map).length === 0)
+      details.push(`${what.charAt(0).toUpperCase()}${what.slice(1)}: none`)
   return details
 }
 
@@ -178,12 +190,14 @@ function changeLine(
     typeof patch === 'object' && patch !== null
       ? Object.entries(patch as Record<string, unknown>)
       : Object.entries(args).filter(([key]) => key !== 'id' && key !== 'name')
-  const plan = change.name === 'editPlan' || change.name === 'updatePlan'
+  const plan = PLAN_CHANGES.includes(change.name)
   const all =
     (plan ? planDetails(change, view, nameOf) : null) ??
     fields.map(([key, value]) => `${key}: ${short(value)}`)
-  const details = all.slice(0, MAX_DETAILS)
-  if (all.length > MAX_DETAILS) details.push(`and ${all.length - MAX_DETAILS} more`)
+  // A hidden day would be approved unseen, so a schedule change lists them all.
+  const limit = plan ? all.length : MAX_DETAILS
+  const details = all.slice(0, limit)
+  if (all.length > limit) details.push(`and ${all.length - limit} more`)
   return [target === null ? what : `${what}: ${target}`, ...details].join(' · ')
 }
 
@@ -195,8 +209,11 @@ function card(proposal: Proposal, view: RowReader): ProposalCard {
       .map(({ args }) => [args.id, args.name]),
   )
   const nameOf = (id: string) => {
-    const name = (view.read('routines', id) ?? view.readArchived('routines', id))?.name
-    return String(name ?? made.get(id) ?? 'a deleted workout')
+    const name = view.read('routines', id)?.name ?? made.get(id)
+    if (name !== undefined) return String(name)
+    // Approving leaves that day empty, so the name alone would mislead.
+    const deleted = view.readArchived('routines', id)?.name
+    return deleted === undefined ? 'a deleted workout' : `${deleted} (deleted)`
   }
   return {
     id: proposal.id,
