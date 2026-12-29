@@ -34,4 +34,23 @@ describe('account', () => {
     expect(saveGoalWeight(engine, id, '', 'kg')).toEqual({ status: 'saved' })
     expect(engine.view().list('settings')[0]?.goalWeight).toBeNull()
   })
+
+  it('says why an unsafe goal weight is not saved', () => {
+    const { engine } = withSettings(onDb(), {
+      profile: {
+        sex: null,
+        birthYear: 1990,
+        heightCm: 165,
+        maxHr: null,
+        injuryLast12Months: null,
+        restartingRunning: null,
+      },
+    })
+    const id = engine.view().list('settings')[0]?.id as string
+    expect(saveGoalWeight(engine, id, '40', 'kg')).toEqual({
+      status: 'refused',
+      reason:
+        'This goal weight is in the underweight range for your height, so it is not saved. If you want to gain up to it, add a weigh-in first. A doctor or dietitian can help.',
+    })
+  })
 })

@@ -14,11 +14,15 @@ import {
   type GoalKindId,
   type GoalTargetsRead,
   goalKind,
+  InvalidMutationError,
+  LOSS_REFUSAL_TEXT,
   liveGoals,
+  lossRefusalFromRows,
   offsetMinutesOf,
   type RowReader,
   type SyncEngine,
   settingsRow,
+  statedKcal,
   targetsFromRows,
 } from '@mvpgym/core'
 
@@ -66,18 +70,27 @@ export interface GoalLine {
   primary: boolean
 }
 
+/** Why a goal that loses weight is on hold for this person, or null. */
+function pausedReason(view: RowReader, rate: number, today: string): string | null {
+  const refusal = rate < 0 ? lossRefusalFromRows(view, today) : null
+  return refusal === null || refusal === 'missing_details' ? null : LOSS_REFUSAL_TEXT[refusal]
+}
+
 /** The Goals list: the primary goal first, then body, base and events by date. */
 export function goalLines(view: RowReader, today: string): GoalLine[] {
   return goalsOf(view).map((goal) => {
     const kind = goalKind(goal.kind)
     const name = kind?.name ?? goal.kind
-    if (kind?.family === 'body')
+    if (kind?.family === 'body') {
+      const rate = goal.ratePctPerWeek ?? 0
+      const paused = pausedReason(view, rate, today)
       return {
         id: goal.id,
         title: name,
-        detail: rateWords(goal.ratePctPerWeek ?? 0),
+        detail: paused === null ? rateWords(rate) : `Paused. ${paused}`,
         primary: goal.primary,
       }
+    }
     if (kind?.family === 'base')
       return {
         id: goal.id,
@@ -100,10 +113,17 @@ export function needsBodyGoal(view: RowReader): boolean {
   return !goalsOf(view).some((goal) => goalKind(goal.kind)?.family === 'body')
 }
 
-/** The kinds "Add goal" offers: every event, and the body and base kinds while their slot is free. */
-export function addableKinds(view: RowReader): GoalKind[] {
+/**
+ * The kinds "Add goal" offers: every event, and the body and base kinds while their slot is free.
+ * The first is preselected, so losing goes last for someone who gets no loss target.
+ */
+export function addableKinds(view: RowReader, today: string): GoalKind[] {
   const taken = new Set(goalsOf(view).map((goal) => goalKind(goal.kind)?.family))
-  return GOAL_KINDS.filter((kind) => kind.family === 'event' || !taken.has(kind.family))
+  const last = (kind: GoalKind) =>
+    Number(kind.id === 'lose' && pausedReason(view, -1, today) !== null)
+  return GOAL_KINDS.filter((kind) => kind.family === 'event' || !taken.has(kind.family)).sort(
+    (a, b) => last(a) - last(b),
+  )
 }
 
 /** The kinds a goal being edited may change to: its own family. */
@@ -223,6 +243,7 @@ export function saveGoal(
     if (Object.keys(patch).length > 0) engine.mutate('updateGoal', { id: editingId, patch })
     return { status: 'saved', id: editingId }
   } catch (error) {
+    if (error instanceof InvalidMutationError) return { status: 'refused', reason: error.message }
     if ((error as { code?: string }).code === 'goal_exists')
       return {
         status: 'refused',
@@ -251,6 +272,8 @@ export interface ProfileForm {
   maxHr: string
   injuryLast12Months: boolean | null
   restartingRunning: boolean | null
+  /** The owner wants no weight-loss targets. The reason is never asked for. */
+  noLossTargets: boolean
 }
 
 function settingsOf(view: RowReader) {
@@ -261,7 +284,8 @@ function settingsOf(view: RowReader) {
 const text = (value: number | null) => (value === null ? '' : String(value))
 
 export function profileForm(view: RowReader): ProfileForm {
-  const profile = settingsOf(view)?.profile
+  const settings = settingsOf(view)
+  const profile = settings?.profile
   return {
     sex: profile?.sex ?? null,
     birthYear: text(profile?.birthYear ?? null),
@@ -269,6 +293,7 @@ export function profileForm(view: RowReader): ProfileForm {
     maxHr: text(profile?.maxHr ?? null),
     injuryLast12Months: profile?.injuryLast12Months ?? null,
     restartingRunning: profile?.restartingRunning ?? null,
+    noLossTargets: settings?.noLossTargets ?? false,
   }
 }
 
@@ -330,11 +355,15 @@ export function saveProfile(
       restartingRunning: form.restartingRunning,
     }
     const profile = Object.fromEntries(
-      (Object.keys(typed) as (keyof ProfileForm)[]).map((field) => [
+      (Object.keys(typed) as (keyof typeof typed)[]).map((field) => [
         field,
         form[field] === opened[field] ? settings.profile[field] : typed[field],
       ]),
     )
+    const { noLossTargets } = form
+    // On its own: a server that does not know the switch yet then still takes the profile.
+    if (noLossTargets !== opened.noLossTargets)
+      engine.mutate('updateSettings', { id: settings.id, patch: { noLossTargets } })
     engine.mutate('updateSettings', { id: settings.id, patch: { profile } })
     return { status: 'saved' }
   } catch (error) {
@@ -386,11 +415,26 @@ export function targetLines(read: GoalTargetsRead, unit: 'kg' | 'lb'): TargetLin
   }
 }
 
+/**
+ * Calories copied into Nutrition outlive the goal they came from, and look the same there as ones
+ * typed in, so the owner is told of them rather than having them cleared.
+ */
+export function copiedTargetNote(view: RowReader, read: GoalTargetsRead): string | null {
+  const { refused } = read.energy
+  if (refused === null || refused === 'missing_details' || refused === 'low_estimate') return null
+  const targets = settingsOf(view)?.nutritionTargets
+  const kcal = statedKcal(targets?.training.kcal ?? null) ?? statedKcal(targets?.rest.kcal ?? null)
+  return kcal === null
+    ? null
+    : `Nutrition still has a target of ${kcal} kcal. If it was for losing weight, clear it there.`
+}
+
 /** Today's one-row summary of the goal and its targets. */
 export function todayGoalsLine(view: RowReader, nowIso: string): { title: string; detail: string } {
   const read = targetsAt(view, nowIso)
   const title = `Goals · ${goalKind(read.bodyGoal.kind)?.name ?? ''}`
   const { targets } = read.energy
+  if (read.energy.refused !== null) return { title, detail: 'No calorie target, see Goals' }
   if (targets === null) return { title, detail: 'Add your details and a weigh-in to get targets' }
   return {
     title,

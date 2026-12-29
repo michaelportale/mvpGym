@@ -7,12 +7,26 @@
 
 import { BODY_KINDS, type BodyKind } from './goal-kinds.ts'
 import { dayFromIndex, dayIndex, localDate, offsetMinutesOf } from './local-day.ts'
+import {
+  LOSS_FLOOR_KCAL,
+  LOSS_REFUSAL_TEXT,
+  type LossRefusal,
+  lossRefusal,
+  MIN_KCAL,
+  MIN_REAL_DEFICIT_KCAL,
+} from './loss-limits.ts'
 import type { DayType, NutritionTotals } from './nutrition.ts'
 
 /** Energy in a kilogram of body-weight change. [H: a convention, not in the verified evidence.] */
 export const KCAL_PER_KG = 7700
-/** A deficit near 500 kcal a day is the ceiling for keeping muscle. [E 05#3] */
+/**
+ * The largest deficit offered. Near 500 kcal a day is where one meta-regression put the point at
+ * which training stops adding lean mass (Murphy and Koehler 2022): a modelled point for gaining
+ * muscle, not a safety limit. [H as a cap]
+ */
 export const DEFICIT_CAP_KCAL = 500
+/** The same 500 kcal is a far larger cut for a small person, so a share of spending caps it too. [H] */
+export const DEFICIT_CAP_SHARE = 0.2
 /** A surplus of 5 to 20% of spending. [E 05] */
 export const SURPLUS_CAP_SHARE = 0.2
 /** The seed is shown with a band of +/- 10 to 20%; the wide end, as the activity factor is a guess. [E 05#12-14] */
@@ -31,7 +45,11 @@ export const WEEKS_APART_DAYS = 14
 export const MIN_WEEK_WEIGH_INS = 2
 /** A weight older than this no longer seeds an estimate. [H] */
 export const WEIGHT_MAX_AGE_DAYS = 60
-/** Under 3 g/kg on training days is one sign of low energy availability; never a diagnosis. [E IOC 2023, 05#17-20] */
+/**
+ * Under 3 g/kg on training days prompts a look at whether the owner eats enough. The IOC's 2023
+ * REDs statement uses the figure to describe low-carbohydrate diets in short studies; it does not
+ * set it as an indicator, and this is never a diagnosis. [H]
+ */
 export const LOW_CARB_G_PER_KG = 3
 const LOW_CARB_WINDOW_DAYS = 7
 /** One low day is not a pattern. [H] */
@@ -177,41 +195,59 @@ export interface GoalTargets {
   kcal: number
   /** Calories against the estimate; negative is a deficit. */
   deltaKcal: number
-  /** Set when the goal's rate asked for more than the cap allows. */
-  capped: 'deficit' | 'surplus' | null
+  /** Set when the goal's rate asked for more than the cap, or the calorie floor, allows. */
+  capped: 'deficit' | 'floor' | 'surplus' | null
   /** The weekly rate the calories actually correspond to, % of body weight. */
   effectiveRatePct: number
   proteinGPerKg: number
   proteinG: number
   /**
-   * The least carbohydrate on a training day, grams (3 g/kg). No upper range is given: the
+   * The least carbohydrate on a training day, grams: 3 g/kg, or less when that would not fit in
+   * the calories beside the protein and a fifth for fat. No upper range is given: the
    * bands by training load do not fit inside a deficit, and no load is measured yet.
    */
   carbsFloorG: number
 }
 
-/** Daily targets for a body goal at a body weight and a spending estimate. */
+/**
+ * Daily targets for a body goal at a body weight and a spending estimate. Null when the calories
+ * would be under 800, or when the floor leaves a loss goal no real deficit. Whether the person may
+ * have a loss target at all is `lossRefusal`'s question; `energyView` asks both.
+ */
 export function goalTargets(
   goal: { kind: BodyKind['id']; ratePctPerWeek: number },
   weightKg: number,
   tdee: TdeeEstimate,
-): GoalTargets {
+  sex: EnergyProfile['sex'] = null,
+): GoalTargets | null {
   const perPct = (weightKg * KCAL_PER_KG) / 100 / 7
   const asked = goal.ratePctPerWeek * perPct
   const surplusCap = tdee.kcal * SURPLUS_CAP_SHARE
-  const delta = Math.min(Math.max(asked, -DEFICIT_CAP_KCAL), surplusCap)
-  const capped = delta > asked ? 'deficit' : delta < asked ? 'surplus' : null
+  const deficitCap = Math.min(DEFICIT_CAP_KCAL, tdee.kcal * DEFICIT_CAP_SHARE)
+  const within = Math.min(Math.max(asked, -deficitCap), surplusCap)
+  // The higher floor when the sex is unknown.
+  const floor = within < 0 ? LOSS_FLOOR_KCAL[sex ?? 'male'] : 0
+  const floored = tdee.kcal + within < floor
+  const delta = floored ? floor - tdee.kcal : within
+  if (floored && delta > -MIN_REAL_DEFICIT_KCAL) return null
+  const kcal = round10(tdee.kcal + delta)
+  if (kcal < MIN_KCAL) return null
+  const capped = floored ? 'floor' : delta > asked ? 'deficit' : delta < asked ? 'surplus' : null
   const kind = BODY_KINDS.find(({ id }) => id === goal.kind)
   // At least 1.9 g/kg whenever the calories are below spending, whatever the goal is called.
   const proteinGPerKg = delta < 0 ? 1.9 : (kind?.proteinGPerKg ?? 1.6)
+  const proteinG = Math.round(proteinGPerKg * weightKg)
   return {
-    kcal: round10(tdee.kcal + delta),
+    kcal,
     deltaKcal: Math.round(delta),
     capped,
     effectiveRatePct: round(delta / perPct, 2),
     proteinGPerKg,
-    proteinG: Math.round(proteinGPerKg * weightKg),
-    carbsFloorG: Math.round(LOW_CARB_G_PER_KG * weightKg),
+    proteinG,
+    carbsFloorG: Math.max(
+      0,
+      Math.round(Math.min(LOW_CARB_G_PER_KG * weightKg, (kcal * 0.8) / 4 - proteinG)),
+    ),
   }
 }
 
@@ -229,6 +265,8 @@ export function lowCarbFlag(
   days: readonly { day: string; dayType: DayType | null; carbsG: number | null }[],
   weightKg: number,
   today: string,
+  /** The target's own floor, which may be lower: meeting it is no warning sign. */
+  floorG = Number.POSITIVE_INFINITY,
 ): LowCarbFlag | null {
   const end = indexOf(today) - 1
   const start = end - LOW_CARB_WINDOW_DAYS + 1
@@ -240,7 +278,9 @@ export function lowCarbFlag(
   })
   if (carbs.length < LOW_CARB_MIN_DAYS || weightKg <= 0) return null
   const mean = carbs.reduce((sum, grams) => sum + grams, 0) / carbs.length / weightKg
-  return mean < LOW_CARB_G_PER_KG ? { days: carbs.length, meanGPerKg: round(mean, 1) } : null
+  return mean < LOW_CARB_G_PER_KG && mean * weightKg < floorG
+    ? { days: carbs.length, meanGPerKg: round(mean, 1) }
+    : null
 }
 
 export type EnergyMissing = 'sex' | 'birthYear' | 'heightCm' | 'weight'
@@ -254,8 +294,10 @@ export interface EnergyView {
   missing: EnergyMissing[]
   observedRatePct: number | null
   tdee: TdeeEstimate | null
-  /** Null without an estimate or without a body goal. */
+  /** Null without an estimate, without a body goal, or when `refused`. */
   targets: GoalTargets | null
+  /** Why a goal gets no targets, other than for want of an estimate; null otherwise. */
+  refused: LossRefusal | null
   lowCarb: LowCarbFlag | null
 }
 
@@ -267,8 +309,24 @@ export interface EnergyInput {
   weighIns: readonly WeighPoint[]
   nutritionDays: readonly { day: string; dayType: DayType | null; totals: NutritionTotals | null }[]
   workouts: readonly { endedAt: string | null }[]
+  goalWeightKg?: number | null
+  /** The owner asked for no weight-loss targets. */
+  lossTurnedOff?: boolean
   /** The owner's local day. */
   today: string
+}
+
+/** The 7-day average at the newest weigh-in up to today, or null without one in the last 60 days. */
+export function currentWeight(
+  weighIns: readonly WeighPoint[],
+  today: string,
+): { kg: number; day: string } | null {
+  const todayIndex = indexOf(today)
+  const past = weighIns.filter((point) => indexOf(point.day) <= todayIndex)
+  const newest = past.reduce((max, point) => Math.max(max, indexOf(point.day)), -1)
+  if (newest < todayIndex - WEIGHT_MAX_AGE_DAYS) return null
+  const mean = weekMean(past, newest - WEEK_DAYS + 1, newest)
+  return mean && { kg: mean.kg, day: dayFromIndex(newest) }
 }
 
 /** Everything the Goals screen, Today and the MCP `get_targets` tool show, from one place. */
@@ -276,11 +334,7 @@ export function energyView(input: EnergyInput): EnergyView {
   const { profile, goal, nutritionDays, workouts, today } = input
   const todayIndex = indexOf(today)
   const weighIns = input.weighIns.filter((point) => indexOf(point.day) <= todayIndex)
-  const newestIndex = weighIns.reduce((max, point) => Math.max(max, indexOf(point.day)), -1)
-  const current =
-    newestIndex >= todayIndex - WEIGHT_MAX_AGE_DAYS
-      ? weekMean(weighIns, newestIndex - WEEK_DAYS + 1, newestIndex)
-      : null
+  const current = currentWeight(weighIns, today)
   const weightKg = current ? current.kg : null
   const missing: EnergyMissing[] = []
   if (profile.sex === null) missing.push('sex')
@@ -319,13 +373,32 @@ export function energyView(input: EnergyInput): EnergyView {
       : null
   const tdee = fromLogs !== null && (resting === null || fromLogs.kcal >= resting) ? fromLogs : seed
 
+  const losing = goal !== null && goal.ratePctPerWeek < 0
+  const refusal = losing
+    ? lossRefusal({
+        birthYear: profile.birthYear,
+        heightCm: profile.heightCm,
+        weightKg,
+        goalWeightKg: input.goalWeightKg ?? null,
+        turnedOff: input.lossTurnedOff ?? false,
+        today,
+      })
+    : null
+  // Without an estimate, `missing` already says what to add.
+  const barred = refusal === 'missing_details' && tdee === null ? null : refusal
+  const wanted = goal && tdee && weightKg !== null && barred === null
+  const targets = wanted ? goalTargets(goal, weightKg, tdee, profile.sex) : null
+  const noTarget = losing ? 'no_room' : 'low_estimate'
+  const refused = barred ?? (wanted && targets === null ? noTarget : null)
+
   return {
     weightKg: weightKg === null ? null : round(weightKg, 1),
-    weightDay: current ? dayFromIndex(newestIndex) : null,
+    weightDay: current?.day ?? null,
     missing,
     observedRatePct: trendRate(weighIns, today),
     tdee,
-    targets: goal && tdee && weightKg !== null ? goalTargets(goal, weightKg, tdee) : null,
+    targets,
+    refused,
     lowCarb:
       weightKg === null
         ? null
@@ -337,6 +410,7 @@ export function energyView(input: EnergyInput): EnergyView {
             })),
             weightKg,
             today,
+            targets?.carbsFloorG,
           ),
   }
 }
@@ -360,7 +434,9 @@ function listOf(parts: readonly string[]): string {
 export function energyNotes(view: EnergyView): string[] {
   const notes: string[] = []
   const { tdee, targets, lowCarb } = view
-  if (tdee === null) {
+  if (tdee === null && view.refused !== null) {
+    // No goal to estimate for, so nothing to ask for.
+  } else if (tdee === null) {
     notes.push(`An estimate needs ${listOf(view.missing.map((item) => MISSING_LABEL[item]))}.`)
   } else if (tdee.basis === 'seed') {
     notes.push(
@@ -375,11 +451,17 @@ export function energyNotes(view: EnergyView): string[] {
         'changes in intake, not for the absolute number.',
     )
   }
+  if (view.refused !== null) notes.push(LOSS_REFUSAL_TEXT[view.refused])
   if (targets?.capped === 'deficit')
     notes.push(
-      `The goal's rate needs a deficit above ${DEFICIT_CAP_KCAL} kcal a day. The target stops ` +
-        `at ${DEFICIT_CAP_KCAL}, about ${targets.effectiveRatePct}% of body weight a week; a ` +
-        'larger deficit risks muscle.',
+      `The goal's rate needs a deficit above ${-targets.deltaKcal} kcal a day. The target stops ` +
+        `there, about ${targets.effectiveRatePct}% of body weight a week: at most ` +
+        `${DEFICIT_CAP_KCAL} kcal and ${DEFICIT_CAP_SHARE * 100}% of spending.`,
+    )
+  if (targets?.capped === 'floor')
+    notes.push(
+      `The target stops at ${targets.kcal} kcal a day, a usual minimum without medical care, ` +
+        `about ${targets.effectiveRatePct}% of body weight a week.`,
     )
   if (targets?.capped === 'surplus')
     notes.push(

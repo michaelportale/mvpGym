@@ -130,6 +130,21 @@ describe('progress model: body weight (A8 §1.1)', () => {
     expect(lb.goalText).toBe('2.9 lb to go toward your goal of 180 lb.')
   })
 
+  it("a goal weight below today's is not shown to someone who turned weight loss off", () => {
+    const s = withSettings(onDb(), {})
+    const id = s.engine.view().list('settings')[0]?.id
+    weighIn(s.engine, '2026-12-01', 80)
+    const show = (value: number, noLossTargets: boolean) => {
+      s.engine.mutate('updateSettings', { id, patch: { noLossTargets: false } })
+      s.engine.mutate('updateSettings', { id, patch: { goalWeight: { value, unit: 'kg' } } })
+      s.engine.mutate('updateSettings', { id, patch: { noLossTargets } })
+      return createProgressModel().build(s.engine.view(), ctx).body.goal
+    }
+    expect(show(78, false)).toBe(78)
+    expect(show(78, true)).toBeNull()
+    expect(show(85, true)).toBe(85)
+  })
+
   it('without a goal there is no goal line or text', () => {
     const { engine } = onDb()
     weighIn(engine, '2026-12-01', 80)

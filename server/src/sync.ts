@@ -311,6 +311,7 @@ function visibleChange(actor: Actor, change: Change): Change | null {
   if (!can(actor, 'body:read', actor.userId)) {
     row.goalWeight = null
     row.profile = EMPTY_PROFILE
+    row.noLossTargets = false
   }
   return { ...change, row }
 }

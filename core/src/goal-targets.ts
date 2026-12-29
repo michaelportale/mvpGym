@@ -2,11 +2,13 @@
 // tools turn stored rows into the numbers they show.
 
 import type { z } from 'zod'
-import { type EnergyView, energyNotes, energyView } from './energy.ts'
+import { currentWeight, type EnergyView, energyNotes, energyView } from './energy.ts'
 import { type BodyKind, GOAL_KIND_IDS, goalKind } from './goal-kinds.ts'
 import { localDate } from './local-day.ts'
+import { lossRefusal } from './loss-limits.ts'
 import { guessDayType } from './nutrition.ts'
 import type { RowReader } from './replica.ts'
+import type { TrainingRow } from './training-mutations.ts'
 import { goalRow, nutritionDayRow, settingsRow, weighInRow } from './training-schemas.ts'
 import { loadKg } from './workout.ts'
 
@@ -55,6 +57,61 @@ export interface GoalTargetsRead {
   notes: string[]
 }
 
+type Rows = Pick<RowReader, 'list'>
+
+function lossSettings(view: Rows, row = view.list('settings')[0]) {
+  const settings = row ? settingsRow.parse(row) : null
+  return {
+    profile: settings?.profile ?? { sex: null, birthYear: null, heightCm: null },
+    goalWeightKg: settings?.goalWeight ? loadKg(settings.goalWeight) : null,
+    turnedOff: settings?.noLossTargets ?? false,
+  }
+}
+
+const weighPoints = (view: Rows) =>
+  view.list('weigh_ins').flatMap((row) => {
+    const { day, load } = weighInRow.parse(row)
+    const kg = loadKg(load)
+    return kg === null ? [] : [{ day, kg }]
+  })
+
+/**
+ * `lossRefusal` for the stored person: what a new weight-loss goal is checked against. `settings`
+ * stands in for the stored row while it is being changed.
+ */
+export function lossRefusalFromRows(view: Rows, today: string, settings?: TrainingRow) {
+  const { profile, goalWeightKg, turnedOff } = lossSettings(view, settings)
+  return lossRefusal({
+    birthYear: profile.birthYear,
+    heightCm: profile.heightCm,
+    weightKg: currentWeight(weighPoints(view), today)?.kg ?? null,
+    goalWeightKg,
+    turnedOff,
+    today,
+  })
+}
+
+/**
+ * Why the goal weight may not be saved or shown as something to reach: it asks for a loss this
+ * person gets no target for. Null when it may, as for a goal above today's weight.
+ */
+export function goalWeightRefusal(view: Rows, today: string, settings?: TrainingRow) {
+  const { goalWeightKg } = lossSettings(view, settings)
+  const refusal = lossRefusalFromRows(view, today, settings)
+  if (goalWeightKg === null || refusal === null || refusal === 'missing_details') return null
+  const current = currentWeight(weighPoints(view), today)
+  const loses = current === null ? refusal === 'low_goal_weight' : goalWeightKg < current.kg
+  return loses ? refusal : null
+}
+
+/** The body goal the coach and the summaries go by: null for a loss this person must not have. */
+export function safeBodyGoal(view: RowReader, today: string) {
+  const goal = bodyGoalOf(liveGoals(view))
+  if (goal === null || goal.ratePctPerWeek >= 0) return goal
+  const refusal = lossRefusalFromRows(view, today)
+  return refusal === null || refusal === 'missing_details' ? goal : null
+}
+
 /** The body goal's targets from the stored settings, weigh-ins, nutrition days and workouts. */
 export function targetsFromRows(
   view: RowReader,
@@ -62,15 +119,8 @@ export function targetsFromRows(
   timeZoneOffset: number,
 ): GoalTargetsRead {
   const goals = liveGoals(view)
-  const settingsRowRaw = view.list('settings')[0]
-  const profile = settingsRowRaw
-    ? settingsRow.parse(settingsRowRaw).profile
-    : { sex: null, birthYear: null, heightCm: null }
-  const weighIns = view.list('weigh_ins').flatMap((row) => {
-    const { day, load } = weighInRow.parse(row)
-    const kg = loadKg(load)
-    return kg === null ? [] : [{ day, kg }]
-  })
+  const { profile, goalWeightKg, turnedOff } = lossSettings(view)
+  const weighIns = weighPoints(view)
   const chosen = bodyGoalOf(goals)
   // Lifting and cardio both count as sessions, for the activity factor and for the day type.
   const workouts = [...view.list('workouts'), ...view.list('cardio_sessions')].map((row) => ({
@@ -86,6 +136,8 @@ export function targetsFromRows(
       return { ...day, dayType: day.dayType ?? guessDayType(day.day, workouts) }
     }),
     workouts,
+    goalWeightKg,
+    lossTurnedOff: turnedOff,
     today: localDate(now, timeZoneOffset),
   })
   return {

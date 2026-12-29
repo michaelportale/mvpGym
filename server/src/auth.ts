@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   displayNameSchema,
   fieldScopes,
+  liftsLossLimit,
   ownerOnlyFields,
   type Unit,
   uuidv7,
@@ -72,6 +73,8 @@ export const OWNER_ACTIONS: ReadonlySet<string> = new Set([
   'whoop:manage',
   // Writing heart-rate data on a cardio session (core ownerOnlyFields).
   'cardio:intensity',
+  // Turning weight-loss targets back on (core liftsLossLimit).
+  'loss_limits:lift',
   // Approving or declining a proposal: the owner's own session only, never a token.
   'proposals:decide',
 ])
@@ -105,6 +108,7 @@ export function mutationActions(name: string, scope: string, args?: unknown): st
     ...(deleting === undefined ? [] : [deleting]),
     ...fieldScopes(name, args).flatMap(withReadScope),
     ...(ownerOnlyFields(name, args).length > 0 ? ['cardio:intensity'] : []),
+    ...(liftsLossLimit(name, args) ? ['loss_limits:lift'] : []),
     ...(name === 'decideProposal' ? ['proposals:decide'] : []),
   ]
 }

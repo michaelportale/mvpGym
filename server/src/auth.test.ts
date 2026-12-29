@@ -204,6 +204,7 @@ describe('session authorization', () => {
       'friend_card:read',
       'whoop:manage',
       'cardio:intensity',
+      'loss_limits:lift',
       'proposals:decide',
     ]
     expect([...OWNER_ACTIONS].sort()).toEqual(

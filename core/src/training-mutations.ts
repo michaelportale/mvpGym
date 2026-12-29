@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { goalWeightRefusal, lossRefusalFromRows } from './goal-targets.ts'
+import { LOSS_REFUSAL_TEXT, LOW_GOAL_WEIGHT_TEXT, MIN_KCAL } from './loss-limits.ts'
 import { defineMutation } from './mutation.ts'
 import { applyPlanEdit } from './plan-edit.ts'
 import {
@@ -76,6 +78,7 @@ export const FIELD_SCOPES: Readonly<
 > = {
   updateSettings: {
     goalWeight: 'body:write',
+    noLossTargets: 'body:write',
     nutritionTargets: 'nutrition:write',
     profile: 'body:write',
   },
@@ -141,6 +144,16 @@ export function ownerOnlyFields(name: string, args: unknown): string[] {
   )
 }
 
+/**
+ * True for a change that turns weight-loss targets back on. Only the owner may, in the app: an
+ * agent that could lift the limit would not be held by it. Turning them off is open to all.
+ */
+export function liftsLossLimit(name: string, args: unknown): boolean {
+  if (name !== 'updateSettings') return false
+  const patch = (args as { patch?: { noLossTargets?: unknown } | null } | null | undefined)?.patch
+  return patch?.noLossTargets === false
+}
+
 export interface TrainingTx {
   /** The transaction's clock, an ISO timestamp chosen by the store. */
   readonly now: string
@@ -169,13 +182,13 @@ function findByDay(tx: TrainingTx, table: DayTable, day: string): TrainingRow | 
   return tx.list(table).find((row) => row.day === day)
 }
 
-/**
- * A day may be at most one calendar day past the clock's UTC date, which covers every time zone
- * without trusting a device clock far into the future.
- */
+/** One calendar day past the clock's UTC date: the furthest day it can be in any time zone. */
+const latestDay = (tx: TrainingTx): string =>
+  new Date(Date.parse(tx.now) + 86_400_000).toISOString().slice(0, 10)
+
+/** Covers every time zone without trusting a device clock far into the future. */
 function assertNotFuture(tx: TrainingTx, day: string): void {
-  const limit = new Date(Date.parse(tx.now) + 86_400_000).toISOString().slice(0, 10)
-  if (day > limit) throw new InvalidMutationError('Day is in the future')
+  if (day > latestDay(tx)) throw new InvalidMutationError('Day is in the future')
 }
 
 /**
@@ -194,16 +207,68 @@ function patchOf<Shape extends z.core.$ZodShape>(schema: z.ZodObject<Shape>) {
 
 const idArgs = z.strictObject({ id: rowId })
 
+/**
+ * A goal that newly loses weight must be safe for this person (loss-limits.ts). Missing details do
+ * not refuse the goal: its targets wait for them. An unsafe goal already stored can still be
+ * renamed or changed to a safe one.
+ */
+function assertSafeGoal(tx: TrainingTx, next: TrainingRow, before?: TrainingRow): void {
+  const rate = Number(next.ratePctPerWeek ?? 0)
+  const already =
+    before !== undefined &&
+    Number(before.ratePctPerWeek ?? 0) <= rate &&
+    (next.kind !== 'lose' || before.kind === 'lose')
+  if (rate >= 0 || already) return
+  const refusal = lossRefusalFromRows(tx, latestDay(tx))
+  if (refusal !== null && refusal !== 'missing_details')
+    throw new InvalidMutationError(LOSS_REFUSAL_TEXT[refusal])
+}
+
+/** Refuses a newly set goal weight that asks for a loss this person gets no target for. */
+function assertSafeGoalWeight(tx: TrainingTx, next: TrainingRow, before: TrainingRow): void {
+  if (JSON.stringify(next.goalWeight ?? null) === JSON.stringify(before.goalWeight ?? null)) return
+  const refusal = goalWeightRefusal(tx, latestDay(tx), next)
+  if (refusal !== null)
+    throw new InvalidMutationError(
+      refusal === 'low_goal_weight' ? LOW_GOAL_WEIGHT_TEXT : LOSS_REFUSAL_TEXT[refusal],
+    )
+}
+
+function assertSafeSettings(tx: TrainingTx, next: TrainingRow, before: TrainingRow): void {
+  assertSafeCalories(tx, next, before)
+  assertSafeGoalWeight(tx, next, before)
+}
+
+const LOW_KCAL = `A daily calorie target under ${MIN_KCAL} needs medical care, so it is not saved here.`
+
+/** Refuses a newly set calorie target under 800. One stored earlier does not block other edits. */
+function assertSafeCalories(_tx: TrainingTx, next: TrainingRow, before: TrainingRow): void {
+  const targets = settingsRow.parse(next).nutritionTargets
+  const stored = settingsRow.parse(before).nutritionTargets
+  for (const type of DAY_TYPES) {
+    const { kcal } = targets[type]
+    if (kcal !== null && kcal < MIN_KCAL && kcal !== stored[type].kcal)
+      throw new InvalidMutationError(LOW_KCAL)
+  }
+}
+
 function createMutation<
   Name extends string,
   Scope extends TrainingWriteScope,
   Args extends z.ZodObject & z.ZodType<TrainingRow>,
->(name: Name, scope: Scope, table: TrainingEntityTable, args: Args) {
+>(
+  name: Name,
+  scope: Scope,
+  table: TrainingEntityTable,
+  args: Args,
+  check?: (tx: TrainingTx, next: TrainingRow) => void,
+) {
   return defineMutation({
     name,
     scope,
     args,
     apply(tx: TrainingTx, row) {
+      check?.(tx, row)
       tx.create(table, row)
       return { id: row.id }
     },
@@ -220,6 +285,8 @@ function updateMutation<
   table: TrainingTable,
   patch: z.ZodObject<PatchShape>,
   rowSchema: z.ZodType<TrainingRow>,
+  /** Refuses a change that is well-formed but not acceptable, by throwing. */
+  check?: (tx: TrainingTx, next: TrainingRow, before: TrainingRow) => void,
 ) {
   const args = z.strictObject({
     id: rowId,
@@ -232,7 +299,9 @@ function updateMutation<
     scope,
     args,
     apply(tx: TrainingTx, { id, patch }) {
-      const row = rowSchema.parse({ ...tx.read(table, id), ...patch, id })
+      const before = tx.read(table, id)
+      const row = rowSchema.parse({ ...before, ...patch, id })
+      check?.(tx, row, before)
       tx.update(table, row)
       return { id }
     },
@@ -315,6 +384,7 @@ const directMutations = [
     'settings',
     patchOf(settingsRow.omit({ id: true })),
     settingsRow,
+    assertSafeSettings,
   ),
   updateMutation(
     'updatePlan',
@@ -346,13 +416,14 @@ const directMutations = [
   createMutation('createGym', 'routines:write', 'gyms', gymRow),
   updateMutation('updateGym', 'routines:write', 'gyms', patchOf(gymRow.omit({ id: true })), gymRow),
   deleteMutation('deleteGym', 'routines:write', 'gyms'),
-  createMutation('createGoal', 'body:write', 'goals', goalRow),
+  createMutation('createGoal', 'body:write', 'goals', goalRow, assertSafeGoal),
   updateMutation(
     'updateGoal',
     'body:write',
     'goals',
     patchOf(goalFields.omit({ id: true })),
     goalRow,
+    assertSafeGoal,
   ),
   deleteMutation('deleteGoal', 'body:write', 'goals'),
   defineMutation({
@@ -402,6 +473,10 @@ function checkedChange(change: { name: string; args: unknown }) {
   if (!definition) throw new InvalidMutationError(`Unknown change: ${change.name}`)
   if (ownerOnlyFields(change.name, change.args).length > 0)
     throw new InvalidMutationError('A proposal cannot carry heart-rate data')
+  if (liftsLossLimit(change.name, change.args))
+    throw new InvalidMutationError(
+      'Only the owner can turn weight-loss targets back on, in the app',
+    )
   const parsed = definition.args.safeParse(change.args)
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
@@ -427,6 +502,27 @@ export function proposalRefusal({ name, args }: { name: string; args: unknown })
   return `Propose ${whole.join(', ')} with editPlan, naming only what changes: updatePlan replaces whole fields`
 }
 
+/**
+ * Refuses to propose a calorie target under 800, which nobody may save. Limits that depend on the
+ * person are checked on approval only: a proposer who may not read the owner's weight, age or
+ * settings would learn them from which proposals are refused. Earlier changes count there too.
+ */
+function assertSafeProposal({ name, args }: { name: string; args: unknown }): void {
+  const { patch, field, value } = args as {
+    patch?: { nutritionTargets?: Partial<Record<string, { kcal?: number | null }>> }
+    field?: string
+    value?: number | null
+  }
+  const proposed =
+    name === 'setNutritionTarget' && field === 'kcal'
+      ? [value]
+      : name === 'updateSettings'
+        ? DAY_TYPES.map((type) => patch?.nutritionTargets?.[type]?.kcal)
+        : []
+  if (proposed.some((kcal) => typeof kcal === 'number' && kcal < MIN_KCAL))
+    throw new InvalidMutationError(LOW_KCAL)
+}
+
 /** Step 8b (D35). Proposing stores a pending row and changes nothing else. */
 const proposalMutations = [
   defineMutation({
@@ -439,6 +535,7 @@ const proposalMutations = [
         // Not in checkedChange: a proposal already waiting can still be approved.
         const refusal = proposalRefusal(change)
         if (refusal !== null) throw new InvalidMutationError(refusal)
+        assertSafeProposal(change)
       }
       let version = 1
       if (input.supersedes !== null) {
@@ -667,7 +764,9 @@ function nutritionMutations() {
           JSON.stringify(settings.nutritionTargets),
         )
         targets[dayType][field] = value
-        tx.update('settings', settingsRow.parse({ ...settings, nutritionTargets: targets }))
+        const next = settingsRow.parse({ ...settings, nutritionTargets: targets })
+        assertSafeCalories(tx, next, settings)
+        tx.update('settings', next)
         return { id }
       },
     }),

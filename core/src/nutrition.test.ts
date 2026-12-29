@@ -128,6 +128,13 @@ describe('weekSummary', () => {
     expect(summary.proteinTargetDays).toBe(2)
   })
 
+  it('a stored target under 800 kcal counts as none', () => {
+    const low = { ...targets, rest: { ...targets.rest, kcal: 640 } }
+    const week = { weekStart: 'monday', day: '2026-12-02' } as const
+    const summary = weekSummary([day('2026-12-02', totals(700, 100), 'rest')], low, [], week)
+    expect(summary.targets).toMatchObject({ kcal: null, proteinG: 160 })
+  })
+
   it('weekSummary reports the week weigh-ins and the change from the last week with weigh-ins', () => {
     const kg = (d: string, value: number) => ({ day: d, load: { value, unit: 'kg' as const } })
     const weighIns = [

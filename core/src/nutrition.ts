@@ -1,5 +1,6 @@
 import type { WeekStart } from './local-day.ts'
 import { dayFromIndex, dayIndex, localDate, offsetMinutesOf } from './local-day.ts'
+import { statedKcal } from './loss-limits.ts'
 import { roundToIncrement } from './units.ts'
 import { type Load, loadKg } from './workout.ts'
 
@@ -124,8 +125,10 @@ export function weekSummary(
             mean(logged.map((d) => nutrientOf(d, field))) ?? 0,
           ]),
         ) as Record<NutrientField, number>)
-  const targetOf = (d: NutritionDay, field: keyof DayTargets) =>
-    d.dayType === null ? null : targets[d.dayType][field]
+  const targetOf = (d: NutritionDay, field: keyof DayTargets) => {
+    const target = d.dayType === null ? null : targets[d.dayType][field]
+    return field === 'kcal' ? statedKcal(target) : target
+  }
   const meanTarget = (field: keyof DayTargets) =>
     mean(logged.map((d) => targetOf(d, field)).filter((t): t is number => t !== null))
 

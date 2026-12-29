@@ -8,6 +8,7 @@ import { GoalScreen } from './GoalScreen.tsx'
 import {
   addableKinds,
   applyTargets,
+  copiedTargetNote,
   goalLines,
   needsBodyGoal,
   targetLines,
@@ -26,6 +27,7 @@ export function GoalsScreen() {
   const [message, setMessage] = useState<string | null>(null)
   const goals = goalLines(view, today)
   const read = targetsAt(view, nowIso)
+  const copied = copiedTargetNote(view, read)
   const shown = targetLines(read, accountFrom(view.list('settings'))?.unit ?? 'kg')
 
   function copyTargets() {
@@ -48,7 +50,7 @@ export function GoalsScreen() {
           {message}
         </Text>
       )}
-      {addableKinds(view).length > 0 && (
+      {addableKinds(view, today).length > 0 && (
         <Button title="Add goal" onPress={() => nav.push(<GoalScreen goalId={null} />)} />
       )}
       {(goals.length > 0 || needsBodyGoal(view)) && (
@@ -85,6 +87,7 @@ export function GoalsScreen() {
             {note}
           </Text>
         ))}
+        {copied !== null && <Text variant="secondary">{copied}</Text>}
         {shown.headline !== null && (
           <Button
             variant="secondary"
