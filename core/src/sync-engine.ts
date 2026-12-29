@@ -1,3 +1,4 @@
+import type { AppBuilds } from './app-builds.ts'
 import { uuidv7 } from './ids.ts'
 import type { MemoryStore } from './memory-store.ts'
 import {
@@ -24,11 +25,22 @@ export type PushResult =
   | { kind: 'unavailable' } // network, other 5xx and any other status
 
 export type PullResult =
-  | { kind: 'ok'; historyId: string; cursor: number; hasMore: boolean; changes: Change[] }
+  | {
+      kind: 'ok'
+      historyId: string
+      cursor: number
+      hasMore: boolean
+      changes: Change[]
+      /** The page held fields or tables this build does not know; they were left out. */
+      skipped?: boolean
+      /** The app builds the server asks for, when it says so. */
+      app?: AppBuilds
+    }
   /** The local cursor belongs to a different server history (server reset or restore). */
   | { kind: 'reset'; historyId: string }
   | { kind: 'unauthorized' }
-  | { kind: 'unavailable' }
+  /** `app` is set when the server answered with a page this build cannot read. */
+  | { kind: 'unavailable'; app?: AppBuilds }
 
 export interface SyncTransport {
   /** Capture the current login at bind time if the transport uses mutable credentials. */
@@ -53,6 +65,8 @@ export interface SyncReport {
    * pushed again next sync); empty when the brake did not trip. Non-empty implies not 'synced'.
    */
   blocked: string[]
+  /** The app builds the server asked for during this sync, when it said so. */
+  app?: AppBuilds
 }
 
 export interface SyncEngine {
@@ -112,8 +126,10 @@ export function createSyncEngine(deps: {
   transport: SyncTransport
   now: () => number
   random: () => Uint8Array
+  /** Names this build, so that the next one reloads what this one could not read. */
+  appVersion?: string
 }): SyncEngine {
-  const { storage, transport } = deps
+  const { storage, transport, appVersion = '' } = deps
   const nowIso = () => new Date(deps.now()).toISOString()
   let inFlight: Promise<SyncReport> | null = null
   /** The account of the current session, once bindUser confirmed it owns this replica. */
@@ -166,9 +182,11 @@ export function createSyncEngine(deps: {
     /**
      * Set once the server turns out to hold another history. The base then stays as it is, and
      * usable, until every page of the new one is here: the phone may be mid-workout, and the
-     * server may go away again before the refill ends.
+     * server may go away again before the refill ends. An app update that can read what the last
+     * version left out needs the same full reload.
      */
-    let refill = false
+    const skippedBy = storage.skippedBy()
+    let refill = skippedBy !== null && skippedBy !== appVersion
     /**
      * Receipts of the new history. They cannot be stored beside the old cursor, whose numbers
      * mean something else, so they wait here for the refill. If it never lands their writes are
@@ -187,7 +205,12 @@ export function createSyncEngine(deps: {
     }
 
     /** Swap the complete new history in. The backup is authoritative: old receipts go. */
-    function commitRefill(historyId: string, cursor: number, changes: readonly Change[]): void {
+    function commitRefill(
+      historyId: string,
+      cursor: number,
+      changes: readonly Change[],
+      skipped: boolean,
+    ): void {
       const seqs = held?.historyId === historyId ? held.seqs : new Map<string, number>()
       askAgain ||= held !== null && held.historyId !== historyId && held.seqs.size > 0
       storage.transaction(() => {
@@ -195,6 +218,7 @@ export function createSyncEngine(deps: {
         for (const change of changes) storage.applyChange(change)
         storage.setCursor(cursor)
         storage.setHistoryId(historyId)
+        storage.setSkippedBy(skipped ? appVersion : null)
         const pending = storage.pending()
         storage.drop(pending.filter((m) => m.state === 'acked').map((m) => m.id))
         for (const m of pending) {
@@ -296,28 +320,35 @@ export function createSyncEngine(deps: {
       let historyId: string | null = null
       let cursor = 0
       let changes: Change[] = []
+      let skipped = false
       let restarted = false
       for (;;) {
         if (!active()) return 'unbound'
         const page = await sessionTransport.pull(cursor, MAX_PULL_PAGE)
         if (!active()) return 'unbound'
         if (page.kind === 'unauthorized') return 'unauthorized'
-        if (page.kind === 'unavailable') return 'offline'
+        if (page.kind === 'unavailable') {
+          if (page.app) report.app = page.app
+          return 'offline'
+        }
         if (cursor !== 0 && page.historyId !== historyId) {
           // The history changed between two pages: this page answers the wrong cursor.
           if (restarted) return 'offline'
           restarted = true
           cursor = 0
           changes = []
+          skipped = false
           continue
         }
         if (page.kind === 'reset') return 'offline'
         if (page.cursor < cursor || (page.hasMore && page.cursor === cursor)) return 'offline'
+        if (page.app) report.app = page.app
+        skipped ||= page.skipped === true
         historyId = page.historyId
         cursor = page.cursor
         for (const change of page.changes) changes.push(change)
         if (!page.hasMore) {
-          commitRefill(historyId, cursor, changes)
+          commitRefill(historyId, cursor, changes, skipped)
           return cursor
         }
       }
@@ -332,7 +363,10 @@ export function createSyncEngine(deps: {
         const page = await sessionTransport.pull(cursor, MAX_PULL_PAGE)
         if (!active()) return 'unbound'
         if (page.kind === 'unauthorized') return 'unauthorized'
-        if (page.kind === 'unavailable') return 'offline'
+        if (page.kind === 'unavailable') {
+          if (page.app) report.app = page.app
+          return 'offline'
+        }
         if (otherHistory(page.historyId)) {
           refill = true // this page was requested using the previous history's cursor
           continue
@@ -340,8 +374,10 @@ export function createSyncEngine(deps: {
         if (page.kind === 'reset') return 'reset'
         // Never rewind; a page that claims more without advancing would loop forever.
         if (page.cursor < cursor || (page.hasMore && page.cursor === cursor)) return 'offline'
+        if (page.app) report.app = page.app
         storage.transaction(() => {
           storage.setHistoryId(page.historyId)
+          if (page.skipped) storage.setSkippedBy(appVersion)
           for (const change of page.changes) storage.applyChange(change)
           storage.setCursor(page.cursor)
         })

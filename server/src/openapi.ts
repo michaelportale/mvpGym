@@ -1,5 +1,6 @@
 import {
   ARCHIVE_TABLES,
+  appBuildsSchema,
   CARDIO_INTENSITY_FIELDS,
   FIELD_SCOPES,
   MAX_REASON_LENGTH,
@@ -339,6 +340,11 @@ export function openApi(passkeysEnabled: boolean) {
       'Current rows and tombstones, paged by change count and approximately 1 MiB of data',
       object({
         historyId,
+        app: {
+          ...embeddedInputSchema(appBuildsSchema),
+          description:
+            'iOS app builds this server asks for (YYYYMMDDHHmm, 0 for none). Below minimum, the app may miss data it cannot read',
+        },
         cursor,
         hasMore: { type: 'boolean' },
         changes: {

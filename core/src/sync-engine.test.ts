@@ -102,9 +102,11 @@ function knownHistoryStorage() {
 function engineWith(
   transport: SyncTransport,
   storage: ReplicaStorage = createMemoryReplicaStorage(),
+  appVersion?: string,
 ) {
   let counter = 0
   const engine = createSyncEngine({
+    ...(appVersion !== undefined && { appVersion }),
     storage,
     transport,
     now: () => NOW_MS,
@@ -399,6 +401,49 @@ describe('sync engine', () => {
       expect(engine.pending()).toEqual([])
       expect(storage.historyId()).toBe('third')
     })
+  })
+
+  it('reloads everything once after an app update when an older build skipped something', async () => {
+    const storage = createMemoryReplicaStorage()
+    const newer = { ...workoutArgs, name: 'now readable' }
+    let skipped = true
+    const t = fakeTransport({
+      pull: (cursor) => ({
+        kind: 'ok',
+        historyId: 'history-a',
+        cursor: 1,
+        hasMore: false,
+        changes:
+          cursor === 0
+            ? [{ table: 'workouts', op: 'put', id: id(1), row: skipped ? workoutArgs : newer }]
+            : [],
+        ...(skipped && cursor === 0 && { skipped }),
+      }),
+    })
+    await engineWith(t.transport, storage, '1.0 (1)').engine.sync()
+    await engineWith(t.transport, storage, '1.0 (1)').engine.sync() // the same build gains nothing
+    skipped = false
+    const updated = engineWith(t.transport, storage, '1.0 (2)').engine
+    await updated.sync()
+    expect(updated.view().read('workouts', id(1))).toEqual(newer)
+    await updated.sync()
+    expect(t.pulls.map(([cursor]) => cursor)).toEqual([0, 1, 0, 1])
+  })
+
+  it('reports the build the server asks for even when the page cannot be read', async () => {
+    const app = { minimum: 2, recommended: 2 }
+    const { engine } = engineWith(
+      fakeTransport({ pull: () => ({ kind: 'unavailable', app }) }).transport,
+    )
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline', app })
+  })
+
+  it('reports the builds the server asks for', async () => {
+    const app = { minimum: 1, recommended: 2 }
+    const t = fakeTransport({
+      pull: () => ({ kind: 'ok', historyId: 'h', cursor: 0, hasMore: false, changes: [], app }),
+    })
+    expect(await engineWith(t.transport).engine.sync()).toMatchObject({ outcome: 'synced', app })
   })
 
   it('mutate then sync pushes once and pulls', async () => {

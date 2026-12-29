@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import { appBuildsSchema } from './app-builds.ts'
 import type { PullResult, PushResult, SyncTransport } from './sync-engine.ts'
 import { pullResponseSchema, pushResponseSchema } from './sync-wire.ts'
+import { tolerantPage } from './tolerant-page.ts'
 
 export type FetchLike = (
   url: string,
@@ -40,6 +42,16 @@ export const MUTATION_ERRORS: Readonly<Record<number, readonly string[]>> = {
   409: ['mutation_conflict', 'id_taken', 'in_use', 'duplicate_name', 'goal_exists'],
   413: ['payload_too_large'],
 }
+
+const appOnly = z.looseObject({ app: appBuildsSchema })
+
+/** A page this build cannot read still says which build could: that is when the notice matters. */
+const pullPageSchema = z.unknown().transform((body) => {
+  const { page, skipped } = tolerantPage(body)
+  const parsed = pullResponseSchema.safeParse(page)
+  if (parsed.success) return { ...parsed.data, readable: true as const, skipped }
+  return { readable: false as const, app: appOnly.safeParse(body).data?.app }
+})
 
 const trimSlash = (url: string) => url.replace(/\/+$/, '')
 
@@ -133,12 +145,22 @@ export function createHttpTransport(opts: {
         opts.fetch,
         `${base}/v1/sync/pull?${query}`,
         { method: 'GET', headers: { authorization: `Bearer ${token}` } },
-        pullResponseSchema,
+        pullPageSchema,
       )
       if (opts.token() !== token) return { kind: 'unauthorized' }
       if (res.kind === 'ok') {
-        const { historyId, cursor: next, hasMore, changes } = res.data // drop unknown envelope fields
-        return { kind: 'ok', historyId, cursor: next, hasMore, changes }
+        if (!res.data.readable)
+          return { kind: 'unavailable', ...(res.data.app && { app: res.data.app }) }
+        const { historyId, cursor: next, hasMore, changes, skipped, app } = res.data // drop unknown envelope fields
+        return {
+          kind: 'ok',
+          historyId,
+          cursor: next,
+          hasMore,
+          changes,
+          ...(skipped && { skipped }),
+          ...(app && { app }),
+        }
       }
       if (res.kind !== 'failed') return res
       // The cursor belongs to a different server history (reset or restore).

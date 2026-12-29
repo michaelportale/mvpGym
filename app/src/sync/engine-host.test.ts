@@ -40,6 +40,7 @@ function fakeServer() {
   const calls: { method: string; url: string; body: unknown; auth: string | undefined }[] = []
   let override: ((url: string) => Reply | undefined) | null = null
   let historyId = 'h1'
+  let app: { minimum: number; recommended: number } | undefined
   let gate: Promise<void> | null = null
   const fetch: FetchLike = async (url, init) => {
     const body = init.body === undefined ? undefined : JSON.parse(init.body)
@@ -87,7 +88,7 @@ function fakeServer() {
       const cursor = Number(new URL(url).searchParams.get('cursor'))
       return {
         status: 200,
-        body: { historyId, cursor: log.length, hasMore: false, changes: log.slice(cursor) },
+        body: { historyId, app, cursor: log.length, hasMore: false, changes: log.slice(cursor) },
       }
     }
     return { status: 404, body: { error: 'not_found' } }
@@ -98,6 +99,9 @@ function fakeServer() {
     pushes: () => calls.filter((c) => c.url.endsWith('/v1/sync/push')),
     fail(reply: ((url: string) => Reply | undefined) | null) {
       override = reply
+    },
+    askFor(builds: typeof app) {
+      app = builds
     },
     /** The next push waits until the returned release is called. */
     holdNextPush(): () => void {
@@ -158,6 +162,7 @@ function setup(
     baseUrl?: string
     /** The phone's keychain, kept across a relaunch; `signedIn` is then whatever it holds. */
     tokenStore?: ReturnType<typeof keychain>
+    appBuild?: number
   } = {},
 ) {
   const server = fakeServer()
@@ -182,6 +187,7 @@ function setup(
     setTimer: (fn, ms) => timers.push({ fn, ms }),
     ...(opts.storageFull ? { storageFull: opts.storageFull } : {}),
     ...(opts.lastSync ? { lastSync: opts.lastSync } : {}),
+    ...(opts.appBuild ? { appBuild: opts.appBuild } : {}),
   })
   /** Fire every debounce timer and let the sync it starts finish; offline retries stay queued. */
   async function flush() {
@@ -913,6 +919,18 @@ describe('engine host', () => {
     host.requestSync()
     await flush()
     expect(host.status().historyResetAt).toBeNull() // once, not on every sync
+  })
+
+  it('says when the server asks for a newer app, and keeps logging', async () => {
+    const { host, server, flush } = setup({ appBuild: 202611010000 })
+    expect(host.status().update).toBeNull()
+    server.askFor({ minimum: 202612010000, recommended: 202612010000 })
+    host.engine.mutate('startWorkout', workout(1))
+    await flush()
+    expect(host.status()).toMatchObject({ update: 'required', state: 'idle', pending: 0 })
+    server.askFor({ minimum: 0, recommended: 202612010000 })
+    await host.syncNow()
+    expect(host.status().update).toBe('recommended')
   })
 
   it('foreground sync skipped when last attempt under 60 s', async () => {

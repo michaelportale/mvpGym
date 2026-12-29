@@ -52,6 +52,12 @@ export interface ReplicaStorage extends RowBackend {
   /** The account this replica's base and queue belong to, or null before the first login. */
   userId(): string | null
   setUserId(id: string): void
+  /**
+   * The app version that dropped something it could not read from a pull page, or null when the
+   * base holds everything. A later version then reloads the base once to get it.
+   */
+  skippedBy(): string | null
+  setSkippedBy(appVersion: string | null): void
 }
 
 export interface RowReader {
@@ -177,6 +183,7 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
   let historyId: string | null = null
   let cursor = 0
   let userId: string | null = null
+  let skippedBy: string | null = null
 
   return {
     get: (table, id) => base.get(table, id),
@@ -220,12 +227,16 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
     setUserId: (id) => {
       userId = id
     },
+    skippedBy: () => skippedBy,
+    setSkippedBy: (version) => {
+      skippedBy = version
+    },
     resetBase() {
       base = createMemoryStore()
       cursor = 0
     },
     transaction(fn) {
-      const saved = { base: base.clone(), queue: [...queue], cursor, historyId, userId } // entries are never mutated
+      const saved = { base: base.clone(), queue: [...queue], cursor, historyId, userId, skippedBy } // entries are never mutated
       try {
         return fn()
       } catch (error) {
@@ -234,6 +245,7 @@ export function createMemoryReplicaStorage(): ReplicaStorage {
         historyId = saved.historyId
         cursor = saved.cursor
         userId = saved.userId
+        skippedBy = saved.skippedBy
         throw error
       }
     },

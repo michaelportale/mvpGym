@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import http, { type IncomingMessage } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
-import { CATALOGUE, trainingMutations, type Unit } from '@mvpgym/core'
+import { APP_BUILDS, CATALOGUE, trainingMutations, type Unit } from '@mvpgym/core'
 import { z } from 'zod'
 import { createAccountTime } from './account-time.ts'
 import { createAgentReview } from './agent-review.ts'
@@ -178,7 +178,7 @@ export function createApp({
         const cursor = pageNumber(searchParams, 'cursor', 0)
         const limit = pageNumber(searchParams, 'limit', defaultPage)
         const page = timed(actor.userId, () =>
-          jsonBytes({ historyId, ...pullChanges(db, actor, cursor, limit) }),
+          jsonBytes({ historyId, app: APP_BUILDS, ...pullChanges(db, actor, cursor, limit) }),
         )
         return sendJsonBytes(res, page)
       }
