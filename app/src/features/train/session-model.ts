@@ -556,18 +556,37 @@ function itemsForBlocks(
   const itemsOf = (id: string) => routine?.items.filter((item) => item.exerciseId === id) ?? []
   const blockOf = (rows: readonly SetRowData[]) =>
     rows.map((row) => recorded.get(row.id)).find((block) => block !== undefined)
-  let previous: { key: string; item: RoutineItem | null; block: string | undefined } | null = null
-  return groups.map((rows) => {
-    const exerciseId = rows[0]?.exerciseId ?? ''
-    const from = rows
+  /** The exercise a block's rows replaced this workout, if any. */
+  const replacedIn = (rows: readonly SetRowData[]) =>
+    rows
       .map((row) => sourceOf(row.id))
-      .find((source): source is string => source !== null && source !== exerciseId)
+      .find((source): source is string => source !== null && source !== rows[0]?.exerciseId)
+  const left = (id: string) => itemsOf(id).length - (seen.get(id) ?? 0)
+  const position = (item: RoutineItem) => routine?.items.indexOf(item) ?? 0
+  /** How many blocks from `start` on are, or were before a swap, `id`; two halves count once. */
+  const claims = (id: string, start: number) =>
+    new Set(
+      groups.flatMap((rows, i) =>
+        i >= start && (replacedIn(rows) ?? rows[0]?.exerciseId) === id ? [blockOf(rows) ?? i] : [],
+      ),
+    ).size
+  let previous: { key: string; item: RoutineItem | null; block: string | undefined } | null = null
+  return groups.map((rows, at) => {
+    const exerciseId = rows[0]?.exerciseId ?? ''
+    const from = replacedIn(rows)
     const block = blockOf(rows)
     const apart = block !== undefined && previous?.block !== undefined && block !== previous.block
     if (from !== undefined && previous?.key === from && !apart) return previous.item
-    // A source with no item left (the plan was updated to the new exercise) maps as before.
-    const key =
-      from !== undefined && itemsOf(from).length > (seen.get(from) ?? 0) ? from : exerciseId
+    const next = (id: string) => itemsOf(id)[seen.get(id) ?? 0]
+    const old = from === undefined ? undefined : next(from)
+    const own = next(exerciseId)
+    let key = exerciseId
+    if (from !== undefined && old !== undefined) {
+      // A plan updated to the new exercise has fewer items of the old one than blocks that claim
+      // them. This block then takes whichever of the two comes first in the routine.
+      const contested = own !== undefined && claims(from, at + 1) > left(from) - 1
+      key = contested && position(own) < position(old) ? exerciseId : from
+    }
     const n = seen.get(key) ?? 0
     seen.set(key, n + 1)
     const item = itemsOf(key)[n] ?? null
@@ -938,11 +957,16 @@ export function backgroundSession(
   workoutId: string,
   editor: EditorValues | null,
   nowMs: number,
+  view?: RowReader,
 ): void {
   store.transaction(() => {
     if (editor !== null) {
       const { setId, ...values } = editor
-      keepDraft(store, { id: setId, workoutId }, values, nowMs)
+      // Another device may have logged the set since: an untouched RIR is then the logged one.
+      const row = view?.read('sets', setId)
+      const logged = row?.completedAt != null && typeof row.rir === 'number' ? row.rir : null
+      const rir = values.rir === undefined ? logged : values.rir
+      keepDraft(store, { id: setId, workoutId }, { ...values, rir }, nowMs)
     }
     store.setUi({ ...store.ui(workoutId), lastSeenMs: nowMs, keypadSetId: editor?.setId ?? null })
   })

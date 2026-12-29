@@ -169,6 +169,19 @@ describe('a correction to a logged set', () => {
     expect(back.keypadSetId).toBeNull()
   })
 
+  it('does not wipe the RIR another device logged while the editor was open', () => {
+    const s = session()
+    const second = s.shown().sets[1]
+    if (second === undefined) throw new Error('no set')
+    const open = editorValuesOf(second, typed)
+    const logged = { load: kg(105), reps: 6, rir: 2, completedAt: at('18:35:00') }
+    s.engine.mutate('updateSet', { id: second.id, patch: logged })
+    backgroundSession(s.store, s.workoutId, open, T, s.engine.view())
+    expect(s.shown().sets[1]?.correction).toBeNull()
+    backgroundSession(s.store, s.workoutId, open && { ...open, reps: 7 }, T, s.engine.view())
+    expect(s.shown().sets[1]?.correction).toMatchObject({ reps: 7, rir: 2 })
+  })
+
   it('comes back when a finish is undone', () => {
     const s = session()
     backgroundSession(s.store, s.workoutId, { setId: s.first, ...typed }, T)

@@ -80,6 +80,32 @@ describe('explained replacements in a workout (§10)', () => {
     })
   })
 
+  it('keeps each block on its own item when the plan is updated too, and rests by it', () => {
+    for (const between of [[], [{ exerciseId: CURL }]])
+      for (const swapped of [0, 1 + between.length]) {
+        const s = onDb()
+        const { routineId, itemIds } = routine(s.engine, [
+          { exerciseId: BENCH, restSeconds: 180 },
+          ...between,
+          { exerciseId: BENCH, restSeconds: 60 },
+        ])
+        const start = { now: () => now, newId, store: s.store }
+        const workoutId = startFromRoutine(s.engine, routineId, start)
+        const groups = () => view(s.engine, workoutId, s.store).groups
+        const setId = groups()[swapped]?.sets[0]?.id ?? ''
+        const opts = { now, store: s.store }
+        expect(swapInWorkout(s.engine, workoutId, setId, DB_BENCH, opts).status).toBe('saved')
+        const preview = previewPlanSwap(s.engine.view(), itemIds[swapped] ?? '', DB_BENCH, null)
+        if (preview === null) throw new Error('no preview')
+        expect(acceptPlanSwap(s.engine, preview).status).toBe('saved')
+        expect(groups().map((group) => group.item?.id)).toEqual(itemIds)
+        const typed = { load: { value: 30, unit: 'kg' as const }, reps: 8 }
+        const logged = completeSet(s.engine, setId, typed, { ...opts, confirmed: true })
+        const seconds = swapped === 0 ? 180 : 60
+        expect(logged).toMatchObject({ rest: { deadlineMs: Date.parse(now) + seconds * 1000 } })
+      }
+  })
+
   it('this-workout swap changes only uncompleted sets and keeps logged ones', () => {
     const s = benchSession()
     const first = view(s.engine, s.workoutId).groups[0]?.sets[0]?.id ?? ''

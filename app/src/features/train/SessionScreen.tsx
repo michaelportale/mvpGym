@@ -219,7 +219,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     const sub = AppState.addEventListener('change', (state) => {
       try {
         if (state === 'background') {
-          backgroundSession(store, workoutId, editorValues.current, Date.now())
+          backgroundSession(store, workoutId, editorValues.current, Date.now(), host.engine.view())
         } else if (state === 'active') {
           if (
             returnToSession(store, workoutId, Date.now(), host.engine.view()).keypadSetId === null
@@ -481,10 +481,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           // In Focus the next set's Done takes this one's place, so a double tap would log both.
           if (focus && !guard.accept(Date.now())) return
           // In Focus the view moves on by itself once the set shows as done (FocusAdvance).
-          if (!(await complete(set, group, entry))) return
-          // Logged: these are no longer typed values to keep. Focus may already show another set.
-          if (editorValues.current?.setId === set.id) editorValues.current = null
-          if (!focus) closeEditor()
+          // What was typed stays known: Undo keeps it, and a draft equal to the log is no edit.
+          if ((await complete(set, group, entry)) && !focus) closeEditor()
         }}
         onKeepDraft={(entry) => {
           try {
