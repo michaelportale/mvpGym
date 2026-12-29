@@ -3,12 +3,7 @@ import { goalWeightRefusal, lossRefusalFromRows } from './goal-targets.ts'
 import { LOSS_REFUSAL_TEXT, LOW_GOAL_WEIGHT_TEXT, MIN_KCAL } from './loss-limits.ts'
 import { defineMutation } from './mutation.ts'
 import { applyPlanEdit } from './plan-edit.ts'
-import {
-  PROPOSAL_GRACE_DAYS,
-  previewChanges,
-  proposalBlocked,
-  proposalFingerprint,
-} from './proposal-state.ts'
+import { PROPOSAL_GRACE_DAYS, proposalBlocked, proposalFingerprint } from './proposal-state.ts'
 import {
   bodyFatPercent,
   cardioSessionFields,
@@ -163,6 +158,11 @@ export function liftsLossLimit(name: string, args: unknown): boolean {
 export interface TrainingTx {
   /** The transaction's clock, an ISO timestamp chosen by the store. */
   readonly now: string
+  /**
+   * Set while a proposal is tried out for whoever proposes it, who may not read the owner's weight,
+   * height or age. Limits that depend on those are then not asked, since a refusal takes less time.
+   */
+  readonly skipsPersonLimits?: boolean
   read(table: TrainingTable, id: string): TrainingRow
   /** Live rows. */
   list(table: TrainingTable): TrainingRow[]
@@ -224,7 +224,7 @@ function assertSafeGoal(tx: TrainingTx, next: TrainingRow, before?: TrainingRow)
     before !== undefined &&
     Number(before.ratePctPerWeek ?? 0) <= rate &&
     (next.kind !== 'lose' || before.kind === 'lose')
-  if (rate >= 0 || already) return
+  if (rate >= 0 || already || tx.skipsPersonLimits) return
   const refusal = lossRefusalFromRows(tx, latestDay(tx))
   if (refusal !== null && refusal !== 'missing_details')
     throw new InvalidMutationError(LOSS_REFUSAL_TEXT[refusal])
@@ -232,6 +232,7 @@ function assertSafeGoal(tx: TrainingTx, next: TrainingRow, before?: TrainingRow)
 
 /** Refuses a newly set goal weight that asks for a loss this person gets no target for. */
 function assertSafeGoalWeight(tx: TrainingTx, next: TrainingRow, before: TrainingRow): void {
+  if (tx.skipsPersonLimits) return
   if (JSON.stringify(next.goalWeight ?? null) === JSON.stringify(before.goalWeight ?? null)) return
   const refusal = goalWeightRefusal(tx, latestDay(tx), next)
   if (refusal !== null)
@@ -571,7 +572,7 @@ const proposalMutations = [
           createdAt: tx.now,
           status: 'pending',
           version,
-          fingerprint: proposalFingerprint(previewChanges(rowsOf(tx), input.changes, tx.now)),
+          fingerprint: proposalFingerprint(rowsOf(tx), input.changes, tx.now),
         }),
       )
       return { id: input.id }
@@ -589,7 +590,7 @@ const proposalMutations = [
     apply(tx: TrainingTx, { id, decision }) {
       const proposal = proposalRow.parse(tx.read('proposals', id))
       if (proposal.status !== 'pending')
-        throw new InvalidMutationError('This proposal was already decided')
+        throw new InvalidMutationError('This proposal was already decided.')
       if (decision === 'approve') {
         const blocked = proposalBlocked(rowsOf(tx), proposal, tx.now, {
           graceDays: PROPOSAL_GRACE_DAYS,

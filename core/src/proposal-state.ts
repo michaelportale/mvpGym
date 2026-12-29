@@ -40,8 +40,8 @@ export interface RowEffect {
 }
 
 export interface ChangePreview {
-  /** The rows each change writes, in order; shorter than the changes when one is refused. */
-  steps: RowEffect[][]
+  /** The rows each change writes, in the changes' order; null for a refused one. */
+  steps: (RowEffect[] | null)[]
   /** Why the first refused change cannot be applied, or null when all can. */
   error: Error | null
 }
@@ -107,18 +107,27 @@ function overlay(rows: LiveRows) {
     step = new Map()
     return effects
   }
-  return { backend, taken }
+  const undone = () => {
+    for (const { table, id, before } of taken()) put(table, id, before)
+    step = new Map()
+  }
+  return { backend, taken, undone }
 }
 
-/** Runs the changes on a copy of the rows and says what each would write. Nothing is applied. */
+/**
+ * Runs the changes on a copy of the rows and says what each would write. Nothing is applied. A
+ * refused change writes nothing and the others are still tried.
+ */
 export function previewChanges(
   rows: LiveRows,
   changes: readonly Change[],
   now: string,
+  { skipsPersonLimits = false } = {},
 ): ChangePreview {
-  const { backend, taken } = overlay(rows)
-  const tx = createTrainingTx(backend, now)
-  const steps: RowEffect[][] = []
+  const { backend, taken, undone } = overlay(rows)
+  const tx = { ...createTrainingTx(backend, now), skipsPersonLimits }
+  const steps: ChangePreview['steps'] = []
+  let refused: Error | null = null
   for (const change of changes) {
     try {
       const checked = checkedChange(change)
@@ -126,11 +135,14 @@ export function previewChanges(
     } catch (error) {
       // Anything else (a push that reads too much, a bug) is not this change's fault.
       if (rejectionOf(error) === null) throw error
-      return { steps, error: error as Error }
+      refused ??= error as Error
+      undone()
+      steps.push(null)
+      continue
     }
     steps.push(taken())
   }
-  return { steps, error: null }
+  return { steps, error: refused }
 }
 
 /** Fields that are edited entry by entry, with how deep their entries lie. */
@@ -200,23 +212,26 @@ export function fieldChanges({ table, before, after }: RowEffect): FieldChange[]
 
 /** What a change to these rows is about: "8 sets" means little once the exercise is another. */
 const IDENTITY = ['exerciseId', 'routineId', 'workoutId'] as const
-/**
- * Left out of the fingerprint: heart-rate data, since a token may read a proposal but never that;
- * where a row stands among others; and an exercise's long text.
- */
-const UNCOMPARED: readonly string[] = ['id', 'position', 'instructions', 'images']
+/** Not worth refusing for in a row that is deleted: its place in a list, and an exercise's text. */
+const MINOR: readonly string[] = ['position', 'instructions', 'images']
 
 /**
- * A fingerprint of the values a proposal would replace, or null when it cannot be applied. A value
- * that is not there yet is left out: when the owner sets it later, it is there and differs.
+ * A fingerprint of the values a proposal would replace. A value that is not there yet is left out:
+ * when the owner sets it later, it is there and differs. So is heart-rate data, since a token may
+ * read a proposal but never that. It is made alike whether or not a change is refused, and without
+ * asking the limits that depend on the person: neither its length nor the time it takes says so.
  */
-export function proposalFingerprint(preview: ChangePreview): string | null {
-  if (preview.error !== null) return null
-  const uncompared = [...UNCOMPARED, ...CARDIO_INTENSITY_FIELDS]
-  const replaced = preview.steps.flatMap((effects, step) =>
-    effects.flatMap((effect) => {
+export function proposalFingerprint(
+  rows: LiveRows,
+  changes: readonly Change[],
+  now: string,
+): string {
+  const { steps } = previewChanges(rows, changes, now, { skipsPersonLimits: true })
+  const replaced = steps.flatMap((effects, step) =>
+    (effects ?? []).flatMap((effect) => {
       const { table, before, after } = effect
       if (before === null) return []
+      const uncompared = ['id', ...CARDIO_INTENSITY_FIELDS, ...(after === null ? MINOR : [])]
       const kept = after === null ? [] : IDENTITY.map((key) => [key, before[key] ?? null])
       const values = fieldChanges(effect)
         .filter(({ path, before: old }) => old !== null && !uncompared.includes(path[0] ?? ''))
@@ -246,9 +261,9 @@ export function proposalBlocked(
 ): ProposalBlock | null {
   const age = Date.parse(now) - Date.parse(proposal.createdAt)
   if (age > (PROPOSAL_DAYS + graceDays) * 86_400_000) return { reason: 'expired', message: EXPIRED }
-  // One from before fingerprints, or that could not be applied then, has nothing to compare with.
+  // One from before fingerprints has nothing to compare with.
   const { fingerprint } = proposal
-  if (fingerprint !== null && fingerprint !== proposalFingerprint(preview))
+  if (fingerprint !== null && fingerprint !== proposalFingerprint(rows, proposal.changes, now))
     return { reason: 'changed', message: CHANGED }
   if (preview.error === null) return null
   const message = preview.error instanceof InvalidMutationError ? preview.error.message : REFUSED

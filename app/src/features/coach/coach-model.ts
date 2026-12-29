@@ -24,7 +24,7 @@ import {
 import type { z } from 'zod'
 import { describeMutation } from '../../sync/failure-text.ts'
 import { words } from '../plan/custom-exercise-model.ts'
-import { dateLabel, MODE_NAMES, weekdayLabel, weekdaysOf } from '../plan/schedule-model.ts'
+import { dateLabel, MODE_NAMES, planOf, weekdayLabel, weekdaysOf } from '../plan/schedule-model.ts'
 import { DAY_MARK_NAMES } from '../today/adjust-model.ts'
 
 type Described = Parameters<typeof describeMutation>[0]
@@ -164,6 +164,11 @@ function planDetails(
   const details = replaced.map(([what]) => `Replaces all ${what}`)
   const rotation = (of: { routineIds: string[] }) =>
     of.routineIds.map(nameOf).join(', ') || 'no workouts'
+  const aimWords = (aim: { days?: number; sets?: number } | null) =>
+    [
+      ...(aim?.days === undefined ? [] : [count(aim.days, 'day')]),
+      ...(aim?.sets === undefined ? [] : [count(aim.sets, 'set')]),
+    ].join(', ') || 'default'
   const routineName = (id: unknown) => (id === 'rest' ? 'Rest' : nameOf(String(id)))
   if (mode !== undefined)
     details.push(
@@ -188,16 +193,14 @@ function planDetails(
   }
   for (const [date, mark] of byDate(dayMarks))
     details.push(
-      `${dateLabel(date)}: ${mark === null ? 'mark cleared' : `marked ${DAY_MARK_NAMES[mark]}`}`,
+      `${dateLabel(date)}: ${mark === null ? 'mark cleared' : `marked ${DAY_MARK_NAMES[mark]}`}${was(['dayMarks', date], (old) => DAY_MARK_NAMES[old as NonNullable<typeof mark>])}`,
     )
   for (const muscle of MUSCLES) {
     const aim = aims?.[muscle]
     if (aim === undefined) continue
-    const parts = [
-      ...(aim?.days === undefined ? [] : [count(aim.days, 'day')]),
-      ...(aim?.sets === undefined ? [] : [count(aim.sets, 'set')]),
-    ]
-    details.push(`${words(muscle)} aim: ${parts.join(', ') || 'default'}`)
+    details.push(
+      `${words(muscle)} aim: ${aimWords(aim)}${was(['aims', muscle], (old) => aimWords(old as typeof aim))}`,
+    )
   }
   if (adjustment !== undefined)
     details.push(`Adjust ahead: ${adjustment === null ? 'nothing to undo' : 'can be undone'}`)
@@ -207,32 +210,69 @@ function planDetails(
   return details
 }
 
-/** What a row is called when it is not known by a name of its own. */
+/** What a row is called: as the phone shows it now, before the proposal renames it. */
 function rowName(
   { table, before, after }: RowEffect,
   view: RowReader,
   nameFor: (id: string) => string | null,
+  now: string,
 ): string | null {
-  const row = before ?? after
+  const id = (before ?? after)?.id
+  const row = (id === undefined ? undefined : view.read(table, id)) ?? before ?? after
   if (row === null) return null
   const named = (id: unknown) => (typeof id === 'string' ? nameFor(id) : null)
-  const on = (time: unknown) => (typeof time === 'string' ? dateLabel(time.slice(0, 10)) : '')
+  const date = (day: string) =>
+    `${dateLabel(day)}${day.slice(0, 4) === now.slice(0, 4) ? '' : ` ${day.slice(0, 4)}`}`
+  const on = (time: unknown) => (typeof time === 'string' ? date(time.slice(0, 10)) : '')
   if (typeof row.name === 'string') return row.name
-  if (typeof row.day === 'string') return dateLabel(row.day)
+  if (typeof row.day === 'string') return date(row.day)
   switch (table) {
-    case 'routine_items':
-      return `${named(row.exerciseId) ?? 'an exercise'} in ${named(row.routineId) ?? 'a workout'}`
+    case 'routine_items': {
+      const twice = view
+        .list('routine_items')
+        .some(
+          (other) =>
+            other.id !== row.id &&
+            other.routineId === row.routineId &&
+            other.exerciseId === row.exerciseId,
+        )
+      const place = twice ? ` (place ${Number(row.position) + 1})` : ''
+      return `${named(row.exerciseId) ?? 'an exercise'}${place} in ${named(row.routineId) ?? 'a workout'}`
+    }
     case 'sets':
-      return `${named(row.exerciseId) ?? 'an exercise'}, ${on(view.read('workouts', String(row.workoutId))?.startedAt)}`
+      return [
+        named(row.exerciseId) ?? 'an exercise',
+        `set ${Number(row.position) + 1}`,
+        ...(row.load == null ? [] : [plain(row.load, nameFor)]),
+        ...(typeof row.reps === 'number' ? [`${row.reps} reps`] : []),
+        on(view.read('workouts', String(row.workoutId))?.startedAt),
+      ].join(', ')
     case 'workouts':
       return on(row.startedAt)
     case 'cardio_sessions':
       return `${row.sport}, ${on(row.startedAt)}`
     case 'goals':
-      return `${row.kind}${row.eventDate == null ? '' : `, ${dateLabel(String(row.eventDate))}`}`
+      return `${row.kind}${row.eventDate == null ? '' : `, ${date(String(row.eventDate))}`}`
     default:
       return null
   }
+}
+
+/** Where the schedule uses a workout: deleting it leaves those days without one. */
+function scheduled(view: RowReader, routineId: string): string[] {
+  const plan = planOf(view)
+  if (plan === null) return []
+  const uses = [
+    ...weekdaysOf(view)
+      .filter((day) => plan.week[day] === routineId)
+      .map(weekdayLabel),
+    ...Object.keys(plan.overrides)
+      .filter((date) => plan.overrides[date] === routineId)
+      .sort()
+      .map(dateLabel),
+    ...(plan.loop.routineIds.includes(routineId) ? ['in the rotation'] : []),
+  ]
+  return uses.length === 0 ? [] : [`scheduled ${uses.join(', ')}`]
 }
 
 /** What goes with a deleted row, by table. */
@@ -251,6 +291,7 @@ function changeLine(
   view: RowReader,
   nameOf: (routineId: string) => string,
   nameFor: (id: string) => string | null,
+  now: string,
 ): string {
   const { args } = change
   const show = (key: string, value: unknown) => `${key}: ${plain(value, nameFor)}`
@@ -270,7 +311,8 @@ function changeLine(
     null
   // A name this build does not know is worded as "A change".
   const what = describeMutation({ name: change.name, args } as Described, view)
-  const target = main === null ? (id === null ? null : nameFor(id)) : rowName(main, view, nameFor)
+  const target =
+    main === null ? (id === null ? null : nameFor(id)) : rowName(main, view, nameFor, now)
   const plan = PLAN_CHANGES.includes(change.name)
   const head = target === null || plan || what.includes(target) ? what : `${what}: ${target}`
   const line = (details: string[]) => [head, ...details].join(' · ')
@@ -319,10 +361,13 @@ function changeLine(
     if (effect.after === null && part !== undefined) parts.set(part, (parts.get(part) ?? 0) + 1)
     else
       details.push(
-        `also changes ${rowName(effect, view, nameFor) ?? 'another entry'}: ${told(effect).map(said).join(', ')}`,
+        `also changes ${rowName(effect, view, nameFor, now) ?? 'another entry'}: ${told(effect).map(said).join(', ')}`,
       )
   }
   for (const [part, n] of parts) details.push(`with its ${count(n, part)}`)
+  if (main.table === 'routines' && main.after === null) details.push(...scheduled(view, main.id))
+  if (details.length === 0 && main.before !== null && main.after !== null)
+    details.push('changes nothing')
   return line(details)
 }
 
@@ -347,7 +392,7 @@ function card(proposal: Proposal, view: RowReader, now: string): ProposalCard {
   const deletes = (change: Change) => DELETES.test(change.name)
   const lines = proposal.changes.map((change, i) => ({
     first: deletes(change),
-    text: changeLine(change, preview?.steps[i] ?? null, view, nameOf, nameFor),
+    text: changeLine(change, preview?.steps[i] ?? null, view, nameOf, nameFor, now),
   }))
   const blocked = preview === null ? null : proposalBlocked(view, proposal, now, { preview })
   return {

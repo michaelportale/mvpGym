@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react'
-import { useAnnouncer, useHaptics, useHost, useNow, useView } from '../../app-context.tsx'
+import {
+  useAnnouncer,
+  useHaptics,
+  useHost,
+  useNow,
+  useView,
+  useViewVersion,
+} from '../../app-context.tsx'
 import { appApi } from '../../platform.ts'
 import { Button, Card, confirm, Empty, Screen, Text } from '../../ui/index.ts'
 import { undoApproval } from '../agents/review-model.ts'
@@ -14,14 +21,16 @@ const DECIDED = { approved: 'Approved', declined: 'Declined' } as const
 export function ProposalsScreen() {
   const host = useHost()
   const view = useView()
+  const version = useViewVersion()
   const announcer = useAnnouncer()
   const haptics = useHaptics()
   const [messages, setMessages] = useState<Record<string, string>>({})
   const now = useNow(60_000)
   // Each waiting proposal is tried out on the data, so only when the data or the minute changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view can be the same object after a mutate (useViewVersion)
   const { pending, decided } = useMemo(
     () => proposalCards(view, new Date(now).toISOString()),
-    [view, now],
+    [view, version, now],
   )
 
   async function answer(proposal: ProposalCard, decision: 'approve' | 'decline') {

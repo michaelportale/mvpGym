@@ -1,6 +1,6 @@
 import type { RowReader } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
-import { scheduleNext7 } from './reads.ts'
+import { listProposals, scheduleNext7 } from './reads.ts'
 
 const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
 const [PUSH, PULL, LEGS] = [id(1), id(2), id(3)]
@@ -45,5 +45,37 @@ describe('scheduleNext7', () => {
     const read = scheduleNext7(view, clock)
     expect(read.next).toMatchObject({ routineName: 'Legs', on: '2026-12-11' })
     expect(read.days.filter((d) => d.routineId !== null).map((d) => d.day)).toEqual(['2026-12-11'])
+  })
+})
+
+it('list_proposals says why a waiting proposal can no longer be approved', () => {
+  const proposal = (n: number, createdAt: string, patch: object, fingerprint: string | null) => ({
+    id: id(n),
+    createdAt,
+    status: 'pending',
+    title: 't',
+    why: 'w',
+    citation: 'c',
+    changes: [{ name: 'updateRoutine', args: { id: PUSH, patch } }],
+    fingerprint,
+  })
+  const recent = '2026-12-08T10:00:00Z'
+  const rows = [
+    proposal(31, recent, { name: 'Push A' }, null),
+    proposal(32, recent, { name: 'Push A' }, 'f'.repeat(64)),
+    proposal(33, '2026-11-20T10:00:00Z', { name: 'Push A' }, null),
+  ]
+  const listed = listProposals(
+    {
+      ...view,
+      list: (table: string) => (table === 'proposals' ? rows : view.list(table as 'routines')),
+    } as never,
+    'pending',
+    clock.now,
+  ).proposals
+  expect(Object.fromEntries(listed.map((p) => [p.id, p.blocked]))).toEqual({
+    [id(31)]: null,
+    [id(32)]: 'changed',
+    [id(33)]: 'expired',
   })
 })

@@ -1089,6 +1089,14 @@ describe('F10 agent review and revert', () => {
     const child = { kind: 'drop', parentId: added }
     await make('logSet', { ...setArgs(late, workout), position: 3, ...child })
     expect(await undo(logged)).toBe(409)
+    // Nor under a set that is another exercise again.
+    const [moved, below] = [newId(), newId()]
+    await make('logSet', { ...setArgs(moved, workout), position: 4 })
+    const curl = { exerciseId: 'Barbell_Curl' }
+    const swapped = await approve(['updateSet', { id: moved, patch: curl }])
+    const curlDrop = { kind: 'drop', parentId: moved, ...curl }
+    await make('logSet', { ...setArgs(below, workout), position: 5, ...curlDrop })
+    expect(await undo(swapped)).toBe(409)
     await call('DELETE', `/v1/tokens/${agent.id}`, alice)
     for (const id of [first, second]) await make('deleteGoal', { id })
     await make('deleteWorkout', { id: workout })

@@ -360,6 +360,21 @@ describe('what makes a waiting proposal out of date', () => {
     'setNutritionTarget',
     { id: id(91), dayType, field: 'proteinG', value },
   ]
+  const own: Step = [
+    'createExercise',
+    {
+      id: id(70),
+      name: 'E',
+      equipment: 'barbell',
+      primary: [],
+      secondary: [],
+      mechanic: null,
+      loadKind: 'external',
+      perSide: false,
+      instructions: [],
+      images: [],
+    },
+  ]
   const shout = id(1).toUpperCase()
   const of = (name: string, args: unknown): Step => [name, args]
   const patch = (name: string, n: number, fields: object) => of(name, { id: id(n), patch: fields })
@@ -525,6 +540,20 @@ describe('what makes a waiting proposal out of date', () => {
       [race(51, 'marathon', false)],
       'approved',
     ],
+    [
+      'routine reordered',
+      [legs, squat, ['addRoutineItem', item(4, 1, 'Barbell_Curl')]],
+      patch('updateRoutineItem', 3, { position: 1 }),
+      [patch('updateRoutineItem', 3, { position: 5 })],
+      'refused',
+    ],
+    [
+      'instructions rewritten',
+      [own],
+      patch('updateExercise', 70, { instructions: ['a'] }),
+      [patch('updateExercise', 70, { instructions: ['mine'] })],
+      'refused',
+    ],
   ]
 
   it.each(cases)('%s', (_, setup, [name, args], since, outcome) => {
@@ -536,6 +565,53 @@ describe('what makes a waiting proposal out of date', () => {
     const approve = () => w.run('decideProposal', { id: id(10), decision: 'approve' })
     if (outcome === 'refused') expect(approve).toThrow(/changed after this was written/)
     else expect(approve).not.toThrow()
+  })
+
+  it('still compares the other changes when one is refused as it is proposed', () => {
+    const w = world()
+    w.run(...legs)
+    w.run('createGoal', { id: id(60), kind: 'maintain', ratePctPerWeek: 0 })
+    const gain = { name: 'createGoal', args: { id: id(61), kind: 'gain', ratePctPerWeek: 0.25 } }
+    w.run('proposeChange', proposal(10, [gain, rename]))
+    w.run('updateRoutine', { id: id(1), patch: { name: 'Mine' } })
+    w.run('deleteGoal', { id: id(60) })
+    expect(() => w.run('decideProposal', { id: id(10), decision: 'approve' })).toThrow(
+      /changed after this was written/,
+    )
+  })
+
+  // Whoever proposes may not read the owner's height, weight or age: how long proposing takes, and
+  // how much it stores, must not say whether the owner's limits would refuse the change.
+  it('proposes without asking whether the change is safe for this person', () => {
+    const w = world()
+    const profile = { sex: null, birthYear: 1985, heightCm: 180, maxHr: null }
+    const rest = { injuryLast12Months: null, restartingRunning: null }
+    w.store.insert('settings' as never, { id: id(91), displayName: 'T', unit: 'kg' })
+    w.run(...settings({ profile: { ...profile, ...rest } }))
+    w.run(...weighIn(5, 80))
+    w.run(...legs)
+    const read: string[] = []
+    const list = w.store.list.bind(w.store)
+    w.store.list = (table) => {
+      read.push(table)
+      return list(table)
+    }
+    const tried = [30, 75].map((value, n) => {
+      read.length = 0
+      const goal = {
+        name: 'updateSettings',
+        args: settings({ goalWeight: { value, unit: 'kg' } })[1],
+      }
+      w.run('proposeChange', proposal(10 + n, [goal, rename]))
+      return { read: [...read], length: w.proposals().at(-1)?.fingerprint?.length }
+    })
+    expect(tried[0]).toEqual(tried[1])
+    expect(tried[0]?.read).not.toContain('weigh_ins')
+    const unsafe = w.proposals().find((p) => p.id === id(10))
+    if (unsafe === undefined) throw new Error('no proposal')
+    expect(proposalBlocked(rowReader(w.store), unsafe, NOW)?.reason).toBe('refused')
+    expect(() => w.run('decideProposal', { id: id(10), decision: 'approve' })).toThrow(/weight/)
+    w.run('decideProposal', { id: id(11), decision: 'approve' })
   })
 
   it('says why a change would be refused before it is approved', () => {
@@ -550,7 +626,6 @@ describe('what makes a waiting proposal out of date', () => {
     w.run('proposeChange', proposal(11, [rename]))
     const never = w.proposals().find((p) => p.id === id(11))
     if (never === undefined) throw new Error('no proposal')
-    expect(never.fingerprint).toBeNull()
     expect(proposalBlocked(rowReader(w.store), never, NOW)?.reason).toBe('refused')
   })
 })

@@ -239,16 +239,21 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
           if (state && state.deletedAt === null) store.remove(table, String(effect.row_id))
         }
         // The links are checked once every row is back: one row may need another of the same undo.
+        const drops = effects.some((effect) => effect.table_name === 'sets')
+          ? backend.list('sets').filter((row) => typeof row.parentId === 'string')
+          : []
         for (const effect of effects) {
           const table = String(effect.table_name) as TrainingTable
           const rowId = String(effect.row_id)
           const state = backend.get(table, rowId)
-          if (state && state.deletedAt === null) assertLinksLive(backend, table, state.row)
-          else if (table === 'sets') {
-            // A drop or burst logged since on a set that goes away would be left without it.
-            const child = backend.list('sets').find((row) => row.parentId === rowId)
-            if (child) throw conflict('sets', child.id)
-          }
+          const live = state && state.deletedAt === null ? state.row : null
+          if (live) assertLinksLive(backend, table, live)
+          if (table !== 'sets') continue
+          // A drop or burst logged since would be left without its set, or under another exercise.
+          const child = drops.find(
+            (row) => row.parentId === rowId && row.exerciseId !== live?.exerciseId,
+          )
+          if (child) throw conflict('sets', child.id)
         }
       } catch (error) {
         if (error instanceof HttpError) throw error

@@ -266,6 +266,54 @@ describe('taper length by the day the race falls on', () => {
   })
 })
 
+describe('a conservative plan from very short runs', () => {
+  // 5% of a run under 2 km is under 0.1 km, the step runs are rounded to.
+  const starts = Array.from({ length: 21 }, (_, i) => (10 + i) / 10)
+
+  it('builds up to the race distance, never past the 110% rule', () => {
+    for (const longestKm of starts) {
+      const start = { longestKm, weeklyKm: longestKm * 2, runsPerWeek: 2, conservative: true }
+      const plan = planRuns(event('5k', 60, start))
+      if (plan.status !== 'planned') throw new Error(plan.status)
+      expect(plan.lead?.longRuns).toBeGreaterThan(10)
+      const longs = plan.weeks.filter((week) => week.phase !== 'taper').map((week) => week.longKm)
+      expect(Math.max(...longs)).toBeGreaterThanOrEqual(5)
+      expect(longRunRuleBreak(plan.weeks, longestKm)).toBeNull()
+    }
+  })
+
+  it('says a race is too close instead of planning no build at all', () => {
+    const start = { longestKm: 1, weeklyKm: 2, runsPerWeek: 2, conservative: true }
+    expect(planRuns(event('5k', 6, start)).status).toBe('too-close')
+  })
+
+  it('grows a base plan week by week, no faster than 5% a week', () => {
+    for (const longestKm of starts)
+      for (const runsPerWeek of [1, 2, 3, 5]) {
+        const weeklyKm = runsPerWeek === 1 ? longestKm : longestKm * 2
+        const weeks = weeksOf(base({ longestKm, weeklyKm, runsPerWeek, conservative: true }))
+        const growing = weeks.filter((week) => !week.cutback)
+        expect(growing.at(-1)?.km).toBeGreaterThan(weeklyKm * 1.2)
+        growing.forEach((week, i) => {
+          expect(week.km).toBeLessThanOrEqual(weeklyKm * 1.05 ** (i + 1) + 0.051)
+        })
+        expect(longRunRuleBreak(weeks, longestKm)).toBeNull()
+      }
+  })
+})
+
+describe('the runs-capped flag', () => {
+  it('is for runs the 110% rule holds back, not for rounding to 0.1 km', () => {
+    const flags = (input: PlanInput) => {
+      const plan = planRuns(input)
+      return plan.status === 'planned' ? plan.flags : [plan.status]
+    }
+    const start = { longestKm: 1.19, weeklyKm: 4.76, runsPerWeek: 5, conservative: true }
+    expect(flags(base(start))).not.toContain('runs-capped')
+    expect(flags(base({ longestKm: 5, weeklyKm: 30, runsPerWeek: 3 }))).toContain('runs-capped')
+  })
+})
+
 describe('a conservative event plan', () => {
   it('steps the long run by 5% after an injury or a restart, and needs longer', () => {
     const usual = planRuns(event('marathon', 40))
