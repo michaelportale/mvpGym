@@ -6,6 +6,7 @@ import {
   assertValidRoutineItem,
   type Exercise,
   type Intensifier,
+  type LoadMeans,
   MAX_ITEM_SETS,
   type ProgressionKind,
   type PyramidPresetId,
@@ -457,15 +458,20 @@ export function itemTargets(
   item: RoutineItem,
   exercise: Exercise,
   workouts: readonly Workout[],
-  slot?: RoutineSlot,
+  context?: { slot: RoutineSlot; now: string; loadMeans: LoadMeans | undefined },
 ): { text: string; spoken: string } {
   let reps: (number | null)[]
   if (item.pyramid) reps = item.pyramid.map((s) => s.reps)
   else {
     try {
-      reps = recommendNextTime(item, exercise, workouts, undefined, undefined, {
-        ...(slot && { slot }),
-      }).setReps
+      reps = recommendNextTime(
+        item,
+        exercise,
+        workouts,
+        undefined,
+        context?.loadMeans,
+        context,
+      ).setReps
     } catch {
       reps = Array.from({ length: item.targetSets }, () => item.reps.min)
     }

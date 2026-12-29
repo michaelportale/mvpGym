@@ -52,8 +52,9 @@ export function previewSession(
   exercises: ExerciseLookup,
   workouts: readonly Workout[],
   now?: string,
+  meansOf?: Parameters<typeof planSession>[3],
 ): PreviewExercise[] {
-  return planSession(routine, exercises, workouts, undefined, now).map(
+  return planSession(routine, exercises, workouts, meansOf, now).map(
     ({ item, recommendation, sets }) => {
       const exercise = exercises(item.exerciseId)
       const logical = sets.filter((set) => set.side !== 'right')

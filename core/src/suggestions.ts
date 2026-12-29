@@ -1,10 +1,11 @@
 import type { Exercise, LoadMeans } from './exercise.ts'
-import { cleanNumber, defaultStep } from './increments.ts'
+import { defaultStep } from './increments.ts'
 import { type MachineHistory, machineHistory } from './machine-history.ts'
 import { flatSetReps, type ProgressionRecommendation, recommendProgression } from './progression.ts'
 import type { ProgressionRule, Routine, RoutineItem } from './routine.ts'
 import { REGISTER, type Register, type RuleId, ruleValue } from './science.ts'
-import { convert, type Unit } from './units.ts'
+import { daysBetween, restartLoad, timeOff } from './time-off.ts'
+import type { Unit } from './units.ts'
 import {
   compareWorkouts,
   isDone,
@@ -67,117 +68,186 @@ function lastSessionSets(
   return []
 }
 
+type Reps = RoutineItem['reps']
+
 /** One item's place among the items of its routine that use the same exercise. */
 export interface RoutineSlot {
-  /** Null outside a routine: only the rep band then says which history is comparable. */
+  /** Null outside a routine: only the reps then say which history is comparable. */
   routineId: string | null
   /** Planned sets of the same exercise before this item. */
   offset: number
-  /** Which of the routine's `count` items with this exercise it is. */
+  /** Which of `ranges` is this item's. */
   index: number
-  count: number
+  /** The rep range of each of the routine's items with this exercise, in order. */
+  ranges: readonly Reps[]
 }
 
 export function routineSlot(routine: Pick<Routine, 'id' | 'items'>, itemId: string): RoutineSlot {
-  const at = routine.items.findIndex((item) => item.id === itemId)
-  const exerciseId = routine.items[at]?.exerciseId
+  const exerciseId = routine.items.find((item) => item.id === itemId)?.exerciseId
   const same = routine.items.filter((item) => item.exerciseId === exerciseId)
   const index = Math.max(
     0,
     same.findIndex((item) => item.id === itemId),
   )
-  const offset = same.slice(0, index).reduce((sum, item) => sum + item.targetSets, 0)
-  return { routineId: routine.id, offset, index, count: Math.max(1, same.length) }
-}
-
-/** The sets of a workout that belong to the slot, when its routine repeats the exercise. */
-function slotSets(workout: SuggestionWorkout, item: SuggestionItem, slot: RoutineSlot): SetLog[] {
-  const mine = workout.sets.filter((set) => set.exerciseId === item.exerciseId)
-  if (slot.count === 1) return mine
-  // Blocks with another exercise between them are told apart by that, so an extra or a skipped
-  // set in one does not shift the next. Blocks side by side are cut at the planned set counts.
-  const blocks: SetLog[][] = []
-  workout.sets.forEach((set, i) => {
-    if (set.exerciseId !== item.exerciseId) return
-    if (i === 0 || workout.sets[i - 1]?.exerciseId !== item.exerciseId) blocks.push([])
-    blocks[blocks.length - 1]?.push(set)
-  })
-  if (blocks.length === slot.count) return blocks[slot.index] ?? []
-  const end =
-    slot.index === slot.count - 1 ? Number.POSITIVE_INFINITY : slot.offset + item.targetSets
-  let working = 0
-  return mine.filter((set) => {
-    if (set.kind === 'working' && set.side !== 'right') working++
-    return working > slot.offset && working <= end
-  })
+  return {
+    routineId: routine.id,
+    offset: same.slice(0, index).reduce((sum, item) => sum + item.targetSets, 0),
+    index,
+    ranges: same.map((item) => item.reps),
+  }
 }
 
 /** 1 to 5, 6 to 12, 13 and up: loads compare within a band, not across. */
 const repBand = (reps: number): number => (reps <= 5 ? 0 : reps <= 12 ? 1 : 2)
 
+/** Reps in the range, or in the band its middle falls in. */
+const comparable = (reps: number, range: Reps): boolean =>
+  (reps >= range.min && reps <= range.max) || repBand(reps) === repBand((range.min + range.max) / 2)
+
 const isCounted = (set: SetLog, exerciseId: string): boolean =>
   set.exerciseId === exerciseId && set.kind === 'working' && isDone(set) && set.reps !== null
 
-function inRepBand(workout: SuggestionWorkout, item: SuggestionItem): boolean {
-  const low = repBand(item.reps.min)
-  const high = repBand(item.reps.max)
-  return workout.sets.some((set) => {
-    if (!isCounted(set, item.exerciseId)) return false
-    const band = repBand(set.reps ?? 0)
-    return band >= low && band <= high
+/**
+ * The exercise's done sets in runs: a run ends at another exercise or another load. In a superset
+ * each round is a run of its own.
+ */
+function runsOf(workout: SuggestionWorkout, exerciseId: string): SetLog[][] {
+  const runs: SetLog[][] = []
+  let last: SetLog | null = null
+  for (const set of workout.sets) {
+    const counted = isCounted(set, exerciseId)
+    if (counted) {
+      const run = runs[runs.length - 1]
+      if (run && last && sameKg(last.load, set.load)) run.push(set)
+      else runs.push([set])
+    }
+    if (counted || set.exerciseId !== exerciseId) last = counted ? set : null
+  }
+  return runs
+}
+
+const sameKg = (a: Load | null, b: Load | null): boolean => {
+  const [x, y] = [loadKg(a), loadKg(b)]
+  return x === null || y === null ? x === y : Math.abs(x - y) <= LOAD_EPSILON_KG
+}
+
+const middleReps = (run: readonly SetLog[]): number => {
+  const reps = run.map((set) => set.reps ?? 0).sort((a, b) => a - b)
+  return reps[Math.floor(reps.length / 2)] ?? 0
+}
+
+const distance = (reps: number, range: Reps): number =>
+  Math.max(range.min - reps, reps - range.max, 0)
+
+/** Which item each run was the work of; null when its reps do not say. */
+function itemsOfRuns(runs: readonly SetLog[][], ranges: readonly Reps[]): (number | null)[] {
+  const reps = runs.map(middleReps)
+  if (runs.length === ranges.length) {
+    // Every block seems to be there. They were done as planned unless another order fits better.
+    // Falling short of a range is a miss; going past it means the run was another block's.
+    const total = (items: readonly number[]) =>
+      items.reduce((sum, item, at) => {
+        const range = ranges[item]
+        const done = reps[at] ?? 0
+        return sum + (range === undefined || done > range.max ? Infinity : distance(done, range))
+      }, 0)
+    const planned = ranges.map((_, i) => i)
+    const runsByReps = [...planned].sort((a, b) => (reps[a] ?? 0) - (reps[b] ?? 0))
+    const itemsByReps = [...planned].sort((a, b) => (ranges[a]?.min ?? 0) - (ranges[b]?.min ?? 0))
+    const reordered = planned.map((at) => itemsByReps[runsByReps.indexOf(at)] ?? at)
+    const best = total(planned) <= total(reordered) ? planned : reordered
+    if (Number.isFinite(total(best))) return best
+  }
+  const lowest = Math.min(...ranges.map((range) => range.min))
+  const highest = Math.max(...ranges.map((range) => range.max))
+  return reps.map((done) => {
+    const gaps = ranges.map((range) => distance(done, range))
+    const least = Math.min(...gaps)
+    // Between two ranges it could be a short set of one or a long set of the other.
+    if (least > 0 && done > lowest && done < highest) return null
+    return gaps.filter((gap) => gap === least).length === 1 ? gaps.indexOf(least) : null
   })
 }
 
 /**
+ * The sets of a workout that were this item's work. A logged set does not say which item it was
+ * for, and blocks get skipped, reordered and edited away, so its reps decide (`itemsOfRuns`). A run
+ * that fits no single item is left out: an older load is safer than another item's.
+ */
+function slotSets(workout: SuggestionWorkout, item: SuggestionItem, slot: RoutineSlot): SetLog[] {
+  const runs = runsOf(workout, item.exerciseId)
+  if (slot.ranges.length <= 1) {
+    // Sets at the working load count even when their reps fell short; other work is left out.
+    const own = runs.filter((run) => comparable(middleReps(run), item.reps))
+    if (own.length === 0) return runs.flat()
+    return runs
+      .filter((run) => own.some((mine) => sameKg(mine[0]?.load ?? null, run[0]?.load ?? null)))
+      .flat()
+  }
+  const items = itemsOfRuns(runs, slot.ranges)
+  return runs.filter((_, at) => items[at] === slot.index).flat()
+}
+
+const withSets = (
+  workouts: readonly SuggestionWorkout[],
+  setsOf: (workout: SuggestionWorkout) => SetLog[],
+): SuggestionWorkout[] =>
+  workouts.flatMap((workout) => {
+    const sets = isFinished(workout) ? setsOf(workout) : []
+    return sets.length === 0 ? [] : [{ ...workout, sets }]
+  })
+
+const ownSessions = (
+  workouts: readonly SuggestionWorkout[],
+  item: SuggestionItem,
+  slot: RoutineSlot,
+) =>
+  slot.routineId === null
+    ? []
+    : withSets(
+        workouts.filter((workout) => workout.routineId === slot.routineId),
+        (workout) => slotSets(workout, item, slot),
+      )
+
+const comparableSessions = (workouts: readonly SuggestionWorkout[], item: SuggestionItem) =>
+  withSets(workouts, (workout) =>
+    workout.sets.filter(
+      (set) => isCounted(set, item.exerciseId) && comparable(set.reps ?? 0, item.reps),
+    ),
+  )
+
+/**
  * The sessions an item progresses from. Heavy fives and light twelves of one lift are different
- * work, so it reads its own place in its own routine, or, before it has been trained there, any
- * session in its rep band. Neither: no history, because a load from other reps would mislead.
+ * work, so it reads its own sets in its own routine, or, before it has been trained there, any
+ * sets at comparable reps. Neither: no history, because a load from other reps would mislead.
  */
 function slotHistory(
   workouts: readonly SuggestionWorkout[],
   item: SuggestionItem,
   slot: RoutineSlot,
 ): SuggestionWorkout[] {
-  if (slot.routineId !== null) {
-    const own = workouts
-      .filter((workout) => workout.routineId === slot.routineId)
-      .map((workout) => ({ ...workout, sets: slotSets(workout, item, slot) }))
-    if (own.some((w) => isFinished(w) && w.sets.some((set) => isCounted(set, item.exerciseId))))
-      return own
-  }
-  return workouts.filter((workout) => inRepBand(workout, item))
+  const own = ownSessions(workouts, item, slot)
+  return own.length > 0 ? own : comparableSessions(workouts, item)
 }
 
-const DAY_MS = 86_400_000
-
-/** Whole days since the item's work, in its routine or its rep band, was last done. */
+/**
+ * Whole days since work like the item's was last done: its own sets, or any at comparable reps, on
+ * any machine. Workouts dated after `now` do not count.
+ */
 function daysOff(
   workouts: readonly SuggestionWorkout[],
   item: SuggestionItem,
   slot: RoutineSlot | undefined,
   now: string,
 ): number {
-  const last = workouts
-    .filter(
-      (workout) =>
-        isFinished(workout) &&
-        (inRepBand(workout, item) ||
-          (slot !== undefined &&
-            slot.routineId !== null &&
-            workout.routineId === slot.routineId &&
-            workout.sets.some((set) => isCounted(set, item.exerciseId)))),
-    )
-    .reduce((latest, workout) => Math.max(latest, Date.parse(workout.startedAt)), 0)
-  return last === 0 ? 0 : Math.floor((Date.parse(now) - last) / DAY_MS)
-}
-
-/** `load` made easier to `percent` of the work, by whole steps so that it stays loadable. */
-function easedLoad(load: Load, step: Load, percent: number, exercise: Exercise): Load {
-  const value = convert(load.value, load.unit, step.unit)
-  const steps = Math.ceil(Number(((value * (1 - percent / 100)) / step.value).toPrecision(12)))
-  const eased =
-    exercise.loadKind === 'assisted' ? value + steps * step.value : value - steps * step.value
-  return eased > 0 ? { value: cleanNumber(eased), unit: step.unit } : load
+  const past = workouts.filter((workout) => Date.parse(workout.startedAt) <= Date.parse(now))
+  const sessions = [
+    ...comparableSessions(past, item),
+    ...(slot ? ownSessions(past, item, slot) : []),
+  ]
+  return sessions.length === 0
+    ? 0
+    : Math.min(...sessions.map((workout) => daysBetween(workout.startedAt, now)))
 }
 
 /** The prescription after time away from the lift (rule `time-off`). */
@@ -188,56 +258,41 @@ function afterTimeOff(
   days: number,
   register: Register,
 ): NextTimeRecommendation {
-  const value = (key: string) => ruleValue('time-off', key, register)
-  if (days <= value('normalDays')) return next
+  const off = timeOff(days, register)
+  if (off.kind === 'normal') return next
+  // Without a rule (`none`) and in a pyramid the loads are the owner's own, so they stay.
   if (next.decision === 'no_history' || !('step' in item.progression)) return next
   const changed: Pick<NextTimeRecommendation, 'layoffDays' | 'ruleIds' | 'effort'> = {
     layoffDays: days,
     ruleIds: [...next.ruleIds, 'time-off'],
     effort: null,
   }
-  if (days <= value('repeatDays')) {
-    if (next.decision !== 'increase_load') return next
-    const { kind } = item.progression
-    const reps = kind === 'double' || kind === 'triple' ? item.reps.max : item.reps.min
-    return {
-      ...next,
-      ...changed,
-      decision: 'hold',
-      load: next.previousLoad,
-      targetReps: reps,
-      setReps: next.setReps.map((target) => (target === null ? null : reps)),
-    }
-  }
-  const sets = item.targetSets
-  const start = {
-    targetReps: item.reps.min,
+  const rule = item.progression
+  const plan = (sets: number, reps: number) => ({
+    targetReps: reps,
     targetSets: sets,
-    setReps: flatSetReps(sets, item.reps.min).map((reps, i) =>
-      item.progression.kind === 'greyskull' && i === sets - 1 ? null : reps,
+    setReps: flatSetReps(sets, reps).map((target, i) =>
+      rule.kind === 'greyskull' && i === sets - 1 ? null : target,
     ),
+    ...(next.cycle && { cycle: { sets } }),
+  })
+  if (off.kind === 'repeat') {
+    if (next.decision !== 'increase_load') return next
+    const top = rule.kind === 'double' || rule.kind === 'triple' ? item.reps.max : item.reps.min
+    const sets = rule.kind === 'triple' ? (rule.maxSets ?? item.targetSets) : item.targetSets
+    return { ...next, ...changed, ...plan(sets, top), decision: 'hold', load: next.previousLoad }
+  }
+  const start = {
+    ...plan(item.targetSets, item.reps.min),
     consecutiveMisses: 0,
     reviewSuggested: false,
-    ...(next.cycle && { cycle: { sets } }),
   }
-  if (days > value('freshDays'))
+  if (off.kind === 'fresh')
     return { ...next, ...changed, ...start, decision: 'no_history', load: null, showLine: false }
-  const percent =
-    days <= value('shortDays')
-      ? value('shortPercent')
-      : days <= value('mediumDays')
-        ? value('mediumPercent')
-        : days <= value('longDays')
-          ? value('longPercent')
-          : value('oldPercent')
   const previous = next.previousLoad
-  return {
-    ...next,
-    ...changed,
-    ...start,
-    decision: previous === null ? 'hold' : 'deload',
-    load: previous && easedLoad(previous, item.progression.step, percent, exercise),
-  }
+  const load = previous && restartLoad(previous, rule.step, off.percent, exercise, register)
+  const eased = previous !== null && load !== null && !sameKg(previous, load)
+  return { ...next, ...changed, ...start, decision: eased ? 'deload' : 'hold', load }
 }
 
 /**
@@ -285,7 +340,7 @@ export function recommendNextTime(
       ...extra,
     }
     if (now === undefined) return next
-    return afterTimeOff(next, item, exercise, daysOff(history.workouts, item, slot, now), register)
+    return afterTimeOff(next, item, exercise, daysOff(allWorkouts, item, slot, now), register)
   }
 
   if (item.intensifier) {

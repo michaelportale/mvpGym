@@ -23,6 +23,7 @@ import {
   localDate,
   muscleBalance,
   nextSession,
+  plannedMeans,
   planRow,
   previewSession,
   proposalRow,
@@ -157,7 +158,13 @@ export function previewNextSession(view: RowReader, clock: Clock, routineId?: st
     routineName: routine.name,
     reason: chosen.reason,
     on: chosen.on,
-    exercises: previewSession(routine, exerciseLookup(view), all, nowIso(clock)),
+    exercises: previewSession(
+      routine,
+      exerciseLookup(view),
+      all,
+      nowIso(clock),
+      plannedMeans(view),
+    ),
   }
 }
 

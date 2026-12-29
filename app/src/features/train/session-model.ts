@@ -45,6 +45,7 @@ import {
   type PrEvent,
   planDrops,
   planItem,
+  plannedMeans,
   planRow,
   planSession,
   plateLine,
@@ -66,7 +67,6 @@ import {
   sortRoutines,
   startRest,
   startSessionMutations,
-  stationLoadMeans,
   stationRow,
   type TrainingRow,
   type Unit,
@@ -80,7 +80,7 @@ import {
 import { stationsHere } from '../plan/stations-model.ts'
 import { loadText } from './format.ts'
 import { newRowId } from './ids.ts'
-import type { Draft, SessionLayout, SessionStore } from './session-store.ts'
+import type { Draft, LoadNote, SessionLayout, SessionStore } from './session-store.ts'
 
 /** A set row as stored: a SetLog plus its workout and position. */
 type SetRowData = SetLog & { workoutId: string; position: number }
@@ -198,19 +198,6 @@ function stationAt(view: RowReader, stationId: string | null | undefined) {
   return parsed.success ? parsed.data : null
 }
 
-/**
- * Step 3e: the meaning a set of a routine item is logged under at the item's station, for the
- * planner's per-machine history (undefined without a station: the exercise's own meaning).
- */
-export function plannedMeans(
-  view: RowReader,
-): (item: { stationId?: string | null }) => LoadMeans | undefined {
-  return (item) => {
-    const station = stationAt(view, item.stationId)
-    return station === null ? undefined : stationLoadMeans(station)
-  }
-}
-
 /** Step 3e: what a load for an exercise at a station is compared with: its meaning and machine. */
 function loadTarget(view: RowReader, exercise: Exercise, stationId: string | null): LoadContext {
   return {
@@ -249,28 +236,67 @@ export function machineNote(
 export const DIFFERENT_MACHINE =
   'No history on this machine yet. Loads are from a different machine.'
 
+/** Why time away changed the planned loads, or null when it did not. */
+function timeOffText({ layoffDays, decision }: PlannedExercise['recommendation']): string | null {
+  if (layoffDays === null) return null
+  const weeks = Math.floor(layoffDays / 7)
+  if (decision === 'no_history') return `${weeks} weeks off: pick a light load to start again.`
+  return decision === 'deload'
+    ? `${weeks} weeks off: the load starts lighter.`
+    : `${weeks} weeks off: the load stays where it was.`
+}
+
 /**
- * Why this session's loads for an exercise are lighter, or did not go up, after time away from
- * it. Null when time off changed nothing.
+ * Keeps each block's time-off note with the loads it explains, so the screen never plans again to
+ * show it. Best effort, like the block records: without it the loads are right but unexplained.
  */
-export function timeOffNote(view: RowReader, workoutId: string, exerciseId: string): string | null {
-  const row = view.read('workouts', workoutId)
-  const exercise = lookupOf(view)(exerciseId)
-  if (row === undefined || exercise === undefined || typeof row.routineId !== 'string') return null
-  const { routineId } = row
-  const items = itemsHere(view, routineOf(view, routineId)?.items ?? [])
-  for (const item of items) {
-    if (item.exerciseId !== exerciseId || item.pyramid) continue
-    const { recommendation } = itemPlan(item, exercise, view, routineId, String(row.startedAt))
-    const { layoffDays, decision, load } = recommendation
-    if (layoffDays === null) continue
-    const weeks = Math.floor(layoffDays / 7)
-    if (decision === 'no_history') return `${weeks} weeks off: pick a light load to start again.`
-    if (decision === 'deload' && load !== null)
-      return `${weeks} weeks off: the load starts lighter.`
-    return `${weeks} weeks off: the load stays where it was.`
+function recordLoadNotes(
+  store: SessionStore | undefined,
+  workoutId: string,
+  plan: readonly PlannedExercise[],
+  blocksOfSets: readonly (readonly { id: string }[])[],
+): void {
+  const notes = plan.flatMap(({ item, recommendation, sets }, at) => {
+    const text = item.pyramid ? null : timeOffText(recommendation)
+    if (text === null) return []
+    return sets.flatMap((set, i) => {
+      const setId = blocksOfSets[at]?.[i]?.id
+      return setId === undefined || set.kind !== 'working'
+        ? []
+        : [{ setId, exerciseId: item.exerciseId, load: set.load, text }]
+    })
+  })
+  if (notes.length === 0) return
+  try {
+    store?.saveLoadNotes(workoutId, notes)
+  } catch {
+    // The session itself is saved.
   }
-  return null
+}
+
+/**
+ * Why the loads of these sets are lighter, or did not go up, after time away. Null when time off
+ * changed nothing, or once the loads it was about are replaced (a swap, another machine).
+ */
+export function timeOffNote(
+  view: RowReader,
+  store: Pick<SessionStore, 'loadNotes'>,
+  workoutId: string,
+  setIds: readonly string[],
+): string | null {
+  let notes: LoadNote[]
+  try {
+    notes = store.loadNotes(workoutId)
+  } catch {
+    return null
+  }
+  const applies = notes.find(({ setId, exerciseId, load }) => {
+    const row = setIds.includes(setId) ? view.read('sets', setId) : undefined
+    if (row === undefined || row.exerciseId !== exerciseId) return false
+    const now = (row.load ?? null) as Load | null
+    return now?.value === load?.value && now?.unit === load?.unit
+  })
+  return applies?.text ?? null
 }
 
 /** One workout with its sets, without assembling the whole history. */
@@ -1257,6 +1283,7 @@ export function startFromRoutine(
     const items: { id: string }[][] = []
     for (const { sets } of plan) items.push(rows.slice(items.flat().length).slice(0, sets.length))
     recordBlocks(deps.store, workoutId, items)
+    recordLoadNotes(deps.store, workoutId, plan, items)
   }
   return started(result, workoutId)
 }
@@ -2018,10 +2045,11 @@ export function addExercise(
   itemId?: string,
 ): Saved | Refusal {
   /** The added sets are a block of their own, even right after the same exercise. */
-  const added = (result: ReturnType<typeof transact>) => {
+  const added = (result: ReturnType<typeof transact>, plan?: PlannedExercise) => {
     if (result.status === 'saved') {
       const ids = result.undo.ops.flatMap((op) => (op.kind === 'added' ? [{ id: op.id }] : []))
       recordBlocks(opts.store, workoutId, [ids])
+      if (plan) recordLoadNotes(opts.store, workoutId, [plan], [ids])
     }
     return result
   }
@@ -2063,6 +2091,7 @@ export function addExercise(
             plan.sets.length,
           ),
         ),
+        plan,
       )
     }
     const perSide = exercise?.perSide === true

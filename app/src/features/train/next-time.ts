@@ -7,19 +7,13 @@ import {
   type Load,
   type LoadBasis,
   type ProgressionDecision,
+  plannedMeans,
   type RowReader,
   type RuleId,
   recommendNextTime,
   routineSlot,
 } from '@mvpgym/core'
-import {
-  itemsHere,
-  lookupOf,
-  plannedBasis,
-  plannedMeans,
-  routinesOf,
-  workoutsOf,
-} from './session-model.ts'
+import { itemsHere, lookupOf, plannedBasis, routinesOf, workoutsOf } from './session-model.ts'
 
 export interface NextTimeLine {
   itemId: string

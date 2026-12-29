@@ -2,6 +2,7 @@ import {
   type Exercise,
   MAX_ITEM_SETS,
   PYRAMID_PRESETS,
+  plannedMeans,
   type Routine,
   type RoutineItem,
   routineSlot,
@@ -25,6 +26,7 @@ import {
   TextField,
   useLatest,
 } from '../../ui/index.ts'
+import { deviceNow } from '../train/clock.ts'
 import { loadText } from '../train/format.ts'
 import { ReplacementSheet } from '../train/ReplacementSheet.tsx'
 import {
@@ -124,7 +126,11 @@ function ItemEditor({
   const stations = stationChoices(view, exercise.id)
   const currentStation = stationName(view, item.stationId)
   const edited = isEdited(opened, draft, unit)
-  const targets = itemTargets(item, exercise, workouts, routineSlot(routine, item.id))
+  const targets = itemTargets(item, exercise, workouts, {
+    slot: routineSlot(routine, item.id),
+    now: deviceNow(),
+    loadMeans: plannedMeans(view)(item),
+  })
   const restDefault =
     trainingSettings(view).restSeconds ?? ruleValue('rest-defaults', 'restSeconds')
   const restStep = ruleValue('rest-defaults', 'adjustSeconds')

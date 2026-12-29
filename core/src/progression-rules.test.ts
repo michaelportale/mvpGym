@@ -280,14 +280,14 @@ describe('greyskull progression', () => {
     })
   })
 
-  it('greyskull resets ten percent on the first miss rounded to the step', () => {
+  it('greyskull resets ten percent on the first miss, rounded down', () => {
     for (const missed of [
       [5, 5, 4],
       [5, 4, 8],
     ]) {
       expect(plan(greyItem(), [sess(missed, kg(102.5))])).toMatchObject({
         decision: 'deload',
-        load: kg(92.5),
+        load: kg(90),
         previousLoad: kg(102.5),
         setReps: [5, 5, null],
       })

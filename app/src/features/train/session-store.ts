@@ -43,6 +43,14 @@ const DEFAULT_PREFS: TrainPrefs = { showSteppers: true, sessionView: 'list', voi
 export type VoiceCounts = Record<'exact' | 'one-fix' | 'many-fixes' | 'rejected', number>
 const VOICE_OUTCOMES = ['exact', 'one-fix', 'many-fixes', 'rejected'] as const
 
+/** Why a planned set's load is what it is, kept from when the session was planned. */
+export interface LoadNote {
+  setId: string
+  exerciseId: string
+  load: Load | null
+  text: string
+}
+
 export interface SessionStore {
   saveDraft(draft: Draft): void
   draft(setId: string): Draft | null
@@ -87,6 +95,9 @@ export interface SessionStore {
   setBlocks(workoutId: string): Map<string, string>
   /** Records the block of each set; a set already recorded is overwritten. */
   assignBlocks(workoutId: string, entries: readonly (readonly [string, string])[]): void
+  /** The notes of this session's planned loads. */
+  loadNotes(workoutId: string): LoadNote[]
+  saveLoadNotes(workoutId: string, notes: readonly LoadNote[]): void
   /** Today: the newest agent change (applied seq) the owner has seen; 0 when none. */
   agentSeenSeq(): number
   setAgentSeenSeq(seq: number): void
@@ -208,6 +219,11 @@ export function createSessionStore(db: SqlDb): SessionStore {
     set_id TEXT PRIMARY KEY,
     workout_id TEXT NOT NULL,
     block_id TEXT NOT NULL
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS local_load_notes (
+    set_id TEXT PRIMARY KEY,
+    workout_id TEXT NOT NULL,
+    body TEXT NOT NULL
   )`)
   const pref = (key: string) =>
     db.get<{ value: string }>('SELECT value FROM local_prefs WHERE key = ?', key)?.value
@@ -436,13 +452,30 @@ export function createSessionStore(db: SqlDb): SessionStore {
         )
         .map((r) => [r.set_id, r.from_exercise_id])
     },
+    loadNotes(workoutId) {
+      return db
+        .all<{ body: string }>('SELECT body FROM local_load_notes WHERE workout_id = ?', workoutId)
+        .map(({ body }) => JSON.parse(body) as LoadNote)
+    },
+    saveLoadNotes(workoutId, notes) {
+      db.transaction(() => {
+        for (const note of notes)
+          db.run(
+            'INSERT OR REPLACE INTO local_load_notes (set_id, workout_id, body) VALUES (?, ?, ?)',
+            note.setId,
+            workoutId,
+            JSON.stringify(note),
+          )
+      })
+    },
     workoutIds() {
       return db
         .all<{ workout_id: string }>(
           `SELECT workout_id FROM local_drafts UNION SELECT workout_id FROM local_session_ui
            UNION SELECT workout_id FROM local_rest UNION SELECT workout_id FROM local_session_flags
            UNION SELECT workout_id FROM local_session_layout
-           UNION SELECT workout_id FROM local_set_swaps UNION SELECT workout_id FROM local_set_blocks`,
+           UNION SELECT workout_id FROM local_set_swaps UNION SELECT workout_id FROM local_set_blocks
+           UNION SELECT workout_id FROM local_load_notes`,
         )
         .map((r) => r.workout_id)
     },
@@ -450,6 +483,7 @@ export function createSessionStore(db: SqlDb): SessionStore {
       db.transaction(() => {
         if (opts?.keepBlocks !== true)
           db.run('DELETE FROM local_set_blocks WHERE workout_id = ?', workoutId)
+        db.run('DELETE FROM local_load_notes WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_set_swaps WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_layout WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_drafts WHERE workout_id = ?', workoutId)

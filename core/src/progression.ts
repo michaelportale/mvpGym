@@ -7,6 +7,7 @@ import {
   type RoutineItem,
 } from './routine.ts'
 import { REGISTER, type Register, ruleValue } from './science.ts'
+import { daysBetween, reducedLoad, restartLoad, timeOff } from './time-off.ts'
 import { convert, roundToIncrement } from './units.ts'
 import {
   compareWorkouts,
@@ -48,6 +49,7 @@ export function flatSetReps(sets: number, reps: number): number[] {
 const LOAD_EPSILON_KG = 1e-6
 
 interface SessionSummary {
+  startedAt: string
   refLoad: Load | null
   refKg: number | null
   weakestTopSetReps: number | null
@@ -107,6 +109,7 @@ function pairsAsSets(sets: readonly SetLog[]): SetLog[] {
 }
 
 function summarizeSession(
+  startedAt: string,
   sets: readonly SetLog[],
   item: RoutineItem,
   loadKind: LoadKind,
@@ -153,6 +156,7 @@ function summarizeSession(
   const weakestReps = sets.length > 0 ? Math.min(...sets.map((set) => set.reps ?? 0)) : null
 
   return {
+    startedAt,
     refLoad,
     refKg,
     weakestTopSetReps,
@@ -194,34 +198,30 @@ function stepDeload(
   loadKind: LoadKind,
 ): { load: Load; changed: boolean } {
   const base = convert(previous.value, previous.unit, step.unit)
-  if (loadKind === 'assisted') {
-    const raw = base === 0 ? step.value : base * (2 - deload.factor)
-    let nextValue = roundToIncrement(raw, step.value)
-    if (nextValue <= base) {
-      nextValue = roundToIncrement(base + step.value, step.value)
-    }
-    return { load: { value: nextValue, unit: step.unit }, changed: nextValue > base }
-  }
-  if (base <= 0) {
+  if (loadKind !== 'assisted' && base <= 0)
     return { load: { value: 0, unit: step.unit }, changed: false }
-  }
-  let nextValue = Math.max(0, roundToIncrement(base * deload.factor, step.value))
-  if (nextValue >= base) {
-    nextValue = Math.max(0, roundToIncrement(base - step.value, step.value))
-  }
-  return { load: { value: nextValue, unit: step.unit }, changed: nextValue < base }
+  const load = reducedLoad(previous, step, deload.factor * 100, loadKind)
+  return { load, changed: loadKind === 'assisted' ? load.value > base : load.value < base }
 }
 
-function countConsecutiveMisses(sessions: readonly SessionSummary[]): number {
+/** Misses in a row at the last load. A long break ends the run: what came before it is old news. */
+function countConsecutiveMisses(sessions: readonly SessionSummary[], register: Register): number {
   const last = sessions[sessions.length - 1]
   if (!last) return 0
   let count = 0
   for (let i = sessions.length - 1; i >= 0; i--) {
     const session = sessions[i]
     if (!session || session.metMin || !sameRefLoad(session.refKg, last.refKg)) break
+    const after = sessions[i + 1]
+    if (after && startsOver(daysBetween(session.startedAt, after.startedAt), register)) break
     if (!session.incomplete) count++ // an unfinished session neither adds a miss nor clears them
   }
   return count
+}
+
+const startsOver = (days: number, register: Register): boolean => {
+  const { kind } = timeOff(days, register)
+  return kind === 'ease' || kind === 'fresh'
 }
 
 function handleMiss(
@@ -276,12 +276,12 @@ export function recommendProgression(
   for (const workout of ordered) {
     const sets = eligibleWorkingSets(workout, item.exerciseId)
     if (sets.length > 0) {
-      sessions.push(summarizeSession(sets, item, exercise.loadKind))
+      sessions.push(summarizeSession(workout.startedAt, sets, item, exercise.loadKind))
     }
   }
   if (rule.kind === 'greyskull') return recommendGreyskull(item, rule, exercise, sessions, register)
 
-  const flat = recommendFlat(item, exercise, sessions)
+  const flat = recommendFlat(item, exercise, sessions, register)
   return { ...flat, setReps: flatSetReps(flat.targetSets, flat.targetReps) }
 }
 
@@ -289,6 +289,7 @@ function recommendFlat(
   item: RoutineItem,
   exercise: Exercise,
   sessions: readonly SessionSummary[],
+  register: Register,
 ): FlatRecommendation {
   const last = sessions[sessions.length - 1]
   if (!last) {
@@ -325,7 +326,7 @@ function recommendFlat(
       load: last.refLoad,
       targetReps: item.progression.kind === 'double' ? reached : item.reps.min,
       targetSets: item.targetSets,
-      consecutiveMisses: countConsecutiveMisses(sessions),
+      consecutiveMisses: countConsecutiveMisses(sessions, register),
       previousLoad: last.refLoad,
     }
   }
@@ -352,7 +353,14 @@ function recommendFlat(
         previousLoad: last.refLoad,
       }
     }
-    return handleMiss(item, exercise, last, countConsecutiveMisses(sessions), step, deload)
+    return handleMiss(
+      item,
+      exercise,
+      last,
+      countConsecutiveMisses(sessions, register),
+      step,
+      deload,
+    )
   }
 
   if (last.metMax) {
@@ -389,7 +397,7 @@ function recommendFlat(
     }
   }
 
-  return handleMiss(item, exercise, last, countConsecutiveMisses(sessions), step, deload)
+  return handleMiss(item, exercise, last, countConsecutiveMisses(sessions, register), step, deload)
 }
 
 function recommendGreyskull(
@@ -419,7 +427,7 @@ function recommendGreyskull(
     return {
       decision: 'hold',
       load: last.refLoad,
-      consecutiveMisses: countConsecutiveMisses(sessions),
+      consecutiveMisses: countConsecutiveMisses(sessions, register),
       previousLoad: last.refLoad,
       ...prescription,
     }
@@ -429,7 +437,7 @@ function recommendGreyskull(
       item,
       exercise,
       last,
-      countConsecutiveMisses(sessions),
+      countConsecutiveMisses(sessions, register),
       rule.step,
       rule.deload,
     )
@@ -501,27 +509,46 @@ function recommendTriple(
   let state = fresh(null)
   let decision: ProgressionDecision = 'no_history'
   let previousLoad: Load | null = null
+  let previousAt: string | null = null
+  /** The plan after time off (`time-off`), or null when that changes nothing. */
+  const afterBreak = (days: number): TripleState | null => {
+    const off = timeOff(days, register)
+    if (off.kind === 'normal') return null
+    if (off.kind === 'repeat')
+      return decision === 'increase_load'
+        ? { load: previousLoad, aims: flatSetReps(ceiling, max), stalls: 0, lastMoving: null }
+        : null
+    if (off.kind === 'fresh' || previousLoad === null) return fresh(null)
+    return fresh(restartLoad(previousLoad, rule.step, off.percent, exercise, register))
+  }
   for (const workout of ordered) {
     const sets = eligibleWorkingSets(workout, item.exerciseId)
     const first = sets[0]
     if (first === undefined) continue
     const load = first.load
+    // A break changed what this session was asked to do. A load that follows the unchanged plan
+    // was trained somewhere else in between, so nothing was eased then.
+    const eased =
+      previousAt === null ? null : afterBreak(daysBetween(previousAt, workout.startedAt))
+    if (eased !== null && !sameLoad(load, state.load)) state = eased
+    if (eased !== null) state = { ...state, stalls: 0 }
     previousLoad = load
+    previousAt = workout.startedAt
     const planned = state
     const samePlan =
       sets.every((set) => sameLoad(set.load, load)) &&
       (planned.load === null || sameLoad(load, planned.load))
-    // Cut short with every done set on target: the cycle waits where it was.
+    // Cut short with every done set in the range: the cycle waits where it was.
     if (
       samePlan &&
       sets.length < planned.aims.length &&
-      sets.every((set, i) => (set.reps ?? 0) >= (planned.aims[i] ?? 0))
+      sets.every((set) => (set.reps ?? 0) >= min)
     ) {
       state = { ...state, load }
       decision = 'hold'
       continue
     }
-    const onPlan = samePlan && sets.length >= base && sets.length <= ceiling
+    const onPlan = samePlan && sets.length <= ceiling
     if (!onPlan) {
       state = fresh(load)
       decision = 'hold'
@@ -530,9 +557,9 @@ function recommendTriple(
 
     const n = state.aims.length
     const reps = Array.from({ length: n }, (_, i) => sets[i]?.reps ?? 0)
-    const moving = reps[n - 1] ?? 0
+    const moving = sets.length < n ? null : (reps[n - 1] ?? 0)
     if (state.aims.some((aim, i) => (reps[i] ?? 0) < aim)) {
-      const progressed = state.lastMoving !== null && moving > state.lastMoving
+      const progressed = state.lastMoving !== null && moving !== null && moving > state.lastMoving
       const stalls = progressed ? 0 : state.stalls + 1
       if (stalls >= deload.afterMisses && load !== null) {
         const reduced = stepDeload(load, rule.step, deload, exercise.loadKind)
@@ -542,7 +569,7 @@ function recommendTriple(
           continue
         }
       }
-      state = { ...state, load, stalls, lastMoving: moving }
+      state = { ...state, load, stalls, lastMoving: moving ?? state.lastMoving }
       decision = 'hold'
       continue
     }

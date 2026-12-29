@@ -5,13 +5,15 @@ Newest first. Facts only; see git history for detail.
 ## 2026-12-29: The next load follows the right history
 
 - Why: a heavy day and a light day of one lift read each other's loads, 135 plus 10 became 150, a session cut short counted as a failed one, months off changed nothing, and anyone who finished close to failure never got more weight.
-- An exercise in a routine now progresses from its own place in that routine. Before it has been trained there, only sessions in the same rep band count (1 to 5, 6 to 12, 13 and up); with none, no load is suggested.
+- An exercise in a routine now progresses from its own sets in that routine. When the routine has the exercise twice, the reps decide which block a set was for, so a skipped, reordered or edited block does not lend its load to another; sets that fit neither are left out. Before it has been trained there, only sets in the same rep band count (1 to 5, 6 to 12, 13 and up); with none, no load is suggested.
 - A step is added to the weight that was lifted: 135 plus 10 is 145. It is no longer rounded to a multiple of the step.
 - A session with fewer sets than planned, all of them good, holds the load and leaves the miss count alone. A done set below the range is still a miss.
-- Time off (rule `time-off`): more than 14 days repeats the load, 28 restarts at 90%, 56 at 85%, 84 at 75%, 182 at 60%, and over a year starts fresh. The session says so. The percentages are a judgement, not a tested result.
+- Time off (rule `time-off`): more than 14 days repeats the load, 28 restarts at 90%, 56 at 85%, 84 at 75%, 182 at 60%, and over a year starts fresh. The session says so, in both layouts. A deload and a restart round down to a loadable weight, and a barbell never goes under the bar. Misses before such a break no longer count. Work at the same reps in another routine or on another machine counts as training. Items without a rule, and pyramids, keep their loads. The percentages are a judgement, not a tested result.
 - Owner decision C3 is reversed: reps in reserve no longer hold the load, they only change the note beside it.
 - Estimated 1RM reads sets of up to 10 reps to failure (was 12) with at most 3 in reserve, so some old estimates disappear.
+- Known limit: an item edited from fives to eights in place keeps its old load.
 - Not tested on a phone.
+
 ## 2026-12-29: An older app survives a newer server
 
 - Why: rows are read with strict schemas, so one field added on the server broke every screen and edit that used the row on a phone not yet updated, and one new table stopped its syncing.

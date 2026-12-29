@@ -283,5 +283,182 @@ describe('estimated 1RM', () => {
 
 it('routineSlot places a repeated exercise', () => {
   const both = routine('both', item('a', 5, 5), item('b', 8, 8))
-  expect(routineSlot(both, 'b')).toEqual({ routineId: 'both', offset: 3, index: 1, count: 2 })
+  expect(routineSlot(both, 'b')).toEqual({
+    routineId: 'both',
+    offset: 3,
+    index: 1,
+    ranges: [
+      { min: 5, max: 5 },
+      { min: 8, max: 8 },
+    ],
+  })
+})
+
+describe('sets that belong to other work', () => {
+  const heavy = item('h', 5, 5)
+  const light = item('l', 8, 8)
+  const curl = sets(50, 10).map((set) => ({ ...set, exerciseId: 'curl' }))
+  const both = routine('both', heavy, light)
+  const before = workout(0, 'both', [...sets(300, 5, 5, 5), ...curl, ...sets(200, 8, 8, 8)])
+  const next = (...logged: SetLog[]) =>
+    loads(planSession(both, lookup, [before, workout(2, 'both', logged)]))
+
+  it('one mixed workout lends only the sets in the rep band', () => {
+    const mixed = workout(0, null, [...sets(315, 5, 5, 5), ...sets(200, 10, 10, 10)])
+    const [planned] = planSession(routine('new', item('n', 8, 12, 'double')), lookup, [mixed])
+    expect(planned?.recommendation).toMatchObject({ load: lb(200), consecutiveMisses: 0 })
+  })
+
+  it('a skipped block reads its own last session, not its neighbour', () => {
+    expect(next(...curl, ...sets(210, 8, 8, 8))).toEqual([310, 220])
+    expect(next(...sets(310, 5, 5, 5))).toEqual([320, 210])
+  })
+
+  it('blocks done in another order are told apart by their reps', () => {
+    expect(next(...sets(210, 8, 8, 8), ...curl, ...sets(310, 5, 5, 5))).toEqual([320, 220])
+  })
+
+  it('a block cut short does not take sets from the one beside it', () => {
+    const plan = planSession(both, lookup, [
+      before,
+      workout(2, 'both', [...sets(310, 5, 5), ...sets(210, 8, 8, 8)]),
+    ])
+    expect(loads(plan)).toEqual([310, 220])
+    expect(plan[0]?.recommendation.consecutiveMisses).toBe(0)
+  })
+
+  it('a light block that fell short is a miss there, not a heavy session', () => {
+    const history = [before, workout(2, 'both', [...sets(310, 5, 5, 5), ...sets(210, 6, 6, 6)])]
+    const plan = planSession(both, lookup, history)
+    expect(loads(plan)).toEqual([320, 210])
+    expect(plan[1]?.recommendation.consecutiveMisses).toBe(1)
+  })
+
+  it('reps between two items, with the other block skipped, count for neither', () => {
+    expect(next(...sets(210, 6, 6, 6))).toEqual([310, 210])
+  })
+
+  it('two loads in one block do not stand in for a skipped block', () => {
+    expect(next(...sets(200, 8), ...sets(210, 8, 8))).toEqual([310, 210])
+  })
+
+  it('two items with the same reps go by position', () => {
+    const twins = routine('twins', item('a', 5, 5), item('b', 5, 5))
+    const done = workout(0, 'twins', [...sets(300, 5, 5, 5), ...curl, ...sets(250, 5, 5, 5)])
+    expect(loads(planSession(twins, lookup, [done]))).toEqual([310, 260])
+  })
+
+  it('an edited routine does not hand a removed or added item the old sets', () => {
+    expect(loads(planSession(routine('both', light), lookup, [before]))).toEqual([210])
+    const alone = workout(0, 'both', sets(300, 5, 5, 5))
+    expect(loads(planSession(routine('both', light, heavy), lookup, [alone]))).toEqual([null, 310])
+  })
+
+  it('a failed set at the working load still counts against a lone item', () => {
+    const superset = [...sets(200, 12), ...curl, ...sets(200, 12), ...curl, ...sets(200, 5)]
+    const one = routine('one', item('o', 8, 12, 'double'))
+    const [planned] = planSession(one, lookup, [workout(0, 'one', superset)])
+    expect(planned?.recommendation).toMatchObject({ load: lb(200), consecutiveMisses: 1 })
+  })
+
+  it('a range across two bands does not take singles or heavy sixes', () => {
+    const plan = (min: number, max: number, history: Workout) =>
+      loads(planSession(routine('new', item('n', min, max, 'double')), lookup, [history]))
+    expect(plan(5, 8, workout(0, null, sets(400, 1)))).toEqual([null])
+    expect(plan(5, 8, workout(0, null, sets(300, 5, 5, 5)))).toEqual([300])
+    expect(plan(12, 15, workout(0, null, sets(250, 6, 6, 6)))).toEqual([null])
+  })
+})
+
+describe('time off, in detail', () => {
+  const at = (r: Routine, history: Workout[], day: number, exercise: Exercise = squat) =>
+    planSession(r, () => exercise, history, undefined, on(day))[0]?.recommendation
+
+  it('training only the light block does not keep the heavy one fresh', () => {
+    const both = routine('both', item('h', 5, 5), item('l', 8, 8))
+    const history = [
+      workout(0, 'both', [...sets(300, 5, 5, 5), ...sets(200, 8, 8, 8)]),
+      ...[14, 28, 42, 56].map((day) => workout(day, 'both', sets(200, 8, 8, 8))),
+    ]
+    expect(at(both, history, 60)).toMatchObject({ load: lb(250), layoffDays: 60 })
+  })
+
+  it('misses on either side of a long gap do not add up', () => {
+    const it_ = item('i', 5, 5, 'linear', { afterMisses: 2, factor: 0.9 })
+    const missed = (day: number) => workout(day, null, sets(300, 4, 4, 4))
+    expect(recommendProgression(it_, squat, [missed(0), missed(40)]).consecutiveMisses).toBe(1)
+    expect(recommendProgression(it_, squat, [missed(0), missed(28)]).consecutiveMisses).toBe(2)
+  })
+
+  it('ignores workouts dated after now, and dates it cannot read', () => {
+    const r = routine('heavy', item('h', 5, 5))
+    const last = workout(0, 'heavy', sets(300, 5, 5, 5))
+    expect(at(r, [last, workout(400, null, sets(300, 5, 5, 5))], 60)?.layoffDays).toBe(60)
+    const bad = planSession(r, lookup, [last], undefined, 'not a date')
+    expect(bad[0]?.recommendation).toMatchObject({ load: lb(310), layoffDays: null })
+  })
+
+  it('a restart is loadable after a change of unit, and never under the empty bar', () => {
+    const r = routine('heavy', item('h', 5, 5))
+    const kilos = sets(100, 5, 5, 5).map((set) => ({
+      ...set,
+      load: { value: 100, unit: 'kg' as const },
+    }))
+    expect(at(r, [workout(0, 'heavy', kilos)], 40)?.load).toEqual(lb(190))
+    const bar = [workout(0, 'heavy', sets(45, 5, 5, 5))]
+    expect(at(r, bar, 40)).toMatchObject({ load: lb(45), decision: 'hold' })
+    expect(at(r, [workout(0, 'heavy', sets(50, 5, 5, 5))], 200)?.load).toEqual(lb(45))
+    expect(at(r, bar, 40, { ...squat, equipment: 'dumbbell' })?.load).toEqual(lb(35))
+  })
+
+  it('a triple cycle carries on from the plan it was given after time off', () => {
+    const triple = (maxSets: number | null): Routine =>
+      routine('t', {
+        ...item('t', 8, 10),
+        progression: { kind: 'triple', step: lb(10), deload: null, maxSets },
+      })
+    const full = workout(0, 't', sets(200, 10, 10, 10))
+    expect(at(triple(null), [full], 20)).toMatchObject({ load: lb(200), setReps: [10, 10, 10] })
+    const repeated = [full, workout(20, 't', sets(200, 10, 10, 10))]
+    expect(at(triple(null), repeated, 22)).toMatchObject({ load: lb(210), setReps: [8, 8, 8] })
+    const eased = [full, workout(40, 't', sets(180, 8, 8, 8))]
+    expect(at(triple(null), eased, 42)).toMatchObject({ load: lb(180), setReps: [9, 9, 9] })
+    // Trained elsewhere in between, so nothing was eased and the raised load is the plan.
+    const raised = [full, workout(40, 't', sets(210, 8, 8, 8))]
+    expect(at(triple(null), raised, 42)).toMatchObject({ load: lb(210), setReps: [9, 9, 9] })
+    const four = [full, workout(2, 't', sets(200, 10, 10, 10, 10))]
+    expect(at(triple(4), four, 22)?.setReps).toEqual([10, 10, 10, 10])
+  })
+})
+
+describe('a triple session cut short', () => {
+  const triple = (...history: Workout[]) =>
+    recommendProgression(
+      {
+        ...item('i', 8, 10),
+        progression: { kind: 'triple', step: lb(10), deload: null, maxSets: null },
+      },
+      squat,
+      history,
+    )
+  const start = [workout(0, null, sets(200, 8, 8, 8)), workout(2, null, sets(200, 9, 9, 9))]
+
+  it('keeps its aims when the sets done were in the range', () => {
+    const next = triple(...start, workout(4, null, sets(200, 9, 9)))
+    expect(next).toMatchObject({ setReps: [10, 10, 10], consecutiveMisses: 0 })
+  })
+
+  it('stalls when a set done fell below the range', () => {
+    const failed = [4, 6, 8].map((day) => workout(day, null, sets(200, 5)))
+    expect(triple(...start, failed[0] as Workout).consecutiveMisses).toBe(1)
+    expect(triple(...start, ...failed)).toMatchObject({ decision: 'deload' })
+  })
+})
+
+it('a deload rounds down', () => {
+  const it_ = item('i', 5, 5, 'linear', { afterMisses: 1, factor: 0.9 })
+  const after = (load: number) =>
+    recommendProgression(it_, squat, [workout(0, null, sets(load, 4, 4, 4))]).load
+  expect(after(300)).toEqual(lb(270))
+  expect(after(175)).toEqual(lb(155)) // 90% is 157.5: two whole steps off what was on the bar
 })

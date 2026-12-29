@@ -1043,9 +1043,6 @@ function ExerciseCard({
     finished || typeof stationId !== 'string'
       ? null
       : machineNote(view, String(firstRow?.workoutId ?? ''), group.exerciseId, stationId)
-  const timeOff = finished
-    ? null
-    : timeOffNote(view, String(firstRow?.workoutId ?? ''), group.exerciseId)
   const nextUndone = group.sets.find((set) => !set.done)
   const superset =
     partners.length === 0 ? null : (
@@ -1090,11 +1087,7 @@ function ExerciseCard({
           {otherMachine}
         </Text>
       )}
-      {timeOff !== null && (
-        <Text variant="caption" tone="secondary">
-          {timeOff}
-        </Text>
-      )}
+      {!finished && <TimeOffNote group={group} />}
       {holdsCurrent && (
         <Text variant="caption" tone="accent">
           Current exercise
@@ -1418,6 +1411,7 @@ function FocusView({
           onPress={() => onMore(group)}
         />
       </View>
+      <TimeOffNote group={group} />
       <View style={styles.actions}>
         <Button
           variant="secondary"
@@ -1454,6 +1448,21 @@ function FocusView({
 }
 
 /** After the shown set is logged, Focus moves on to the next set in round order. */
+/** Why the loads are lighter, or did not go up, after time away from the lift. */
+function TimeOffNote({ group }: { group: ExerciseGroup }) {
+  const view = useView()
+  const store = useSessionStore()
+  const ids = group.sets.map((set) => set.id)
+  const workoutId = view.read('sets', ids[0] ?? '')?.workoutId
+  const note = typeof workoutId === 'string' ? timeOffNote(view, store, workoutId, ids) : null
+  if (note === null) return null
+  return (
+    <Text variant="caption" tone="secondary">
+      {note}
+    </Text>
+  )
+}
+
 function FocusAdvance({
   session,
   setId,

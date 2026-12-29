@@ -144,9 +144,9 @@ export function planItem(
   workouts: readonly Workout[],
   context: Partial<RoutineSlot> & { loadMeans?: LoadMeans | null; now?: string } = {},
 ): PlannedExercise {
-  const { routineId = null, offset = 0, index = 0, count = 1, loadMeans, now } = context
+  const { routineId = null, offset = 0, index = 0, ranges = [item.reps], loadMeans, now } = context
   const recommendation = recommendNextTime(item, exercise, workouts, undefined, loadMeans, {
-    slot: { routineId, offset, index, count },
+    slot: { routineId, offset, index, ranges },
     ...(now !== undefined && { now }),
   })
   const scoped = machineHistory(workouts, exercise, {
