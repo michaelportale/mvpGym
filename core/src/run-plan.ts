@@ -105,12 +105,19 @@ export interface LeadTime {
   weeks: number
 }
 
-/** The long runs from `current` up to `target`, each 110% of the last, rounded down to 0.1 km. */
+/**
+ * The long run after `longKm`, rounded down to 0.1 km. Under 2 km a 5% step rounds down to
+ * nothing, so it is then the 0.1 km that the 110% rule still allows.
+ */
+const nextLong = (longKm: number, step: number): number =>
+  Math.max(floor1(step * longKm), Math.min(floor1(longKm + 0.1), floor1(LONG_RUN_STEP * longKm)))
+
+/** The long runs from `current` up to `target`, each one step longer than the last. */
 function longRunSteps(currentKm: number, targetKm: number, step: number): number[] {
   const steps: number[] = []
   let long = currentKm
   while (long < targetKm) {
-    const next = Math.min(targetKm, floor1(step * long))
+    const next = Math.min(targetKm, nextLong(long, step))
     if (next <= long) break
     steps.push(next)
     long = next
@@ -264,7 +271,8 @@ function buildWeek(
     ...(k <= 3 ? [shape.historyLongestKm] : []),
     ...done.slice(Math.max(0, k - 4)).map((week) => week.longKm),
   ]
-  const cap = floor1(LONG_RUN_STEP * Math.max(...prior))
+  const limit = LONG_RUN_STEP * Math.max(...prior)
+  const cap = floor1(limit)
   let long = Math.min(cap, floor1(spec.longKm ?? spec.km * shape.ratio))
   // Fewer runs when the week is too short to give each of them `MIN_RUN_KM`.
   let count = Math.max(1, shape.runsPerWeek)
@@ -277,7 +285,7 @@ function buildWeek(
     if (each > long) {
       // The week does not fit behind one long run: equal runs, each under the cap.
       const equal = Math.min(cap, spec.km / count)
-      if (equal < spec.km / count - 1e-9) flags.add('runs-capped')
+      if (spec.km / count > limit + 1e-9) flags.add('runs-capped')
       long = floor1(equal)
       others = Array.from({ length: count - 1 }, () => long)
     } else {
@@ -323,8 +331,9 @@ function planBase(input: PlanInput, shape: Shape, ceilingKm: number, weeklyKm: n
       { phase: 'base', cutback, km: cutback ? level * CUTBACK_FACTOR : level, longKm: null },
       flags,
     )
-    // A week the 110% rule held back is the level the next one grows from.
-    if (!cutback && week.km < round1(level) - 0.05) level = week.km
+    // A week the 110% rule held back is the level the next one grows from. Rounding each run down
+    // to 0.1 km is not that: taken for it, 5% of a short week would never add up to a step.
+    if (!cutback && week.km < level - 0.1 * week.runs.length) level = week.km
     weeks.push(week)
   }
   return { status: 'planned', weeks, flags: [...flags], lead: null }
@@ -392,7 +401,7 @@ function layOut(
     if (rest && p < plan.buildWeeks) push('build', true, long, CUTBACK_FACTOR)
     else if (rest) push('build', false, long)
     else {
-      long = Math.min(targetKm, floor1(plan.step * long))
+      long = Math.min(targetKm, nextLong(long, plan.step))
       push('build', false, long)
     }
   }
