@@ -503,23 +503,24 @@ export function proposalRefusal({ name, args }: { name: string; args: unknown })
 }
 
 /**
- * Refuses to propose a goal, goal weight or calorie target that could not be saved now, so the
- * owner is never shown one to approve. Approving checks again, against the data of that day.
+ * Refuses to propose a calorie target under 800, which nobody may save. Limits that depend on the
+ * person are checked on approval only: a proposer who may not read the owner's weight, age or
+ * settings would learn them from which proposals are refused. Earlier changes count there too.
  */
-function assertSafeProposal(tx: TrainingTx, { name, args }: { name: string; args: unknown }) {
-  const { id, patch, ...rest } = args as { id: string; patch?: Record<string, unknown> }
-  if (name === 'createGoal') assertSafeGoal(tx, args as TrainingRow)
-  else if (name === 'updateGoal') {
-    const goal = tx.list('goals').find((row) => row.id === id)
-    if (goal) assertSafeGoal(tx, { ...goal, ...patch }, goal)
-  } else if (name === 'updateSettings') {
-    const settings = tx.list('settings').find((row) => row.id === id)
-    if (settings) assertSafeSettings(tx, { ...settings, ...patch }, settings)
-  } else if (name === 'setNutritionTarget') {
-    const { field, value } = rest as { field?: string; value?: number | null }
-    if (field === 'kcal' && typeof value === 'number' && value < MIN_KCAL)
-      throw new InvalidMutationError(LOW_KCAL)
+function assertSafeProposal({ name, args }: { name: string; args: unknown }): void {
+  const { patch, field, value } = args as {
+    patch?: { nutritionTargets?: Partial<Record<string, { kcal?: number | null }>> }
+    field?: string
+    value?: number | null
   }
+  const proposed =
+    name === 'setNutritionTarget' && field === 'kcal'
+      ? [value]
+      : name === 'updateSettings'
+        ? DAY_TYPES.map((type) => patch?.nutritionTargets?.[type]?.kcal)
+        : []
+  if (proposed.some((kcal) => typeof kcal === 'number' && kcal < MIN_KCAL))
+    throw new InvalidMutationError(LOW_KCAL)
 }
 
 /** Step 8b (D35). Proposing stores a pending row and changes nothing else. */
@@ -534,7 +535,7 @@ const proposalMutations = [
         // Not in checkedChange: a proposal already waiting can still be approved.
         const refusal = proposalRefusal(change)
         if (refusal !== null) throw new InvalidMutationError(refusal)
-        assertSafeProposal(tx, change)
+        assertSafeProposal(change)
       }
       let version = 1
       if (input.supersedes !== null) {

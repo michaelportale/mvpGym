@@ -580,7 +580,7 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(codeOf('updateGoal', { id: id(1), patch: { note: 'slow' } })).toBe('ok')
     })
 
-    it("refuses to propose what may not be saved, or to lift the owner's limit", () => {
+    it("refuses to propose under 800 kcal or to lift the owner's limit", () => {
       const { run, codeOf, list } = setup()
       const [settings] = list('settings')
       if (!settings) throw new Error('store has no settings row')
@@ -600,13 +600,40 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       const setting = (patch: Record<string, unknown>) =>
         propose('updateSettings', { id: settings.id, patch })
       expect(propose('setNutritionTarget', { ...kcal, value: 500 })).toBe('invalid_input')
-      expect(propose('updateGoal', { id: id(1), patch: loss })).toBe('invalid_input')
       expect(setting({ noLossTargets: false })).toBe('invalid_input')
+      const day = { kcal: null, proteinG: null, fiberG: null }
+      const targets = { training: day, rest: { ...day, kcal: 500 } }
+      expect(setting({ nutritionTargets: targets })).toBe('invalid_input')
+      // Refused on approval instead: a proposer who may not read the owner's body data must not
+      // learn it from which proposals are taken.
+      expect(propose('updateGoal', { id: id(1), patch: loss })).toBe('ok')
+      const decide = (decision: string) => codeOf('decideProposal', { id: id(n), decision })
+      expect(decide('approve')).toBe('invalid_input')
+      expect(decide('decline')).toBe('ok')
+      expect(list('goals')[0]?.kind).toBe('maintain')
       expect(propose('setNutritionTarget', { ...kcal, value: 2000 })).toBe('ok')
       expect(propose('updateGoal', { id: id(1), patch: { note: 'steady' } })).toBe('ok')
       expect(setting({ noLossTargets: true })).toBe('ok')
-      run('deleteGoal', { id: id(1) })
-      expect(propose('createGoal', { id: id(2), ...loss })).toBe('invalid_input')
+    })
+
+    it('takes a proposal whose first change makes the next one safe', () => {
+      const { run, codeOf, list } = setup()
+      const [settings] = list('settings')
+      if (!settings) throw new Error('store has no settings row')
+      const kg = (value: number) => ({ goalWeight: { value, unit: 'kg' } })
+      run('updateSettings', { id: settings.id, patch: kg(45) })
+      const profile = { ...settingsDefaults.profile, birthYear: 1990, heightCm: 170 }
+      run('updateSettings', { id: settings.id, patch: { profile } })
+      const goal = { id: id(2), kind: 'lose', ratePctPerWeek: -0.5 }
+      expect(codeOf('createGoal', goal)).toBe('invalid_input')
+      const changes = [
+        { name: 'updateSettings', args: { id: settings.id, patch: kg(58) } },
+        { name: 'createGoal', args: goal },
+      ]
+      const words = { title: 'A change', why: 'A reason', citation: 'A rule' }
+      expect(codeOf('proposeChange', { id: id(41), ...words, changes })).toBe('ok')
+      expect(codeOf('decideProposal', { id: id(41), decision: 'approve' })).toBe('ok')
+      expect(list('goals')).toHaveLength(1)
     })
 
     it('refuses a daily calorie target under 800, by either way of writing it', () => {

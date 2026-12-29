@@ -67,7 +67,7 @@ export const LOSS_REFUSAL_TEXT: Readonly<Record<LossRefusal, string>> = {
 }
 
 export const LOW_GOAL_WEIGHT_TEXT =
-  'This goal weight is in the underweight range for your height, so it is not saved. A doctor or dietitian can help.'
+  'This goal weight is in the underweight range for your height, so it is not saved. If you want to gain up to it, add a weigh-in first. A doctor or dietitian can help.'
 
 /** A calorie target as it may be shown: one stored before the limits, under 800, reads as unset. */
 export const statedKcal = (kcal: number | null): number | null =>

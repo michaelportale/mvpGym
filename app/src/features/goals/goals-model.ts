@@ -421,7 +421,7 @@ export function targetLines(read: GoalTargetsRead, unit: 'kg' | 'lb'): TargetLin
  */
 export function copiedTargetNote(view: RowReader, read: GoalTargetsRead): string | null {
   const { refused } = read.energy
-  if (refused === null || refused === 'missing_details') return null
+  if (refused === null || refused === 'missing_details' || refused === 'low_estimate') return null
   const targets = settingsOf(view)?.nutritionTargets
   const kcal = statedKcal(targets?.training.kcal ?? null) ?? statedKcal(targets?.rest.kcal ?? null)
   return kcal === null

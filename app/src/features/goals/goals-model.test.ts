@@ -239,6 +239,9 @@ describe('goals model (step 4d)', () => {
     expect(copiedTargetNote(engine.view(), read(engine))).toBe(
       'Nutrition still has a target of 1340 kcal. If it was for losing weight, clear it there.',
     )
+    const now = read(engine)
+    const low = { ...now, energy: { ...now.energy, refused: 'low_estimate' as const } }
+    expect(copiedTargetNote(engine.view(), low)).toBeNull()
     expect(todayGoalsLine(engine.view(), NOW).detail).toBe('No calorie target, see Goals')
 
     // The goal stays, but nothing presents it as something to do.

@@ -50,7 +50,7 @@ describe('account', () => {
     expect(saveGoalWeight(engine, id, '40', 'kg')).toEqual({
       status: 'refused',
       reason:
-        'This goal weight is in the underweight range for your height, so it is not saved. A doctor or dietitian can help.',
+        'This goal weight is in the underweight range for your height, so it is not saved. If you want to gain up to it, add a weigh-in first. A doctor or dietitian can help.',
     })
   })
 })
