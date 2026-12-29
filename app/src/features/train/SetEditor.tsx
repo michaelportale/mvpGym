@@ -8,7 +8,7 @@ import {
   type VoiceOutcome,
 } from '@mvpgym/core'
 import { useEffect, useReducer, useRef, useState } from 'react'
-import { StyleSheet, useWindowDimensions, View } from 'react-native'
+import { type LayoutChangeEvent, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { loadWords, repsWords, rirChipLabel } from '../../a11y/labels.ts'
 import { WhyLink, WhyThisInline } from '../../components/WhyThis.tsx'
 import {
@@ -160,7 +160,8 @@ export function SetEditor({
   })
   const heldLines =
     HELD_LINES * LINE_HEIGHT * scaledFontSize(textStyles.secondary, useWindowDimensions().fontScale)
-  const big = large ? largeLoad(typedText, unit, basis) : null
+  // Typed in the sheet too, the figure stands alone: with its unit, large text would wrap.
+  const big = large || typing ? largeLoad(typedText, unit, basis) : null
   const otherSide = set.side === 'left' ? 'right' : 'left'
   const actions = editorActions(set.done, history ? 'history' : 'session')
 
@@ -169,12 +170,20 @@ export function SetEditor({
 
   const field = state.keypad?.field ?? null
   const fieldTop = useRef({ load: 0, reps: 0 })
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only opening and closing are reported
+  // The other field's keypad may have stood above this one, so its place is told again when it moves.
+  const placed = (name: 'load' | 'reps') => (event: LayoutChangeEvent) => {
+    fieldTop.current[name] = event.nativeEvent.layout.y
+    if (field === name) onTyping?.(fieldTop.current[name])
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only opening a field is reported
+  useEffect(() => {
+    if (field !== null) onTyping?.(fieldTop.current[field])
+  }, [field])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closing, not moving to the other field
   useEffect(() => {
     if (field === null) return
-    onTyping?.(fieldTop.current[field])
     return () => onTyping?.(null)
-  }, [field])
+  }, [field !== null])
 
   // In Focus these go below the buttons, so the weight, the reps and Done fit on one screen.
   const aboutSteps = !set.locked.load && (
@@ -215,11 +224,7 @@ export function SetEditor({
           </Text>
         </View>
       ) : (
-        <View
-          onLayout={(event) => {
-            fieldTop.current.load = event.nativeEvent.layout.y
-          }}
-        >
+        <View onLayout={placed('load')}>
           <Stepper
             label="Weight"
             valueText={loadWords(shownLoad, basis)}
@@ -264,11 +269,7 @@ export function SetEditor({
       {set.locked.reps ? (
         <Text variant="number">{`Reps ${state.reps ?? '–'}`}</Text>
       ) : (
-        <View
-          onLayout={(event) => {
-            fieldTop.current.reps = event.nativeEvent.layout.y
-          }}
-        >
+        <View onLayout={placed('reps')}>
           <Stepper
             label="Reps"
             valueText={repsWords(state.reps)}

@@ -32,6 +32,15 @@ describe('The set editor', () => {
   })
 })
 
+describe('Moving from one field to the other with the keypad open', () => {
+  const editor = source('src/features/train/SetEditor.tsx')
+
+  it('scrolls again once the field has its new place, and is not a close', () => {
+    expect(editor).toContain('if (field === name) onTyping?.(fieldTop.current[name])')
+    expect(editor).toContain('}, [field !== null])')
+  })
+})
+
 describe('Session screen', () => {
   const session = source('src/features/train/SessionScreen.tsx')
 
@@ -47,9 +56,13 @@ describe('Session screen', () => {
     expect(session).toContain('setTyping(open)')
   })
 
-  it('a second tap on Done typing does not log the set with the Done that takes its place', () => {
+  it('a second tap on Done typing reaches nothing that takes its place', () => {
     const handler = /onTyping=\{\(open\) => \{[\s\S]*?\n {12}\}\}/.exec(session)?.[0]
-    expect(handler).toContain('if (!open) guard.accept(Date.now())')
+    expect(handler).toContain('if (!open) settleTouches()')
+    // Around the Focus view and the docks: Done, Skip and Undo can each land under the finger.
+    const held = session.indexOf("pointerEvents={touchesHeld ? 'none' : 'auto'}")
+    expect(held).toBeGreaterThan(-1)
+    expect(held).toBeLessThan(session.indexOf('<FocusView'))
   })
 
   it('a folded exercise says when one of its sets has an edit that is not saved', () => {

@@ -101,6 +101,17 @@ export interface ProposalCard {
 }
 
 const NAMED_TABLES = ['routines', 'exercises', 'stations', 'gyms', 'goals', 'supplements'] as const
+/** What such a row is named by: once changed, its name now is not what the change was about. */
+const NAMING = [
+  'exerciseId',
+  'routineId',
+  'position',
+  'startedAt',
+  'kind',
+  'side',
+  'eventDate',
+  'sport',
+]
 /** Rows without a name of their own. */
 const PLACED_TABLES = ['sets', 'routine_items', 'workouts', 'cardio_sessions', 'goals'] as const
 const DELETES = /^(delete|remove|clear)/
@@ -329,6 +340,9 @@ function changeLine(
 
   /** A row known by its place or its day, such as a set, as the phone holds it now. */
   const unnamed = (rowId: string): string | null => {
+    const { patch } = args
+    if (typeof patch === 'object' && patch !== null && NAMING.some((key) => key in patch))
+      return null
     for (const table of PLACED_TABLES) {
       const row = view.read(table, rowId) ?? view.readArchived(table, rowId)
       if (row != null)

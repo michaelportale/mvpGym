@@ -265,6 +265,17 @@ describe('coach on the phone (step 8)', () => {
     )
   })
 
+  it('an approved swap is not named after the exercise it brought in', () => {
+    const s = onDb()
+    routine(s.engine, [{ exerciseId: BENCH }], 'Legs')
+    const item = String(s.engine.view().list('routine_items')[0]?.id)
+    const patch = { exerciseId: 'Barbell_Squat' }
+    const id = propose(s, [{ name: 'updateRoutineItem', args: { id: item, patch } }])
+    expect(decide(s.engine, id, 'approve')).toEqual({ status: 'done' })
+    const card = proposalCards(s.engine.view(), NOW).decided.find((p) => p.id === id)
+    expect(card?.changes[0]).toBe('Routine exercise edit · exerciseId: Barbell Squat')
+  })
+
   it('names what a change adds once', () => {
     const s = onDb()
     const { routineId } = routine(s.engine, [{ exerciseId: BENCH }], 'Legs')

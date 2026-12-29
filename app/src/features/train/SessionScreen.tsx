@@ -204,6 +204,15 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const [dockHeight, setDockHeight] = useState(0)
   /** The Focus keypad is open: the Undo bar and the alerts note would cover its keys. */
   const [typing, setTyping] = useState(false)
+  // Done, Skip or Undo comes up where Done typing was: a double tap there must not reach it.
+  const [touchesHeld, setTouchesHeld] = useState(false)
+  const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(touchTimer.current), [])
+  function settleTouches() {
+    clearTimeout(touchTimer.current)
+    setTouchesHeld(true)
+    touchTimer.current = setTimeout(() => setTouchesHeld(false), timing.keypadClosed)
+  }
   /** The open editor's values, written as a draft when the app leaves (S1). */
   const editorValues = useRef<EditorValues | null>(null)
   const [guard] = useState(() => createTapGuard(timing.repeatTapGuard))
@@ -601,7 +610,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           {error}
         </Text>
       )}
-      <View style={styles.fill}>
+      <View style={styles.fill} pointerEvents={touchesHeld ? 'none' : 'auto'}>
         {layout === 'focus' ? (
           <FocusView
             session={session}
@@ -609,8 +618,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
             bottomInset={dockHeight}
             onMore={setMenuFor}
             onTyping={(open) => {
-              // Done comes up right where Done typing was: a double tap there must not log the set.
-              if (!open) guard.accept(Date.now())
+              if (!open) settleTouches()
               setTyping(open)
             }}
             footer={
@@ -1396,6 +1404,9 @@ function ExerciseMenu({
   )
 }
 
+/** About what fits on one line of title type beside More. */
+const LONG_NAME = 20
+
 /** What the Focus view gives its inline editor. */
 interface FocusControls {
   /** Skip: move on without logging. */
@@ -1457,7 +1468,11 @@ function FocusView({
     >
       <View style={styles.focusHead}>
         <View style={styles.fill}>
-          <Text variant="title" accessibilityRole="header">
+          <Text
+            // A long name in large type takes two lines, which push Done under the docks.
+            variant={group.name.length > LONG_NAME ? 'headline' : 'title'}
+            accessibilityRole="header"
+          >
             {group.name}
           </Text>
           <Text variant="secondary" tone="secondary">
