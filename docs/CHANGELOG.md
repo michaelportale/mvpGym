@@ -8,6 +8,14 @@ Newest first. Facts only; see git history for detail.
 - The long run now grows by at least 0.1 km, which the 110% rule allows from 1 km up. A base plan no longer takes rounding for a week that was held back, so its 5% a week adds up. Careful base plans from longer runs grow a little faster for the same reason (at most 2% to 8% by week 11 from 5 km up).
 - The note that the 110% rule holds your runs shorter no longer shows for rounding alone.
 - Plans saved before this keep their weeks until they are rebuilt.
+## 2026-12-29: Logging a workout cannot record the wrong thing
+
+- Why: five ways the session screen could save numbers for the wrong set, or lose a correction.
+- In Focus, swapping an exercise (or moving it to another machine) starts the editor again. Before, the old exercise's weight stayed in it and Done logged it on the new one.
+- Done in Focus ignores a second tap within the guard time, as List does.
+- Values typed over a logged set survive leaving the app. The row says "Edit not saved" until they are saved or the editor is closed.
+- Finishing an hour or more after the last set offers that set's time as the end, next to ending now.
+- Swap changes only the block it was opened from, not another block of the same exercise, and the swapped block keeps its own rest, target RIR and note.
 
 ## 2026-12-29: Calorie targets have limits
 
