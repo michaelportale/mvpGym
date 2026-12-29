@@ -41,13 +41,13 @@ describe('agent tokens', () => {
     expect(JSON.stringify(listed)).not.toContain(SECRET)
     expect(api.calls[0]?.body).toEqual({
       name: 'Coach',
-      scopes: ['training:read', 'routines:write'],
+      scopes: ['training:read', 'proposals:write'],
       expiresInDays: 90,
     })
   })
 
-  it('coach preset reads training and writes routines only, and expiry defaults to 90 days', () => {
-    expect([...COACH_PRESET]).toEqual(['training:read', 'routines:write'])
+  it('coach preset reads training and only proposes changes, and expiry defaults to 90 days', () => {
+    expect([...COACH_PRESET]).toEqual(['training:read', 'proposals:write'])
     expect(DEFAULT_EXPIRY_DAYS).toBe(90)
     expect(SCOPE_CHOICES.find((s) => s.scope === 'workouts:delete')?.off).toBe(true)
     expect(SCOPE_CHOICES.find((s) => s.scope === 'body:delete')?.off).toBe(true)

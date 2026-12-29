@@ -13,6 +13,7 @@ const id = (n: number) => `018f693a-db81-7f20-b82c-${String(n).padStart(12, '0')
 const NOW = '2026-12-09T10:00:00.000Z'
 
 function world() {
+  let now = NOW
   const store = createMemoryStore({ plan: planRow.parse({ id: id(90) }) })
   // As the replica and the server run a mutation: a throw undoes everything it wrote.
   const run = (name: string, args: unknown) => {
@@ -20,14 +21,17 @@ function world() {
     if (!definition) throw new Error(`no mutation ${name}`)
     return applyUndoable(store, (backend) =>
       (definition.run as (tx: unknown, input: unknown, ctx: undefined) => unknown)(
-        createTrainingTx(backend, NOW),
+        createTrainingTx(backend, now),
         args,
         undefined,
       ),
     )
   }
   const proposals = () => store.list('proposals').map((row) => proposalRow.parse(row))
-  return { store, run, proposals }
+  const later = (days: number) => {
+    now = new Date(Date.parse(NOW) + days * 86_400_000).toISOString()
+  }
+  return { store, run, proposals, later }
 }
 
 const routine = { id: id(1), name: 'Legs', note: null }
@@ -57,6 +61,7 @@ describe('coach proposals (step 8b)', () => {
         why: 'Two leg days need different names.',
         citation: 'Owner preference',
         changes: [rename],
+        before: [{ name: 'Legs' }],
         decidedAt: null,
       },
     ])
@@ -192,5 +197,110 @@ describe('coach proposals (step 8b)', () => {
     // The first change was not kept, and the proposal is still there to decline or replace.
     expect(w.store.list('routines')[0]?.name).toBe('Legs')
     expect(w.proposals()[0]).toMatchObject({ status: 'pending', decidedAt: null })
+  })
+
+  it('refuses to approve once the data it was written for has changed', () => {
+    const w = world()
+    w.run('createRoutine', routine)
+    w.run('createRoutine', { id: id(2), name: 'Push', note: null })
+    w.run('proposeChange', proposal(10, [rename]))
+    // Another field, or another routine, is none of its business.
+    w.run('updateRoutine', { id: id(1), patch: { note: 'Go slow' } })
+    w.run('updateRoutine', { id: id(2), patch: { name: 'Push A' } })
+    w.run('decideProposal', { id: id(10), decision: 'approve' })
+    w.run('proposeChange', proposal(11, [rename]))
+    w.run('updateRoutine', { id: id(1), patch: { name: 'Leg day' } })
+    const approve = () => w.run('decideProposal', { id: id(11), decision: 'approve' })
+    expect(approve).toThrow(/changed after this was written/)
+    expect(w.store.list('routines').find((r) => r.id === id(1))?.name).toBe('Leg day')
+    w.run('decideProposal', { id: id(11), decision: 'decline' })
+  })
+
+  it('refuses to delete a routine that gained an exercise since', () => {
+    const w = world()
+    w.run('createRoutine', routine)
+    w.run('proposeChange', proposal(10, [{ name: 'deleteRoutine', args: { id: id(1) } }]))
+    w.run('addRoutineItem', {
+      id: id(3),
+      routineId: id(1),
+      position: 0,
+      exerciseId: 'Barbell_Squat',
+      targetSets: 3,
+      reps: { min: 5, max: 5 },
+      targetRir: null,
+      restSeconds: null,
+      progression: { kind: 'none' },
+      note: null,
+    })
+    expect(() => w.run('decideProposal', { id: id(10), decision: 'approve' })).toThrow(/changed/)
+  })
+
+  it('compares only the plan days it changes, and the day a weigh-in is for', () => {
+    const w = world()
+    const edit = (date: string) => ({
+      name: 'editPlan',
+      args: { id: id(90), patch: { overrides: { [date]: 'rest' } } },
+    })
+    const weigh = (value: number) => ({
+      id: id(5),
+      day: '2026-12-09',
+      load: { value, unit: 'kg' },
+      measuredAt: NOW,
+      source: 'manual',
+    })
+    w.run('proposeChange', proposal(10, [edit('2026-12-11')]))
+    w.run('editPlan', edit('2026-12-12').args)
+    w.run('decideProposal', { id: id(10), decision: 'approve' })
+    w.run('proposeChange', proposal(11, [{ name: 'setWeighIn', args: weigh(80) }]))
+    w.run('setWeighIn', weigh(82))
+    expect(() => w.run('decideProposal', { id: id(11), decision: 'approve' })).toThrow(/changed/)
+  })
+
+  it('applies changes that build on each other, compared with the data before them all', () => {
+    const w = world()
+    w.run('createRoutine', routine)
+    const again = { name: 'updateRoutine', args: { id: id(1), patch: { name: 'Legs B' } } }
+    w.run('proposeChange', proposal(10, [rename, again]))
+    w.run('decideProposal', { id: id(10), decision: 'approve' })
+    expect(w.store.list('routines').find((r) => r.id === id(1))?.name).toBe('Legs B')
+  })
+
+  it('expires after 14 days, but can still be declined', () => {
+    const w = world()
+    w.run('createRoutine', routine)
+    w.run('proposeChange', proposal(10, [rename]))
+    w.run('proposeChange', proposal(11, [rename]))
+    w.later(14)
+    w.run('decideProposal', { id: id(10), decision: 'approve' })
+    w.later(14.1)
+    expect(() => w.run('decideProposal', { id: id(11), decision: 'approve' })).toThrow(/14 days/)
+    w.run('decideProposal', { id: id(11), decision: 'decline' })
+  })
+
+  it('never keeps heart-rate data in what it compares', () => {
+    const w = world()
+    const run = {
+      id: id(7),
+      source: 'manual',
+      sport: 'run',
+      startedAt: '2026-12-08T10:00:00Z',
+      endedAt: '2026-12-08T11:00:00Z',
+      durationS: 3600,
+      avgHr: 151,
+      intensitySource: 'whoop',
+    }
+    w.run('logCardioSession', run)
+    w.run('proposeChange', proposal(10, [{ name: 'deleteCardioSession', args: { id: id(7) } }]))
+    expect(w.proposals()[0]?.before?.[0]).toMatchObject({ sport: 'run' })
+    expect(JSON.stringify(w.proposals())).not.toMatch(/avgHr|151/)
+    // Not even when the change names the field, which would read it back to the author.
+    const patch = { rpe: 5, avgHr: null }
+    const probe = { name: 'updateCardioSession', args: { id: id(7), patch } }
+    try {
+      w.run('proposeChange', proposal(11, [probe]))
+    } catch {
+      return // Refused outright is as good.
+    }
+    expect(JSON.stringify(w.proposals().map((p) => p.before))).not.toMatch(/avgHr|151/)
   })
 })

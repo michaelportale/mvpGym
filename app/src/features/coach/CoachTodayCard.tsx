@@ -1,4 +1,4 @@
-import { useView } from '../../app-context.tsx'
+import { useNow, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { Card, ListRow, Text } from '../../ui/index.ts'
 import { useRunCtx } from '../running/RunPlanScreen.tsx'
@@ -13,7 +13,8 @@ export function CoachTodayCard() {
   const view = useView()
   const nav = useNav()
   const cards = coachCards(view, useRunCtx())
-  const waiting = pendingProposals(view)
+  const now = useNow(60_000)
+  const waiting = pendingProposals(view, new Date(now).toISOString())
   if (cards.length === 0 && waiting === 0) return null
   return (
     <Card>

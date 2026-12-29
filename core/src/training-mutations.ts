@@ -3,6 +3,7 @@ import { goalWeightRefusal, lossRefusalFromRows } from './goal-targets.ts'
 import { LOSS_REFUSAL_TEXT, LOW_GOAL_WEIGHT_TEXT, MIN_KCAL } from './loss-limits.ts'
 import { defineMutation } from './mutation.ts'
 import { applyPlanEdit } from './plan-edit.ts'
+import { PROPOSAL_BLOCKED, proposalBefore, proposalBlocked } from './proposal-state.ts'
 import {
   bodyFatPercent,
   cardioSessionFields,
@@ -523,6 +524,19 @@ function assertSafeProposal({ name, args }: { name: string; args: unknown }): vo
     throw new InvalidMutationError(LOW_KCAL)
 }
 
+/** The transaction's rows, where a missing one reads as undefined instead of failing. */
+const rowsOf = (tx: TrainingTx) => ({
+  list: (table: TrainingTable) => tx.list(table),
+  read(table: TrainingTable, id: string) {
+    try {
+      return tx.read(table, id)
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 'row_not_found') return undefined
+      throw error
+    }
+  },
+})
+
 /** Step 8b (D35). Proposing stores a pending row and changes nothing else. */
 const proposalMutations = [
   defineMutation({
@@ -547,7 +561,13 @@ const proposalMutations = [
       }
       tx.create(
         'proposals',
-        proposalRow.parse({ ...input, createdAt: tx.now, status: 'pending', version }),
+        proposalRow.parse({
+          ...input,
+          createdAt: tx.now,
+          status: 'pending',
+          version,
+          before: proposalBefore(rowsOf(tx), input.changes),
+        }),
       )
       return { id: input.id }
     },
@@ -565,11 +585,14 @@ const proposalMutations = [
       const proposal = proposalRow.parse(tx.read('proposals', id))
       if (proposal.status !== 'pending')
         throw new InvalidMutationError('This proposal was already decided')
-      if (decision === 'approve')
+      if (decision === 'approve') {
+        const blocked = proposalBlocked(rowsOf(tx), proposal, tx.now)
+        if (blocked !== null) throw new InvalidMutationError(PROPOSAL_BLOCKED[blocked])
         for (const change of proposal.changes) {
           const checked = checkedChange(change)
           checked.apply(tx, checked.args, undefined)
         }
+      }
       tx.update('proposals', {
         ...proposal,
         status: decision === 'approve' ? 'approved' : 'declined',

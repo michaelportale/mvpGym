@@ -20,6 +20,8 @@ import {
 
 // The fixture clock reads 5 December 2026; a session cannot be logged after it.
 const CTX = { today: '2026-11-25', nowIso: '2026-11-25T12:00:00.000+00:00', offsetMinutes: 0 }
+/** When proposals are read: the day the fixture clock makes them. */
+const NOW = '2026-12-05T20:00:00.000Z'
 const onDb = () => withSettings(bare(), {})
 
 function run(s: Session, day: string, km: number) {
@@ -56,7 +58,7 @@ describe('coach on the phone (step 8)', () => {
   it('shows nothing on a quiet account', () => {
     const s = onDb()
     expect(coachCards(s.engine.view(), CTX)).toEqual([])
-    expect(proposalCards(s.engine.view())).toEqual({ pending: [], decided: [] })
+    expect(proposalCards(s.engine.view(), NOW)).toEqual({ pending: [], decided: [] })
   })
 
   it('words a suggestion with its numbers and its evidence tag', () => {
@@ -91,7 +93,7 @@ describe('coach on the phone (step 8)', () => {
       { name: 'createRoutine', args: { id: newId(), name: 'Push', note: null } },
       { name: 'deleteRoutine', args: { id: legs } },
     ])
-    const { pending, decided } = proposalCards(s.engine.view())
+    const { pending, decided } = proposalCards(s.engine.view(), NOW)
     expect(decided).toEqual([])
     expect(pending).toEqual([
       {
@@ -102,14 +104,15 @@ describe('coach on the phone (step 8)', () => {
         status: 'pending',
         version: null,
         changes: [
-          'Routine edit: Legs · name: Legs A',
-          'New routine: Push · note: none',
           'Routine deletion: Legs',
+          'Routine edit: Legs · name: Legs A (was Legs)',
+          'New routine: Push · note: none',
         ],
         deletes: true,
+        blocked: null,
       },
     ])
-    expect(pendingProposals(s.engine.view())).toBe(1)
+    expect(pendingProposals(s.engine.view(), NOW)).toBe(1)
     expect(names(s)).toEqual(['Legs'])
   })
 
@@ -120,7 +123,7 @@ describe('coach on the phone (step 8)', () => {
     const first = propose(s, [change])
     expect(decide(s.engine, first, 'decline')).toEqual({ status: 'done' })
     expect(names(s)).toEqual(['Legs'])
-    expect(proposalCards(s.engine.view()).decided.map((p) => p.status)).toEqual(['declined'])
+    expect(proposalCards(s.engine.view(), NOW).decided.map((p) => p.status)).toEqual(['declined'])
 
     const second = propose(s, [
       change,
@@ -128,7 +131,7 @@ describe('coach on the phone (step 8)', () => {
     ])
     expect(decide(s.engine, second, 'approve')).toEqual({ status: 'done' })
     expect(names(s)).toEqual(['Legs A', 'Push'])
-    expect(pendingProposals(s.engine.view())).toBe(0)
+    expect(pendingProposals(s.engine.view(), NOW)).toBe(0)
     // Decided once: a second answer is refused and changes nothing.
     expect(decide(s.engine, second, 'decline').status).toBe('failed')
     expect(names(s)).toEqual(['Legs A', 'Push'])
@@ -144,9 +147,41 @@ describe('coach on the phone (step 8)', () => {
     ])
     s.engine.mutate('deleteRoutine', { id: gone })
     const result = decide(s.engine, id, 'approve')
-    expect(result).toMatchObject({ status: 'failed' })
+    const why =
+      'Your data changed after this was written, so it can no longer be approved. Ask for a new one.'
+    expect(result).toEqual({ status: 'failed', message: `${why} Nothing was applied.` })
     expect(names(s)).toEqual(['Legs'])
-    expect(pendingProposals(s.engine.view())).toBe(1)
+    // Still there to decline, but no longer counted as waiting for an answer.
+    expect(proposalCards(s.engine.view(), NOW).pending[0]?.blocked).toBe(why)
+    expect(pendingProposals(s.engine.view(), NOW)).toBe(0)
+    const old = proposalCards(s.engine.view(), '2027-01-05T00:00:00.000Z').pending[0]
+    expect(old?.blocked).toMatch(/14 days/)
+  })
+
+  it('says why a change that is not allowed was refused', () => {
+    const s = onDb()
+    const settings = String(s.engine.view().list('settings')[0]?.id)
+    s.engine.mutate('updateSettings', { id: settings, patch: { noLossTargets: true } })
+    const goal = { id: newId(), kind: 'lose', ratePctPerWeek: -0.5 }
+    const id = propose(s, [{ name: 'createGoal', args: goal }])
+    expect(decide(s.engine, id, 'approve')).toEqual({
+      status: 'failed',
+      message: 'Weight-loss targets are turned off in About you. Nothing was applied.',
+    })
+  })
+
+  it('says what a deletion takes with it', () => {
+    const s = onDb()
+    const legs = routine(s.engine, [{ exerciseId: BENCH }, { exerciseId: BENCH }], 'Legs').routineId
+    const item = String(s.engine.view().list('routine_items')[0]?.id)
+    propose(s, [
+      { name: 'deleteRoutineItem', args: { id: item } },
+      { name: 'deleteRoutine', args: { id: legs } },
+    ])
+    const [first, second] = proposalCards(s.engine.view(), NOW).pending[0]?.changes ?? []
+    expect(first).toContain('Barbell Bench Press')
+    expect(first).toContain('reps: 5')
+    expect(second).toBe('Routine deletion: Legs · with its 2 exercises')
   })
 
   it('a newer version takes the place of the one it replaces', () => {
@@ -155,7 +190,7 @@ describe('coach on the phone (step 8)', () => {
     const change = { name: 'updateRoutine', args: { id: legs, patch: { name: 'Legs A' } } }
     const first = propose(s, [change])
     propose(s, [change], { supersedes: first })
-    const { pending, decided } = proposalCards(s.engine.view())
+    const { pending, decided } = proposalCards(s.engine.view(), NOW)
     expect(pending.map((p) => p.version)).toEqual(['Version 2'])
     expect(decided).toEqual([])
   })
@@ -169,7 +204,7 @@ describe('a proposed schedule change in words', () => {
     const plan = String(planOf(s.engine.view())?.id)
     return { ...s, push, pull, plan }
   }
-  const linesOf = (view: RowReader) => proposalCards(view).pending.flatMap((p) => p.changes)
+  const linesOf = (view: RowReader) => proposalCards(view, NOW).pending.flatMap((p) => p.changes)
   /** The card's line for one patch, as `editPlan` proposes it. */
   function lineFor(s: ReturnType<typeof planned>, patch: Record<string, unknown>) {
     propose(s, [{ name: 'editPlan', args: { id: s.plan, patch } }])
@@ -246,7 +281,7 @@ describe('a proposed schedule change in words', () => {
     expect(linesOf(s.engine.view())[1]).toBe('Schedule change · Sat: Legs')
   })
 
-  it('lists every day, however many, and at most eight fields of another change', () => {
+  it('lists every day and every field, however many', () => {
     const s = planned()
     const dates = Array.from({ length: 11 }, (_, i) => `2026-12-${10 + i}`)
     const line = lineFor(s, { overrides: Object.fromEntries(dates.map((d) => [d, 'rest'])) })
@@ -266,7 +301,11 @@ describe('a proposed schedule change in words', () => {
       group: null,
     }
     propose(s, [{ name: 'addRoutineItem', args: item }])
-    expect(linesOf(s.engine.view()).at(-1)).toMatch(/ · and 2 more$/)
+    const added = linesOf(s.engine.view()).at(-1)
+    expect(added).not.toMatch(/more$|…/)
+    for (const part of ['routineId: Push', 'targetSets: 2', 'reps: 5', 'restSeconds: 120'])
+      expect(added?.split(' · ')).toContain(part)
+    expect(added?.split(' · ')).toContain('progression: kind none')
   })
 
   it('an older proposal with a whole week reads the same way', () => {

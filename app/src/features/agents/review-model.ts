@@ -60,14 +60,42 @@ export async function listAgentMutations(
   return { kind: 'ok', mutations }
 }
 
+/** The one write of the owner's own that is listed: a proposal they approved. */
+const APPROVAL = 'decideProposal'
+
+const proposalOf = (m: AgentMutation) => (m.args as { id?: unknown } | null)?.id
+
+function approvalTitle(m: AgentMutation, view: RowReader): string {
+  const title = view.read('proposals', String(proposalOf(m)))?.title
+  return typeof title === 'string' ? title : 'a proposed change'
+}
+
+/** Undoes everything one approved proposal did, together. */
+export async function undoApproval(api: Api, proposalId: string): Promise<Outcome> {
+  const listed = await listAgentMutations(api)
+  if (listed.kind === 'failed') return listed
+  const approval = listed.mutations.find(
+    (m) => m.name === APPROVAL && m.revertedAt === null && proposalOf(m) === proposalId,
+  )
+  return approval === undefined
+    ? {
+        kind: 'failed',
+        message: 'This cannot be undone here: it has not reached the server yet, or it is too old.',
+      }
+    : revertAgentMutation(api, approval.id)
+}
+
 export function agentChangeRows(
   mutations: readonly AgentMutation[],
   view: RowReader,
 ): AgentChangeRow[] {
   return mutations.map((m) => ({
     id: m.id,
-    what: describeMutation({ name: m.name as TrainingMutationName, args: m.args }, view),
-    who: m.tokenName ?? 'A deleted token',
+    what:
+      m.name === APPROVAL
+        ? `Approved: ${approvalTitle(m, view)}`
+        : describeMutation({ name: m.name as TrainingMutationName, args: m.args }, view),
+    who: m.name === APPROVAL ? 'you' : (m.tokenName ?? 'A deleted token'),
     when: m.appliedAt,
     reverted: m.revertedAt !== null,
     canRevert: m.revertedAt === null,

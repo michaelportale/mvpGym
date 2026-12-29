@@ -129,12 +129,15 @@ export function pushMutations(
     let saved = 0
     const now = new Date().toISOString()
     const tokenId = actor.kind === 'token' ? actor.tokenId : null
-    // Agent writes keep before-values; the owner's own writes need none.
+    // Agent writes keep before-values, and so does approving a proposal: the owner can undo both.
     let effects: Map<string, Effect> | null = null
     const backend = measuring(sqliteBackend(db, actor.userId, { keepLists: true }), (written) => {
       bytes += written
     })
-    const store = createTrainingTx(tokenId ? capturing(backend, () => effects) : backend, now)
+    const store = createTrainingTx(
+      capturing(backend, () => effects),
+      now,
+    )
     const lookup = db.prepare(
       'SELECT name,args,result,applied_seq FROM mutations WHERE user_id=? AND id=?',
     )
@@ -172,7 +175,9 @@ export function pushMutations(
         }
       }
       let result: unknown
-      effects = tokenId ? new Map() : null
+      const approval =
+        name === 'decideProposal' && (args as { decision?: unknown }).decision === 'approve'
+      effects = tokenId || approval ? new Map() : null
       try {
         result = definition.run(store, args, undefined)
       } catch (error) {

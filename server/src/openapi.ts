@@ -232,7 +232,7 @@ export function openApi(passkeysEnabled: boolean) {
     id,
     name: { type: 'string', enum: trainingMutations.map((m) => m.name) },
     args: { type: 'object', description: 'The validated arguments the agent sent' },
-    tokenId: id,
+    tokenId: { ...nullable(id), description: 'Null for a proposal the owner approved' },
     tokenName: nullable(string),
     appliedAt: nullable(dateTime),
     appliedSeq: cursor,

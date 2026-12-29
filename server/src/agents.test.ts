@@ -857,7 +857,13 @@ describe('F10 agent review and revert', () => {
       reason: null,
       rows: [{ table: 'routines', id: routineId }],
     })
-    expect(res.body.mutations.every((m: { tokenId: string }) => m.tokenId)).toBe(true)
+    // The owner's own writes are not listed, except the proposals they approved.
+    const own = (m: { tokenId: string | null; name: string }) => m.tokenId === null
+    expect(
+      (res.body.mutations as { tokenId: string | null; name: string }[])
+        .filter(own)
+        .every((m) => m.name === 'decideProposal'),
+    ).toBe(true)
     // Bob sees none of Alice's agent changes.
     const bobs = await call('GET', '/v1/agent-mutations', bob)
     expect(bobs.body.mutations.some((m: { id: string }) => m.id === mutationId)).toBe(false)
@@ -1026,6 +1032,55 @@ describe('F10 agent review and revert', () => {
     })
     for (const token of [reader, coach])
       expect((await call('DELETE', `/v1/tokens/${token.id}`, alice)).status).toBe(204)
+  })
+
+  it('undoes an approved proposal as one change, and never leaves it waiting again', async () => {
+    const [kept, dropped] = [newId(), newId()]
+    for (const [id, name] of [
+      [kept, 'Kept'],
+      [dropped, 'Dropped'],
+    ])
+      await mutate(alice, 'createRoutine', { id, name, note: null })
+    const agent = await mintToken(alice, ['training:read', 'proposals:write'])
+    const words = { title: 'Tidy up', why: 'One is enough.', citation: 'Owner preference' }
+    const approve = async (changes: object[]) => {
+      const [proposalId, mutationId] = [newId(), newId()]
+      const args = { id: proposalId, ...words, changes }
+      expect((await mutate(agent.token, 'proposeChange', args)).status).toBe(200)
+      const decision = { id: proposalId, decision: 'approve' }
+      expect((await mutate(alice, 'decideProposal', decision, mutationId)).status).toBe(200)
+      return { proposalId, mutationId }
+    }
+    const { proposalId, mutationId } = await approve([
+      { name: 'updateRoutine', args: { id: kept, patch: { name: 'Main' } } },
+      { name: 'deleteRoutine', args: { id: dropped } },
+    ])
+    const listed = await call('GET', '/v1/agent-mutations?limit=50', alice)
+    expect(listed.body.mutations[0]).toMatchObject({
+      id: mutationId,
+      name: 'decideProposal',
+      args: { id: proposalId },
+      tokenId: null,
+      tokenName: null,
+    })
+    const undo = (id: string) => call('POST', `/v1/agent-mutations/${id}/revert`, alice)
+    expect((await undo(mutationId)).status).toBe(200)
+    const res = await call('GET', '/v1/sync/pull?limit=250', alice)
+    const row = (id: string) =>
+      (res.body.changes as { id: string; op: string; row?: object }[]).findLast((c) => c.id === id)
+    expect(row(kept)).toMatchObject({ op: 'put', row: { name: 'Kept' } })
+    expect(row(dropped)).toMatchObject({ op: 'put', row: { name: 'Dropped' } })
+    expect(row(proposalId)).toMatchObject({ row: { status: 'declined' } })
+    // Work done since is never lost: then the undo is refused as a whole.
+    const second = await approve([
+      { name: 'updateRoutine', args: { id: kept, patch: { name: 'Main' } } },
+    ])
+    await mutate(alice, 'updateRoutine', { id: kept, patch: { name: 'Mine' } })
+    expect(await undo(second.mutationId)).toMatchObject({
+      status: 409,
+      body: { error: 'revert_conflict' },
+    })
+    await call('DELETE', `/v1/tokens/${agent.id}`, alice)
   })
 
   it('revert of a routine item later edited by the person is refused with a reason', async () => {

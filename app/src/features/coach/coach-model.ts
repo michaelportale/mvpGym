@@ -5,8 +5,12 @@
 import {
   type CoachSignals,
   coachFromRows,
+  exerciseById,
+  InvalidMutationError,
   MUSCLES,
   type PlanEditPatch,
+  PROPOSAL_BLOCKED,
+  proposalBlocked,
   proposalRow,
   type RowReader,
   type SyncEngine,
@@ -82,22 +86,35 @@ export interface ProposalCard {
   status: Proposal['status']
   /** "Version 2" for a proposal that replaced an earlier one. */
   version: string | null
-  /** One line per change, in the order it would be applied. */
+  /** One line per change, deletions first, each with every field it writes. */
   changes: string[]
   /** True when a change deletes something. */
   deletes: boolean
+  /** Why a waiting one can no longer be approved, or null when it can. */
+  blocked: string | null
 }
 
 const NAMED_TABLES = ['routines', 'exercises', 'stations', 'gyms', 'goals', 'supplements'] as const
 const DELETES = /^(delete|remove|clear)/
-const MAX_DETAILS = 8
 
-function short(value: unknown): string {
-  if (value === null) return 'none'
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return String(value)
-  const text = JSON.stringify(value)
-  return text.length > 60 ? `${text.slice(0, 59)}…` : text
+/** A value in full: whatever is cut here would be approved unseen. */
+function plain(value: unknown, nameFor: (id: string) => string | null): string {
+  if (value === null || value === undefined) return 'none'
+  if (typeof value === 'string') return nameFor(value) ?? value
+  if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  if (typeof value !== 'object') return String(value)
+  if (Array.isArray(value)) return value.map((v) => plain(v, nameFor)).join(', ') || 'none'
+  const { value: amount, unit, min, max, ...rest } = value as Record<string, unknown>
+  if (Object.keys(rest).length === 0) {
+    if (amount !== undefined && unit !== undefined && min === undefined) return `${amount} ${unit}`
+    if (min !== undefined && max !== undefined && amount === undefined)
+      return min === max ? `${min}` : `${min} to ${max}`
+  }
+  const parts = Object.entries(value).map(([key, field]) => {
+    const words = plain(field, nameFor)
+    return `${key} ${typeof field === 'object' && field !== null ? `(${words})` : words}`
+  })
+  return parts.join(', ') || 'none'
 }
 
 /** The row a change points at, by name, when the phone holds it. */
@@ -174,39 +191,74 @@ function planDetails(
   return details
 }
 
-/** "Routine edit: Legs · name: Legs A": what the change is, what it touches, and its values. */
+/** The rows a deletion takes along, by the name `before` keeps them under. */
+const WITH = { routine_items: 'exercise', sets: 'set' } as const
+
+/**
+ * "Routine edit: Legs · name: Legs A (was Legs)": what the change is, what it touches, and every
+ * value it writes. Fields left out by its author that would be filled in are shown too.
+ */
 function changeLine(
   change: Change,
+  before: Record<string, unknown> | null,
   view: RowReader,
   nameOf: (routineId: string) => string,
+  made: ReadonlyMap<string, string>,
 ): string {
-  const args = change.args
+  const { args } = change
+  const nameFor = (id: string) =>
+    made.get(id) ?? targetName(view, id) ?? exerciseById(id)?.name ?? null
   // A name this build does not know is worded as "A change".
   const what = describeMutation({ name: change.name, args } as Described, view)
   const target = typeof args.name === 'string' ? null : targetName(view, args.id)
+  const head = target === null ? what : `${what}: ${target}`
+  const line = (details: string[]) => [head, ...details].join(' · ')
+  const show = ([key, value]: [string, unknown]) => `${key}: ${plain(value, nameFor)}`
+
+  if (PLAN_CHANGES.includes(change.name)) {
+    const days = planDetails(change, view, nameOf)
+    if (days !== null) return line(days)
+  }
   const patch = args.patch
-  // A patch shows every field it sets; a new row's name is already in the first part.
-  const fields =
-    typeof patch === 'object' && patch !== null
-      ? Object.entries(patch as Record<string, unknown>)
-      : Object.entries(args).filter(([key]) => key !== 'id' && key !== 'name')
-  const plan = PLAN_CHANGES.includes(change.name)
-  const all =
-    (plan ? planDetails(change, view, nameOf) : null) ??
-    fields.map(([key, value]) => `${key}: ${short(value)}`)
-  // A hidden day would be approved unseen, so a schedule change lists them all.
-  const limit = plan ? all.length : MAX_DETAILS
-  const details = all.slice(0, limit)
-  if (all.length > limit) details.push(`and ${all.length - limit} more`)
-  return [target === null ? what : `${what}: ${target}`, ...details].join(' · ')
+  if (typeof patch === 'object' && patch !== null)
+    return line(
+      Object.entries(patch).map(([key, value]) => {
+        const old = before !== null && Object.hasOwn(before, key) ? before[key] : undefined
+        return `${show([key, value])}${old === undefined ? '' : ` (was ${plain(old, nameFor)})`}`
+      }),
+    )
+  const own = ([key]: [string, unknown]) => key !== 'id' && key !== 'name'
+  const given = Object.entries(args).filter(own)
+  if (DELETES.test(change.name)) {
+    const { routine_items: items, sets, ...row } = before ?? {}
+    const takes = Object.entries({ routine_items: items, sets }).flatMap(([table, ids]) =>
+      Array.isArray(ids) && ids.length > 0
+        ? [`with its ${count(ids.length, WITH[table as keyof typeof WITH])}`]
+        : [],
+    )
+    // A row with a name is known by it; any other is shown whole.
+    const fields =
+      target !== null
+        ? []
+        : Object.entries(row).filter(([key, value]) => value !== null && !Object.hasOwn(args, key))
+    return line([...given.map(show), ...fields.map(show), ...takes])
+  }
+  const parsed = trainingMutations
+    .find((mutation) => mutation.name === change.name)
+    ?.args.safeParse(args)
+  const filled = Object.entries((parsed?.success ? parsed.data : {}) as Record<string, unknown>)
+    .filter(own)
+    .filter(([key, value]) => !Object.hasOwn(args, key) && plain(value, nameFor) !== 'none')
+  const replaced = before === null ? [] : [`replaces: ${plain(before, nameFor)}`]
+  return line([...given.map(show), ...filled.map(show), ...replaced])
 }
 
-function card(proposal: Proposal, view: RowReader): ProposalCard {
-  // A workout this proposal makes is not on the phone until it is approved.
+function card(proposal: Proposal, view: RowReader, now: string): ProposalCard {
+  // What this proposal makes is not on the phone until it is approved.
   const made = new Map(
     proposal.changes
-      .filter((change) => change.name === 'createRoutine')
-      .map(({ args }) => [args.id, args.name]),
+      .filter(({ name, args }) => name.startsWith('create') && typeof args.name === 'string')
+      .map(({ args }) => [String(args.id), String(args.name)]),
   )
   const nameOf = (id: string) => {
     const name = view.read('routines', id)?.name ?? made.get(id)
@@ -215,6 +267,12 @@ function card(proposal: Proposal, view: RowReader): ProposalCard {
     const deleted = view.readArchived('routines', id)?.name
     return deleted === undefined ? 'a deleted workout' : `${deleted} (deleted)`
   }
+  const deletes = (change: Change) => DELETES.test(change.name)
+  const lines = proposal.changes.map((change, i) => ({
+    first: deletes(change),
+    text: changeLine(change, proposal.before?.[i] ?? null, view, nameOf, made),
+  }))
+  const blocked = proposal.status === 'pending' ? proposalBlocked(view, proposal, now) : null
   return {
     id: proposal.id,
     title: proposal.title,
@@ -222,15 +280,19 @@ function card(proposal: Proposal, view: RowReader): ProposalCard {
     citation: proposal.citation,
     status: proposal.status,
     version: proposal.version > 1 ? `Version ${proposal.version}` : null,
-    changes: proposal.changes.map((change) => changeLine(change, view, nameOf)),
-    deletes: proposal.changes.some((change) => DELETES.test(change.name)),
+    changes: [...lines.filter((l) => l.first), ...lines.filter((l) => !l.first)].map((l) => l.text),
+    deletes: proposal.changes.some(deletes),
+    blocked: blocked === null ? null : PROPOSAL_BLOCKED[blocked],
   }
 }
 
 const DECIDED_SHOWN = 20
 
 /** Proposals waiting for a decision, oldest first, and the latest decided ones. */
-export function proposalCards(view: RowReader): {
+export function proposalCards(
+  view: RowReader,
+  now: string,
+): {
   pending: ProposalCard[]
   decided: ProposalCard[]
 } {
@@ -243,16 +305,18 @@ export function proposalCards(view: RowReader): {
     pending: all
       .filter((p) => p.status === 'pending')
       .sort((a, b) => when(a) - when(b) || a.id.localeCompare(b.id))
-      .map((p) => card(p, view)),
+      .map((p) => card(p, view, now)),
     decided: all
       .filter((p) => p.status === 'approved' || p.status === 'declined')
       .sort((a, b) => when(b) - when(a) || b.id.localeCompare(a.id))
       .slice(0, DECIDED_SHOWN)
-      .map((p) => card(p, view)),
+      .map((p) => card(p, view, now)),
   }
 }
 
-export const pendingProposals = (view: RowReader): number => proposalCards(view).pending.length
+/** How many wait for an answer; one that can no longer be approved does not. */
+export const pendingProposals = (view: RowReader, now: string): number =>
+  proposalCards(view, now).pending.filter((p) => p.blocked === null).length
 
 export type Decided = { status: 'done' } | { status: 'failed'; message: string }
 
@@ -264,7 +328,10 @@ export function decide(engine: SyncEngine, id: string, decision: 'approve' | 'de
   try {
     engine.mutate('decideProposal', { id, decision })
     return { status: 'done' }
-  } catch {
+  } catch (error) {
+    // Core's own refusals are written for the owner: which limit, or that the data has changed.
+    if (error instanceof InvalidMutationError)
+      return { status: 'failed', message: `${error.message} Nothing was applied.` }
     return {
       status: 'failed',
       message:

@@ -525,7 +525,8 @@ it('a push that takes too long is refused whole, and its first mutation alone st
       images: [],
     }),
   ])
-  // Each approval rewrites that exercise 20 times: 100 of them took over 8 seconds.
+  // Each approval rewrites that exercise 20 times: 100 of them took over 8 seconds. The last
+  // rewrite puts the name back, so the next proposal still finds what it was written against.
   const proposals = Array.from({ length: 100 }, (_, n) => id(510_000 + n))
   pushMutations(
     db,
@@ -538,7 +539,7 @@ it('a push that takes too long is refused whole, and its first mutation alone st
         citation: 'c',
         changes: Array.from({ length: 20 }, (_, i) => ({
           name: 'updateExercise',
-          args: { id: exercise, patch: { name: `Name ${i}` } },
+          args: { id: exercise, patch: { name: i === 19 ? 'Large' : `Name ${i}` } },
         })),
         supersedes: null,
       }),

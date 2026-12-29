@@ -2,6 +2,16 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: Approving a coach's proposal is safer
+
+- Why: the approval screen cut long values and hid fields past the eighth, a proposal could overwrite newer edits, and an approval could not be undone.
+- A proposal now keeps what each of its changes found when it was written (`before`, see `core/src/proposal-state.ts`). Approving is refused when that data has changed since, or after 14 days. Declining always works. A proposal from before this has nothing to compare with, so only its age counts.
+- The screen lists deletions first, then every field in full with its old value, and says what goes with a deleted workout. A refused approval gives the real reason.
+- Approving stores before-values on the server, as an agent's write does, so the owner can undo it as one change under Proposed changes or Agent changes. An undone proposal reads as declined. The undo is refused when a row was edited since.
+- The coach preset is now `training:read` + `proposals:write`. Tokens made earlier keep their scopes.
+- Contract: a proposal row has a new field `before`; `GET /v1/agent-mutations` also lists approved proposals, with `tokenId` null; `list_proposals` has `blocked`. No migration.
+- `before` never holds heart-rate data. An approval made before this server version cannot be undone. Not tested on a phone.
+
 ## 2026-12-29: Calorie targets have limits
 
 - Why: a 45 kg woman spending about 1,130 kcal a day was told to eat 640.

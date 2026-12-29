@@ -31,8 +31,8 @@ export const SCOPE_CHOICES = [
   { scope: 'proposals:write', title: 'Propose changes for you to approve', off: false },
 ] as const
 
-/** F10: a coach reads training and changes routines only; it never writes workouts. */
-export const COACH_PRESET: readonly string[] = ['training:read', 'routines:write']
+/** F10: a coach reads training and proposes changes; nothing changes until the owner approves. */
+export const COACH_PRESET: readonly string[] = ['training:read', 'proposals:write']
 export const EXPIRY_CHOICES = [30, 90] as const
 export const DEFAULT_EXPIRY_DAYS = 90
 export const MAX_EXPIRY_DAYS = 365
