@@ -80,7 +80,12 @@ export interface RoutineSlot {
   index: number
   /** The rep range of each of the routine's items with this exercise, in order. */
   ranges: readonly Reps[]
+  /** How many sets each of those items may ask for, in the same order. */
+  targets: readonly number[]
 }
+
+const mostSets = ({ progression, targetSets }: RoutineItem): number =>
+  Math.max(targetSets, (progression.kind === 'triple' ? progression.maxSets : null) ?? 0)
 
 export function routineSlot(routine: Pick<Routine, 'id' | 'items'>, itemId: string): RoutineSlot {
   const exerciseId = routine.items.find((item) => item.id === itemId)?.exerciseId
@@ -94,6 +99,7 @@ export function routineSlot(routine: Pick<Routine, 'id' | 'items'>, itemId: stri
     offset: same.slice(0, index).reduce((sum, item) => sum + item.targetSets, 0),
     index,
     ranges: same.map((item) => item.reps),
+    targets: same.map(mostSets),
   }
 }
 
@@ -123,10 +129,9 @@ function blocksOf(workout: SuggestionWorkout, exerciseId: string): SetLog[][] {
     }
     if (counted || set.exerciseId !== exerciseId) last = counted ? set : null
   }
-  const single = (run: readonly SetLog[]) => run.filter((set) => set.side !== 'right').length === 1
   const blocks: { sets: SetLog[]; rounds: boolean }[] = []
   for (const run of runs) {
-    const rounds = single(run)
+    const rounds = headSets(run) === 1
     const earlier = blocks.find(
       (block) =>
         rounds && block.rounds && sameKg(block.sets[0]?.load ?? null, run[0]?.load ?? null),
@@ -159,8 +164,86 @@ function loadGap(a: number | null, b: number | null): number {
   return a === b ? 0 : Math.abs(a - b) / Math.max(a, b)
 }
 
-/** What one rep outside an item's range weighs against a difference in load. [H] */
-const REP_WEIGHT = 0.1
+/**
+ * What tells blocks apart, each weighed against a difference in load (0.1 is 10%). [H] Set so that
+ * a missed or beaten set at loads 8% apart, and a load changed inside a block, both read right.
+ */
+const MATCH = {
+  /** One rep outside an item's range. */
+  rep: 0.1,
+  /** An item whose load is not known: worse than 3 reps over at the load that is known. */
+  unknownLoad: 0.32,
+  /** One set more than an item asks for. */
+  extraSet: 0.2,
+  /** Reading a second load as the same item's work. */
+  secondLoad: 0.15,
+}
+
+const headSets = (block: readonly SetLog[]): number =>
+  block.filter((set) => set.side !== 'right').length
+
+/** Above this many blocks each goes to its own nearest item: trying every match costs too much. */
+const MOST_MATCHED = 8
+
+/**
+ * The item each block most likely belongs to: the match of all blocks at once that costs least.
+ * One at a time, a miss on the light block would look like a poor day on the heavy one.
+ */
+function matchBlocks(
+  blocks: readonly SetLog[][],
+  loads: readonly ({ kg: number | null } | null)[],
+  { ranges, targets }: Pick<RoutineSlot, 'ranges' | 'targets'>,
+): { owners: number[]; costs: number[][]; extra: number } {
+  const costs = blocks.map((block) =>
+    ranges.map((range, index) => {
+      const load = loads[index]
+      return (
+        (load ? loadGap(kgOf(block), load.kg) : MATCH.unknownLoad) +
+        MATCH.rep * distance(middleReps(block), range)
+      )
+    }),
+  )
+  // Nearest item first, so a good match is found early and the rest is cut short.
+  const nearest = costs.map((cost) =>
+    ranges.map((_, index) => index).sort((a, b) => (cost[a] ?? 0) - (cost[b] ?? 0)),
+  )
+  const least = blocks.map((_, at) => costs[at]?.[nearest[at]?.[0] ?? 0] ?? 0)
+  const rest = least.map((_, at) => least.slice(at).reduce((sum, cost) => sum + cost, 0))
+  let best = { total: Infinity, owners: nearest.map((order) => order[0] ?? 0), extra: 0 }
+  if (blocks.length > MOST_MATCHED) return { owners: best.owners, costs, extra: 0 }
+  const owners: number[] = []
+  const counts = ranges.map(() => 0)
+  const firsts: (SetLog[] | undefined)[] = ranges.map(() => undefined)
+  const place = (at: number, total: number, extra: number): void => {
+    if (total + (rest[at] ?? 0) >= best.total - 1e-9) return
+    const block = blocks[at]
+    if (block === undefined) {
+      best = { total, owners: [...owners], extra }
+      return
+    }
+    for (const index of nearest[at] ?? []) {
+      const first = firsts[index]
+      const before = counts[index] ?? 0
+      const over = (count: number) => Math.max(0, count - (targets[index] ?? 0))
+      const more = over(before + headSets(block)) - over(before)
+      const second = first
+        ? MATCH.secondLoad + (loads[index] ? 0 : loadGap(kgOf(first), kgOf(block)))
+        : 0
+      owners[at] = index
+      counts[index] = before + headSets(block)
+      firsts[index] = first ?? block
+      place(
+        at + 1,
+        total + (costs[at]?.[index] ?? 0) + second + MATCH.extraSet * more,
+        extra + more,
+      )
+      counts[index] = before
+      firsts[index] = first
+    }
+  }
+  place(0, 0, 0)
+  return { owners: best.owners, costs, extra: best.extra }
+}
 
 /**
  * The items that may own each block when nothing is known of their loads yet and every block seems
@@ -197,8 +280,8 @@ function itemsByHardness(
 /**
  * This item's sets in each session of a routine that has the exercise more than once. A logged set
  * does not say which item it was for, and blocks get skipped, reordered and edited away, so the
- * sessions are read in order and each block goes to the item whose last load and rep range it is
- * nearest. After time off the last load is what the item would have restarted at.
+ * sessions are read in order and the blocks are matched to the items by last load, rep range and
+ * number of sets (`matchBlocks`). After time off the last load is what the item would have restarted at.
  */
 function repeatedSessions(
   workouts: readonly SuggestionWorkout[],
@@ -221,23 +304,24 @@ function repeatedSessions(
   return withSets([...workouts].filter(isFinished).sort(compareWorkouts), (workout) => {
     const blocks = blocksOf(workout, item.exerciseId)
     const loads = ranges.map((_, index) => expected(index, workout.startedAt))
-    const byHardness =
-      blocks.length === ranges.length && loads.includes(null)
+    const { owners, costs, extra } = matchBlocks(blocks, loads, slot)
+    // Nothing known yet and a block for each item: the order of the loads says more than the reps,
+    // unless the blocks together are no more than one item's sets.
+    const together = new Set(owners).size < blocks.length && extra === 0
+    const found =
+      blocks.length === ranges.length && loads.every((load) => load === null) && !together
         ? itemsByHardness(blocks, ranges, assisted)
-        : null
-    const owned = ranges.map((): SetLog[][] => [])
-    blocks.forEach((block, at) => {
-      const reps = middleReps(block)
-      const costs = ranges.map((range, index) => {
-        const load = loads[index]
-        return (load ? loadGap(kgOf(block), load.kg) : 0) + REP_WEIGHT * distance(reps, range)
-      })
-      const least = Math.min(...costs)
+        : owners
+    const owned = ranges.map((_, index) => blocks.filter((_, at) => found[at] === index))
+    // Fewer blocks than items: one that fits a skipped item just as well counts for both.
+    if (blocks.length < ranges.length)
       ranges.forEach((_, index) => {
-        const mine = byHardness ? byHardness[at] === index : (costs[index] ?? 0) - least < 1e-9
-        if (mine) owned[index]?.push(block)
+        if (found.includes(index)) return
+        owned[index] = blocks.filter((_, at) => {
+          const cost = costs[at] ?? []
+          return Math.abs((cost[index] ?? 0) - (cost[found[at] ?? 0] ?? 0)) < 1e-9
+        })
       })
-    })
     owned.forEach((mine, index) => {
       if (mine.length === 0) return
       const kgs = mine.map(kgOf).filter((kg) => kg !== null)
@@ -257,9 +341,7 @@ function loneSets(workout: SuggestionWorkout, item: SuggestionItem, exercise: Ex
   const blocks = blocksOf(workout, item.exerciseId)
   const own = blocks.filter((block) => comparable(middleReps(block), item.reps))
   if (own.length === 0) return blocks.flat()
-  const complete = own.some(
-    (block) => block.filter((set) => set.side !== 'right').length >= item.targetSets,
-  )
+  const complete = own.some((block) => headSets(block) >= item.targetSets)
   const sign = exercise.loadKind === 'assisted' ? -1 : 1
   const hardness = (block: readonly SetLog[]) => sign * (kgOf(block) ?? 0)
   const working = Math.max(...own.map(hardness))
@@ -267,7 +349,10 @@ function loneSets(workout: SuggestionWorkout, item: SuggestionItem, exercise: Ex
     .filter((block) => {
       if (own.includes(block)) return true
       if (sameKg(block[0]?.load ?? null, own[0]?.[0]?.load ?? null)) return true
-      return !complete && hardness(block) >= working && middleReps(block) < item.reps.min
+      // A single far below the range is a test of strength, not a failed working set.
+      const reps = middleReps(block)
+      const attempt = headSets(block) > 1 || reps * 2 >= item.reps.min
+      return !complete && attempt && hardness(block) >= working && reps < item.reps.min
     })
     .flat()
 }

@@ -5,13 +5,13 @@ Newest first. Facts only; see git history for detail.
 ## 2026-12-29: The next load follows the right history
 
 - Why: a heavy day and a light day of one lift read each other's loads, 135 plus 10 became 150, a session cut short counted as a failed one, months off changed nothing, and anyone who finished close to failure never got more weight.
-- An exercise in a routine now progresses from its own sets in that routine. When the routine has the exercise twice, each block of sets goes to the item whose last load and rep range it is nearest, so a skipped, reordered or edited block does not lend its load to another. Before it has been trained there, only sets in the same rep band count (1 to 5, 6 to 12, 13 and up); with none, no load is suggested.
+- An exercise in a routine now progresses from its own sets in that routine. When the routine has the exercise twice, all blocks of a session are matched to the items at once, by last load, rep range and number of sets, so a skipped, reordered or edited block does not lend its load to another. Before it has been trained there, only sets in the same rep band count (1 to 5, 6 to 12, 13 and up); with none, no load is suggested.
 - A step is added to the weight that was lifted: 135 plus 10 is 145. It is no longer rounded to a multiple of the step.
 - A session with fewer sets than planned, all of them good, holds the load and leaves the miss count alone. A done set below the range is still a miss.
 - Time off (rule `time-off`): more than 14 days repeats the load, 28 restarts at 90%, 56 at 85%, 84 at 75%, 182 at 60%, and over a year starts fresh. The session says so, in both layouts. A deload and a restart round down to a loadable weight, and a barbell never goes under the bar. Misses before such a break no longer count. Work at the same reps in another routine or on another machine counts as training. Items without a rule, and pyramids, keep their loads. The percentages are a judgement, not a tested result.
 - Owner decision C3 is reversed: reps in reserve no longer hold the load, they only change the note beside it.
 - Estimated 1RM reads sets of up to 10 reps to failure (was 12) with at most 3 in reserve, so some old estimates disappear.
-- Known limits: a set does not say which item it was for, so two items with overlapping ranges at almost the same load can still be mixed up (in 8,000 simulated plans, 2% came out too heavy, nearly all of them this case). An item edited from fives to eights in place keeps its old load. Changing the station and back during a session brings back the full load after time off.
+- Known limits: a set does not say which item it was for, so two items with overlapping ranges at almost the same load can still be mixed up (in 8,000 simulated plans, 58 came out too heavy). A bodyweight lift done twice in one superset reads as one block. An item edited from fives to eights in place keeps its old load. Changing the station and back during a session brings back the full load after time off.
 - Not tested on a phone.
 
 ## 2026-12-29: An older app survives a newer server

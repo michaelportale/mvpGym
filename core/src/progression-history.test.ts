@@ -291,6 +291,7 @@ it('routineSlot places a repeated exercise', () => {
       { min: 5, max: 5 },
       { min: 8, max: 8 },
     ],
+    targets: [3, 3],
   })
 })
 
@@ -544,6 +545,59 @@ describe('which block of a repeated lift a set was for', () => {
     const r = routine('bw', item('a', 5, 5, 'double'), item('b', 12, 15, 'double'))
     const planned = plan(r, [...bare(5, 5, 5), curl, ...bare(13, 13, 13)])
     expect(planned.map((p) => p.recommendation.targetReps)).toEqual([5, 14])
+  })
+})
+
+describe('blocks of a repeated lift at loads close together', () => {
+  const rule = { afterMisses: 2, factor: 0.9 }
+  const both = routine('both', item('h', 5, 5), item('l', 8, 8, 'linear', rule))
+  const plan = (r: Routine, ...days: SetLog[][]) =>
+    planSession(
+      r,
+      lookup,
+      days.map((logged, i) => workout(i * 4, r.id, logged)),
+      undefined,
+      on(days.length * 4),
+    )
+  const first = [...sets(300, 5, 5, 5), ...sets(275, 8, 8, 8)]
+
+  it('a miss on the light block stays its own, and leads to its deload', () => {
+    const missed = [...sets(305, 5, 5, 5), ...sets(280, 6, 6, 6)]
+    const once = plan(both, first, missed)
+    expect(loads(once)).toEqual([315, 280])
+    expect(once[1]?.recommendation.consecutiveMisses).toBe(1)
+    const twice = plan(both, first, missed, missed)
+    expect(twice[1]?.recommendation).toMatchObject({ decision: 'deload', load: lb(250) })
+  })
+
+  it('a good day on the heavy block does not give its load to the light one', () => {
+    expect(loads(plan(both, first, [...sets(305, 7, 7, 7), ...sets(280, 8, 8, 8)]))).toEqual([
+      315, 290,
+    ])
+    const top = routine('top', { ...item('t', 5, 5), targetSets: 1 }, item('b', 8, 12, 'double'))
+    const day = [...sets(300, 5), ...sets(250, 10, 10, 10)]
+    expect(loads(plan(top, day, [...sets(305, 8), ...sets(250, 11, 11, 11)]))).toEqual([315, 250])
+    expect(loads(plan(top, day, [...sets(305, 8), ...sets(250, 11, 11)]))).toEqual([315, 250])
+  })
+
+  it('a load changed inside the only block done is still one block', () => {
+    expect(loads(plan(both, first, [...sets(305, 5), ...sets(300, 5, 5)]))[1]).toBe(285)
+    expect(loads(plan(both, [...sets(300, 5), ...sets(295, 5, 5)]))[1]).toBeNull()
+  })
+
+  it('a block added to the routine does not take the load of the one that was there', () => {
+    const before = sets(300, 5, 5, 5)
+    expect(loads(plan(both, before, sets(305, 7, 7, 7)))).toEqual([315, null])
+    expect(loads(plan(both, before, [...sets(295, 5), ...sets(300, 5, 5)]))[1]).toBeNull()
+    expect(loads(plan(both, before, [...sets(310, 5, 5, 5), ...sets(275, 8, 8, 8)]))).toEqual([
+      320, 285,
+    ])
+  })
+
+  it('a heavy single before the work is not the work of a lone lift', () => {
+    const lone = routine('lone', item('o', 8, 8, 'linear', rule))
+    const [planned] = plan(lone, sets(220, 8, 8, 8), [...sets(315, 1), ...sets(225, 8, 8)])
+    expect(planned?.recommendation).toMatchObject({ load: lb(225), consecutiveMisses: 0 })
   })
 })
 
