@@ -481,7 +481,10 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           // In Focus the next set's Done takes this one's place, so a double tap would log both.
           if (focus && !guard.accept(Date.now())) return
           // In Focus the view moves on by itself once the set shows as done (FocusAdvance).
-          if ((await complete(set, group, entry)) && !focus) closeEditor()
+          if (!(await complete(set, group, entry))) return
+          // Logged: these are no longer typed values to keep. Focus may already show another set.
+          if (editorValues.current?.setId === set.id) editorValues.current = null
+          if (!focus) closeEditor()
         }}
         onKeepDraft={(entry) => {
           try {

@@ -543,29 +543,35 @@ function swapSourceOf(swaps: SwapSources | undefined) {
  * The n-th block of an exercise maps to the n-th routine item of that exercise. C2: a block whose
  * rows were swapped this workout only counts as the exercise it replaced, so it keeps that item
  * (rest, note, RIR, drops, step); when the replaced exercise's logged sets sit right before it
- * (one block split by the swap), both halves share that item. Blocks never swapped are unaffected.
+ * (one block split by the swap), both halves share that item. Two blocks recorded as different are
+ * no halves of one. Blocks never swapped are unaffected.
  */
 function itemsForBlocks(
   routine: Routine | null,
   groups: readonly SetRowData[][],
   sourceOf: (setId: string) => string | null = () => null,
+  recorded: ReadonlyMap<string, string> = NO_BLOCKS,
 ) {
   const seen = new Map<string, number>()
   const itemsOf = (id: string) => routine?.items.filter((item) => item.exerciseId === id) ?? []
-  let previous: { key: string; item: RoutineItem | null } | null = null
+  const blockOf = (rows: readonly SetRowData[]) =>
+    rows.map((row) => recorded.get(row.id)).find((block) => block !== undefined)
+  let previous: { key: string; item: RoutineItem | null; block: string | undefined } | null = null
   return groups.map((rows) => {
     const exerciseId = rows[0]?.exerciseId ?? ''
     const from = rows
       .map((row) => sourceOf(row.id))
       .find((source): source is string => source !== null && source !== exerciseId)
-    if (from !== undefined && previous?.key === from) return previous.item
+    const block = blockOf(rows)
+    const apart = block !== undefined && previous?.block !== undefined && block !== previous.block
+    if (from !== undefined && previous?.key === from && !apart) return previous.item
     // A source with no item left (the plan was updated to the new exercise) maps as before.
     const key =
       from !== undefined && itemsOf(from).length > (seen.get(from) ?? 0) ? from : exerciseId
     const n = seen.get(key) ?? 0
     seen.set(key, n + 1)
     const item = itemsOf(key)[n] ?? null
-    previous = { key, item }
+    previous = { key, item, block }
     return item
   })
 }
@@ -593,7 +599,12 @@ export function sessionView(
   const lookup = lookupOf(view)
   const rows = setRowsOf(view, workoutId)
   const grouped = blocks(rows, recordedOf(swaps, workoutId))
-  const items = itemsForBlocks(routineOf(view, workout.routineId), grouped, swapSourceOf(swaps))
+  const items = itemsForBlocks(
+    routineOf(view, workout.routineId),
+    grouped,
+    swapSourceOf(swaps),
+    recordedOf(swaps, workoutId),
+  )
   const draftOf = new Map(drafts.map((d) => [d.setId, d]))
   const basisOf = basisLookup(view)
   const groups = grouped.map((block, index): ExerciseGroup => {
@@ -637,7 +648,7 @@ export function sessionView(
           done: row.completedAt !== null,
           locked: sideLock(rows, row),
           draft: row.completedAt === null ? values : null,
-          correction: isCorrection(row.completedAt, typed) ? values : null,
+          correction: isCorrection(row, typed) ? values : null,
           machine: exercise === null ? null : machineOf(row, exercise),
         }
       }),
@@ -672,6 +683,7 @@ export function missingItems(
       routine,
       blocks(setRowsOf(view, workoutId), recordedOf(swaps, workoutId)),
       swapSourceOf(swaps),
+      recordedOf(swaps, workoutId),
     ).flatMap((i) => (i ? [i.id] : [])),
   )
   return routine.items.filter((item) => !used.has(item.id))
@@ -791,7 +803,8 @@ export function restAfterLog(
   const workout = view.read('workouts', workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
   const grouped = blocks(rows, recordedOf(swaps, workoutId))
-  const items = itemsForBlocks(routine, grouped, swapSourceOf(swaps))
+  const recorded = recordedOf(swaps, workoutId)
+  const items = itemsForBlocks(routine, grouped, swapSourceOf(swaps), recorded)
   const at = grouped.findIndex((block) => block.some((row) => row.id === setId))
   const item = items[at] ?? null
   // The session's superset (planned or made in session): its members' items, longest rest wins.
@@ -868,14 +881,22 @@ export function keepDraft(
 
 /**
  * A draft typed after its set was logged corrects that log. An older one was typed for the open
- * set, which was then logged elsewhere, so it never stands in for what was logged.
+ * set, which was then logged elsewhere, so it never stands in for what was logged. One that says
+ * what was logged corrects nothing.
  */
 function isCorrection(
-  completedAt: unknown,
-  draft: Pick<Draft, 'updatedAtMs'> | null | undefined,
+  set: SetRowData | TrainingRow,
+  draft: Pick<Draft, 'updatedAtMs' | 'load' | 'reps' | 'rir'> | null | undefined,
 ): boolean {
+  const row = set as Readonly<Record<string, unknown>>
+  if (typeof row.completedAt !== 'string' || draft == null) return false
+  if (draft.updatedAtMs < Date.parse(row.completedAt)) return false
+  const logged = row.load as Load | null | undefined
   return (
-    typeof completedAt === 'string' && draft != null && draft.updatedAtMs >= Date.parse(completedAt)
+    draft.load?.value !== logged?.value ||
+    draft.load?.unit !== logged?.unit ||
+    draft.reps !== (row.reps ?? null) ||
+    (draft.rir ?? null) !== (row.rir ?? null)
   )
 }
 
@@ -896,7 +917,11 @@ export function editorValuesOf(
   const changed =
     entry.rir !== undefined ||
     JSON.stringify([entry.load, entry.reps]) !== JSON.stringify([set.load, set.reps])
-  return changed || kept !== null ? { setId: set.id, ...entry } : null
+  if (!changed && kept === null) return null
+  // A draft cannot say "not touched", so for a logged set it holds the logged RIR instead: none
+  // then means the owner cleared it.
+  const untouched = set.done && entry.rir === undefined && set.rir !== null
+  return { setId: set.id, ...entry, ...(untouched ? { rir: set.rir } : {}) }
 }
 
 /**
@@ -941,7 +966,7 @@ export function returnToSession(
   const stale =
     view !== undefined &&
     (row === undefined ||
-      (row.completedAt != null && !isCorrection(row.completedAt, store.draft(ui.keypadSetId))))
+      (row.completedAt != null && !isCorrection(row, store.draft(ui.keypadSetId))))
   if (stale || away >= RETURN_CLOSES_EDITOR_MS) {
     store.setUi({ ...ui, keypadSetId: null })
     return { keypadSetId: null }
@@ -1120,8 +1145,8 @@ export function undoneLogOf(token: UndoToken): string | null {
 /**
  * Undo one action: refused while frozen, and all-or-nothing like the action itself. S1: typed
  * values survive it. `editor` (the open editor's typed values) is kept as a draft, and drafts the
- * action cleared come back, each only on a set that is there and not done after the undo; a set
- * the undo removes keeps no draft.
+ * action cleared come back, each only on a set that is there and not done after the undo, or as
+ * the correction it was; a set the undo removes keeps no draft.
  */
 export function undo(
   engine: SyncEngine,
@@ -1140,9 +1165,16 @@ export function undo(
   )
   if (missing) return GONE
   return guarded(engine, token.workoutId, opts, () => {
-    const exerciseOf = (setId: string | undefined) =>
-      setId === undefined ? undefined : engine.view().read('sets', setId)?.exerciseId
-    const editorExercise = exerciseOf(opts.editor?.setId)
+    const edited = opts.editor?.setId
+    const editorOf = () => {
+      if (edited === undefined) return undefined
+      const groups = sessionView(engine.view(), token.workoutId)?.groups ?? []
+      for (const group of groups) {
+        const set = group.sets.find((other) => other.id === edited)
+        if (set !== undefined) return editorKey(group, set)
+      }
+    }
+    const before = editorOf()
     let ids = new Map<string, string>()
     const result = transact(engine, token.workoutId, (w) => {
       ids = reverse(w, token, deps.newId)
@@ -1151,8 +1183,8 @@ export function undo(
       settleRest(engine.view(), opts.store, token.workoutId)
       settleSwaps(opts.store, token, ids)
       settleBlocks(opts.store, token.workoutId, ids)
-      // Values typed for one exercise never land on another (an undone swap).
-      const editor = exerciseOf(opts.editor?.setId) === editorExercise ? opts.editor : null
+      // Values typed for one exercise or machine never land on another (an undone swap or move).
+      const editor = editorOf() === before ? opts.editor : null
       restoreDrafts(engine.view(), { ...opts, editor }, token, ids)
     }
     return result
@@ -1231,7 +1263,9 @@ function restoreDrafts(
       for (const op of token.ops) if (op.kind === 'added') store.clearDraft(op.id)
       for (const draft of token.drafts ?? []) {
         const setId = ids.get(draft.setId) ?? draft.setId
-        if (open(setId)) store.saveDraft({ ...draft, setId })
+        const row = view.read('sets', setId)
+        if (open(setId) || (row !== undefined && isCorrection(row, draft)))
+          store.saveDraft({ ...draft, setId })
       }
       const editor = opts.editor ?? null
       if (editor !== null && open(editor.setId)) {
@@ -1462,7 +1496,8 @@ function itemOfRow(
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
   const grouped = blocks(rows, recordedOf(swaps, row.workoutId))
   const at = grouped.findIndex((block) => block.some((r) => r.id === row.id))
-  return itemsForBlocks(routine, grouped, swapSourceOf(swaps))[at] ?? null
+  const recorded = recordedOf(swaps, row.workoutId)
+  return itemsForBlocks(routine, grouped, swapSourceOf(swaps), recorded)[at] ?? null
 }
 
 /** One drop at the item's planned percent, else the register default (`drop-defaults`). */
@@ -2202,7 +2237,8 @@ export function warmupPrompt(
     return null
   const workout = view.read('workouts', workoutId)
   const routine = routineOf(view, typeof workout?.routineId === 'string' ? workout.routineId : null)
-  const item = itemsForBlocks(routine, grouped, swapSourceOf(swaps))[index] ?? null
+  const recorded = recordedOf(swaps, workoutId)
+  const item = itemsForBlocks(routine, grouped, swapSourceOf(swaps), recorded)[index] ?? null
   const itemStep = item !== null && 'step' in item.progression ? item.progression.step : null
   const draftLoads = new Map(drafts.map((draft) => [draft.setId, draft.load]))
   return warmupPromptFor(

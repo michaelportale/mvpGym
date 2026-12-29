@@ -6,14 +6,18 @@ import {
   editorValuesOf,
   editSet,
   finishDecision,
+  finishWorkout,
   forgetCorrection,
   LATE_FINISH_MS,
   RETURN_CLOSES_EDITOR_MS,
+  reopenWorkout,
   returnToSession,
+  setStation,
+  startFromRoutine,
   swapInWorkout,
   undo,
 } from './session-model.ts'
-import { initialEditor } from './set-editor-model.ts'
+import { editorEntry, editorReducer, initialEditor } from './set-editor-model.ts'
 import {
   at,
   BENCH,
@@ -60,6 +64,41 @@ describe('the editor after a swap (Focus shows it without a sheet)', () => {
     expect(swapped.status).toBe('saved')
     expect(group?.exerciseId).toBe(CURL)
     expect(editorKey(group as never, group?.sets[0] as never)).not.toBe(before)
+  })
+
+  it('starts again on another machine, and an undo does not carry its numbers back', () => {
+    const s = onDb()
+    const LEG_PRESS = 'Leg_Press'
+    const machines = [newId(), newId()] as const
+    for (const id of machines)
+      s.engine.mutate('createStation', {
+        id,
+        name: `Machine ${id.slice(-3)}`,
+        maker: null,
+        model: null,
+        equipment: 'machine',
+        exerciseIds: [LEG_PRESS],
+        loadConvention: 'total',
+      } as never)
+    const { routineId } = routine(s.engine, [{ exerciseId: LEG_PRESS }])
+    const now = () => at('18:30:00')
+    const workoutId = startFromRoutine(s.engine, routineId, { now, newId, store: s.store })
+    const opts = { now: at('18:31:00'), store: s.store }
+    const block = () => {
+      const [group] = view(s.engine, workoutId, s.store).groups
+      const set = group?.sets[0]
+      if (group === undefined || set === undefined) throw new Error('no set')
+      return { group, set }
+    }
+    const { id } = block().set
+    expect(setStation(s.engine, workoutId, id, machines[0], opts).status).toBe('saved')
+    const before = editorKey(block().group, block().set)
+    const moved = setStation(s.engine, workoutId, id, machines[1], opts)
+    if (moved.status !== 'saved') throw new Error(moved.status)
+    expect(editorKey(block().group, block().set)).not.toBe(before)
+    const editor = editorValuesOf(block().set, { load: kg(140), reps: 9 })
+    expect(undo(s.engine, moved.undo, { newId }, { ...opts, editor }).status).toBe('saved')
+    expect(block().set).toMatchObject({ machine: machines[0], draft: null })
   })
 })
 
@@ -111,6 +150,60 @@ describe('a correction to a logged set', () => {
     expect(returnToSession(s.store, s.workoutId, T + 1, s.engine.view()).keypadSetId).toBeNull()
     if (logged.status !== 'logged') throw new Error(logged.status)
     expect(undo(s.engine, logged.undo, { newId }, s.opts).status).toBe('saved')
+  })
+
+  it('is not made of values typed before another device logged the set', () => {
+    const s = session()
+    const second = s.shown().sets[1]?.id ?? ''
+    backgroundSession(s.store, s.workoutId, { setId: second, ...typed }, T)
+    const completedAt = new Date(T + 60_000).toISOString()
+    s.engine.mutate('updateSet', { id: second, patch: { load: kg(90), reps: 4, completedAt } })
+    expect(s.shown().sets[1]).toMatchObject({ reps: 4, done: true, correction: null })
+  })
+
+  it('is not made of the values that were just logged', () => {
+    const s = session()
+    backgroundSession(s.store, s.workoutId, { setId: s.first, load: kg(100), reps: 5 }, T)
+    expect(s.shown().sets[0]?.correction).toBeNull()
+    const back = returnToSession(s.store, s.workoutId, T + 1, s.engine.view())
+    expect(back.keypadSetId).toBeNull()
+  })
+
+  it('comes back when a finish is undone', () => {
+    const s = session()
+    backgroundSession(s.store, s.workoutId, { setId: s.first, ...typed }, T)
+    const finished = finishWorkout(s.engine, s.workoutId, { now: at('18:45:00'), store: s.store })
+    if (finished.status !== 'finished') throw new Error(finished.status)
+    const opts = { now: at('18:46:00'), store: s.store }
+    expect(reopenWorkout(s.engine, finished.undo, { newId }, opts).status).toBe('reopened')
+    expect(s.shown().sets[0]?.correction).toMatchObject(typed)
+  })
+
+  it('keeps a cleared RIR cleared, and an untouched one as logged', () => {
+    const s = session()
+    expect(editSet(s.engine, s.first, { rir: 2 }, s.opts).status).toBe('saved')
+    const leaveWith = (change: (state: ReturnType<typeof initialEditor>) => typeof state) => {
+      const set = s.shown().sets[0]
+      if (set === undefined) throw new Error('no set')
+      const entry = editorEntry(change(initialEditor(set, 'kg')), set, 'kg')
+      backgroundSession(s.store, s.workoutId, editorValuesOf(set, entry), T)
+      const after = s.shown().sets[0]
+      if (after === undefined) throw new Error('no set')
+      const back = { ...after, draft: after.correction }
+      const again = initialEditor(back, 'kg')
+      s.store.clearDraft(s.first)
+      return {
+        correction: after.correction,
+        shown: again.rir,
+        entry: editorEntry(again, back, 'kg'),
+      }
+    }
+    const cleared = leaveWith((state) => editorReducer(state, { type: 'rir', chip: 2 }))
+    expect(cleared.correction).not.toBeNull()
+    expect(cleared).toMatchObject({ shown: null, entry: { rir: null } })
+    const reps = leaveWith((state) => editorReducer(state, { type: 'reps', value: 6 }))
+    expect(reps).toMatchObject({ shown: 2, entry: { reps: 6 } })
+    expect(reps.entry.rir ?? 2).toBe(2)
   })
 })
 

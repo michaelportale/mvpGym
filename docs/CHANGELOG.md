@@ -9,7 +9,7 @@ Newest first. Facts only; see git history for detail.
 - Done in Focus ignores a second tap within the guard time, as List does.
 - Values typed over a logged set survive leaving the app. The row says "Edit not saved" until they are saved or the editor is closed.
 - Finishing an hour or more after the last set offers that set's time as the end, next to ending now.
-- Swap changes only the block it was opened from, not another block of the same exercise.
+- Swap changes only the block it was opened from, not another block of the same exercise, and the swapped block keeps its own rest, target RIR and note.
 
 ## 2026-12-29: Calorie targets have limits
 

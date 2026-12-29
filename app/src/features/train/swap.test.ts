@@ -55,7 +55,7 @@ const rows = (s: ReturnType<typeof benchSession>) =>
 describe('explained replacements in a workout (§10)', () => {
   it('swaps only the block it was asked for, when the exercise is there twice', () => {
     const s = onDb()
-    const { routineId } = routine(s.engine, [
+    const { routineId, itemIds } = routine(s.engine, [
       { exerciseId: BENCH, sets: 2 },
       { exerciseId: BENCH, sets: 2 },
     ])
@@ -72,6 +72,8 @@ describe('explained replacements in a workout (§10)', () => {
       [BENCH, 2],
       [DB_BENCH, 2],
     ])
+    // Each block keeps its own routine item: its rest, target RIR and note.
+    expect(groups().map((group) => group.item?.id)).toEqual(itemIds)
     expect(swapInWorkout(s.engine, workoutId, newId(), CURL, { now, store: s.store })).toEqual({
       status: 'refused',
       reason: 'nothing_left',
