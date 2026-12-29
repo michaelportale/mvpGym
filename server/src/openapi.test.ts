@@ -185,7 +185,7 @@ describe('OpenAPI', () => {
       },
     ])
     expect(pull?.responses[200]?.content?.[json].schema).toMatchObject({
-      required: ['historyId', 'cursor', 'hasMore', 'changes'],
+      required: ['historyId', 'app', 'cursor', 'hasMore', 'changes'],
       properties: {
         historyId: { type: 'string', minLength: 1 },
         changes: {

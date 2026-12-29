@@ -100,6 +100,72 @@ describe('http transport', () => {
     expect(await transport(f.fetch).pull(0, 10)).toEqual({ kind: 'unauthorized' })
   })
 
+  describe('a page from a newer server', () => {
+    const at = '2026-12-01T10:00:00Z'
+    const workoutId = '019adc00-0000-7000-8000-000000000001'
+    const known = {
+      id: workoutId,
+      routineId: null,
+      startedAt: at,
+      endedAt: null,
+      name: null,
+      note: null,
+      rpe: null,
+    }
+    const put = (table: string, row: { id: string }) => ({ table, id: row.id, op: 'put', row })
+    const pull = (changes: unknown[], extra: object = {}) =>
+      transport(
+        fakeFetch(200, { historyId: 'h1', cursor: 1, hasMore: false, changes, ...extra }).fetch,
+      ).pull(0, 10)
+
+    it('drops fields this build does not know and says so', async () => {
+      expect(await pull([put('workouts', { ...known, mood: 'good' } as never)])).toEqual({
+        kind: 'ok',
+        historyId: 'h1',
+        cursor: 1,
+        hasMore: false,
+        changes: [put('workouts', known)],
+        skipped: true,
+      })
+    })
+
+    it('drops an unknown field inside a nested value', async () => {
+      const profile = { id: workoutId, displayName: 'A', unit: 'kg', nutritionTargets: {} }
+      const targets = { kcal: 2000, proteinG: 150, fiberG: 30 }
+      const page = await pull([
+        put('settings', {
+          ...profile,
+          nutritionTargets: { training: { ...targets, sodiumMg: 1 }, rest: targets },
+        } as never),
+      ])
+      expect(page).toMatchObject({
+        skipped: true,
+        changes: [{ row: { nutritionTargets: { training: targets, rest: targets } } }],
+      })
+      expect(JSON.stringify(page)).not.toContain('sodiumMg')
+    })
+
+    it('drops changes of a table this build does not know', async () => {
+      expect(await pull([put('moods', { id: 'x' }), put('workouts', known)])).toMatchObject({
+        kind: 'ok',
+        changes: [put('workouts', known)],
+        skipped: true,
+      })
+    })
+
+    it('still refuses an unknown op on a known table', async () => {
+      expect(await pull([{ ...put('workouts', known), op: 'merge' }])).toEqual({
+        kind: 'unavailable',
+      })
+    })
+
+    it('passes on the builds the server asks for, and ignores a shape it cannot read', async () => {
+      const app = { minimum: 1, recommended: 2 }
+      expect(await pull([], { app })).toMatchObject({ kind: 'ok', app })
+      expect(await pull([], { app: 'new' })).not.toHaveProperty('app')
+    })
+  })
+
   it('maps per-mutation statuses with a known mutation code to rejected', async () => {
     for (const [status, code] of [
       [400, 'invalid_input'],

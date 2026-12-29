@@ -630,6 +630,12 @@ An ordinary server restart also triggers a full pull. This trades one rebuild pe
 for automatic restore detection on the single-server deployment, without a database migration.
 Deploy the server update before clients that require the history ID.
 
+**Older apps, newer server.** Synced row schemas are strict. The client transport first removes
+fields and tables its build does not know (`core/src/tolerant-page.ts`), and the replica records
+which app version did that, so the next version reloads the full history once. Every pull also
+names the `minimum` and `recommended` app build (`core/src/app-builds.ts`). Raise `minimum` with a
+change older builds cannot read at all, such as a new value in an existing field.
+
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
 app, the API and the agents cannot drift apart.
 

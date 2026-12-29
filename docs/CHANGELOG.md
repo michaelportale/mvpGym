@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: An older app survives a newer server
+
+- Why: rows are read with strict schemas, so one field added on the server broke every screen and edit that used the row on a phone not yet updated, and one new table stopped its syncing.
+- The transport now leaves out fields and tables this build does not know (`tolerant-page.ts`). Edits send only their own fields, so the server keeps the rest. After an app update the phone reloads everything once, if the old build had left something out.
+- A new value in a field an older build already knows (say, another kind of set) is not covered: raise `APP_BUILDS.minimum` for that.
+- Contract: a pull also carries `app` with the `minimum` and `recommended` build. Both are 0 now. An older app shows "Update the app"; logging and export keep working.
+- The server must not add a field until every phone has this build. Not tested on a phone.
+
 ## 2026-12-29: A server restart can no longer blank the phone
 
 - Why: every server start has a new history ID, and the phone emptied its copy before loading the new one. If the server went away in between, the workout on screen was gone and logging a set failed.

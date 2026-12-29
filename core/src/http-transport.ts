@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { PullResult, PushResult, SyncTransport } from './sync-engine.ts'
 import { pullResponseSchema, pushResponseSchema } from './sync-wire.ts'
+import { tolerantPage } from './tolerant-page.ts'
 
 export type FetchLike = (
   url: string,
@@ -40,6 +41,14 @@ export const MUTATION_ERRORS: Readonly<Record<number, readonly string[]>> = {
   409: ['mutation_conflict', 'id_taken', 'in_use', 'duplicate_name', 'goal_exists'],
   413: ['payload_too_large'],
 }
+
+const pullPageSchema = z.unknown().transform((body, ctx) => {
+  const { page, skipped } = tolerantPage(body)
+  const parsed = pullResponseSchema.safeParse(page)
+  if (parsed.success) return { ...parsed.data, skipped }
+  ctx.addIssue({ code: 'custom', message: 'Unreadable pull page' })
+  return z.NEVER
+})
 
 const trimSlash = (url: string) => url.replace(/\/+$/, '')
 
@@ -133,12 +142,20 @@ export function createHttpTransport(opts: {
         opts.fetch,
         `${base}/v1/sync/pull?${query}`,
         { method: 'GET', headers: { authorization: `Bearer ${token}` } },
-        pullResponseSchema,
+        pullPageSchema,
       )
       if (opts.token() !== token) return { kind: 'unauthorized' }
       if (res.kind === 'ok') {
-        const { historyId, cursor: next, hasMore, changes } = res.data // drop unknown envelope fields
-        return { kind: 'ok', historyId, cursor: next, hasMore, changes }
+        const { historyId, cursor: next, hasMore, changes, skipped, app } = res.data // drop unknown envelope fields
+        return {
+          kind: 'ok',
+          historyId,
+          cursor: next,
+          hasMore,
+          changes,
+          ...(skipped && { skipped }),
+          ...(app && { app }),
+        }
       }
       if (res.kind !== 'failed') return res
       // The cursor belongs to a different server history (reset or restore).
