@@ -345,6 +345,37 @@ describe('sync engine', () => {
       expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
     })
 
+    it.each([
+      ['a pull-only sync', { push: false }],
+      ['a sync refused for lack of room', {}],
+    ])('does not judge writes %s could not ask about', async (_name, options) => {
+      let first = true
+      const t = fakeTransport({
+        push: (batch) =>
+          first
+            ? { kind: 'ok', historyId: 'new', receipts: batch.map((m) => ack(m, 2)) }
+            : { kind: 'full' },
+        pull: () => {
+          if (!first)
+            return {
+              kind: 'ok',
+              historyId: 'new',
+              cursor: 2,
+              hasMore: false,
+              changes: [put(workoutArgs), put(setArgs(2), 'sets')],
+            }
+          first = false
+          return { kind: 'unavailable' }
+        },
+      })
+      const { engine } = engineWith(t.transport, midWorkout())
+      engine.mutate('logSet', setArgs(2))
+      expect((await engine.sync()).outcome).toBe('offline') // applied, but its receipt is lost
+      expect(await engine.sync(options)).toMatchObject({ outcome: 'full', quarantined: [] })
+      expect(engine.pending()).toMatchObject([{ state: 'queued' }])
+      expect(setIds(engine)).toEqual([id(2)])
+    })
+
     it('asks again about a write whose receipt came from a history that is gone too', async () => {
       let server = 'second'
       const t = fakeTransport({

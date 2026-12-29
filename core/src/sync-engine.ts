@@ -433,7 +433,7 @@ export function createSyncEngine(deps: {
       break
     }
 
-    // Only a completed pull makes the base trustworthy (after a reset it may even be empty), so
+    // Only a completed pull makes the base trustworthy (on a new phone it may even be empty), so
     // a local replay failure only means something when this sync's pull finished.
     if (report.outcome !== 'synced') return finish()
 
@@ -441,8 +441,11 @@ export function createSyncEngine(deps: {
     // server, so they are left to be dropped by the cursor.
     const built = buildView(storage, nowIso())
     const byId = new Map(storage.pending().map((m) => [m.id, m]))
+    // A sync that could not push did not ask about every write. One the server already applied,
+    // whose receipt was lost, fails to replay too, and only pushing it again can tell them apart.
+    const asked = mayPush && !report.storageFull
     storage.transaction(() => {
-      for (const { id, code } of built.failed) {
+      for (const { id, code } of asked ? built.failed : []) {
         const m = byId.get(id)
         if (m?.state !== 'queued') continue
         quarantine(m, code)

@@ -94,7 +94,13 @@ function createClient(
     push: async (batch) => {
       await latency()
       for (const m of batch) client.pushed.add(m.id)
-      return live.push(batch)
+      const [only] = batch
+      const answer = live.push(batch)
+      answer.then((result) => {
+        if (result.kind === 'rejected' && batch.length === 1 && only)
+          refused.set(only.id, result.code)
+      })
+      return answer
     },
     pull: async (cursor, limit) => {
       await latency()
@@ -114,6 +120,8 @@ function createClient(
       return page
     },
   }
+  /** What the server told this client during the current sync. */
+  const refused = new Map<string, string>()
   let pulledState: ReturnType<FakeServer['checkpoint']> | null = null
   let current: Promise<SyncReport> | null = null
   const engine = createSyncEngine({
@@ -135,6 +143,7 @@ function createClient(
       const sync = engine.sync()
       if (sync === current) return sync // joined the in-flight sync
       current = sync
+      refused.clear()
       pulledState = null // no pull can complete before engine.sync() returns
       sync.then(
         (report) => {
@@ -143,10 +152,10 @@ function createClient(
             // The answer the server gave this phone comes first: by the time of the pull another
             // client may have deleted more, and the same write would fail for another reason.
             const evidence =
-              server.rejection(id) ??
+              refused.get(id) ??
               (m && pulledState
                 ? pulledState({ id, name: m.name, args: m.args })
-                : 'no_server_evidence')
+                : (server.rejection(id) ?? 'no_server_evidence'))
             client.quarantineEvidence.set(id, evidence)
           }
         },
