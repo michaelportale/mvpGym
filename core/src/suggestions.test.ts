@@ -96,26 +96,26 @@ describe('recommendNextTime', () => {
     expect(next.ruleIds).toContain('double-progression')
   })
 
-  it('final RIR 1 at the top holds the load and says why', () => {
+  it('final RIR 0 or 1 at the top still raises the load and says it was close', () => {
     for (const rir of [0, 1]) {
       expect(recommendNextTime(doubleItem(), press, [atTop(rir)])).toMatchObject({
-        decision: 'hold',
-        load: kg(50),
-        targetReps: 12,
-        effort: 'held_low_rir',
+        decision: 'increase_load',
+        load: kg(52.5),
+        targetReps: 8,
+        effort: 'near_failure',
         showLine: true,
       })
     }
   })
 
-  it('applies the RIR gate to linear progression too', () => {
+  it('effort never holds linear progression either', () => {
     const sets = (finalRir: number | null) =>
       session(1, [set(kg(60), 5), set(kg(60), 5), set(kg(60), 5, finalRir)])
     expect(recommendNextTime(linearItem(), press, [sets(1)])).toMatchObject({
-      decision: 'hold',
-      load: kg(60),
+      decision: 'increase_load',
+      load: kg(62.5),
       targetReps: 5,
-      effort: 'held_low_rir',
+      effort: 'near_failure',
     })
     expect(recommendNextTime(linearItem(), press, [sets(3)])).toMatchObject({
       decision: 'increase_load',
@@ -132,11 +132,11 @@ describe('recommendNextTime', () => {
     })
   })
 
-  it('RIR on earlier sets is never used for the gate', () => {
+  it('only the last set says how hard it was', () => {
     const w = session(1, [set(kg(50), 12, 0), set(kg(50), 12, 0), set(kg(50), 12, null)])
     expect(recommendNextTime(doubleItem(), press, [w]).effort).toBe('unknown')
     const w2 = session(1, [set(kg(50), 12, 4), set(kg(50), 12, 4), set(kg(50), 12, 1)])
-    expect(recommendNextTime(doubleItem(), press, [w2]).effort).toBe('held_low_rir')
+    expect(recommendNextTime(doubleItem(), press, [w2]).effort).toBe('near_failure')
   })
 
   it('fewer done working sets than prescribed never increases the load', () => {
@@ -277,7 +277,7 @@ describe('recommendNextTime', () => {
 })
 
 describe('recommendNextTime for triple and greyskull', () => {
-  it('names the rule and leaves the RIR gate to linear and double', () => {
+  it('names the rule and leaves the effort note to linear and double', () => {
     const triple = doubleItem({
       reps: { min: 8, max: 12 },
       progression: { kind: 'triple', step: kg(2.5), deload: null, maxSets: null },
@@ -327,11 +327,11 @@ describe('recommendNextTime for triple and greyskull', () => {
 })
 
 describe('planSession with next-time suggestions', () => {
-  it('opens the next session at the gated load', () => {
+  it('opens the next session at the recommended load', () => {
     const routine = { id: 'r', name: 'R', note: null, items: [doubleItem()] }
     const lookup = (id: string) => (id === 'press' ? press : undefined)
-    const [held] = planSession(routine, lookup, [atTop(1)])
-    expect(held?.recommendation.effort).toBe('held_low_rir')
+    const short = session(1, [set(kg(50), 12), set(kg(50), 12)])
+    const [held] = planSession(routine, lookup, [short])
     expect(held?.sets.map((s) => s.load)).toEqual([kg(50), kg(50), kg(50)])
     const [raised] = planSession(routine, lookup, [atTop(2)])
     expect(raised?.sets.map((s) => s.load)).toEqual([kg(52.5), kg(52.5), kg(52.5)])

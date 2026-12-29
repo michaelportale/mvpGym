@@ -1,5 +1,5 @@
 // "Next time" lines after Finish (session spec S10, owner decision D3). Core's recommendNextTime
-// holds every rule (the final-set RIR gate for linear and double, effort unknown, review after
+// holds every rule (how hard the last set was for linear and double, review after
 // misses, no line for none, intensifiers or no history); this module picks the items and words.
 import {
   type EffortOutcome,
@@ -7,18 +7,13 @@ import {
   type Load,
   type LoadBasis,
   type ProgressionDecision,
+  plannedMeans,
   type RowReader,
   type RuleId,
   recommendNextTime,
+  routineSlot,
 } from '@mvpgym/core'
-import {
-  itemsHere,
-  lookupOf,
-  plannedBasis,
-  plannedMeans,
-  routinesOf,
-  workoutsOf,
-} from './session-model.ts'
+import { itemsHere, lookupOf, plannedBasis, routinesOf, workoutsOf } from './session-model.ts'
 
 export interface NextTimeLine {
   itemId: string
@@ -62,7 +57,9 @@ export function nextTimeLines(view: RowReader, workoutId: string): NextTimeLine[
     seen.add(item.exerciseId)
     const exercise = lookup(item.exerciseId)
     if (exercise === undefined) continue
-    const rec = recommendNextTime(item, exercise, workouts, undefined, means(item))
+    const rec = recommendNextTime(item, exercise, workouts, undefined, means(item), {
+      slot: routineSlot(routine, item.id),
+    })
     if (!rec.showLine) continue
     lines.push({
       itemId: item.id,
@@ -109,8 +106,9 @@ function progressionReason(
   if (line.decision === 'deload') return 'Lighter after repeated misses.'
   if (line.reviewSuggested)
     return 'Below the range twice in a row. Worth a review; the load is never cut on its own.'
-  if (line.effort === 'held_low_rir') return 'Load held: the last set was close to failure.'
   if (line.decision === 'increase_load') {
+    if (line.effort === 'near_failure')
+      return 'Every set reached the top. The last one was close to failure, so expect fewer reps.'
     if (line.effort === 'unknown')
       return 'Every set reached the top. Effort unknown: no reps in reserve were recorded for the last set.'
     if (line.effort === 'passed') return 'Every set reached the top with reps to spare.'

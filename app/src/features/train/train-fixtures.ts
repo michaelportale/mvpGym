@@ -145,8 +145,12 @@ export function history(
 export const at = (time: string) => `2026-12-05T${time}.000+01:00`
 export const ms = (time: string) => Date.parse(at(time))
 
-export const start = (engine: SyncEngine, routineId: string, now = at('18:30:00')) =>
-  startFromRoutine(engine, routineId, { now: () => now, newId })
+export const start = (
+  engine: SyncEngine,
+  routineId: string,
+  now = at('18:30:00'),
+  store?: SessionStore,
+) => startFromRoutine(engine, routineId, { now: () => now, newId, ...(store && { store }) })
 
 export function view(engine: SyncEngine, workoutId: string, store?: SessionStore): SessionView {
   const v = sessionView(engine.view(), workoutId, store?.draftsFor(workoutId) ?? [], null, store)

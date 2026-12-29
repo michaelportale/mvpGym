@@ -339,7 +339,7 @@ describe('recommendProgression', () => {
       })
       expect(recommendProgression(item, squat, [w1, w2])).toMatchObject({
         decision: 'deload',
-        load: kg(72.5),
+        load: kg(70), // 90% is 72: rounded down
         targetReps: 8,
         consecutiveMisses: 2,
       })

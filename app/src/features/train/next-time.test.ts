@@ -47,7 +47,7 @@ describe('next-time suggestions (S10)', () => {
     const s = trained()
     const ids = setIds(s.engine, s.workoutId)
     const load = { value: 100, unit: 'kg' as const }
-    // Bench: both sets at the top, final RIR 2 -> up one step. Squat: final RIR 1 -> held.
+    // Bench: both sets at the top, final RIR 2 -> up one step. Squat: final RIR 1 -> up too, with a note.
     completeSet(s.engine, ids[0] as string, { load, reps: 8 }, opts(s, '18:35:00'))
     completeSet(s.engine, ids[1] as string, { load, reps: 8, rir: 2 }, opts(s, '18:40:00'))
     completeSet(s.engine, ids[2] as string, { load, reps: 8 }, opts(s, '18:45:00'))
@@ -58,7 +58,7 @@ describe('next-time suggestions (S10)', () => {
     const lines = nextTimeLines(s.engine.view(), s.workoutId)
     expect(lines.map((line) => [line.exerciseId, line.load, line.reps, line.effort])).toEqual([
       [BENCH, { value: 102.5, unit: 'kg' }, 5, 'passed'],
-      [SQUAT, { value: 100, unit: 'kg' }, 8, 'held_low_rir'],
+      [SQUAT, { value: 102.5, unit: 'kg' }, 5, 'near_failure'],
     ])
     expect(lines[0]?.why).toBe('effort-gate')
     // Step 3d: each line says what its load is.
