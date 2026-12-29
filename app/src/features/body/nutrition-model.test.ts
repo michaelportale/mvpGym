@@ -255,3 +255,11 @@ describe('nutrition summary on Today', () => {
     expect(line.endsWith('of 160 g')).toBe(true)
   })
 })
+
+it('a target under 800 from before the limits is not shown', () => {
+  const low = { kcal: 640, proteinG: 90, fiberG: null }
+  const { engine } = seeded({ training: low, rest: low })
+  saveDay(engine, { ...draftFor(engine.view(), TODAY), fields: full }, ctx, deps)
+  expect(todayCard(engine.view(), TODAY).headline).toBe('2100 kcal')
+  expect(targetDrafts(engine.view()).rest).toEqual({ kcal: '', proteinG: '90', fiberG: '' })
+})

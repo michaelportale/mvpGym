@@ -129,6 +129,27 @@ export function ProfileScreen() {
           Only a number you have actually reached. Without one, an age formula is used.
         </Text>
       </Card>
+      <Card>
+        <Text variant="headline" accessibilityRole="header">
+          Weight-loss targets
+        </Text>
+        <Text>Should the app never set weight-loss targets for you?</Text>
+        <View style={styles.chips}>
+          {YES_NO.map(({ label, value }) => (
+            <Chip
+              key={label}
+              label={label}
+              accessibilityLabel={`Never set weight-loss targets: ${label}`}
+              selected={form.noLossTargets === value}
+              onPress={() => set({ noLossTargets: value })}
+            />
+          ))}
+        </View>
+        <Text variant="caption" tone="secondary">
+          Choose yes in pregnancy, while breastfeeding, after an eating disorder, or for any other
+          reason. The app does not ask or store why.
+        </Text>
+      </Card>
       <Button title="Save" onPress={save} />
     </Screen>
   )

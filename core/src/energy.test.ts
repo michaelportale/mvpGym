@@ -154,6 +154,7 @@ describe('targets from a goal', () => {
     const small = { kcal: 2000, low: 1600, high: 2400, basis: 'seed' } as const
     const targets = goalTargets({ kind: 'lose', ratePctPerWeek: -0.5 }, 60, small)
     expect(targets).toMatchObject({ kcal: 1670, proteinG: 114, carbsFloorG: 180 })
+    if (targets === null) throw new Error('no targets')
     expect(targets.proteinG * 4 + targets.carbsFloorG * 4).toBeLessThan(targets.kcal * 0.75)
   })
 

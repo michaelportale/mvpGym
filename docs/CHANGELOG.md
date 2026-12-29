@@ -10,6 +10,31 @@ Newest first. Facts only; see git history for detail.
 - Values typed over a logged set survive leaving the app. The row says "Edit not saved" until they are saved or the editor is closed.
 - Finishing an hour or more after the last set offers that set's time as the end, next to ending now.
 - Swap changes only the block it was opened from, not another block of the same exercise.
+
+## 2026-12-29: Calorie targets have limits
+
+- Why: a 45 kg woman spending about 1,130 kcal a day was told to eat 640.
+- No weight-loss target is given under 18 (or in the year someone turns 18, because only the birth year is known), at a current or goal BMI under 18.5, or when the owner turned such targets off. Birth year, height and a recent weigh-in are needed first. The rules are in `core/src/loss-limits.ts`.
+- The deficit is at most 500 kcal and at most 20% of spending. A loss target stops at 1,200 kcal (women) or 1,500 (men, and when the sex is not given). Those floors are convention, not proven thresholds. If less than 100 kcal of deficit is left, there is no target.
+- No target under 800 kcal is stated or saved.
+- Contract: `createGoal`, `updateGoal`, `updateSettings` and `setNutritionTarget` refuse these with `invalid_input`, so the API and agents meet the same limits. `get_targets` has `refused`, and `carbsFloorG` is lower when 3 g/kg would not fit in the calories. Settings have a new field `noLossTargets`; the reason is never asked for.
+- The same limits hold for goal weights. A proposal is held to them when it is approved, not when it is written: which ones were refused would tell a token without `body:read` the owner's weight. A calorie target under 800 cannot be proposed at all. A stored target under 800 reads as unset. A loss goal the person must not have shows as paused, and the coach and the summaries leave it out.
+- Only the owner can turn weight-loss targets back on, in the app: a token gets 403 with scope `loss_limits:lift`, and a proposal cannot carry it. Without `body:read` a token reads the switch as off.
+- Calories copied into Nutrition before a refusal stay, and Goals says so: they look the same as typed ones, so they are not cleared.
+- Known limits: the API names the reason only as `invalid_input`; an agent with `body:write` can still change birth year and height; a goal is checked against the latest day anywhere, so it can be stored a few hours early, though its targets wait for the local day.
+- Two comments in `energy.ts` claimed more than their sources: 500 kcal is a modelled point for muscle gain, not a safety limit, and the IOC does not set 3 g/kg of carbohydrate as an indicator.
+- Put the new app on every phone before updating the server: an app from before tolerant reads cannot read settings with the new field. Then update the server before anyone uses the switch: an older server refuses it. Not tested on a phone.
+
+## 2026-12-29: The next load follows the right history
+
+- Why: a heavy day and a light day of one lift read each other's loads, 135 plus 10 became 150, a session cut short counted as a failed one, months off changed nothing, and anyone who finished close to failure never got more weight.
+- An exercise in a routine now progresses from its own sets in that routine. When the routine has the exercise twice, all blocks of a session are matched to the items at once, by last load, rep range and number of sets, so a skipped, reordered or edited block does not lend its load to another. Before it has been trained there, only sets in the same rep band count (1 to 5, 6 to 12, 13 and up); with none, no load is suggested.
+- A step is added to the weight that was lifted: 135 plus 10 is 145. It is no longer rounded to a multiple of the step.
+- A session with fewer sets than planned, all of them good, holds the load and leaves the miss count alone. A done set below the range is still a miss.
+- Time off (rule `time-off`): more than 14 days repeats the load, 28 restarts at 90%, 56 at 85%, 84 at 75%, 182 at 60%, and over a year starts fresh. The session says so, in both layouts. A deload and a restart round down to a loadable weight, and a barbell never goes under the bar. Misses before such a break no longer count. Work at the same reps in another routine or on another machine counts as training. Items without a rule, and pyramids, keep their loads. The percentages are a judgement, not a tested result.
+- Owner decision C3 is reversed: reps in reserve no longer hold the load, they only change the note beside it.
+- Estimated 1RM reads sets of up to 10 reps to failure (was 12) with at most 3 in reserve, so some old estimates disappear.
+- Known limits: a set does not say which item it was for, so two items with overlapping ranges at almost the same load can still be mixed up (in 8,000 simulated plans, 58 came out too heavy). A bodyweight lift done twice in one superset reads as one block. An item edited from fives to eights in place keeps its old load. Changing the station and back during a session brings back the full load after time off.
 - Not tested on a phone.
 
 ## 2026-12-29: An older app survives a newer server

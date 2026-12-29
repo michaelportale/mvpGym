@@ -7,6 +7,7 @@ import {
   blankGoal,
   checkGoal,
   checkProfile,
+  copiedTargetNote,
   deleteGoal,
   goalForm,
   goalLines,
@@ -44,7 +45,7 @@ describe('goals model (step 4d)', () => {
 
   it('saves one goal of each family and lists them with what they mean', () => {
     const { engine } = onDb()
-    expect(addableKinds(engine.view()).map((kind) => kind.id)).toContain('lose')
+    expect(addableKinds(engine.view(), TODAY).map((kind) => kind.id)).toContain('lose')
     const body = saveGoal(engine, blankGoal('lose'), null, deps)
     const base = saveGoal(engine, blankGoal('base'), null, deps)
     const race = saveGoal(
@@ -80,7 +81,7 @@ describe('goals model (step 4d)', () => {
       },
     ])
     // The body and base slots are taken; events stay on offer.
-    const offered = addableKinds(engine.view()).map((kind) => kind.id)
+    const offered = addableKinds(engine.view(), TODAY).map((kind) => kind.id)
     expect(offered).not.toContain('gain')
     expect(offered).not.toContain('base')
     expect(offered).toContain('10k')
@@ -160,6 +161,7 @@ describe('goals model (step 4d)', () => {
       maxHr: '',
       injuryLast12Months: null,
       restartingRunning: null,
+      noLossTargets: false,
     })
     const form = {
       sex: 'female' as const,
@@ -168,6 +170,7 @@ describe('goals model (step 4d)', () => {
       maxHr: '',
       injuryLast12Months: false,
       restartingRunning: true,
+      noLossTargets: false,
     }
     expect(checkProfile({ ...form, birthYear: '2030' }, TODAY)).toEqual({
       birthYear: 'Enter the year you were born.',
@@ -205,6 +208,52 @@ describe('goals model (step 4d)', () => {
     })
   })
 
+  it('turning off weight-loss targets refuses the goal, says why and offers no numbers', () => {
+    const { engine } = onDb()
+    const opened = profileForm(engine.view())
+    const answers = { ...opened, sex: 'male' as const, birthYear: '1990', heightCm: '180' }
+    saveProfile(engine, answers, TODAY, opened)
+    engine.mutate('setWeighIn', {
+      id: newId(),
+      day: '2026-12-05',
+      load: { value: 80, unit: 'kg' },
+      measuredAt: '2026-12-05T07:00:00Z',
+      source: 'manual',
+    })
+    const saved = saveGoal(engine, blankGoal('lose'), null, deps)
+    expect(saved.status).toBe('saved')
+    expect(targetLines(read(engine), 'kg').headline).not.toBeNull()
+
+    const before = profileForm(engine.view())
+    saveProfile(engine, { ...before, noLossTargets: true }, TODAY, before)
+    expect(profileForm(engine.view())).toEqual({ ...before, noLossTargets: true })
+    const off = 'Weight-loss targets are turned off in About you.'
+    expect(targetLines(read(engine), 'kg').headline).toBeNull()
+    expect(targetLines(read(engine), 'kg').notes).toContain(off)
+    expect(applyTargets(engine, read(engine)).status).toBe('refused')
+    // Calories copied into Nutrition before are the owner's to clear, so say that they are there.
+    expect(copiedTargetNote(engine.view(), read(engine))).toBeNull()
+    const id = String(engine.view().list('settings')[0]?.id)
+    const target = { id, dayType: 'rest', field: 'kcal', value: 1340 }
+    engine.mutate('setNutritionTarget', target)
+    expect(copiedTargetNote(engine.view(), read(engine))).toBe(
+      'Nutrition still has a target of 1340 kcal. If it was for losing weight, clear it there.',
+    )
+    const now = read(engine)
+    const low = { ...now, energy: { ...now.energy, refused: 'low_estimate' as const } }
+    expect(copiedTargetNote(engine.view(), low)).toBeNull()
+    expect(todayGoalsLine(engine.view(), NOW).detail).toBe('No calorie target, see Goals')
+
+    // The goal stays, but nothing presents it as something to do.
+    expect(goalLines(engine.view(), TODAY)[0]?.detail).toBe(`Paused. ${off}`)
+    if (saved.status === 'saved') deleteGoal(engine, saved.id)
+    expect(addableKinds(engine.view(), TODAY)[0]?.id).toBe('maintain')
+    expect(saveGoal(engine, blankGoal('lose'), null, deps)).toEqual({
+      status: 'refused',
+      reason: off,
+    })
+  })
+
   it('shows the targets with their band, and what is missing when there are none', () => {
     const { engine } = onDb()
     // Until a body goal is chosen, the goal is to hold weight.
@@ -236,6 +285,7 @@ describe('goals model (step 4d)', () => {
         maxHr: '',
         injuryLast12Months: null,
         restartingRunning: null,
+        noLossTargets: false,
       },
       TODAY,
       profileForm(engine.view()),
@@ -248,10 +298,10 @@ describe('goals model (step 4d)', () => {
       source: 'manual',
     })
     const shown = targetLines(read(engine), 'kg')
-    expect(shown.headline).toBe('1700 kcal a day')
+    expect(shown.headline).toBe('1710 kcal a day')
     expect(shown.lines).toEqual([
       'Protein 152 g (1.9 g per kg)',
-      'Carbohydrate at least 240 g on training days',
+      'Carbohydrate at least 190 g on training days',
       'Estimated spending 2140 kcal a day, likely 1710 to 2560',
       'Based on a weight of 80 kg (7-day average to 5 Dec 2026)',
       'Weekly change: not enough weigh-ins yet (two in each of two weeks)',
@@ -262,7 +312,7 @@ describe('goals model (step 4d)', () => {
     )
     expect(todayGoalsLine(engine.view(), NOW)).toEqual({
       title: 'Goals · Lose fat',
-      detail: '1700 kcal · 152 g protein · estimate, see Goals',
+      detail: '1710 kcal · 152 g protein · estimate, see Goals',
     })
   })
 
@@ -289,6 +339,7 @@ describe('goals model (step 4d)', () => {
         maxHr: '',
         injuryLast12Months: null,
         restartingRunning: null,
+        noLossTargets: false,
       },
       TODAY,
       profileForm(engine.view()),
@@ -302,8 +353,8 @@ describe('goals model (step 4d)', () => {
     })
     expect(applyTargets(engine, read(engine)).status).toBe('saved')
     expect(settingsRow.parse(engine.view().list('settings')[0]).nutritionTargets).toEqual({
-      training: { kcal: 1700, proteinG: 152, fiberG: 30 },
-      rest: { kcal: 1700, proteinG: 152, fiberG: 25 },
+      training: { kcal: 1710, proteinG: 152, fiberG: 30 },
+      rest: { kcal: 1710, proteinG: 152, fiberG: 25 },
     })
   })
 })

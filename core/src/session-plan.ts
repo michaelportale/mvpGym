@@ -4,7 +4,12 @@ import { planDrops, splitTotalReps } from './intensifiers.ts'
 import { machineHistory } from './machine-history.ts'
 import type { ExerciseLookup } from './prs.ts'
 import type { PyramidSet, Routine, RoutineItem } from './routine.ts'
-import { type NextTimeRecommendation, recommendNextTime } from './suggestions.ts'
+import {
+  type NextTimeRecommendation,
+  type RoutineSlot,
+  recommendNextTime,
+  routineSlot,
+} from './suggestions.ts'
 import {
   compareWorkouts,
   isDone,
@@ -125,9 +130,10 @@ function pyramidTargets(pyramid: readonly PyramidSet[], last: readonly SetLog[])
 
 /**
  * One item's planned sets (S3: also used for an exercise added mid-session from a routine item).
- * `context` places it in a routine: pyramids read their loads from the same routine's last
- * workout, starting `offset` sets in (a repeated exercise reads its own slice). Without a
- * routine a pyramid takes the item's own loads.
+ * `context` places it in a routine (`routineSlot`): the item progresses from its own sessions
+ * there, and pyramids read their loads from the same routine's last workout, starting `offset`
+ * sets in. Without a routine a pyramid takes the item's own loads. `context.now` is when the
+ * session starts, for time off.
  *
  * Step 3e: an item with a station plans from that station's sets only (`machineHistory`);
  * `context.loadMeans` is the meaning a set at the station is logged under.
@@ -136,20 +142,20 @@ export function planItem(
   item: RoutineItem,
   exercise: Exercise,
   workouts: readonly Workout[],
-  context: { routineId: string | null; offset: number; loadMeans?: LoadMeans | null } = {
-    routineId: null,
-    offset: 0,
-  },
+  context: Partial<RoutineSlot> & { loadMeans?: LoadMeans | null; now?: string } = {},
 ): PlannedExercise {
-  const recommendation = recommendNextTime(item, exercise, workouts, undefined, context.loadMeans)
+  const { routineId = null, offset = 0, index = 0, loadMeans, now } = context
+  const { ranges = [item.reps], targets: setCounts = [item.targetSets] } = context
+  const recommendation = recommendNextTime(item, exercise, workouts, undefined, loadMeans, {
+    slot: { routineId, offset, index, ranges, targets: setCounts },
+    ...(now !== undefined && { now }),
+  })
   const scoped = machineHistory(workouts, exercise, {
     stationId: item.stationId ?? null,
-    loadMeans: context.loadMeans,
+    loadMeans,
   }).workouts
   const last =
-    context.routineId === null
-      ? []
-      : lastRoutineSets(context.routineId, item.exerciseId, scoped).slice(context.offset)
+    routineId === null ? [] : lastRoutineSets(routineId, item.exerciseId, scoped).slice(offset)
   const targets = item.pyramid
     ? pyramidTargets(item.pyramid, last)
     : recommendation.setReps.map((reps) => ({ load: recommendation.load, reps }))
@@ -162,20 +168,18 @@ export function planSession(
   workouts: readonly Workout[],
   /** Step 3e: the meaning a set of the item is logged under at its station, when it has one. */
   meansOf?: (item: RoutineItem) => LoadMeans | null | undefined,
+  /** When the session starts; without it time off is not considered. */
+  now?: string,
 ): PlannedExercise[] {
   const plan: PlannedExercise[] = []
-  /** Planned sets of each exercise so far: a repeated exercise reads its own slice of last time. */
-  const seen = new Map<string, number>()
   for (const item of routine.items) {
-    const offset = seen.get(item.exerciseId) ?? 0
-    seen.set(item.exerciseId, offset + item.targetSets)
     const exercise = exercises(item.exerciseId)
     if (exercise === undefined) continue
     plan.push(
       planItem(item, exercise, workouts, {
-        routineId: routine.id,
-        offset,
+        ...routineSlot(routine, item.id),
         loadMeans: meansOf?.(item),
+        ...(now !== undefined && { now }),
       }),
     )
   }

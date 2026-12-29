@@ -617,6 +617,7 @@ describe('OpenAPI', () => {
     expect(about('setMeasurement')).toBe('Agent tokens need `body:write` and `body:read`.')
     expect(about('updateSettings')).toBe(
       'Agent tokens need `settings:write`. A patch that changes `goalWeight` also needs ' +
+        '`body:write` and `body:read`. A patch that changes `noLossTargets` also needs ' +
         '`body:write` and `body:read`. A patch that changes `nutritionTargets` also needs ' +
         '`nutrition:write` and `nutrition:read`. A patch that changes `profile` also needs ' +
         '`body:write` and `body:read`.',

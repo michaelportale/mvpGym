@@ -94,6 +94,8 @@ export const settingsRow = z.strictObject({
    * chosen: with exactly one gym that gym counts as current (`currentGymId` in gyms.ts).
    */
   currentGymId: rowId.nullable().default(null),
+  /** The owner asked for no weight-loss targets (loss-limits.ts). The reason is never asked for. */
+  noLossTargets: z.boolean().default(false),
   /**
    * Step 4b: what onboarding asks, each null until answered. Sex, birth year and height seed the
    * energy estimate; a measured max heart rate replaces the age formula; an injury in the last 12

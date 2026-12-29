@@ -242,7 +242,8 @@ function readTools(): ReadTool[] {
       description:
         "The body goal's daily targets: estimated spending with its low and high band and its " +
         'basis (seed formula or the logs), calories, protein and a carbohydrate range by day ' +
-        'type, the observed weekly weight change, and notes that state each caveat. Quote the ' +
+        'type, the observed weekly weight change, and notes that state each caveat. When `refused` is set there is no target ' +
+        'on purpose: say why from the notes and never work one out yourself. Quote the ' +
         'band with the estimate. Nothing here is a diagnosis.',
       scopes: [...training, 'body:read', 'nutrition:read'],
       input: z.strictObject({}),

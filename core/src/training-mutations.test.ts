@@ -286,6 +286,7 @@ describe('training mutations', () => {
       },
       goalWeight: null,
       currentGymId: null,
+      noLossTargets: false,
       profile: {
         sex: null,
         birthYear: null,

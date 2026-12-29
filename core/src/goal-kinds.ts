@@ -114,7 +114,7 @@ export const BODY_KINDS: readonly BodyKind[] = [
       {
         tag: 'E',
         ref: '05#3',
-        text: 'A deficit near 500 kcal a day is a ceiling for keeping muscle, not for gaining it.',
+        text: 'In one model, training stops adding muscle at a deficit near 500 kcal a day. That is not a safety limit.',
       },
       PROTEIN,
     ],

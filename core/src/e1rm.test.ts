@@ -32,9 +32,9 @@ describe('estimate1RM', () => {
   })
 
   it('returns null above the rep cap', () => {
-    expect(estimate1RM(100, 13)).toBeNull()
-    expect(estimate1RM(100, 10, 3)).toBeNull()
-    expect(estimate1RM(100, 12)).not.toBeNull()
+    expect(estimate1RM(100, 11)).toBeNull()
+    expect(estimate1RM(100, 8, 3)).toBeNull()
+    expect(estimate1RM(100, 10)).not.toBeNull()
   })
 
   it('respects maxReps', () => {
