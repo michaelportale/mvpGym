@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { addExercise, setStation, timeOffNote } from './session-model.ts'
+import {
+  addExercise,
+  finishWorkout,
+  removeExercise,
+  reopenWorkout,
+  setStation,
+  timeOffNote,
+  undo,
+} from './session-model.ts'
 import { at, BENCH, history, newId, onDb, routine, setIds, start, view } from './train-fixtures.ts'
 
 const kg = (value: number) => ({ value, unit: 'kg' as const })
@@ -106,5 +114,41 @@ describe('coming back after time off', () => {
     session.store.dropSession(session.workoutId)
     expect(session.note()).toBeNull()
     expect(session.store.workoutIds()).not.toContain(session.workoutId)
+  })
+
+  it('comes back with the sets after an undo, and after a finish is undone', () => {
+    const session = back('2026-11-01')
+    const { engine, store, workoutId } = session
+    const opts = { now: at('18:31:00'), store }
+    const removed = removeExercise(engine, workoutId, String(setIds(engine, workoutId)[0]), opts)
+    if (removed.status !== 'saved') throw new Error(removed.status)
+    expect(undo(engine, removed.undo, { newId }, opts).status).toBe('saved')
+    expect(session.note()).toBe(LIGHTER)
+
+    const [first] = setIds(engine, workoutId)
+    engine.mutate('updateSet', {
+      id: String(first),
+      patch: { load: kg(95), reps: 5, completedAt: at('18:32:00') },
+    })
+    const finished = finishWorkout(engine, workoutId, { ...opts, now: at('18:33:00') })
+    if (finished.status !== 'finished') throw new Error(finished.status)
+    reopenWorkout(engine, finished.undo, { newId }, { ...opts, now: at('18:34:00') })
+    expect(session.note()).toBe(LIGHTER)
+  })
+
+  it('a lift with no load says that the reps start lower', () => {
+    const s = onDb()
+    const PUSH = 'Pushups'
+    const rule = { kind: 'double' as const, step: kg(2.5), deload: null }
+    const { routineId } = routine(s.engine, [{ exerciseId: PUSH, progression: rule }])
+    const done = { exerciseId: PUSH, kg: 0, reps: 8 }
+    history(s.engine, routineId, [done, done], '2026-11-01')
+    for (const row of s.engine.view().list('sets'))
+      s.engine.mutate('updateSet', { id: row.id, patch: { load: null } })
+    const workoutId = start(s.engine, routineId, at('18:30:00'), s.store)
+    const ids = setIds(s.engine, workoutId)
+    expect(timeOffNote(s.engine.view(), s.store, workoutId, ids)).toBe(
+      '4 weeks off: the reps start lower.',
+    )
   })
 })

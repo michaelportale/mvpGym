@@ -462,3 +462,136 @@ it('a deload rounds down', () => {
   expect(after(300)).toEqual(lb(270))
   expect(after(175)).toEqual(lb(155)) // 90% is 157.5: two whole steps off what was on the bar
 })
+
+describe('which block of a repeated lift a set was for', () => {
+  const curl = { ...(sets(50, 10)[0] as SetLog), exerciseId: 'curl' }
+  /** Rounds of a superset: each set of the lift with a curl after it. */
+  const rounds = (...lifted: SetLog[]) => lifted.flatMap((set) => [set, curl])
+  const five = item('h', 5, 5)
+  const eight = item('l', 8, 8)
+  const pair = routine('both', five, eight)
+  const plan = (r: Routine, ...days: SetLog[][]) =>
+    planSession(
+      r,
+      lookup,
+      days.map((logged, i) => workout(i * 4, r.id, logged)),
+      undefined,
+      on(days.length * 4),
+    )
+
+  it('beating the reps on the heavy block does not give its load to the light one', () => {
+    const r = routine('top', { ...item('t', 5, 5), targetSets: 1 }, item('b', 8, 12, 'double'))
+    const first = [...sets(300, 8), ...sets(200, 10, 10, 10)]
+    expect(loads(plan(r, first))).toEqual([310, 200])
+    expect(loads(plan(r, first, [...sets(310, 8), ...sets(200, 11, 11, 11)]))).toEqual([320, 200])
+  })
+
+  it('one rep more than asked every time keeps both blocks going up', () => {
+    const days = [0, 1, 2, 3, 4, 5].map((n) => [
+      ...sets(300 + 10 * n, 6, 6, 6),
+      ...sets(200 + 10 * n, 8, 8, 8),
+    ])
+    const planned = plan(pair, ...days)
+    expect(loads(planned)).toEqual([360, 260])
+    expect(planned.map((p) => p.recommendation.layoffDays)).toEqual([null, null])
+  })
+
+  it('superset rounds are one block, for equal, overlapping and three ranges', () => {
+    const twins = routine('twins', item('a', 5, 5), item('b', 5, 5))
+    expect(loads(plan(twins, rounds(...sets(300, 5, 5, 5), ...sets(250, 5, 5, 5))))).toEqual([
+      310, 260,
+    ])
+    const near = routine('near', item('a', 6, 10, 'double'), item('b', 8, 12, 'double'))
+    expect(loads(plan(near, rounds(...sets(200, 9, 9, 9), ...sets(150, 10, 10, 10))))).toEqual([
+      200, 150,
+    ])
+    const three = routine(
+      'three',
+      { ...item('a', 1, 1), targetSets: 1 },
+      { ...item('b', 3, 3), targetSets: 2 },
+      eight,
+    )
+    expect(
+      loads(plan(three, [...sets(400, 1), ...sets(350, 4, 3), ...sets(200, 8, 8, 8)])),
+    ).toEqual([410, 360, 210])
+  })
+
+  it('misses in a superset count towards the deload', () => {
+    const rule = { afterMisses: 2, factor: 0.9 }
+    const r = routine('both', five, item('l', 8, 8, 'linear', rule))
+    const day = [...sets(300, 5, 5, 5), ...rounds(...sets(200, 8, 7, 6))]
+    expect(plan(r, day, day)[1]?.recommendation).toMatchObject({
+      decision: 'deload',
+      load: lb(180),
+    })
+  })
+
+  it('a load changed inside one block does not stand in for the block that was skipped', () => {
+    const twins = routine('twins', item('a', 5, 5), item('b', 5, 5))
+    const both = [...sets(300, 5, 5, 5), curl, ...sets(250, 5, 5, 5)]
+    expect(loads(plan(twins, both, [...sets(300, 5), ...sets(310, 5, 5)]))[1]).toBe(260)
+  })
+
+  it('knows the blocks again at the lighter loads after time off', () => {
+    const twins = routine('twins', item('a', 5, 5), item('b', 5, 5))
+    const both = workout(0, 'twins', [...sets(300, 5, 5, 5), curl, ...sets(250, 5, 5, 5)])
+    const back = workout(100, 'twins', [...sets(220, 5, 5, 5), curl, ...sets(180, 5, 5, 5)])
+    expect(loads(planSession(twins, lookup, [both, back], undefined, on(102)))).toEqual([230, 190])
+  })
+
+  it('a bodyweight lift done twice is told apart by its reps', () => {
+    const bare = (...reps: number[]) => sets(0, ...reps).map((set) => ({ ...set, load: null }))
+    const r = routine('bw', item('a', 5, 5, 'double'), item('b', 12, 15, 'double'))
+    const planned = plan(r, [...bare(5, 5, 5), curl, ...bare(13, 13, 13)])
+    expect(planned.map((p) => p.recommendation.targetReps)).toEqual([5, 14])
+  })
+})
+
+describe('a lone lift that failed at its working load', () => {
+  const rule = { afterMisses: 2, factor: 0.9 }
+  const r = routine('lone', item('o', 8, 8, 'linear', rule))
+  const twice = (logged: SetLog[]) =>
+    planSession(r, lookup, [workout(0, 'lone', logged), workout(2, 'lone', logged)])[0]
+      ?.recommendation
+
+  it.each([
+    ['ramp', [...sets(135, 8), ...sets(185, 8), ...sets(225, 5, 5, 5)]],
+    ['backoff', [...sets(225, 5, 5, 5), ...sets(135, 12)]],
+  ])('does not fall back to its %s sets', (_, logged) => {
+    expect(twice(logged)).toMatchObject({ decision: 'deload', previousLoad: lb(225) })
+  })
+})
+
+it('an as-many-as-possible set counts in a new routine too', () => {
+  const grey: Routine['items'][number] = {
+    ...item('g', 5, 5),
+    progression: { kind: 'greyskull', step: lb(10), deload: null },
+  }
+  const old = workout(0, 'old', sets(300, 5, 5, 9))
+  expect(loads(planSession(routine('new', grey), lookup, [old]))).toEqual([310])
+})
+
+describe('time off beside another change', () => {
+  it('never lifts a deload that was due', () => {
+    const r = routine('d', item('o', 5, 5, 'linear', { afterMisses: 2, factor: 0.8 }))
+    const missed = [0, 2].map((day) => workout(day, 'd', sets(300, 4, 4, 4)))
+    const after = (days: number) =>
+      planSession(r, lookup, missed, undefined, on(2 + days))[0]?.recommendation.load
+    expect(after(28)).toEqual(lb(240))
+    expect(after(29)).toEqual(lb(240))
+    expect(after(200)).toEqual(lb(180))
+  })
+
+  it('takes added weight off a bodyweight lift', () => {
+    const r = routine('p', item('o', 5, 5))
+    const pullUp: Exercise = { ...squat, loadKind: 'bodyweight', equipment: 'none' as never }
+    const [planned] = planSession(
+      r,
+      () => pullUp,
+      [workout(0, 'p', sets(10, 5, 5, 5))],
+      undefined,
+      on(200),
+    )
+    expect(planned?.recommendation.load).toEqual(lb(0))
+  })
+})

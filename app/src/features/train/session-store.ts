@@ -103,7 +103,7 @@ export interface SessionStore {
   setAgentSeenSeq(seq: number): void
   /**
    * Finish or discard: forget the session's drafts, UI state, rest, flags, layout, swaps and
-   * blocks. A finish keeps the blocks (`keepBlocks`), so the finished workout still reads as the
+   * blocks. A finish keeps the blocks and load notes (`keepBlocks`), so the finished workout still reads as the
    * same blocks when it is corrected later.
    */
   dropSession(workoutId: string, opts?: { keepBlocks?: boolean }): void
@@ -481,9 +481,10 @@ export function createSessionStore(db: SqlDb): SessionStore {
     },
     dropSession(workoutId, opts) {
       db.transaction(() => {
-        if (opts?.keepBlocks !== true)
+        if (opts?.keepBlocks !== true) {
           db.run('DELETE FROM local_set_blocks WHERE workout_id = ?', workoutId)
-        db.run('DELETE FROM local_load_notes WHERE workout_id = ?', workoutId)
+          db.run('DELETE FROM local_load_notes WHERE workout_id = ?', workoutId)
+        }
         db.run('DELETE FROM local_set_swaps WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_session_layout WHERE workout_id = ?', workoutId)
         db.run('DELETE FROM local_drafts WHERE workout_id = ?', workoutId)

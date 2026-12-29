@@ -61,6 +61,11 @@ export function reducedLoad(
   return { value: cleanNumber(Math.max(0, reduced)), unit: step.unit }
 }
 
+export function easierLoad(a: Load, b: Load, loadKind: Exercise['loadKind']): Load {
+  const heavier = convert(a.value, a.unit, 'kg') > convert(b.value, b.unit, 'kg')
+  return heavier === (loadKind === 'assisted') ? a : b
+}
+
 /** The load to restart at: never nothing, and never under a bar that was already lifted. */
 export function restartLoad(
   load: Load,
@@ -70,7 +75,8 @@ export function restartLoad(
   register: Register = REGISTER,
 ): Load {
   const reduced = reducedLoad(load, step, percent, exercise.loadKind)
-  if (exercise.loadKind === 'assisted') return reduced
+  // Without help from the machine, or with no weight added, there is still the body to lift.
+  if (exercise.loadKind !== 'external') return reduced
   const bar = defaultBar(exercise, step.unit, register) ?? 0
   const floor = Math.min(bar, convert(load.value, load.unit, step.unit))
   if (reduced.value <= 0 && floor <= 0) return load

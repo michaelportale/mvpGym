@@ -4,7 +4,7 @@ import { type MachineHistory, machineHistory } from './machine-history.ts'
 import { flatSetReps, type ProgressionRecommendation, recommendProgression } from './progression.ts'
 import type { ProgressionRule, Routine, RoutineItem } from './routine.ts'
 import { REGISTER, type Register, type RuleId, ruleValue } from './science.ts'
-import { daysBetween, restartLoad, timeOff } from './time-off.ts'
+import { daysBetween, easierLoad, restartLoad, timeOff } from './time-off.ts'
 import type { Unit } from './units.ts'
 import {
   compareWorkouts,
@@ -108,10 +108,10 @@ const isCounted = (set: SetLog, exerciseId: string): boolean =>
   set.exerciseId === exerciseId && set.kind === 'working' && isDone(set) && set.reps !== null
 
 /**
- * The exercise's done sets in runs: a run ends at another exercise or another load. In a superset
- * each round is a run of its own.
+ * The exercise's done sets as the blocks they were done in. A block ends at another exercise or
+ * another load; single sets at one load with other work between them are rounds of one superset.
  */
-function runsOf(workout: SuggestionWorkout, exerciseId: string): SetLog[][] {
+function blocksOf(workout: SuggestionWorkout, exerciseId: string): SetLog[][] {
   const runs: SetLog[][] = []
   let last: SetLog | null = null
   for (const set of workout.sets) {
@@ -123,7 +123,18 @@ function runsOf(workout: SuggestionWorkout, exerciseId: string): SetLog[][] {
     }
     if (counted || set.exerciseId !== exerciseId) last = counted ? set : null
   }
-  return runs
+  const single = (run: readonly SetLog[]) => run.filter((set) => set.side !== 'right').length === 1
+  const blocks: { sets: SetLog[]; rounds: boolean }[] = []
+  for (const run of runs) {
+    const rounds = single(run)
+    const earlier = blocks.find(
+      (block) =>
+        rounds && block.rounds && sameKg(block.sets[0]?.load ?? null, run[0]?.load ?? null),
+    )
+    if (earlier) earlier.sets.push(...run)
+    else blocks.push({ sets: run, rounds })
+  }
+  return blocks.map((block) => block.sets)
 }
 
 const sameKg = (a: Load | null, b: Load | null): boolean => {
@@ -131,61 +142,134 @@ const sameKg = (a: Load | null, b: Load | null): boolean => {
   return x === null || y === null ? x === y : Math.abs(x - y) <= LOAD_EPSILON_KG
 }
 
-const middleReps = (run: readonly SetLog[]): number => {
-  const reps = run.map((set) => set.reps ?? 0).sort((a, b) => a - b)
-  return reps[Math.floor(reps.length / 2)] ?? 0
+/** The middle set's reps, the lower of two, so one all-out set does not speak for the block. */
+const middleReps = (block: readonly SetLog[]): number => {
+  const reps = block.map((set) => set.reps ?? 0).sort((a, b) => a - b)
+  return reps[Math.floor((reps.length - 1) / 2)] ?? 0
 }
 
 const distance = (reps: number, range: Reps): number =>
   Math.max(range.min - reps, reps - range.max, 0)
 
-/** Which item each run was the work of; null when its reps do not say. */
-function itemsOfRuns(runs: readonly SetLog[][], ranges: readonly Reps[]): (number | null)[] {
-  const reps = runs.map(middleReps)
-  if (runs.length === ranges.length) {
-    // Every block seems to be there. They were done as planned unless another order fits better.
-    // Falling short of a range is a miss; going past it means the run was another block's.
-    const total = (items: readonly number[]) =>
-      items.reduce((sum, item, at) => {
-        const range = ranges[item]
-        const done = reps[at] ?? 0
-        return sum + (range === undefined || done > range.max ? Infinity : distance(done, range))
-      }, 0)
-    const planned = ranges.map((_, i) => i)
-    const runsByReps = [...planned].sort((a, b) => (reps[a] ?? 0) - (reps[b] ?? 0))
-    const itemsByReps = [...planned].sort((a, b) => (ranges[a]?.min ?? 0) - (ranges[b]?.min ?? 0))
-    const reordered = planned.map((at) => itemsByReps[runsByReps.indexOf(at)] ?? at)
-    const best = total(planned) <= total(reordered) ? planned : reordered
-    if (Number.isFinite(total(best))) return best
+const kgOf = (block: readonly SetLog[]): number | null => loadKg(block[0]?.load ?? null)
+
+/** How far apart two loads are, as a share of the heavier. */
+function loadGap(a: number | null, b: number | null): number {
+  if (a === null || b === null) return a === b ? 0 : 1
+  return a === b ? 0 : Math.abs(a - b) / Math.max(a, b)
+}
+
+/** What one rep outside an item's range weighs against a difference in load. [H] */
+const REP_WEIGHT = 0.1
+
+/**
+ * The items that may own each block when nothing is known of their loads yet and every block seems
+ * to be there: the harder the load, the fewer the reps it was planned for. Items with the same
+ * range go in the order they were done.
+ */
+function itemsByHardness(
+  blocks: readonly SetLog[][],
+  ranges: readonly Reps[],
+  assisted: boolean,
+): number[] {
+  const hardness = (block: SetLog[]) => (kgOf(block) ?? 0) * (assisted ? -1 : 1)
+  const middle = (item: number) => (ranges[item]?.min ?? 0) + (ranges[item]?.max ?? 0)
+  const items = ranges.map((_, item) => item).sort((a, b) => middle(a) - middle(b))
+  const order = blocks
+    .map((_, at) => at)
+    .sort((a, b) => {
+      const [x, y] = [blocks[a] ?? [], blocks[b] ?? []]
+      return hardness(y) - hardness(x) || middleReps(x) - middleReps(y)
+    })
+  const owners: number[] = []
+  for (let from = 0; from < items.length; ) {
+    let to = from + 1
+    while (to < items.length && middle(items[to] ?? 0) === middle(items[from] ?? 0)) to++
+    const alike = order.slice(from, to).sort((a, b) => a - b)
+    alike.forEach((at, i) => {
+      owners[at] = items[from + i] ?? 0
+    })
+    from = to
   }
-  const lowest = Math.min(...ranges.map((range) => range.min))
-  const highest = Math.max(...ranges.map((range) => range.max))
-  return reps.map((done) => {
-    const gaps = ranges.map((range) => distance(done, range))
-    const least = Math.min(...gaps)
-    // Between two ranges it could be a short set of one or a long set of the other.
-    if (least > 0 && done > lowest && done < highest) return null
-    return gaps.filter((gap) => gap === least).length === 1 ? gaps.indexOf(least) : null
+  return owners
+}
+
+/**
+ * This item's sets in each session of a routine that has the exercise more than once. A logged set
+ * does not say which item it was for, and blocks get skipped, reordered and edited away, so the
+ * sessions are read in order and each block goes to the item whose last load and rep range it is
+ * nearest. After time off the last load is what the item would have restarted at.
+ */
+function repeatedSessions(
+  workouts: readonly SuggestionWorkout[],
+  item: SuggestionItem,
+  slot: RoutineSlot,
+  exercise: Exercise,
+  register: Register,
+): SuggestionWorkout[] {
+  const { ranges } = slot
+  const assisted = exercise.loadKind === 'assisted'
+  const last: ({ kg: number | null; at: string } | null)[] = ranges.map(() => null)
+  const expected = (index: number, now: string): { kg: number | null } | null => {
+    const known = last[index]
+    if (!known) return null
+    const off = timeOff(daysBetween(known.at, now), register)
+    if (off.kind === 'fresh') return null
+    if (off.kind !== 'ease' || known.kg === null) return known
+    return { kg: known.kg * (assisted ? 2 - off.percent / 100 : off.percent / 100) }
+  }
+  return withSets([...workouts].filter(isFinished).sort(compareWorkouts), (workout) => {
+    const blocks = blocksOf(workout, item.exerciseId)
+    const loads = ranges.map((_, index) => expected(index, workout.startedAt))
+    const byHardness =
+      blocks.length === ranges.length && loads.includes(null)
+        ? itemsByHardness(blocks, ranges, assisted)
+        : null
+    const owned = ranges.map((): SetLog[][] => [])
+    blocks.forEach((block, at) => {
+      const reps = middleReps(block)
+      const costs = ranges.map((range, index) => {
+        const load = loads[index]
+        return (load ? loadGap(kgOf(block), load.kg) : 0) + REP_WEIGHT * distance(reps, range)
+      })
+      const least = Math.min(...costs)
+      ranges.forEach((_, index) => {
+        const mine = byHardness ? byHardness[at] === index : (costs[index] ?? 0) - least < 1e-9
+        if (mine) owned[index]?.push(block)
+      })
+    })
+    owned.forEach((mine, index) => {
+      if (mine.length === 0) return
+      const kgs = mine.map(kgOf).filter((kg) => kg !== null)
+      const kg = kgs.length === 0 ? null : assisted ? Math.min(...kgs) : Math.max(...kgs)
+      last[index] = { kg, at: workout.startedAt }
+    })
+    return owned[slot.index]?.flat() ?? []
   })
 }
 
 /**
- * The sets of a workout that were this item's work. A logged set does not say which item it was
- * for, and blocks get skipped, reordered and edited away, so its reps decide (`itemsOfRuns`). A run
- * that fits no single item is left out: an older load is safer than another item's.
+ * The sets that were the item's work when its routine has the exercise once: those at comparable
+ * reps. Unless they make up the item's sets, harder sets that fell short of the range count too:
+ * a failed working load must not leave its warm-ups or backoffs to go by.
  */
-function slotSets(workout: SuggestionWorkout, item: SuggestionItem, slot: RoutineSlot): SetLog[] {
-  const runs = runsOf(workout, item.exerciseId)
-  if (slot.ranges.length <= 1) {
-    // Sets at the working load count even when their reps fell short; other work is left out.
-    const own = runs.filter((run) => comparable(middleReps(run), item.reps))
-    if (own.length === 0) return runs.flat()
-    return runs
-      .filter((run) => own.some((mine) => sameKg(mine[0]?.load ?? null, run[0]?.load ?? null)))
-      .flat()
-  }
-  const items = itemsOfRuns(runs, slot.ranges)
-  return runs.filter((_, at) => items[at] === slot.index).flat()
+function loneSets(workout: SuggestionWorkout, item: SuggestionItem, exercise: Exercise): SetLog[] {
+  const blocks = blocksOf(workout, item.exerciseId)
+  const own = blocks.filter((block) => comparable(middleReps(block), item.reps))
+  if (own.length === 0) return blocks.flat()
+  const complete = own.some(
+    (block) => block.filter((set) => set.side !== 'right').length >= item.targetSets,
+  )
+  const sign = exercise.loadKind === 'assisted' ? -1 : 1
+  const hardness = (block: readonly SetLog[]) => sign * (kgOf(block) ?? 0)
+  const working = Math.max(...own.map(hardness))
+  return blocks
+    .filter((block) => {
+      if (own.includes(block)) return true
+      if (sameKg(block[0]?.load ?? null, own[0]?.[0]?.load ?? null)) return true
+      return !complete && hardness(block) >= working && middleReps(block) < item.reps.min
+    })
+    .flat()
 }
 
 const withSets = (
@@ -197,23 +281,25 @@ const withSets = (
     return sets.length === 0 ? [] : [{ ...workout, sets }]
   })
 
-const ownSessions = (
+function ownSessions(
   workouts: readonly SuggestionWorkout[],
   item: SuggestionItem,
   slot: RoutineSlot,
-) =>
-  slot.routineId === null
-    ? []
-    : withSets(
-        workouts.filter((workout) => workout.routineId === slot.routineId),
-        (workout) => slotSets(workout, item, slot),
-      )
+  exercise: Exercise,
+  register: Register,
+): SuggestionWorkout[] {
+  if (slot.routineId === null) return []
+  const mine = workouts.filter((workout) => workout.routineId === slot.routineId)
+  return slot.ranges.length > 1
+    ? repeatedSessions(mine, item, slot, exercise, register)
+    : withSets(mine, (workout) => loneSets(workout, item, exercise))
+}
 
 const comparableSessions = (workouts: readonly SuggestionWorkout[], item: SuggestionItem) =>
   withSets(workouts, (workout) =>
-    workout.sets.filter(
-      (set) => isCounted(set, item.exerciseId) && comparable(set.reps ?? 0, item.reps),
-    ),
+    blocksOf(workout, item.exerciseId)
+      .filter((block) => comparable(middleReps(block), item.reps))
+      .flat(),
   )
 
 /**
@@ -225,9 +311,15 @@ function slotHistory(
   workouts: readonly SuggestionWorkout[],
   item: SuggestionItem,
   slot: RoutineSlot,
+  exercise: Exercise,
+  register: Register,
 ): SuggestionWorkout[] {
-  const own = ownSessions(workouts, item, slot)
-  return own.length > 0 ? own : comparableSessions(workouts, item)
+  const own = ownSessions(workouts, item, slot, exercise, register)
+  if (own.length > 0) return own
+  // In its own routine a repeated lift's sets are known to be the other item's.
+  const elsewhere = (workout: SuggestionWorkout) =>
+    slot.ranges.length === 1 || workout.routineId !== slot.routineId
+  return comparableSessions(workouts.filter(elsewhere), item)
 }
 
 /**
@@ -239,11 +331,13 @@ function daysOff(
   item: SuggestionItem,
   slot: RoutineSlot | undefined,
   now: string,
+  exercise: Exercise,
+  register: Register,
 ): number {
   const past = workouts.filter((workout) => Date.parse(workout.startedAt) <= Date.parse(now))
   const sessions = [
     ...comparableSessions(past, item),
-    ...(slot ? ownSessions(past, item, slot) : []),
+    ...(slot ? ownSessions(past, item, slot, exercise, register) : []),
   ]
   return sessions.length === 0
     ? 0
@@ -290,7 +384,12 @@ function afterTimeOff(
   if (off.kind === 'fresh')
     return { ...next, ...changed, ...start, decision: 'no_history', load: null, showLine: false }
   const previous = next.previousLoad
-  const load = previous && restartLoad(previous, rule.step, off.percent, exercise, register)
+  const restart = previous && restartLoad(previous, rule.step, off.percent, exercise, register)
+  // A deload that was due anyway may be easier still.
+  const load =
+    restart && next.decision === 'deload' && next.load
+      ? easierLoad(restart, next.load, exercise.loadKind)
+      : restart
   const eased = previous !== null && load !== null && !sameKg(previous, load)
   return { ...next, ...changed, ...start, decision: eased ? 'deload' : 'hold', load }
 }
@@ -321,7 +420,9 @@ export function recommendNextTime(
     stationId: item.stationId ?? null,
     loadMeans,
   })
-  const workouts = slot ? slotHistory(history.workouts, item, slot) : history.workouts
+  const workouts = slot
+    ? slotHistory(history.workouts, item, slot, exercise, register)
+    : history.workouts
   const base = recommendProgression(item, exercise, workouts, register)
   const ruleIds: RuleId[] = ['rep-ranges']
   if (item.progression.kind === 'double') ruleIds.push('double-progression')
@@ -340,7 +441,13 @@ export function recommendNextTime(
       ...extra,
     }
     if (now === undefined) return next
-    return afterTimeOff(next, item, exercise, daysOff(allWorkouts, item, slot, now), register)
+    return afterTimeOff(
+      next,
+      item,
+      exercise,
+      daysOff(allWorkouts, item, slot, now, exercise, register),
+      register,
+    )
   }
 
   if (item.intensifier) {

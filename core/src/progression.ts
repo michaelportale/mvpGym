@@ -7,7 +7,7 @@ import {
   type RoutineItem,
 } from './routine.ts'
 import { REGISTER, type Register, ruleValue } from './science.ts'
-import { daysBetween, reducedLoad, restartLoad, timeOff } from './time-off.ts'
+import { daysBetween, easierLoad, reducedLoad, restartLoad, timeOff } from './time-off.ts'
 import { convert, roundToIncrement } from './units.ts'
 import {
   compareWorkouts,
@@ -519,7 +519,12 @@ function recommendTriple(
         ? { load: previousLoad, aims: flatSetReps(ceiling, max), stalls: 0, lastMoving: null }
         : null
     if (off.kind === 'fresh' || previousLoad === null) return fresh(null)
-    return fresh(restartLoad(previousLoad, rule.step, off.percent, exercise, register))
+    const restart = restartLoad(previousLoad, rule.step, off.percent, exercise, register)
+    return fresh(
+      decision === 'deload' && state.load
+        ? easierLoad(restart, state.load, exercise.loadKind)
+        : restart,
+    )
   }
   for (const workout of ordered) {
     const sets = eligibleWorkingSets(workout, item.exerciseId)

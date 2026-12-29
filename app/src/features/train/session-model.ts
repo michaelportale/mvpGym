@@ -237,10 +237,12 @@ export const DIFFERENT_MACHINE =
   'No history on this machine yet. Loads are from a different machine.'
 
 /** Why time away changed the planned loads, or null when it did not. */
-function timeOffText({ layoffDays, decision }: PlannedExercise['recommendation']): string | null {
+function timeOffText(recommendation: PlannedExercise['recommendation']): string | null {
+  const { layoffDays, decision, load } = recommendation
   if (layoffDays === null) return null
   const weeks = Math.floor(layoffDays / 7)
   if (decision === 'no_history') return `${weeks} weeks off: pick a light load to start again.`
+  if (load === null) return `${weeks} weeks off: the reps start lower.`
   return decision === 'deload'
     ? `${weeks} weeks off: the load starts lighter.`
     : `${weeks} weeks off: the load stays where it was.`
@@ -1132,7 +1134,7 @@ function settleSwaps(
   }
 }
 
-/** After an undo: a set put back under a new id keeps the block of the set it replaces. */
+/** After an undo: a set put back under a new id keeps the block and the load note of the old one. */
 function settleBlocks(
   store: SessionStore | undefined,
   workoutId: string,
@@ -1141,6 +1143,13 @@ function settleBlocks(
 ): void {
   if (store === undefined || ids.size === 0) return
   try {
+    store.saveLoadNotes(
+      workoutId,
+      store.loadNotes(workoutId).flatMap((note) => {
+        const setId = ids.get(note.setId)
+        return setId === undefined ? [] : [{ ...note, setId }]
+      }),
+    )
     store.assignBlocks(
       workoutId,
       [...ids].flatMap(([before, after]) => {
