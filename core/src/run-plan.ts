@@ -271,7 +271,8 @@ function buildWeek(
     ...(k <= 3 ? [shape.historyLongestKm] : []),
     ...done.slice(Math.max(0, k - 4)).map((week) => week.longKm),
   ]
-  const cap = floor1(LONG_RUN_STEP * Math.max(...prior))
+  const limit = LONG_RUN_STEP * Math.max(...prior)
+  const cap = floor1(limit)
   let long = Math.min(cap, floor1(spec.longKm ?? spec.km * shape.ratio))
   // Fewer runs when the week is too short to give each of them `MIN_RUN_KM`.
   let count = Math.max(1, shape.runsPerWeek)
@@ -284,7 +285,7 @@ function buildWeek(
     if (each > long) {
       // The week does not fit behind one long run: equal runs, each under the cap.
       const equal = Math.min(cap, spec.km / count)
-      if (equal < spec.km / count - 1e-9) flags.add('runs-capped')
+      if (spec.km / count > limit + 1e-9) flags.add('runs-capped')
       long = floor1(equal)
       others = Array.from({ length: count - 1 }, () => long)
     } else {

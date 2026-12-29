@@ -302,6 +302,18 @@ describe('a conservative plan from very short runs', () => {
   })
 })
 
+describe('the runs-capped flag', () => {
+  it('is for runs the 110% rule holds back, not for rounding to 0.1 km', () => {
+    const flags = (input: PlanInput) => {
+      const plan = planRuns(input)
+      return plan.status === 'planned' ? plan.flags : [plan.status]
+    }
+    const start = { longestKm: 1.19, weeklyKm: 4.76, runsPerWeek: 5, conservative: true }
+    expect(flags(base(start))).not.toContain('runs-capped')
+    expect(flags(base({ longestKm: 5, weeklyKm: 30, runsPerWeek: 3 }))).toContain('runs-capped')
+  })
+})
+
 describe('a conservative event plan', () => {
   it('steps the long run by 5% after an injury or a restart, and needs longer', () => {
     const usual = planRuns(event('marathon', 40))

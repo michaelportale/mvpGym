@@ -5,7 +5,8 @@ Newest first. Facts only; see git history for detail.
 ## 2026-12-29: A careful running plan grows from very short runs
 
 - Why: runs are rounded down to 0.1 km, so the 5% step of a careful plan (after an injury or a restart) was nothing for a long run under 2 km. An event plan then never built, yet showed as planned, even for a race far too close.
-- The long run now grows by at least 0.1 km, which the 110% rule allows from 1 km up. A base plan no longer takes rounding for a week that was held back, so its 5% a week adds up.
+- The long run now grows by at least 0.1 km, which the 110% rule allows from 1 km up. A base plan no longer takes rounding for a week that was held back, so its 5% a week adds up. Careful base plans from longer runs grow a little faster for the same reason (at most 2% to 8% by week 11 from 5 km up).
+- The note that the 110% rule holds your runs shorter no longer shows for rounding alone.
 - Plans saved before this keep their weeks until they are rebuilt.
 
 ## 2026-12-29: Calorie targets have limits
