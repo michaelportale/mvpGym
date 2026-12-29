@@ -26,6 +26,7 @@ import {
   plannedMeans,
   planRow,
   previewSession,
+  proposalBlocked,
   proposalRow,
   type RowReader,
   runDays,
@@ -308,13 +309,23 @@ export function bodyWeight(view: RowReader, clock: Clock, rangeDays: number | nu
   })
 }
 
-/** Proposed changes, newest first: the pending ones, or all of them with how each was decided. */
-export function listProposals(view: RowReader, status: 'pending' | 'all') {
+/**
+ * Proposed changes, newest first: the pending ones, or all of them with how each was decided.
+ * `blocked` says why a pending one can no longer be approved, so its author can send a new one.
+ */
+export function listProposals(view: RowReader, status: 'pending' | 'all', now: number) {
   const proposals = view
     .list('proposals')
     .map((row) => proposalRow.parse(row))
     .filter((proposal) => status === 'all' || proposal.status === 'pending')
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id))
+    .map((proposal) => ({
+      ...proposal,
+      blocked:
+        proposal.status === 'pending'
+          ? (proposalBlocked(view, proposal, new Date(now).toISOString())?.reason ?? null)
+          : null,
+    }))
   return { proposals }
 }
 
@@ -378,7 +389,9 @@ export function weekSummary(view: RowReader, clock: Clock) {
     },
     bodyGoal: state.body,
     suggestions: coach(state),
-    pendingProposals: listProposals(view, 'pending').proposals.length,
+    pendingProposals: listProposals(view, 'pending', clock.now).proposals.filter(
+      (proposal) => proposal.blocked === null,
+    ).length,
     notes: [
       'Distances are kilometres.',
       'No heart-rate, HRV or sleep data is here, so the readiness rules are not evaluated.',

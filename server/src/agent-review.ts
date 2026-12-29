@@ -36,6 +36,14 @@ function isConstraintError(error: unknown): error is Error {
   )
 }
 
+/**
+ * What the owner reviews here: every write by a token, and every approved proposal. One approved
+ * before its before-values were kept has nothing to undo, so it is left out.
+ */
+const REVIEWED = `(mutations.actor_kind = 'token' OR (mutations.name = 'decideProposal' AND EXISTS (
+  SELECT 1 FROM mutation_effects WHERE mutation_effects.user_id = mutations.user_id
+    AND mutation_effects.mutation_id = mutations.id)))`
+
 /** One listing stops here, however many were asked for. Shortened as below, 200 fit. */
 const LIST_BYTES = 4 * 1024 * 1024
 const LIST_TEXT = 1_000
@@ -54,8 +62,9 @@ function shortened(value: unknown): unknown {
 }
 
 /**
- * Owner review of agent (token) writes. A revert restores the before-values captured when the
- * agent's mutation ran and appends them to the change feed, so every client pulls the result.
+ * Owner review of agent (token) writes and of approved proposals. A revert restores the
+ * before-values captured when the mutation ran and appends them to the change feed, so every
+ * client pulls the result.
  * It is refused if anything changed one of those rows since, or if undoing would touch a row the
  * mutation did not (for example a set later logged into a workout the agent created).
  */
@@ -64,7 +73,7 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
     SELECT mutations.id, mutations.name, mutations.args, mutations.token_id, api_tokens.name AS token_name,
       mutations.applied_at, mutations.applied_seq, mutations.reverted_at, mutations.reason
     FROM mutations LEFT JOIN api_tokens ON api_tokens.id = mutations.token_id
-    WHERE mutations.user_id = ? AND mutations.actor_kind = 'token'
+    WHERE mutations.user_id = ? AND ${REVIEWED}
     ORDER BY mutations.applied_seq DESC, mutations.applied_at DESC, mutations.id DESC
     LIMIT ?
   `)
@@ -74,7 +83,7 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
   `)
   const findMutation = db.prepare(`
     SELECT name, applied_seq, reverted_at FROM mutations
-    WHERE user_id = ? AND id = ? AND actor_kind = 'token'
+    WHERE user_id = ? AND id = ? AND ${REVIEWED}
   `)
   const listedRows = db.prepare(`
     SELECT table_name, row_id FROM mutation_effects
@@ -98,7 +107,7 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
         id: String(row.id),
         name: String(row.name),
         args: shortened(JSON.parse(String(row.args))),
-        tokenId: String(row.token_id),
+        tokenId: row.token_id === null ? null : String(row.token_id),
         tokenName: row.token_name === null ? null : String(row.token_name),
         appliedAt: row.applied_at === null ? null : String(row.applied_at),
         appliedSeq: Number(row.applied_seq),
@@ -131,6 +140,8 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       const state = backend.get(linked, id)
       if (!state || state.deletedAt !== null) throw conflict(linked, id)
     }
+    const parent = PARENTS[table]
+    if (parent) live(parent[0] as TrainingTable, row[parent[1]])
     if (table === 'routine_items') {
       if (!backend.exerciseVisible(String(row.exerciseId)))
         throw conflict('exercises', String(row.exerciseId))
@@ -171,13 +182,6 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       backend.recordChange(table, id, 'put')
       return
     }
-    const parent = PARENTS[table]
-    if (deletedAt === null && parent) {
-      const [parentTable, field] = parent
-      const state = backend.get(parentTable as TrainingTable, String(row[field]))
-      if (!state || state.deletedAt !== null) throw conflict(parentTable, String(row[field]))
-    }
-    if (deletedAt === null) assertLinksLive(backend, table, row)
     db.prepare(`UPDATE ${table} SET body = ?, deleted_at = ? WHERE owner_id = ? AND id = ?`).run(
       JSON.stringify(row),
       deletedAt,
@@ -223,11 +227,33 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
         for (const effect of [...effects].reverse()) {
           if (effect.before_body !== null) {
             restore(backend, userId, effect)
+            // An undone approval is answered: put back as pending, it would ask again.
+            if (mutation.name === 'decideProposal' && effect.table_name === 'proposals') {
+              const row = JSON.parse(String(effect.before_body))
+              backend.write('proposals', { ...row, status: 'declined', decidedAt: at })
+            }
             continue
           }
           const table = String(effect.table_name) as TrainingEntityTable
           const state = backend.get(table, String(effect.row_id))
           if (state && state.deletedAt === null) store.remove(table, String(effect.row_id))
+        }
+        // The links are checked once every row is back: one row may need another of the same undo.
+        const drops = effects.some((effect) => effect.table_name === 'sets')
+          ? backend.list('sets').filter((row) => typeof row.parentId === 'string')
+          : []
+        for (const effect of effects) {
+          const table = String(effect.table_name) as TrainingTable
+          const rowId = String(effect.row_id)
+          const state = backend.get(table, rowId)
+          const live = state && state.deletedAt === null ? state.row : null
+          if (live) assertLinksLive(backend, table, live)
+          if (table !== 'sets') continue
+          // A drop or burst logged since would be left without its set, or under another exercise.
+          const child = drops.find(
+            (row) => row.parentId === rowId && row.exerciseId !== live?.exerciseId,
+          )
+          if (child) throw conflict('sets', child.id)
         }
       } catch (error) {
         if (error instanceof HttpError) throw error

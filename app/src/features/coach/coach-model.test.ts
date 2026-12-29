@@ -20,6 +20,8 @@ import {
 
 // The fixture clock reads 5 December 2026; a session cannot be logged after it.
 const CTX = { today: '2026-11-25', nowIso: '2026-11-25T12:00:00.000+00:00', offsetMinutes: 0 }
+/** When proposals are read: the day the fixture clock makes them. */
+const NOW = '2026-12-05T20:00:00.000Z'
 const onDb = () => withSettings(bare(), {})
 
 function run(s: Session, day: string, km: number) {
@@ -56,7 +58,7 @@ describe('coach on the phone (step 8)', () => {
   it('shows nothing on a quiet account', () => {
     const s = onDb()
     expect(coachCards(s.engine.view(), CTX)).toEqual([])
-    expect(proposalCards(s.engine.view())).toEqual({ pending: [], decided: [] })
+    expect(proposalCards(s.engine.view(), NOW)).toEqual({ pending: [], decided: [] })
   })
 
   it('words a suggestion with its numbers and its evidence tag', () => {
@@ -91,7 +93,7 @@ describe('coach on the phone (step 8)', () => {
       { name: 'createRoutine', args: { id: newId(), name: 'Push', note: null } },
       { name: 'deleteRoutine', args: { id: legs } },
     ])
-    const { pending, decided } = proposalCards(s.engine.view())
+    const { pending, decided } = proposalCards(s.engine.view(), NOW)
     expect(decided).toEqual([])
     expect(pending).toEqual([
       {
@@ -102,14 +104,15 @@ describe('coach on the phone (step 8)', () => {
         status: 'pending',
         version: null,
         changes: [
-          'Routine edit: Legs · name: Legs A',
-          'New routine: Push · note: none',
           'Routine deletion: Legs',
+          'Routine edit: Legs · name: Legs A (was Legs)',
+          'New routine: Push · note: none',
         ],
         deletes: true,
+        blocked: null,
       },
     ])
-    expect(pendingProposals(s.engine.view())).toBe(1)
+    expect(pendingProposals(s.engine.view(), NOW)).toBe(1)
     expect(names(s)).toEqual(['Legs'])
   })
 
@@ -120,7 +123,7 @@ describe('coach on the phone (step 8)', () => {
     const first = propose(s, [change])
     expect(decide(s.engine, first, 'decline')).toEqual({ status: 'done' })
     expect(names(s)).toEqual(['Legs'])
-    expect(proposalCards(s.engine.view()).decided.map((p) => p.status)).toEqual(['declined'])
+    expect(proposalCards(s.engine.view(), NOW).decided.map((p) => p.status)).toEqual(['declined'])
 
     const second = propose(s, [
       change,
@@ -128,7 +131,7 @@ describe('coach on the phone (step 8)', () => {
     ])
     expect(decide(s.engine, second, 'approve')).toEqual({ status: 'done' })
     expect(names(s)).toEqual(['Legs A', 'Push'])
-    expect(pendingProposals(s.engine.view())).toBe(0)
+    expect(pendingProposals(s.engine.view(), NOW)).toBe(0)
     // Decided once: a second answer is refused and changes nothing.
     expect(decide(s.engine, second, 'decline').status).toBe('failed')
     expect(names(s)).toEqual(['Legs A', 'Push'])
@@ -144,9 +147,149 @@ describe('coach on the phone (step 8)', () => {
     ])
     s.engine.mutate('deleteRoutine', { id: gone })
     const result = decide(s.engine, id, 'approve')
-    expect(result).toMatchObject({ status: 'failed' })
+    const why =
+      'Your data changed after this was written, so it can no longer be approved. Ask for a new one.'
+    expect(result).toEqual({ status: 'failed', message: `${why} Nothing was applied.` })
     expect(names(s)).toEqual(['Legs'])
-    expect(pendingProposals(s.engine.view())).toBe(1)
+    // Still there to decline, but no longer counted as waiting for an answer.
+    expect(proposalCards(s.engine.view(), NOW).pending[0]?.blocked).toBe(why)
+    expect(pendingProposals(s.engine.view(), NOW)).toBe(0)
+    const old = proposalCards(s.engine.view(), '2027-01-05T00:00:00.000Z').pending[0]
+    expect(old?.blocked).toMatch(/14 days/)
+  })
+
+  it('says why a change that is not allowed was refused', () => {
+    const s = onDb()
+    const settings = String(s.engine.view().list('settings')[0]?.id)
+    s.engine.mutate('updateSettings', { id: settings, patch: { noLossTargets: true } })
+    const goal = { id: newId(), kind: 'lose', ratePctPerWeek: -0.5 }
+    const id = propose(s, [{ name: 'createGoal', args: goal }])
+    expect(proposalCards(s.engine.view(), NOW).pending[0]?.blocked).toBe(
+      'Weight-loss targets are turned off in About you.',
+    )
+    expect(decide(s.engine, id, 'approve')).toEqual({
+      status: 'failed',
+      message: 'Weight-loss targets are turned off in About you. Nothing was applied.',
+    })
+  })
+
+  it('says what a deletion takes with it', () => {
+    const s = onDb()
+    const legs = routine(s.engine, [{ exerciseId: BENCH }, { exerciseId: BENCH }], 'Legs').routineId
+    const item = String(s.engine.view().list('routine_items')[0]?.id)
+    propose(s, [
+      { name: 'deleteRoutineItem', args: { id: item } },
+      { name: 'deleteRoutine', args: { id: legs } },
+    ])
+    const [first, second] = proposalCards(s.engine.view(), NOW).pending[0]?.changes ?? []
+    expect(first).toMatch(/^Exercise removed from a routine: Barbell Bench Press.* in Legs$/)
+    // The first change already took one of the two.
+    expect(second).toBe('Routine deletion: Legs · with its 1 exercise')
+  })
+
+  it('numbers a set as the workout screen does, and dates an older workout by its year', () => {
+    const s = onDb()
+    const start = { routineId: null, startedAt: '2023-12-04T10:00:00.000Z', endedAt: null }
+    const workoutId = newId()
+    s.engine.mutate('startWorkout', { id: workoutId, ...start, name: null, note: null } as never)
+    let position = 0
+    const log = (exerciseId: string, extra: object = {}) => {
+      const set = { id: newId(), workoutId, position: position++, exerciseId, reps: 5, rir: null }
+      const load = { value: 100, unit: 'kg' }
+      s.engine.mutate('logSet', {
+        ...set,
+        kind: 'working',
+        load,
+        completedAt: null,
+        ...extra,
+      } as never)
+      return set.id
+    }
+    const squat = 'Barbell_Squat'
+    const bench = log(BENCH)
+    const warmup = log(squat, { kind: 'warmup' })
+    const first = log(squat)
+    const second = log(squat)
+    const drop = log(squat, { kind: 'drop', parentId: second })
+    const again = log(BENCH)
+    const line = (id: string) => {
+      const proposal = propose(s, [{ name: 'deleteSet', args: { id } }])
+      const card = proposalCards(s.engine.view(), NOW).pending.find((p) => p.id === proposal)
+      return card?.changes[0]?.replace(/^Set deletion: [^,]+, /, '')
+    }
+    const rest = '100 kg, 5 reps, Mon 4 Dec 2023'
+    expect(line(warmup)).toBe(`warm-up 1, ${rest}`)
+    expect(line(first)).toBe(`set 1, ${rest}`)
+    expect(line(drop)).toBe(`set 2, drop 1, ${rest}`)
+    // The same exercise twice in one workout starts again at set 1.
+    expect(line(bench)).toBe(`set 1 of exercise 1, ${rest}`)
+    expect(line(again)).toBe(`set 1 of exercise 3, ${rest}`)
+  })
+
+  it('names what a change adds once', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH }], 'Legs')
+    const { id: _, ...item } = s.engine.view().list('routine_items')[0] ?? { id: '' }
+    propose(s, [{ name: 'addRoutineItem', args: { ...item, id: newId(), position: 1 } }])
+    const [line] = proposalCards(s.engine.view(), NOW).pending[0]?.changes ?? []
+    expect(line).toMatch(/^Exercise added to a routine: Barbell Bench Press[^:]* · routineId: Legs/)
+    expect(routineId).toBeDefined()
+  })
+
+  it('shows what approving really does: what it touches, fills in, clears and leaves alone', () => {
+    const s = onDb()
+    const line = (name: string, args: Record<string, unknown>) => {
+      const id = propose(s, [{ name, args }])
+      const card = proposalCards(s.engine.view(), NOW).pending.find((p) => p.id === id)
+      return card?.changes[0]
+    }
+    const settings = String(s.engine.view().list('settings')[0]?.id)
+    const day = '2026-12-04'
+    // Capitals in an id name the same row.
+    const legs = routine(s.engine, [{ exerciseId: BENCH }], 'Legs').routineId
+    expect(line('deleteRoutine', { id: legs.toUpperCase() })).toBe(
+      'Routine deletion: Legs · with its 1 exercise',
+    )
+    const item = String(s.engine.view().list('routine_items')[0]?.id)
+    expect(line('updateRoutineItem', { id: item, patch: { targetSets: 8 } })).toMatch(
+      /^Routine exercise edit: Barbell Bench Press.* in Legs · targetSets: 8 \(was \d\)$/,
+    )
+    expect(line('updateRoutineItem', { id: item, patch: { note: null } })).toMatch(
+      /· changes nothing$/,
+    )
+    // A target left out of the patch is cleared, and the owner must see that.
+    const target = { id: settings, dayType: 'training' }
+    s.engine.mutate('setNutritionTarget', { ...target, field: 'kcal', value: 2500 })
+    s.engine.mutate('setNutritionTarget', { ...target, field: 'proteinG', value: 150 })
+    const patch = { nutritionTargets: { training: { kcal: 2600 }, rest: {} } }
+    const targets = line('updateSettings', { id: settings, patch })
+    expect(targets).toContain('nutritionTargets training kcal: 2600 (was 2500)')
+    expect(targets).toContain('nutritionTargets training proteinG: none (was 150)')
+    // A value the schema fills in is not "none" before.
+    expect(line('updateSettings', { id: settings, patch: { weekStart: 'sunday' } })).toContain(
+      'weekStart: sunday (was monday)',
+    )
+    // Only the measurement it writes.
+    const measured = (values: object) => ({ id: newId(), day, unit: 'cm', values })
+    s.engine.mutate('setMeasurement', measured({ waist: 80, hips: 95 }) as never)
+    expect(line('setMeasurement', measured({ waist: 79 }))).toBe(
+      'Measurement: Fri 4 Dec · values waist: 79 (was 80)',
+    )
+    // A main goal takes that from the one that has it.
+    const goal = (kind: string) => ({ id: newId(), kind, primary: true, eventDate: '2027-06-01' })
+    s.engine.mutate('createGoal', goal('marathon') as never)
+    expect(line('createGoal', goal('half'))).toMatch(/also changes .*: primary: no \(was yes\)$/)
+    // A Health weigh-in never replaces a typed one.
+    const weighed = (value: number, source: string) => ({
+      id: newId(),
+      day,
+      load: { value, unit: 'kg' },
+      measuredAt: `${day}T07:00:00.000Z`,
+      source,
+      ...(source === 'health' ? { healthSampleId: 'sample' } : {}),
+    })
+    s.engine.mutate('setWeighIn', weighed(80, 'manual') as never)
+    expect(line('setWeighIn', weighed(70, 'health'))).toMatch(/· changes nothing$/)
   })
 
   it('a newer version takes the place of the one it replaces', () => {
@@ -155,7 +298,7 @@ describe('coach on the phone (step 8)', () => {
     const change = { name: 'updateRoutine', args: { id: legs, patch: { name: 'Legs A' } } }
     const first = propose(s, [change])
     propose(s, [change], { supersedes: first })
-    const { pending, decided } = proposalCards(s.engine.view())
+    const { pending, decided } = proposalCards(s.engine.view(), NOW)
     expect(pending.map((p) => p.version)).toEqual(['Version 2'])
     expect(decided).toEqual([])
   })
@@ -169,7 +312,7 @@ describe('a proposed schedule change in words', () => {
     const plan = String(planOf(s.engine.view())?.id)
     return { ...s, push, pull, plan }
   }
-  const linesOf = (view: RowReader) => proposalCards(view).pending.flatMap((p) => p.changes)
+  const linesOf = (view: RowReader) => proposalCards(view, NOW).pending.flatMap((p) => p.changes)
   /** The card's line for one patch, as `editPlan` proposes it. */
   function lineFor(s: ReturnType<typeof planned>, patch: Record<string, unknown>) {
     propose(s, [{ name: 'editPlan', args: { id: s.plan, patch } }])
@@ -204,11 +347,35 @@ describe('a proposed schedule change in words', () => {
     )
   })
 
+  it('says what an aim and a day mark were, and which days lose their workout', () => {
+    const s = planned()
+    const now = { aims: { chest: { days: 2, sets: 10 } }, dayMarks: { '2026-12-01': 'missed' } }
+    const week = { mon: s.push, thu: s.push }
+    const overrides = { '2026-11-03': s.push, '2026-12-29': s.push }
+    s.engine.mutate('editPlan', { id: s.plan, patch: { ...now, week, overrides } } as never)
+    expect(lineFor(s, { aims: { chest: { sets: 12 } } })).toBe(
+      'Schedule change · Chest aim: 12 sets (was 2 days, 10 sets)',
+    )
+    expect(lineFor(s, { dayMarks: { '2026-12-01': null } })).toBe(
+      'Schedule change · Tue 1 Dec: mark cleared (was Missed)',
+    )
+    propose(s, [{ name: 'deleteRoutine', args: { id: s.push } }])
+    expect(linesOf(s.engine.view()).at(-1)).toBe(
+      'Routine deletion: Push · scheduled Mon, Thu, Tue 29 Dec',
+    )
+  })
+
+  it('says what a day was before', () => {
+    const s = planned()
+    s.engine.mutate('editPlan', { id: s.plan, patch: { week: { mon: s.push } } })
+    expect(lineFor(s, { week: { mon: s.pull } })).toBe('Schedule change · Mon: Pull (was Push)')
+  })
+
   it('names the mode and the rotation in order', () => {
     const s = planned()
     const loop = { routineIds: [s.pull, s.push], passStartedAt: null }
     expect(lineFor(s, { loop, mode: 'rotation' })).toBe(
-      'Schedule change · How you train: Rotation · Rotation: Pull, Push',
+      'Schedule change · How you train: Rotation (was Fixed week) · Rotation: Pull, Push',
     )
     expect(lineFor(s, { loop: { routineIds: [], passStartedAt: null } })).toBe(
       'Schedule change · Rotation: no workouts',
@@ -246,7 +413,7 @@ describe('a proposed schedule change in words', () => {
     expect(linesOf(s.engine.view())[1]).toBe('Schedule change · Sat: Legs')
   })
 
-  it('lists every day, however many, and at most eight fields of another change', () => {
+  it('lists every day and every field, however many', () => {
     const s = planned()
     const dates = Array.from({ length: 11 }, (_, i) => `2026-12-${10 + i}`)
     const line = lineFor(s, { overrides: Object.fromEntries(dates.map((d) => [d, 'rest'])) })
@@ -266,7 +433,11 @@ describe('a proposed schedule change in words', () => {
       group: null,
     }
     propose(s, [{ name: 'addRoutineItem', args: item }])
-    expect(linesOf(s.engine.view()).at(-1)).toMatch(/ · and 2 more$/)
+    const added = linesOf(s.engine.view()).at(-1)
+    expect(added).not.toMatch(/more$|…/)
+    for (const part of ['routineId: Push', 'targetSets: 2', 'reps: 5', 'restSeconds: 120'])
+      expect(added?.split(' · ')).toContain(part)
+    expect(added?.split(' · ')).toContain('progression: kind none')
   })
 
   it('an older proposal with a whole week reads the same way', () => {

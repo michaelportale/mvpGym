@@ -475,6 +475,11 @@ export const proposalRow = proposalInput.extend({
   status: z.enum(PROPOSAL_STATUSES).default('pending'),
   version: z.int().min(1).max(10_000).default(1),
   decidedAt: timestamp.nullable().default(null),
+  /**
+   * Of the values the changes would replace, taken when it was proposed (proposal-state.ts), so
+   * approving can tell that they changed since. Null when there was nothing to compare with.
+   */
+  fingerprint: z.string().max(64).nullable().default(null),
 })
 
 /** Step 3b: a place the owner trains. Stations belong to one, or to none (any gym). */

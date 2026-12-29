@@ -1,7 +1,12 @@
 import type { RowReader } from '@mvpgym/core'
 import { describe, expect, it } from 'vitest'
 import { fakeApi } from '../../test-support/fake-api.ts'
-import { agentChangeRows, listAgentMutations, revertAgentMutation } from './review-model.ts'
+import {
+  agentChangeRows,
+  listAgentMutations,
+  revertAgentMutation,
+  undoApproval,
+} from './review-model.ts'
 
 const view: RowReader = { read: () => undefined, readArchived: () => undefined, list: () => [] }
 const ROW = {
@@ -74,6 +79,36 @@ describe('agent review', () => {
         reason: null,
       },
     ])
+  })
+
+  it('an approved proposal is listed as the owner’s own, and undone by its id', async () => {
+    const approval = {
+      ...ROW,
+      id: 'm9',
+      name: 'decideProposal',
+      args: { id: 'p1', decision: 'approve' },
+      tokenId: null,
+      tokenName: null,
+      reason: null,
+    }
+    const page = { kind: 'ok' as const, status: 200, body: { mutations: [ROW, approval] } }
+    const api = fakeApi({
+      'GET /v1/agent-mutations?limit=50': page,
+      'GET /v1/agent-mutations?limit=200': page,
+      'POST /v1/agent-mutations/m9/revert': { kind: 'ok', status: 200, body: {} },
+    })
+    const listed = await listAgentMutations(api)
+    if (listed.kind !== 'ok') throw new Error('not listed')
+    const titled: RowReader = { ...view, read: () => ({ id: 'p1', title: 'Rename the leg day' }) }
+    expect(agentChangeRows(listed.mutations, titled)[1]).toMatchObject({
+      what: 'Approved: Rename the leg day',
+      who: 'you',
+    })
+    expect((await undoApproval(api, 'p1')).kind).toBe('done')
+    expect(await undoApproval(api, 'p2')).toMatchObject({
+      kind: 'failed',
+      message: expect.stringContaining('has not reached the server yet'),
+    })
   })
 
   it('revert of a routine item later edited by the person is refused with a reason', async () => {

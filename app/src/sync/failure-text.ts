@@ -122,6 +122,9 @@ export function failureText(
   m: Pick<PendingMutation, 'name' | 'args' | 'error'>,
   view: RowReader,
 ): string {
+  // An approval is checked again by the server, against data this phone may not have seen.
+  if (m.name === 'decideProposal' && m.error === 'invalid_input')
+    return `${describeMutation(m, view)}: it was too old, already answered, not allowed, or your data had changed since. Nothing was applied.`
   const reason = (m.error !== null && REASONS[m.error]) || FALLBACK
   return `${describeMutation(m, view)}: ${reason}.`
 }

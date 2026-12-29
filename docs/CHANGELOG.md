@@ -2,12 +2,25 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: Approving a coach's proposal is safer
+
+- Why: the approval screen cut long values and hid fields past the eighth, a proposal could overwrite newer edits, and an approval could not be undone.
+- The app now tries a waiting proposal out on the data as it is (`core/src/proposal-state.ts`) and shows the result: deletions first, then every value with the old one beside it, side effects too (a new main goal takes that from the old one). If it would be refused, the card says why instead of offering Approve.
+- A proposal keeps a fingerprint of the values it would replace. Approving is refused when one of them has changed since, or after 14 days; a day more for an approval made offline. Other edits to the same row do not matter. Declining always works. A proposal from before this has no fingerprint, so only its age counts.
+- Approving stores before-values on the server, as an agent's write does, so the owner can undo it as one change under Proposed changes or Agent changes. An undone proposal reads as declined. The undo is refused when a row was edited since, and now works when the rows need each other (a workout with drop sets).
+- The coach preset is now `training:read` + `proposals:write`. Tokens made earlier keep their scopes.
+- Contract: a proposal row has a new field `fingerprint`; `GET /v1/agent-mutations` also lists approved proposals, with `tokenId` null; `list_proposals` has `blocked`. No migration.
+- Proposing never asks the limits that depend on the owner's weight, height or age, tries every change even after a refused one, and always stores a fingerprint of one length: the time it takes does not say whether those limits would refuse it. The push limit counts tables a token may not read at a flat cost, and the fingerprint leaves out heart-rate data. Exact timing may still hint at how many rows such a table has, or that a goal or supplement exists.
+- Known limits: an approval that touched a row whose station or set was deleted earlier cannot be undone. An exercise proposed for a position that was filled since lands beside the other one. Undoing an approval that made a workout leaves a schedule day pointing at it, which reads as no workout. An approval made before this server version cannot be undone. The phone and the server must run the same version of the check, or a proposal can read as changed when it is not.
+- Not tested on a phone.
+
 ## 2026-12-29: A careful running plan grows from very short runs
 
 - Why: runs are rounded down to 0.1 km, so the 5% step of a careful plan (after an injury or a restart) was nothing for a long run under 2 km. An event plan then never built, yet showed as planned, even for a race far too close.
 - The long run now grows by at least 0.1 km, which the 110% rule allows from 1 km up. A base plan no longer takes rounding for a week that was held back, so its 5% a week adds up. Careful base plans from longer runs grow a little faster for the same reason (at most 2% to 8% by week 11 from 5 km up).
 - The note that the 110% rule holds your runs shorter no longer shows for rounding alone.
 - Plans saved before this keep their weeks until they are rebuilt.
+
 ## 2026-12-29: Logging a workout cannot record the wrong thing
 
 - Why: five ways the session screen could save numbers for the wrong set, or lose a correction.

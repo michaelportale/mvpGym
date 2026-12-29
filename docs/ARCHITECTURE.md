@@ -416,6 +416,10 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   Reading a proposal reads the values it proposes, so
   the pull feed shows one to a token only when the token holds the read side of every write
   scope its changes need (a proposed weigh-in needs `body:read`); the owner sees all.
+- `core/src/proposal-state.ts` tries a proposal's changes out on a copy of the rows with the
+  normal store rules. The app shows that result. The row's `fingerprint` hashes the values the
+  changes would replace, without heart-rate data; approving is refused when it no longer
+  matches, or after 14 days (15 on the server, for an approval made offline).
 - `decideProposal` needs the action `proposals:decide`, which only an owner session holds: no
   token can approve or decline, and the MCP server offers no such tool. Approving runs every
   change through its normal mutation's `apply` inside the same transaction and then marks the
@@ -771,7 +775,7 @@ account waits while another keeps the server busy.
   one that changes `nutritionTargets` also needs `nutrition:write` and `nutrition:read`
   (`FIELD_SCOPES` in `core/`, checked by
   `mutationActions`; stated in each OpenAPI operation and MCP tool description). A coach preset
-  is `training:read` + `routines:write`. No scope grants WHOOP data, and none ever will without
+  is `training:read` + `proposals:write`. No scope grants WHOOP data, and none ever will without
   the owner asking.
 - **`GET /v1/me`** tells any bearer who it is and which scopes it holds (MCP uses it to offer
   only the tools its token may call).
@@ -789,7 +793,9 @@ account waits while another keeps the server busy.
 
 Agent writes apply directly and are attributed: each `mutations` row records `actor_kind` and
 `token_id`. For token mutations the server also stores, per touched row, its state before the
-mutation's first write (`mutation_effects`). The owner lists them (`GET /v1/agent-mutations`,
+mutation's first write (`mutation_effects`). An approved proposal is the owner's own write, but
+it keeps them too: it is listed with a null `tokenId`, and undoing it marks the proposal
+declined. The owner lists them (`GET /v1/agent-mutations`,
 each with its validated `args` and the agent's `reason` or null) and reverts one (`POST /v1/agent-mutations/{id}/revert`): updated or archived rows get their
 before-values back, created rows are archived through the store rules, and every restored row is
 appended to `changes`, so clients pull the revert like any other write. A revert is refused with

@@ -77,6 +77,7 @@ export const MAX_PUSH_CHANGES = 5_000
  * always allowed its own scan.
  */
 export const MAX_PUSH_SCAN = 500_000
+const HIDDEN_SCAN = 1_000
 /**
  * Milliseconds one push may hold everybody up before it is refused like the limits above. It
  * covers what they do not count, such as thousands of edits of one very large row. An ordinary
@@ -86,9 +87,14 @@ const MAX_PUSH_MS = 250
 
 /**
  * Reports the size of every row written, for the account's storage budget, and stops a push that
- * changes or scans too many rows.
+ * changes or scans too many rows. A table the caller may not read (`hidden`) costs the same however
+ * many rows it has, so the limit cannot be used to count them.
  */
-function measuring(backend: RowBackend, wrote: (bytes: number) => void): RowBackend {
+function measuring(
+  backend: RowBackend,
+  wrote: (bytes: number) => void,
+  hidden: (table: TrainingTable) => boolean,
+): RowBackend {
   let changes = 0
   let scanned = 0
   const measure = (row: unknown) => wrote(Buffer.byteLength(JSON.stringify(row)))
@@ -105,7 +111,7 @@ function measuring(backend: RowBackend, wrote: (bytes: number) => void): RowBack
     list(table) {
       if (scanned > MAX_PUSH_SCAN) throw new HttpError(413, 'payload_too_large')
       const rows = backend.list(table)
-      scanned += rows.length
+      scanned += hidden(table) ? HIDDEN_SCAN : rows.length
       return rows
     },
     recordChange(table, id, op) {
@@ -129,12 +135,22 @@ export function pushMutations(
     let saved = 0
     const now = new Date().toISOString()
     const tokenId = actor.kind === 'token' ? actor.tokenId : null
-    // Agent writes keep before-values; the owner's own writes need none.
+    // Agent writes keep before-values, and so does approving a proposal: the owner can undo both.
     let effects: Map<string, Effect> | null = null
-    const backend = measuring(sqliteBackend(db, actor.userId, { keepLists: true }), (written) => {
-      bytes += written
-    })
-    const store = createTrainingTx(tokenId ? capturing(backend, () => effects) : backend, now)
+    const backend = measuring(
+      sqliteBackend(db, actor.userId, { keepLists: true }),
+      (written) => {
+        bytes += written
+      },
+      (table) => {
+        const scope = READ_SCOPE[table]
+        return scope !== undefined && !can(actor, scope, actor.userId)
+      },
+    )
+    const store = createTrainingTx(
+      capturing(backend, () => effects),
+      now,
+    )
     const lookup = db.prepare(
       'SELECT name,args,result,applied_seq FROM mutations WHERE user_id=? AND id=?',
     )
@@ -172,7 +188,9 @@ export function pushMutations(
         }
       }
       let result: unknown
-      effects = tokenId ? new Map() : null
+      const approval =
+        name === 'decideProposal' && (args as { decision?: unknown }).decision === 'approve'
+      effects = tokenId || approval ? new Map() : null
       try {
         result = definition.run(store, args, undefined)
       } catch (error) {

@@ -32,7 +32,7 @@ export function AgentChangesScreen() {
   async function undo(id: string, what: string) {
     const ok = await confirm({
       title: 'Undo this change?',
-      message: `${what}. Your data goes back to how it was before the agent changed it.`,
+      message: `${what}. Your data goes back to how it was before this change.`,
       confirmLabel: 'Undo',
     })
     if (!ok) return
@@ -57,7 +57,10 @@ export function AgentChangesScreen() {
         />
       )}
       {load.kind === 'ok' && load.mutations.length === 0 && (
-        <Empty title="No agent changes" message="Changes an agent makes with a token show here." />
+        <Empty
+          title="No agent changes"
+          message="Changes an agent makes with a token, and proposals you approve, show here."
+        />
       )}
       {load.kind === 'ok' &&
         agentChangeRows(load.mutations, view).map((row) => (

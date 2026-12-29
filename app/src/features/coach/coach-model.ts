@@ -5,18 +5,28 @@
 import {
   type CoachSignals,
   coachFromRows,
+  exerciseById,
+  type FieldChange,
+  fieldChanges,
+  InvalidMutationError,
   MUSCLES,
   type PlanEditPatch,
+  previewChanges,
+  proposalBlocked,
   proposalRow,
+  type RowEffect,
   type RowReader,
   type SyncEngine,
+  TrainingStoreError,
+  type TrainingStoreErrorCode,
   trainingMutations,
 } from '@mvpgym/core'
 import type { z } from 'zod'
 import { describeMutation } from '../../sync/failure-text.ts'
 import { words } from '../plan/custom-exercise-model.ts'
-import { dateLabel, MODE_NAMES, weekdayLabel, weekdaysOf } from '../plan/schedule-model.ts'
+import { dateLabel, MODE_NAMES, planOf, weekdayLabel, weekdaysOf } from '../plan/schedule-model.ts'
 import { DAY_MARK_NAMES } from '../today/adjust-model.ts'
+import { sessionView } from '../train/session-model.ts'
 
 type Described = Parameters<typeof describeMutation>[0]
 
@@ -82,22 +92,35 @@ export interface ProposalCard {
   status: Proposal['status']
   /** "Version 2" for a proposal that replaced an earlier one. */
   version: string | null
-  /** One line per change, in the order it would be applied. */
+  /** One line per change, deletions first, each with all it does to the data as it is now. */
   changes: string[]
   /** True when a change deletes something. */
   deletes: boolean
+  /** Why a waiting one can no longer be approved, or null when it can. */
+  blocked: string | null
 }
 
 const NAMED_TABLES = ['routines', 'exercises', 'stations', 'gyms', 'goals', 'supplements'] as const
 const DELETES = /^(delete|remove|clear)/
-const MAX_DETAILS = 8
 
-function short(value: unknown): string {
-  if (value === null) return 'none'
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return String(value)
-  const text = JSON.stringify(value)
-  return text.length > 60 ? `${text.slice(0, 59)}…` : text
+/** A value in full: whatever is cut here would be approved unseen. */
+function plain(value: unknown, nameFor: (id: string) => string | null): string {
+  if (value === null || value === undefined) return 'none'
+  if (typeof value === 'string') return nameFor(value) ?? value
+  if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  if (typeof value !== 'object') return String(value)
+  if (Array.isArray(value)) return value.map((v) => plain(v, nameFor)).join(', ') || 'none'
+  const { value: amount, unit, min, max, ...rest } = value as Record<string, unknown>
+  if (Object.keys(rest).length === 0) {
+    if (amount !== undefined && unit !== undefined && min === undefined) return `${amount} ${unit}`
+    if (min !== undefined && max !== undefined && amount === undefined)
+      return min === max ? `${min}` : `${min} to ${max}`
+  }
+  const parts = Object.entries(value).map(([key, field]) => {
+    const words = plain(field, nameFor)
+    return `${key} ${typeof field === 'object' && field !== null ? `(${words})` : words}`
+  })
+  return parts.join(', ') || 'none'
 }
 
 /** The row a change points at, by name, when the phone holds it. */
@@ -123,6 +146,7 @@ function planDetails(
   change: Change,
   view: RowReader,
   nameOf: (routineId: string) => string,
+  was: (path: string[], word: (value: unknown) => string) => string,
 ): string[] | null {
   const parsed = trainingMutations
     .find((mutation) => mutation.name === change.name)
@@ -139,32 +163,45 @@ function planDetails(
         )
       : []
   const details = replaced.map(([what]) => `Replaces all ${what}`)
-  if (mode !== undefined) details.push(`How you train: ${MODE_NAMES[mode]}`)
+  const rotation = (of: { routineIds: string[] }) =>
+    of.routineIds.map(nameOf).join(', ') || 'no workouts'
+  const aimWords = (aim: { days?: number; sets?: number } | null) =>
+    [
+      ...(aim?.days === undefined ? [] : [count(aim.days, 'day')]),
+      ...(aim?.sets === undefined ? [] : [count(aim.sets, 'set')]),
+    ].join(', ') || 'default'
+  const routineName = (id: unknown) => (id === 'rest' ? 'Rest' : nameOf(String(id)))
+  if (mode !== undefined)
+    details.push(
+      `How you train: ${MODE_NAMES[mode]}${was(['mode'], (old) => MODE_NAMES[old as typeof mode])}`,
+    )
   for (const day of weekdaysOf(view)) {
     const id = week[day]
     if (id !== undefined)
-      details.push(`${weekdayLabel(day)}: ${id === null ? 'Rest day' : nameOf(id)}`)
+      details.push(
+        `${weekdayLabel(day)}: ${id === null ? 'Rest day' : nameOf(id)}${was(['week', day], routineName)}`,
+      )
   }
   if (loop !== undefined)
-    details.push(`Rotation: ${loop.routineIds.map(nameOf).join(', ') || 'no workouts'}`)
+    details.push(
+      `Rotation: ${rotation(loop)}${was(['loop'], (old) => rotation(old as typeof loop))}`,
+    )
   const byDate = <V>(days: Record<string, V> = {}) =>
     Object.entries(days).sort(([a], [b]) => a.localeCompare(b))
   for (const [date, id] of byDate(overrides)) {
     const what = id === null ? 'as planned' : id === 'rest' ? 'Rest' : nameOf(id)
-    details.push(`${dateLabel(date)}: ${what}`)
+    details.push(`${dateLabel(date)}: ${what}${was(['overrides', date], routineName)}`)
   }
   for (const [date, mark] of byDate(dayMarks))
     details.push(
-      `${dateLabel(date)}: ${mark === null ? 'mark cleared' : `marked ${DAY_MARK_NAMES[mark]}`}`,
+      `${dateLabel(date)}: ${mark === null ? 'mark cleared' : `marked ${DAY_MARK_NAMES[mark]}`}${was(['dayMarks', date], (old) => DAY_MARK_NAMES[old as NonNullable<typeof mark>])}`,
     )
   for (const muscle of MUSCLES) {
     const aim = aims?.[muscle]
     if (aim === undefined) continue
-    const parts = [
-      ...(aim?.days === undefined ? [] : [count(aim.days, 'day')]),
-      ...(aim?.sets === undefined ? [] : [count(aim.sets, 'set')]),
-    ]
-    details.push(`${words(muscle)} aim: ${parts.join(', ') || 'default'}`)
+    details.push(
+      `${words(muscle)} aim: ${aimWords(aim)}${was(['aims', muscle], (old) => aimWords(old as typeof aim))}`,
+    )
   }
   if (adjustment !== undefined)
     details.push(`Adjust ahead: ${adjustment === null ? 'nothing to undo' : 'can be undone'}`)
@@ -174,40 +211,201 @@ function planDetails(
   return details
 }
 
-/** "Routine edit: Legs · name: Legs A": what the change is, what it touches, and its values. */
-function changeLine(
-  change: Change,
-  view: RowReader,
-  nameOf: (routineId: string) => string,
-): string {
-  const args = change.args
-  // A name this build does not know is worded as "A change".
-  const what = describeMutation({ name: change.name, args } as Described, view)
-  const target = typeof args.name === 'string' ? null : targetName(view, args.id)
-  const patch = args.patch
-  // A patch shows every field it sets; a new row's name is already in the first part.
-  const fields =
-    typeof patch === 'object' && patch !== null
-      ? Object.entries(patch as Record<string, unknown>)
-      : Object.entries(args).filter(([key]) => key !== 'id' && key !== 'name')
-  const plan = PLAN_CHANGES.includes(change.name)
-  const all =
-    (plan ? planDetails(change, view, nameOf) : null) ??
-    fields.map(([key, value]) => `${key}: ${short(value)}`)
-  // A hidden day would be approved unseen, so a schedule change lists them all.
-  const limit = plan ? all.length : MAX_DETAILS
-  const details = all.slice(0, limit)
-  if (all.length > limit) details.push(`and ${all.length - limit} more`)
-  return [target === null ? what : `${what}: ${target}`, ...details].join(' · ')
+/** "set 2, drop 1": a set's number as the workout screen shows it. */
+function setName(view: RowReader, workoutId: string, setId: string): string | null {
+  const groups = sessionView(view, workoutId)?.groups ?? []
+  const at = groups.findIndex((group) => group.sets.some((set) => set.id === setId))
+  const group = groups[at]
+  const set = group?.sets.find((one) => one.id === setId)
+  if (group === undefined || set === undefined) return null
+  // Each block of an exercise starts again at 1.
+  const twice = groups.filter((other) => other.exerciseId === group.exerciseId).length > 1
+  return [
+    `${set.kind === 'warmup' ? 'warm-up' : 'set'} ${set.number}`,
+    set.sub === null ? '' : `, ${set.kind} ${set.sub}`,
+    set.side === null ? '' : `, ${set.side}`,
+    twice ? ` of exercise ${at + 1}` : '',
+  ].join('')
 }
 
-function card(proposal: Proposal, view: RowReader): ProposalCard {
-  // A workout this proposal makes is not on the phone until it is approved.
+/** What a row is called: as the phone shows it now, before the proposal renames it. */
+function rowName(
+  { table, before, after }: RowEffect,
+  view: RowReader,
+  nameFor: (id: string) => string | null,
+  now: string,
+): string | null {
+  const id = (before ?? after)?.id
+  const row = (id === undefined ? undefined : view.read(table, id)) ?? before ?? after
+  if (row === null) return null
+  const named = (id: unknown) => (typeof id === 'string' ? nameFor(id) : null)
+  const date = (day: string) =>
+    `${dateLabel(day)}${day.slice(0, 4) === now.slice(0, 4) ? '' : ` ${day.slice(0, 4)}`}`
+  const on = (time: unknown) => (typeof time === 'string' ? date(time.slice(0, 10)) : '')
+  if (typeof row.name === 'string') return row.name
+  if (typeof row.day === 'string') return date(row.day)
+  switch (table) {
+    case 'routine_items': {
+      const twice = view
+        .list('routine_items')
+        .some(
+          (other) =>
+            other.id !== row.id &&
+            other.routineId === row.routineId &&
+            other.exerciseId === row.exerciseId,
+        )
+      const place = twice ? ` (place ${Number(row.position) + 1})` : ''
+      return `${named(row.exerciseId) ?? 'an exercise'}${place} in ${named(row.routineId) ?? 'a workout'}`
+    }
+    case 'sets':
+      return [
+        named(row.exerciseId) ?? 'an exercise',
+        setName(view, String(row.workoutId), String(row.id)) ?? 'a set',
+        ...(row.load == null ? [] : [plain(row.load, nameFor)]),
+        ...(typeof row.reps === 'number' ? [`${row.reps} reps`] : []),
+        on(view.read('workouts', String(row.workoutId))?.startedAt),
+      ]
+        .filter((part) => part !== '')
+        .join(', ')
+    case 'workouts':
+      return on(row.startedAt)
+    case 'cardio_sessions':
+      return `${row.sport}, ${on(row.startedAt)}`
+    case 'goals':
+      return `${row.kind}${row.eventDate == null ? '' : `, ${date(String(row.eventDate))}`}`
+    default:
+      return null
+  }
+}
+
+/** Where the schedule uses a workout: deleting it leaves those days without one. */
+function scheduled(view: RowReader, routineId: string, now: string): string[] {
+  const plan = planOf(view)
+  if (plan === null) return []
+  const uses = [
+    ...weekdaysOf(view)
+      .filter((day) => plan.week[day] === routineId)
+      .map(weekdayLabel),
+    ...Object.keys(plan.overrides)
+      .filter((date) => plan.overrides[date] === routineId && date >= now.slice(0, 10))
+      .sort()
+      .map(dateLabel),
+    ...(plan.loop.routineIds.includes(routineId) ? ['in the rotation'] : []),
+  ]
+  return uses.length === 0 ? [] : [`scheduled ${uses.join(', ')}`]
+}
+
+/** What goes with a deleted row, by table. */
+const PARTS: Readonly<Partial<Record<string, string>>> = { routine_items: 'exercise', sets: 'set' }
+/** Fields that say nothing to a person. */
+const UNSAID: readonly string[] = ['id', 'name', 'day']
+
+/**
+ * "Routine edit: Legs · name: Legs A (was Legs)": what the change is, what it touches, and all it
+ * does, found by trying it out on the data as it is now. `effects` is null for a change that was
+ * decided already or cannot be tried out; it then shows what was asked for.
+ */
+function changeLine(
+  change: Change,
+  effects: readonly RowEffect[] | null,
+  view: RowReader,
+  nameOf: (routineId: string) => string,
+  nameFor: (id: string) => string | null,
+  now: string,
+): string {
+  const { args } = change
+  const show = (key: string, value: unknown) => `${key}: ${plain(value, nameFor)}`
+  const said = ({ path, before, after }: FieldChange) =>
+    `${show(path.map((part) => nameFor(part) ?? part).join(' '), after)}${before === null ? '' : ` (was ${plain(before, nameFor)})`}`
+  const told = (effect: RowEffect) =>
+    fieldChanges(effect).filter(
+      ({ path }) =>
+        !['id', 'instructions', 'images'].includes(path[0] ?? '') || effect.after !== null,
+    )
+
+  const id = typeof args.id === 'string' ? args.id.toLowerCase() : null
+  const main =
+    effects?.find((effect) => effect.id === id) ??
+    effects?.find((effect) => effect.before === null || effect.after === null) ??
+    effects?.[0] ??
+    null
+  // A name this build does not know is worded as "A change".
+  const what = describeMutation({ name: change.name, args } as Described, view)
+  // A new set or routine exercise is named by `what`, and the rest of it is listed.
+  const added = main?.before === null && ['sets', 'routine_items'].includes(main.table)
+  let target: string | null = null
+  if (main !== null && !added) target = rowName(main, view, nameFor, now)
+  else if (main === null && id !== null) target = nameFor(id)
+  const plan = PLAN_CHANGES.includes(change.name)
+  const head = target === null || plan || what.includes(target) ? what : `${what}: ${target}`
+  const line = (details: string[]) => [head, ...details].join(' · ')
+
+  if (plan) {
+    const olds = new Map(
+      (main === null ? [] : fieldChanges(main)).map((field) => [
+        field.path.join(' '),
+        field.before,
+      ]),
+    )
+    const days = planDetails(change, view, nameOf, (path, word) => {
+      const old = olds.get(path.join(' ')) ?? null
+      const words = old === null ? 'no workouts' : word(old)
+      return words === 'no workouts' ? '' : ` (was ${words})`
+    })
+    if (days !== null) return line(days)
+  }
+  if (effects === null) {
+    const { patch } = args
+    const given = typeof patch === 'object' && patch !== null ? patch : args
+    return line(
+      Object.entries(given)
+        .filter(([key]) => !UNSAID.includes(key))
+        .map(([key, value]) => show(key, value)),
+    )
+  }
+  if (main === null) return line(['changes nothing'])
+
+  let details: string[]
+  if (main.after === null)
+    // Known by its name or date, a deleted row needs no more words; its size is told below.
+    details =
+      target === null ? told(main).map(({ path, before }) => show(path.join(' '), before)) : []
+  else if (main.before === null)
+    details = Object.entries(main.after)
+      .filter(
+        ([key, value]) => !UNSAID.includes(key) && (Object.hasOwn(args, key) || value !== null),
+      )
+      .map(([key, value]) => show(key, value))
+  else details = told(main).map(said)
+  const parts = new Map<string, number>()
+  for (const effect of effects) {
+    if (effect === main) continue
+    const part = PARTS[effect.table]
+    if (effect.after === null && part !== undefined) parts.set(part, (parts.get(part) ?? 0) + 1)
+    else
+      details.push(
+        `also changes ${rowName(effect, view, nameFor, now) ?? 'another entry'}: ${told(effect).map(said).join(', ')}`,
+      )
+  }
+  for (const [part, n] of parts) details.push(`with its ${count(n, part)}`)
+  if (main.table === 'routines' && main.after === null)
+    details.push(...scheduled(view, main.id, now))
+  if (details.length === 0 && main.before !== null && main.after !== null)
+    details.push('changes nothing')
+  return line(details)
+}
+
+function card(proposal: Proposal, view: RowReader, now: string): ProposalCard {
+  const pending = proposal.status === 'pending'
+  const preview = pending ? previewChanges(view, proposal.changes, now) : null
+  // What this proposal makes is not on the phone until it is approved.
   const made = new Map(
     proposal.changes
-      .filter((change) => change.name === 'createRoutine')
-      .map(({ args }) => [args.id, args.name]),
+      .filter(({ name, args }) => name.startsWith('create') && typeof args.name === 'string')
+      .map(({ args }) => [String(args.id).toLowerCase(), String(args.name)]),
   )
+  const nameFor = (id: string) =>
+    made.get(id) ?? targetName(view, id) ?? exerciseById(id)?.name ?? null
   const nameOf = (id: string) => {
     const name = view.read('routines', id)?.name ?? made.get(id)
     if (name !== undefined) return String(name)
@@ -215,6 +413,12 @@ function card(proposal: Proposal, view: RowReader): ProposalCard {
     const deleted = view.readArchived('routines', id)?.name
     return deleted === undefined ? 'a deleted workout' : `${deleted} (deleted)`
   }
+  const deletes = (change: Change) => DELETES.test(change.name)
+  const lines = proposal.changes.map((change, i) => ({
+    first: deletes(change),
+    text: changeLine(change, preview?.steps[i] ?? null, view, nameOf, nameFor, now),
+  }))
+  const blocked = preview === null ? null : proposalBlocked(view, proposal, now, { preview })
   return {
     id: proposal.id,
     title: proposal.title,
@@ -222,15 +426,19 @@ function card(proposal: Proposal, view: RowReader): ProposalCard {
     citation: proposal.citation,
     status: proposal.status,
     version: proposal.version > 1 ? `Version ${proposal.version}` : null,
-    changes: proposal.changes.map((change) => changeLine(change, view, nameOf)),
-    deletes: proposal.changes.some((change) => DELETES.test(change.name)),
+    changes: [...lines.filter((l) => l.first), ...lines.filter((l) => !l.first)].map((l) => l.text),
+    deletes: proposal.changes.some(deletes),
+    blocked: blocked?.message ?? null,
   }
 }
 
 const DECIDED_SHOWN = 20
 
 /** Proposals waiting for a decision, oldest first, and the latest decided ones. */
-export function proposalCards(view: RowReader): {
+export function proposalCards(
+  view: RowReader,
+  now: string,
+): {
   pending: ProposalCard[]
   decided: ProposalCard[]
 } {
@@ -243,16 +451,25 @@ export function proposalCards(view: RowReader): {
     pending: all
       .filter((p) => p.status === 'pending')
       .sort((a, b) => when(a) - when(b) || a.id.localeCompare(b.id))
-      .map((p) => card(p, view)),
+      .map((p) => card(p, view, now)),
     decided: all
       .filter((p) => p.status === 'approved' || p.status === 'declined')
       .sort((a, b) => when(b) - when(a) || b.id.localeCompare(a.id))
       .slice(0, DECIDED_SHOWN)
-      .map((p) => card(p, view)),
+      .map((p) => card(p, view, now)),
   }
 }
 
-export const pendingProposals = (view: RowReader): number => proposalCards(view).pending.length
+/** How many wait for an answer; one that can no longer be approved does not. */
+export const pendingProposals = (view: RowReader, now: string): number =>
+  proposalCards(view, now).pending.filter((p) => p.blocked === null).length
+
+/** Why the store refuses a change, where the general words would not say it. */
+const STORE_REFUSED: Readonly<Partial<Record<TrainingStoreErrorCode, string>>> = {
+  goal_exists: 'You already have a goal of that kind.',
+  duplicate_name: 'That name is already on your list.',
+  in_use: 'Something it deletes is still in use.',
+}
 
 export type Decided = { status: 'done' } | { status: 'failed'; message: string }
 
@@ -264,7 +481,12 @@ export function decide(engine: SyncEngine, id: string, decision: 'approve' | 'de
   try {
     engine.mutate('decideProposal', { id, decision })
     return { status: 'done' }
-  } catch {
+  } catch (error) {
+    // Core's own refusals are written for the owner: which limit, or that the data has changed.
+    if (error instanceof InvalidMutationError)
+      return { status: 'failed', message: `${error.message} Nothing was applied.` }
+    const known = error instanceof TrainingStoreError ? STORE_REFUSED[error.code] : undefined
+    if (known !== undefined) return { status: 'failed', message: `${known} Nothing was applied.` }
     return {
       status: 'failed',
       message:

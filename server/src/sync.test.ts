@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { changeSchema } from '@mvpgym/core'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ZodError } from 'zod'
 import { openDatabase } from './db.ts'
 import { MAX_PUSH_CHANGES, MAX_PUSH_SCAN, pullChanges, pushMutations } from './sync.ts'
@@ -509,6 +509,50 @@ it('a push that would check too many rows is refused whole, but one mutation alw
   expect(count()).toBe(many + 1)
 })
 
+it('the push limit does not tell a token how many rows a table it may not read has', () => {
+  const insert = db.prepare('INSERT INTO weigh_ins(owner_id,id,body) VALUES(?,?,?)')
+  const count = MAX_PUSH_SCAN / 25
+  db.exec('BEGIN')
+  for (let n = 0; n < count; n++) {
+    const rowId = id(600_000 + n)
+    const day = new Date(Date.UTC(1950, 0, 1 + n)).toISOString().slice(0, 10)
+    insert.run(alice.userId, rowId, JSON.stringify({ id: rowId, day }))
+  }
+  db.exec('COMMIT')
+  const scopes = ['training:read', 'proposals:write']
+  const at = '2026-12-08T07:00:00Z'
+  const tokenId = id(695_000)
+  db.prepare(
+    'INSERT INTO api_tokens(id,token_hash,user_id,name,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?)',
+  ).run(tokenId, 'hash', alice.userId, 'coach', JSON.stringify(scopes), at, at)
+  const token = { kind: 'token', userId: alice.userId, tokenId, scopes } as const
+  const weighIn = {
+    id: id(690_000),
+    day: '2026-12-08',
+    load: { value: 80, unit: 'kg' },
+    measuredAt: at,
+    source: 'manual',
+  }
+  const batch = Array.from({ length: 30 }, (_, n) =>
+    op(691_000 + n, 'proposeChange', {
+      id: id(692_000 + n),
+      title: 't',
+      why: 'w',
+      citation: 'c',
+      changes: [{ name: 'setWeighIn', args: weighIn }],
+      supersedes: null,
+    }),
+  )
+  // Only the row limit is tested here, not the time limit.
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  try {
+    expect(pushMutations(db, token, batch)).toHaveLength(30)
+  } finally {
+    clock.mockRestore()
+    db.prepare('DELETE FROM weigh_ins WHERE id >= ? AND id < ?').run(id(600_000), id(690_000))
+  }
+})
+
 it('a push that takes too long is refused whole, and its first mutation alone still works', () => {
   const exercise = id(500_000)
   pushMutations(db, alice, [
@@ -525,25 +569,27 @@ it('a push that takes too long is refused whole, and its first mutation alone st
       images: [],
     }),
   ])
-  // Each approval rewrites that exercise 20 times: 100 of them took over 8 seconds.
+  // Each approval rewrites that exercise 20 times: 100 of them took over 8 seconds. The last
+  // rewrite puts the name back, so the next proposal still finds what it was written against.
   const proposals = Array.from({ length: 100 }, (_, n) => id(510_000 + n))
-  pushMutations(
-    db,
-    alice,
-    proposals.map((proposal, n) =>
-      op(520_000 + n, 'proposeChange', {
-        id: proposal,
-        title: 't',
-        why: 'w',
-        citation: 'c',
-        changes: Array.from({ length: 20 }, (_, i) => ({
-          name: 'updateExercise',
-          args: { id: exercise, patch: { name: `Name ${i}` } },
-        })),
-        supersedes: null,
-      }),
-    ),
+  const propose = (n: number) =>
+    op(520_000 + n, 'proposeChange', {
+      id: proposals[n],
+      title: 't',
+      why: 'w',
+      citation: 'c',
+      changes: Array.from({ length: 20 }, (_, i) => ({
+        name: 'updateExercise',
+        args: { id: exercise, patch: { name: i === 19 ? 'Large' : `Name ${i}` } },
+      })),
+      supersedes: null,
+    })
+  pushMutations(db, alice, [propose(0)])
+  // Proposing tries the changes out, so it costs as much as approving: the rest are copies.
+  const copy = db.prepare(
+    "INSERT INTO proposals(owner_id,id,body) SELECT owner_id, ?1, json_set(body, '$.id', ?1) FROM proposals WHERE id = ?2",
   )
+  for (const proposal of proposals.slice(1)) copy.run(proposal, String(proposals[0]))
   const approvals = proposals.map((proposal, n) =>
     op(530_000 + n, 'decideProposal', { id: proposal, decision: 'approve' }),
   )

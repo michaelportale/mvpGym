@@ -1,4 +1,5 @@
-import { useView } from '../../app-context.tsx'
+import { useMemo } from 'react'
+import { useNow, useView, useViewVersion } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { Card, ListRow, Text } from '../../ui/index.ts'
 import { useRunCtx } from '../running/RunPlanScreen.tsx'
@@ -11,9 +12,15 @@ import { ProposalsScreen } from './ProposalsScreen.tsx'
  */
 export function CoachTodayCard() {
   const view = useView()
+  const version = useViewVersion()
   const nav = useNav()
   const cards = coachCards(view, useRunCtx())
-  const waiting = pendingProposals(view)
+  const now = useNow(60_000)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view can be the same object after a mutate (useViewVersion)
+  const waiting = useMemo(
+    () => pendingProposals(view, new Date(now).toISOString()),
+    [view, version, now],
+  )
   if (cards.length === 0 && waiting === 0) return null
   return (
     <Card>

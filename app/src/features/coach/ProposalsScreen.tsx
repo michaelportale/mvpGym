@@ -1,6 +1,15 @@
-import { useState } from 'react'
-import { useAnnouncer, useHaptics, useHost, useView } from '../../app-context.tsx'
+import { useMemo, useState } from 'react'
+import {
+  useAnnouncer,
+  useHaptics,
+  useHost,
+  useNow,
+  useView,
+  useViewVersion,
+} from '../../app-context.tsx'
+import { appApi } from '../../platform.ts'
 import { Button, Card, confirm, Empty, Screen, Text } from '../../ui/index.ts'
+import { undoApproval } from '../agents/review-model.ts'
 import { decide, type ProposalCard, proposalCards } from './coach-model.ts'
 
 const DECIDED = { approved: 'Approved', declined: 'Declined' } as const
@@ -12,10 +21,17 @@ const DECIDED = { approved: 'Approved', declined: 'Declined' } as const
 export function ProposalsScreen() {
   const host = useHost()
   const view = useView()
+  const version = useViewVersion()
   const announcer = useAnnouncer()
   const haptics = useHaptics()
   const [messages, setMessages] = useState<Record<string, string>>({})
-  const { pending, decided } = proposalCards(view)
+  const now = useNow(60_000)
+  // Each waiting proposal is tried out on the data, so only when the data or the minute changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view can be the same object after a mutate (useViewVersion)
+  const { pending, decided } = useMemo(
+    () => proposalCards(view, new Date(now).toISOString()),
+    [view, version, now],
+  )
 
   async function answer(proposal: ProposalCard, decision: 'approve' | 'decline') {
     if (decision === 'approve') {
@@ -39,6 +55,36 @@ export function ProposalsScreen() {
     host.requestSync()
   }
 
+  /** Undoes an approval on the server, which knows what each row was before. */
+  async function undo(proposal: ProposalCard) {
+    const ok = await confirm({
+      title: 'Undo this change?',
+      message: `${proposal.title}. Everything it changed goes back to how it was.`,
+      confirmLabel: 'Undo',
+    })
+    if (!ok) return
+    // A queued write may build on the approval, and would be refused once that is undone.
+    const unsent = host.engine.pending().some((m) => m.state === 'queued')
+    if (unsent) host.requestSync()
+    const result = unsent
+      ? {
+          kind: 'failed' as const,
+          message: 'This phone still has changes to send. Try again once they are synced.',
+        }
+      : await undoApproval(appApi(), proposal.id)
+    if (result.kind === 'done') {
+      announcer.success('Change undone')
+      host.requestSync()
+    } else announcer.failure(result.message)
+    const message = result.kind === 'done' ? 'Undone.' : result.message
+    setMessages((prev) => ({ ...prev, [proposal.id]: message }))
+  }
+
+  const note = (proposal: ProposalCard) =>
+    messages[proposal.id] !== undefined && (
+      <Text accessibilityLiveRegion="polite">{messages[proposal.id]}</Text>
+    )
+
   const body = (proposal: ProposalCard) => (
     <>
       <Text variant="headline" accessibilityRole="header">
@@ -48,7 +94,11 @@ export function ProposalsScreen() {
       <Text>{proposal.why}</Text>
       <Text tone="secondary">{`Source: ${proposal.citation}`}</Text>
       <Text variant="caption" tone="secondary">
-        {proposal.changes.length === 1 ? 'What it changes' : 'What it changes, in order'}
+        {proposal.changes.length === 1
+          ? 'What it changes'
+          : proposal.deletes
+            ? 'What it changes, deletions first'
+            : 'What it changes, in order'}
       </Text>
       {proposal.changes.map((line, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: two changes can read the same.
@@ -68,14 +118,16 @@ export function ProposalsScreen() {
       {pending.map((proposal) => (
         <Card key={proposal.id}>
           {body(proposal)}
-          {messages[proposal.id] !== undefined && (
-            <Text accessibilityLiveRegion="polite">{messages[proposal.id]}</Text>
+          {note(proposal)}
+          {proposal.blocked === null ? (
+            <Button
+              title="Approve"
+              accessibilityLabel={`Approve: ${proposal.title}`}
+              onPress={() => void answer(proposal, 'approve')}
+            />
+          ) : (
+            <Text tone="danger">{proposal.blocked}</Text>
           )}
-          <Button
-            title="Approve"
-            accessibilityLabel={`Approve: ${proposal.title}`}
-            onPress={() => void answer(proposal, 'approve')}
-          />
           <Button
             variant="secondary"
             title="Decline"
@@ -93,6 +145,15 @@ export function ProposalsScreen() {
               ? DECIDED[proposal.status]
               : ''}
           </Text>
+          {note(proposal)}
+          {proposal.status === 'approved' && (
+            <Button
+              variant="secondary"
+              title="Undo"
+              accessibilityLabel={`Undo: ${proposal.title}`}
+              onPress={() => void undo(proposal)}
+            />
+          )}
         </Card>
       ))}
     </Screen>

@@ -182,7 +182,7 @@ function CreateTokenSheet({
         <TextField label="Name" value={name} onChangeText={setName} autoCorrect={false} />
         <Button
           variant="secondary"
-          title="Coach preset: read training, change routines"
+          title="Coach preset: read training, propose changes"
           onPress={() => setScopes(COACH_PRESET)}
         />
         <Text variant="caption" tone="secondary">
