@@ -610,7 +610,8 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           {error}
         </Text>
       )}
-      <View style={styles.fill} pointerEvents={touchesHeld ? 'none' : 'auto'}>
+      {/* Kept as a real view: made only while touches are held, it would lose the scroll to the top. */}
+      <View style={styles.fill} collapsable={false} pointerEvents={touchesHeld ? 'none' : 'auto'}>
         {layout === 'focus' ? (
           <FocusView
             session={session}

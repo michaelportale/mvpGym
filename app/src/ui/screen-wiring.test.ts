@@ -63,6 +63,8 @@ describe('Session screen', () => {
     const held = session.indexOf("pointerEvents={touchesHeld ? 'none' : 'auto'}")
     expect(held).toBeGreaterThan(-1)
     expect(held).toBeLessThan(session.indexOf('<FocusView'))
+    // Without it the view exists only while touches are held, and making it loses the scroll to the top.
+    expect(session.slice(held - 80, held)).toContain('collapsable={false}')
   })
 
   it('a folded exercise says when one of its sets has an edit that is not saved', () => {
