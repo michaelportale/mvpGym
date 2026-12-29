@@ -105,6 +105,12 @@ export function appVersion(): string {
   return `${config?.version ?? '?'} (${config?.ios?.buildNumber ?? 'dev'})`
 }
 
+/** The build number as a number, or null for a build without one. */
+function appBuild(): number | null {
+  const build = Number(Constants.expoConfig?.ios?.buildNumber)
+  return Number.isSafeInteger(build) ? build : null
+}
+
 let replica: ReplicaStorage | null = null
 
 /** The synced replica in the app's SQLite file, shared by the engine and the crash export. */
@@ -160,6 +166,8 @@ export function createAppHost(): EngineHost {
     now: () => Date.now(),
     random: () => randomBytes(10),
     setTimer: (fn, ms) => setTimeout(fn, ms),
+    appBuild: appBuild(),
+    appVersion: appVersion(),
     lastSync: {
       get: () => appDevicePrefs().get('lastSyncedAt'),
       set: (iso) => appDevicePrefs().set('lastSyncedAt', iso),

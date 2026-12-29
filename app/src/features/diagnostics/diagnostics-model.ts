@@ -21,6 +21,14 @@ export function storageWarning(status: SyncStatus): string | null {
   return `Server storage is full. Your changes are saved on this phone.${waiting} Ask the server operator for more space, then tap Sync now.`
 }
 
+/** What to do about an app older than the server asks for, or null when it is new enough. */
+export function updateNotice(status: SyncStatus): string | null {
+  if (status.update === null) return null
+  return status.update === 'required'
+    ? 'This version of the app is too old to show everything on the server. Logging and export still work. Update the app in TestFlight.'
+    : 'A newer version of the app is available in TestFlight.'
+}
+
 /** "Is my data safe off this phone?" in one line: synced, syncing, offline, signed out, attention. */
 export function statusHeadline(status: SyncStatus, nowMs: number): string {
   if (status.state === 'unbound') return "This phone holds another account's data"

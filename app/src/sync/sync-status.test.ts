@@ -13,6 +13,7 @@ const status = (over: Partial<SyncStatus>): SyncStatus => ({
   lastAttemptAt: null,
   historyId: null,
   historyResetAt: null,
+  update: null,
   storageFull: false,
   busy: false,
   ...over,
@@ -38,6 +39,11 @@ describe('syncLabel', () => {
     )
     expect(syncLabel(status({ state: 'signed_out' }), NOW)).toBe('signed out · never synced')
   })
+})
+
+it('asks for an app update only when the server needs one', () => {
+  expect(syncLabel(status({ update: 'required' }), NOW)).toBe('update the app · never synced')
+  expect(syncLabel(status({ update: 'recommended' }), NOW)).toBe('never synced')
 })
 
 it('names a full server account beside what waits', () => {

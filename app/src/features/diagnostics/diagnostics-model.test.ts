@@ -7,6 +7,7 @@ import {
   retryHeld,
   statusHeadline,
   storageWarning,
+  updateNotice,
 } from './diagnostics-model.ts'
 
 const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
@@ -21,6 +22,7 @@ const status = (over: Partial<SyncStatus>): SyncStatus => ({
   lastAttemptAt: null,
   historyId: 'h1',
   historyResetAt: null,
+  update: null,
   storageFull: false,
   busy: false,
   ...over,
@@ -41,6 +43,12 @@ describe('diagnostics', () => {
         'Server storage is full. Your changes are saved on this phone. 3 changes waiting. Ask the server operator for more space, then tap Sync now.',
       )
     expect(storageWarning(status({ state: 'unbound', storageFull: true }))).toBeNull()
+  })
+
+  it('says what to do about an app the server finds too old, and that logging still works', () => {
+    expect(updateNotice(status({}))).toBeNull()
+    expect(updateNotice(status({ update: 'required' }))).toContain('Logging and export still work')
+    expect(updateNotice(status({ update: 'recommended' }))).toContain('newer version')
   })
 
   it('retry moves quarantined to queued; discard requires confirmation flag', async () => {

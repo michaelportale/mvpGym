@@ -23,6 +23,8 @@ export interface SyncStatus {
   storageFull: boolean
   /** `offline`, but because the server answered that it is busy; it is tried again later. */
   busy: boolean
+  /** The server asks for a newer app; nothing on this phone stops working because of it. */
+  update: 'required' | 'recommended' | null
 }
 
 const MINUTE = 60_000
@@ -46,6 +48,7 @@ export function syncLabel(status: SyncStatus, nowMs: number): string {
     parts.push(
       status.state === 'signed_out' ? 'signed out' : status.busy ? 'server busy' : status.state,
     )
+  if (status.update === 'required') parts.push('update the app')
   if (status.storageFull) parts.push('server storage full')
   if (status.pending > 0) parts.push(`${status.pending} pending`)
   parts.push(ago(status.lastSyncedAt, nowMs))
