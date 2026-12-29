@@ -59,6 +59,7 @@ const updatedSettings = (userId: string, displayName: string, unit = 'kg') => {
       },
       goalWeight: null,
       currentGymId: null,
+      noLossTargets: false,
       profile: {
         sex: null,
         birthYear: null,

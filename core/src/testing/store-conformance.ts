@@ -90,6 +90,7 @@ const settingsDefaults = {
   },
   goalWeight: null,
   currentGymId: null,
+  noLossTargets: false,
   profile: {
     sex: null,
     birthYear: null,
@@ -501,6 +502,61 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
           session(3, { startedAt: '2999-01-01T00:00:00Z', endedAt: '2999-01-01T00:40:00Z' }),
         ),
       ).toBe('invalid_input')
+    })
+
+    it('refuses a weight-loss goal that is not safe for this person', () => {
+      const { run, codeOf, list } = setup()
+      const [settings] = list('settings')
+      if (!settings) throw new Error('store has no settings row')
+      const about = (over: Record<string, unknown>, rest: Record<string, unknown> = {}) =>
+        run('updateSettings', {
+          id: settings.id,
+          patch: {
+            profile: { ...settingsDefaults.profile, birthYear: 1990, heightCm: 180, ...over },
+            ...rest,
+          },
+        })
+      const lose = { id: id(1), kind: 'lose', ratePctPerWeek: -0.5 }
+      about({ birthYear: Number(new Date().getUTCFullYear()) - 15 })
+      expect(codeOf('createGoal', lose)).toBe('invalid_input')
+      about({}, { noLossTargets: true })
+      expect(codeOf('createGoal', lose)).toBe('invalid_input')
+      about({}, { noLossTargets: false, goalWeight: { value: 50, unit: 'kg' } })
+      expect(codeOf('createGoal', lose)).toBe('invalid_input')
+      expect(list('goals')).toEqual([])
+
+      // Holding weight is always allowed, but it cannot be edited into a loss.
+      run('createGoal', { id: id(1), kind: 'maintain', ratePctPerWeek: 0 })
+      const patch = { kind: 'lose', ratePctPerWeek: -0.5 }
+      expect(codeOf('updateGoal', { id: id(1), patch })).toBe('invalid_input')
+      about({}, { goalWeight: null })
+      expect(codeOf('updateGoal', { id: id(1), patch })).toBe('ok')
+      // A goal that became unsafe can still be renamed, or changed to a safe one.
+      about({}, { noLossTargets: true })
+      expect(codeOf('updateGoal', { id: id(1), patch: { note: 'later' } })).toBe('ok')
+      expect(
+        codeOf('updateGoal', { id: id(1), patch: { kind: 'maintain', ratePctPerWeek: 0 } }),
+      ).toBe('ok')
+    })
+
+    it('refuses a daily calorie target under 800, by either way of writing it', () => {
+      const { codeOf, list } = setup()
+      const [settings] = list('settings')
+      if (!settings) throw new Error('store has no settings row')
+      const target = (value: number | null, field = 'kcal') =>
+        codeOf('setNutritionTarget', { id: settings.id, dayType: 'rest', field, value })
+      expect(target(799)).toBe('invalid_input')
+      expect(target(800)).toBe('ok')
+      expect(target(null)).toBe('ok')
+      expect(target(30, 'fiberG')).toBe('ok')
+      const day = { kcal: null, proteinG: null, fiberG: null }
+      const both = (kcal: number) =>
+        codeOf('updateSettings', {
+          id: settings.id,
+          patch: { nutritionTargets: { training: day, rest: { ...day, kcal } } },
+        })
+      expect(both(500)).toBe('invalid_input')
+      expect(both(1800)).toBe('ok')
     })
 
     it('keeps one body goal, one base goal and one primary goal; events are free', () => {

@@ -8,6 +8,7 @@ import {
   dayFromIndex,
   dayIndex,
   guessDayType,
+  InvalidMutationError,
   isEntryDay,
   isLogged,
   MAX_GRAMS,
@@ -56,6 +57,7 @@ function write(fn: () => void): NutritionWrite {
     fn()
     return { status: 'saved' }
   } catch (error) {
+    if (error instanceof InvalidMutationError) return refused(error.message)
     return { status: 'failed', error }
   }
 }

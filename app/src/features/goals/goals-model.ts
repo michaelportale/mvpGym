@@ -14,6 +14,7 @@ import {
   type GoalKindId,
   type GoalTargetsRead,
   goalKind,
+  InvalidMutationError,
   liveGoals,
   offsetMinutesOf,
   type RowReader,
@@ -223,6 +224,7 @@ export function saveGoal(
     if (Object.keys(patch).length > 0) engine.mutate('updateGoal', { id: editingId, patch })
     return { status: 'saved', id: editingId }
   } catch (error) {
+    if (error instanceof InvalidMutationError) return { status: 'refused', reason: error.message }
     if ((error as { code?: string }).code === 'goal_exists')
       return {
         status: 'refused',
@@ -251,6 +253,8 @@ export interface ProfileForm {
   maxHr: string
   injuryLast12Months: boolean | null
   restartingRunning: boolean | null
+  /** The owner wants no weight-loss targets. The reason is never asked for. */
+  noLossTargets: boolean
 }
 
 function settingsOf(view: RowReader) {
@@ -261,7 +265,8 @@ function settingsOf(view: RowReader) {
 const text = (value: number | null) => (value === null ? '' : String(value))
 
 export function profileForm(view: RowReader): ProfileForm {
-  const profile = settingsOf(view)?.profile
+  const settings = settingsOf(view)
+  const profile = settings?.profile
   return {
     sex: profile?.sex ?? null,
     birthYear: text(profile?.birthYear ?? null),
@@ -269,6 +274,7 @@ export function profileForm(view: RowReader): ProfileForm {
     maxHr: text(profile?.maxHr ?? null),
     injuryLast12Months: profile?.injuryLast12Months ?? null,
     restartingRunning: profile?.restartingRunning ?? null,
+    noLossTargets: settings?.noLossTargets ?? false,
   }
 }
 
@@ -330,12 +336,16 @@ export function saveProfile(
       restartingRunning: form.restartingRunning,
     }
     const profile = Object.fromEntries(
-      (Object.keys(typed) as (keyof ProfileForm)[]).map((field) => [
+      (Object.keys(typed) as (keyof typeof typed)[]).map((field) => [
         field,
         form[field] === opened[field] ? settings.profile[field] : typed[field],
       ]),
     )
-    engine.mutate('updateSettings', { id: settings.id, patch: { profile } })
+    const { noLossTargets } = form
+    engine.mutate('updateSettings', {
+      id: settings.id,
+      patch: { profile, ...(noLossTargets !== opened.noLossTargets && { noLossTargets }) },
+    })
     return { status: 'saved' }
   } catch (error) {
     return { status: 'failed', error }
@@ -391,6 +401,7 @@ export function todayGoalsLine(view: RowReader, nowIso: string): { title: string
   const read = targetsAt(view, nowIso)
   const title = `Goals · ${goalKind(read.bodyGoal.kind)?.name ?? ''}`
   const { targets } = read.energy
+  if (read.energy.refused !== null) return { title, detail: 'No calorie target, see Goals' }
   if (targets === null) return { title, detail: 'Add your details and a weigh-in to get targets' }
   return {
     title,

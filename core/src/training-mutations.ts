@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { lossRefusalFromRows } from './goal-targets.ts'
+import { LOSS_REFUSAL_TEXT, MIN_KCAL } from './loss-limits.ts'
 import { defineMutation } from './mutation.ts'
 import { applyPlanEdit } from './plan-edit.ts'
 import {
@@ -76,6 +78,7 @@ export const FIELD_SCOPES: Readonly<
 > = {
   updateSettings: {
     goalWeight: 'body:write',
+    noLossTargets: 'body:write',
     nutritionTargets: 'nutrition:write',
     profile: 'body:write',
   },
@@ -194,16 +197,49 @@ function patchOf<Shape extends z.core.$ZodShape>(schema: z.ZodObject<Shape>) {
 
 const idArgs = z.strictObject({ id: rowId })
 
+/**
+ * A goal that newly loses weight must be safe for this person (loss-limits.ts). Missing details do
+ * not refuse the goal: its targets wait for them. An unsafe goal already stored can still be
+ * renamed or changed to a safe one.
+ */
+function assertSafeGoal(tx: TrainingTx, next: TrainingRow, before?: TrainingRow): void {
+  const rate = Number(next.ratePctPerWeek ?? 0)
+  if (rate >= 0 || (before !== undefined && Number(before.ratePctPerWeek ?? 0) <= rate)) return
+  const refusal = lossRefusalFromRows(tx, tx.now.slice(0, 10))
+  if (refusal !== null && refusal !== 'missing_details')
+    throw new InvalidMutationError(LOSS_REFUSAL_TEXT[refusal])
+}
+
+const LOW_KCAL = `A daily calorie target under ${MIN_KCAL} needs medical care, so it is not saved here.`
+
+/** Refuses a newly set calorie target under 800. One stored earlier does not block other edits. */
+function assertSafeCalories(_tx: TrainingTx, next: TrainingRow, before: TrainingRow): void {
+  const targets = settingsRow.parse(next).nutritionTargets
+  const stored = settingsRow.parse(before).nutritionTargets
+  for (const type of DAY_TYPES) {
+    const { kcal } = targets[type]
+    if (kcal !== null && kcal < MIN_KCAL && kcal !== stored[type].kcal)
+      throw new InvalidMutationError(LOW_KCAL)
+  }
+}
+
 function createMutation<
   Name extends string,
   Scope extends TrainingWriteScope,
   Args extends z.ZodObject & z.ZodType<TrainingRow>,
->(name: Name, scope: Scope, table: TrainingEntityTable, args: Args) {
+>(
+  name: Name,
+  scope: Scope,
+  table: TrainingEntityTable,
+  args: Args,
+  check?: (tx: TrainingTx, next: TrainingRow) => void,
+) {
   return defineMutation({
     name,
     scope,
     args,
     apply(tx: TrainingTx, row) {
+      check?.(tx, row)
       tx.create(table, row)
       return { id: row.id }
     },
@@ -220,6 +256,8 @@ function updateMutation<
   table: TrainingTable,
   patch: z.ZodObject<PatchShape>,
   rowSchema: z.ZodType<TrainingRow>,
+  /** Refuses a change that is well-formed but not acceptable, by throwing. */
+  check?: (tx: TrainingTx, next: TrainingRow, before: TrainingRow) => void,
 ) {
   const args = z.strictObject({
     id: rowId,
@@ -232,7 +270,9 @@ function updateMutation<
     scope,
     args,
     apply(tx: TrainingTx, { id, patch }) {
-      const row = rowSchema.parse({ ...tx.read(table, id), ...patch, id })
+      const before = tx.read(table, id)
+      const row = rowSchema.parse({ ...before, ...patch, id })
+      check?.(tx, row, before)
       tx.update(table, row)
       return { id }
     },
@@ -315,6 +355,7 @@ const directMutations = [
     'settings',
     patchOf(settingsRow.omit({ id: true })),
     settingsRow,
+    assertSafeCalories,
   ),
   updateMutation(
     'updatePlan',
@@ -346,13 +387,14 @@ const directMutations = [
   createMutation('createGym', 'routines:write', 'gyms', gymRow),
   updateMutation('updateGym', 'routines:write', 'gyms', patchOf(gymRow.omit({ id: true })), gymRow),
   deleteMutation('deleteGym', 'routines:write', 'gyms'),
-  createMutation('createGoal', 'body:write', 'goals', goalRow),
+  createMutation('createGoal', 'body:write', 'goals', goalRow, assertSafeGoal),
   updateMutation(
     'updateGoal',
     'body:write',
     'goals',
     patchOf(goalFields.omit({ id: true })),
     goalRow,
+    assertSafeGoal,
   ),
   deleteMutation('deleteGoal', 'body:write', 'goals'),
   defineMutation({
@@ -667,7 +709,9 @@ function nutritionMutations() {
           JSON.stringify(settings.nutritionTargets),
         )
         targets[dayType][field] = value
-        tx.update('settings', settingsRow.parse({ ...settings, nutritionTargets: targets }))
+        const next = settingsRow.parse({ ...settings, nutritionTargets: targets })
+        assertSafeCalories(tx, next, settings)
+        tx.update('settings', next)
         return { id }
       },
     }),

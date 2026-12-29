@@ -74,8 +74,9 @@ describe('goals read from rows', () => {
     expect(result.bodyGoal).toEqual({ kind: 'lose', ratePctPerWeek: -0.5, chosen: true })
     expect(result.energy.weightKg).toBe(80)
     // No workouts logged: factor 1.2 on 1780 kcal at rest.
+    // The goal asks for 440 kcal less; a fifth of spending is 428.
     expect(result.energy.tdee).toEqual({ kcal: 2140, low: 1710, high: 2560, basis: 'seed' })
-    expect(result.energy.targets).toMatchObject({ kcal: 1700, proteinG: 152 })
+    expect(result.energy.targets).toMatchObject({ kcal: 1710, proteinG: 152 })
     expect(result.notes).toEqual(energyNotes(result.energy))
   })
 
@@ -159,6 +160,7 @@ describe('energy notes', () => {
     observedRatePct: null,
     tdee: { kcal: 2760, low: 2210, high: 3310, basis: 'seed' },
     targets: null,
+    refused: null,
     lowCarb: null,
   }
 
@@ -186,8 +188,8 @@ describe('energy notes', () => {
       lowCarb: { days: 2, meanGPerKg: 2.6 },
     })
     expect(notes[1]).toBe(
-      "The goal's rate needs a deficit above 500 kcal a day. The target stops at 500, about " +
-        '-0.57% of body weight a week; a larger deficit risks muscle.',
+      "The goal's rate needs a deficit above 500 kcal a day. The target stops there, about " +
+        '-0.57% of body weight a week: at most 500 kcal and 20% of spending.',
     )
     expect(notes[2]).toBe(
       'Logged training days averaged 2.6 g/kg of carbohydrate over the last week, under 3 g/kg. ' +

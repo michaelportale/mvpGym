@@ -2,6 +2,16 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: Calorie targets have limits
+
+- Why: a 45 kg woman spending about 1,130 kcal a day was told to eat 640.
+- No weight-loss target is given under 18 (or in the year someone turns 18, because only the birth year is known), at a current or goal BMI under 18.5, or when the owner turned such targets off. Birth year, height and a recent weigh-in are needed first. The rules are in `core/src/loss-limits.ts`.
+- The deficit is at most 500 kcal and at most 20% of spending. A loss target stops at 1,200 kcal (women) or 1,500 (men, and when the sex is not given). Those floors are convention, not proven thresholds. If less than 100 kcal of deficit is left, there is no target.
+- No target under 800 kcal is stated or saved.
+- Contract: `createGoal`, `updateGoal`, `updateSettings` and `setNutritionTarget` refuse these with `invalid_input`, so the API and agents meet the same limits. `get_targets` has `refused`, and `carbsFloorG` is lower when 3 g/kg would not fit in the calories. Settings have a new field `noLossTargets`; the reason is never asked for.
+- Two comments in `energy.ts` claimed more than their sources: 500 kcal is a modelled point for muscle gain, not a safety limit, and the IOC does not set 3 g/kg of carbohydrate as an indicator.
+- Put the new app on every phone before updating the server: an app from before tolerant reads cannot read settings with the new field. Not tested on a phone.
+
 ## 2026-12-29: A server restart can no longer blank the phone
 
 - Why: every server start has a new history ID, and the phone emptied its copy before loading the new one. If the server went away in between, the workout on screen was gone and logging a set failed.
