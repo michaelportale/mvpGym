@@ -2,6 +2,14 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: A server restart can no longer blank the phone
+
+- Why: every server start has a new history ID, and the phone emptied its copy before loading the new one. If the server went away in between, the workout on screen was gone and logging a set failed.
+- The sync engine now collects the whole new history first and swaps it in at once. Until then the old copy stays usable, and receipts from the new history wait with it.
+- A sync that could not push, because the account is full, no longer marks queued writes as failed: the server may already have them.
+- The simulator also restarts the server at random moments. Not tested on a phone.
+- Keep the server's self-update off until every phone has this build.
+
 ## 2026-12-28: The server can update itself after a merge
 
 - Why: a merge that changed the server still needed a deploy by hand, and the app release waited for it.

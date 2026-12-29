@@ -591,7 +591,10 @@ beside the file into whatever file is there, which can make the snapshot unreada
 you moved: they are the newest data. Then follow the steps below and start the server. Each server instance
 generates a fresh `historyId` and includes it on sync pull pages, push receipt envelopes and
 `invalid_cursor` responses. The replica stores that ID with its cursor and receipts. When the
-ID changes, it clears the old base and acknowledgements and pulls from zero. Queued local
+ID changes, it pulls the new history from zero, and only once every page has arrived does it swap
+that in for the old base and acknowledgements, in one transaction. Until then the old copy stays
+usable, so a server that restarts and goes away again cannot blank a phone mid-workout. A refill
+that stops early starts over on the next sync. Queued local
 writes still go through normal validation and sync. Quarantined writes stay available for
 review. A fully acknowledged change made after the backup can be lost on restore.
 

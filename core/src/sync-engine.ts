@@ -133,19 +133,16 @@ export function createSyncEngine(deps: {
     return cache
   }
 
-  // Called inside the transaction that accepts a page or receipts. A restore makes the
-  // backup authoritative. Only unacknowledged local work still needs a server decision.
-  function adoptHistory(id: string): void {
-    const previous = storage.historyId()
-    if (previous === id) return
-    const acked = storage.pending().filter((m) => m.state === 'acked')
-    // Binding the first history leaves a fresh replica's queued-only view intact.
-    if (previous !== null || storage.cursor() !== 0 || acked.length > 0) {
-      storage.resetBase()
-      storage.drop(acked.map((m) => m.id))
-      invalidate()
-    }
-    storage.setHistoryId(id)
+  /**
+   * True when the base or the acknowledgements belong to another history than `id`. Binding the
+   * first history to a fresh replica is not a change: its queued-only view stays as it is.
+   */
+  function otherHistory(id: string): boolean {
+    const known = storage.historyId()
+    if (known === id) return false
+    return (
+      known !== null || storage.cursor() !== 0 || storage.pending().some((m) => m.state === 'acked')
+    )
   }
 
   function quarantine(m: PendingMutation, error: string): void {
@@ -165,6 +162,52 @@ export function createSyncEngine(deps: {
     const active = () => session !== null && bound === session && storage.userId() === session.owner
     if (!session || !active()) return { ...report, outcome: 'unbound' }
     const sessionTransport = session.transport
+
+    /**
+     * Set once the server turns out to hold another history. The base then stays as it is, and
+     * usable, until every page of the new one is here: the phone may be mid-workout, and the
+     * server may go away again before the refill ends.
+     */
+    let refill = false
+    /**
+     * Receipts of the new history. They cannot be stored beside the old cursor, whose numbers
+     * mean something else, so they wait here for the refill. If it never lands their writes are
+     * still queued, and pushing them again returns the same receipts.
+     */
+    let held: { historyId: string; seqs: Map<string, number> } | null = null
+    /** Receipts were lost to yet another history: ask again before judging those writes. */
+    let askAgain = false
+
+    function hold(historyId: string, receipts: { id: string; appliedSeq: number }[]): void {
+      if (held?.historyId !== historyId) {
+        askAgain ||= held !== null && held.seqs.size > 0
+        held = { historyId, seqs: new Map() }
+      }
+      for (const { id, appliedSeq } of receipts) held.seqs.set(id, appliedSeq)
+    }
+
+    /** Swap the complete new history in. The backup is authoritative: old receipts go. */
+    function commitRefill(historyId: string, cursor: number, changes: readonly Change[]): void {
+      const seqs = held?.historyId === historyId ? held.seqs : new Map<string, number>()
+      askAgain ||= held !== null && held.historyId !== historyId && held.seqs.size > 0
+      storage.transaction(() => {
+        storage.resetBase()
+        for (const change of changes) storage.applyChange(change)
+        storage.setCursor(cursor)
+        storage.setHistoryId(historyId)
+        const pending = storage.pending()
+        storage.drop(pending.filter((m) => m.state === 'acked').map((m) => m.id))
+        for (const m of pending) {
+          const appliedSeq = seqs.get(m.id)
+          if (m.state === 'queued' && appliedSeq !== undefined)
+            storage.setPending({ ...m, state: 'acked', appliedSeq })
+        }
+      })
+      invalidate()
+      refill = false
+      held = null
+      report.pulled += changes.length
+    }
 
     /**
      * Push in enqueue order; each request resolves before the next is sent. Rejections bisect
@@ -187,14 +230,19 @@ export function createSyncEngine(deps: {
             // No receipt: it stays queued and is pushed again (idempotently) next sync.
             return appliedSeq === undefined ? [] : [{ ...m, state: 'acked' as const, appliedSeq }]
           })
+          report.pushed += acked.length
+          if (refill || otherHistory(result.historyId)) {
+            refill = true
+            hold(result.historyId, acked)
+            return null
+          }
           // queued -> acked keeps the view identical while the entry still replays.
           const cursor = storage.cursor()
           storage.transaction(() => {
-            adoptHistory(result.historyId)
+            storage.setHistoryId(result.historyId)
             for (const m of acked) storage.setPending(m)
           })
           if (acked.some((m) => m.appliedSeq <= cursor)) invalidate()
-          report.pushed += acked.length
           return null
         }
         case 'rejected': {
@@ -243,27 +291,57 @@ export function createSyncEngine(deps: {
       return null
     }
 
-    /** Pull to the end. Returns the cursor reached when the server said there is no more. */
-    async function pullAll(): Promise<
-      number | 'offline' | 'unauthorized' | 'unbound' | 'reset' | 'historyChanged'
-    > {
+    /** Pull a whole new history from the start, and change nothing here until all of it came. */
+    async function refillAll(): Promise<number | 'offline' | 'unauthorized' | 'unbound'> {
+      let historyId: string | null = null
+      let cursor = 0
+      let changes: Change[] = []
+      let restarted = false
       for (;;) {
+        if (!active()) return 'unbound'
+        const page = await sessionTransport.pull(cursor, MAX_PULL_PAGE)
+        if (!active()) return 'unbound'
+        if (page.kind === 'unauthorized') return 'unauthorized'
+        if (page.kind === 'unavailable') return 'offline'
+        if (cursor !== 0 && page.historyId !== historyId) {
+          // The history changed between two pages: this page answers the wrong cursor.
+          if (restarted) return 'offline'
+          restarted = true
+          cursor = 0
+          changes = []
+          continue
+        }
+        if (page.kind === 'reset') return 'offline'
+        if (page.cursor < cursor || (page.hasMore && page.cursor === cursor)) return 'offline'
+        historyId = page.historyId
+        cursor = page.cursor
+        for (const change of page.changes) changes.push(change)
+        if (!page.hasMore) {
+          commitRefill(historyId, cursor, changes)
+          return cursor
+        }
+      }
+    }
+
+    /** Pull to the end. Returns the cursor reached when the server said there is no more. */
+    async function pullAll(): Promise<number | 'offline' | 'unauthorized' | 'unbound' | 'reset'> {
+      for (;;) {
+        if (refill) return refillAll()
         const cursor = storage.cursor()
         if (!active()) return 'unbound'
         const page = await sessionTransport.pull(cursor, MAX_PULL_PAGE)
         if (!active()) return 'unbound'
         if (page.kind === 'unauthorized') return 'unauthorized'
         if (page.kind === 'unavailable') return 'offline'
-        if (page.historyId !== storage.historyId() && (cursor !== 0 || page.kind === 'reset')) {
-          // This page was requested using the previous history's cursor.
-          storage.transaction(() => adoptHistory(page.historyId))
-          return 'historyChanged'
+        if (otherHistory(page.historyId)) {
+          refill = true // this page was requested using the previous history's cursor
+          continue
         }
         if (page.kind === 'reset') return 'reset'
         // Never rewind; a page that claims more without advancing would loop forever.
         if (page.cursor < cursor || (page.hasMore && page.cursor === cursor)) return 'offline'
         storage.transaction(() => {
-          adoptHistory(page.historyId)
+          storage.setHistoryId(page.historyId)
           for (const change of page.changes) storage.applyChange(change)
           storage.setCursor(page.cursor)
         })
@@ -300,16 +378,15 @@ export function createSyncEngine(deps: {
       const pulled = await pullAll()
       if (!active() || pulled === 'unbound') return finish('unbound')
       if (pulled === 'unauthorized') return finish(pulled)
-      if (pulled === 'reset' || pulled === 'historyChanged') {
+      if (pulled === 'reset') {
         if (resets > 0) {
           report.outcome = 'offline'
           break
         }
         resets += 1
-        if (pulled === 'historyChanged') continue
         // A bad cursor within the same history can retry outstanding receipts idempotently.
+        refill = storage.cursor() !== 0
         storage.transaction(() => {
-          storage.resetBase()
           for (const m of storage.pending())
             if (m.state === 'acked') storage.setPending({ ...m, state: 'queued', appliedSeq: null })
         })
@@ -319,6 +396,15 @@ export function createSyncEngine(deps: {
       if (pulled === 'offline') {
         report.outcome = 'offline'
         break
+      }
+      if (askAgain) {
+        askAgain = false
+        if (resets > 0) {
+          report.outcome = 'offline'
+          break
+        }
+        resets += 1
+        continue
       }
       // Drop acks only against a cursor that this sync's pull actually reached.
       const done = storage
@@ -347,7 +433,7 @@ export function createSyncEngine(deps: {
       break
     }
 
-    // Only a completed pull makes the base trustworthy (after a reset it may even be empty), so
+    // Only a completed pull makes the base trustworthy (on a new phone it may even be empty), so
     // a local replay failure only means something when this sync's pull finished.
     if (report.outcome !== 'synced') return finish()
 
@@ -355,8 +441,11 @@ export function createSyncEngine(deps: {
     // server, so they are left to be dropped by the cursor.
     const built = buildView(storage, nowIso())
     const byId = new Map(storage.pending().map((m) => [m.id, m]))
+    // A sync that could not push did not ask about every write. One the server already applied,
+    // whose receipt was lost, fails to replay too, and only pushing it again can tell them apart.
+    const asked = mayPush && !report.storageFull
     storage.transaction(() => {
-      for (const { id, code } of built.failed) {
+      for (const { id, code } of asked ? built.failed : []) {
         const m = byId.get(id)
         if (m?.state !== 'queued') continue
         quarantine(m, code)
@@ -367,8 +456,8 @@ export function createSyncEngine(deps: {
     // sweep's view becomes the cache instead of being rebuilt on the next read.
     cache = { overlay: built.overlay, reader: built.view }
     // Writes held back for lack of room are not synced, however complete the pull.
-    const held = storage.pending().some((m) => m.state === 'queued')
-    if (report.storageFull || (!mayPush && held)) return finish('full')
+    const waiting = storage.pending().some((m) => m.state === 'queued')
+    if (report.storageFull || (!mayPush && waiting)) return finish('full')
     // After a brake trip, entries the sweep did not quarantine are still unpushed: say so.
     const done = finish()
     return done.blocked.length > 0 ? { ...done, outcome: 'offline' } : done
