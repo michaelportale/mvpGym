@@ -1,142 +1,169 @@
-// Whether a waiting proposal may still be approved. A proposal is written against the data of one
-// moment; this keeps what it would change (`before`) and compares it on approval. The phone and the
-// server run the same check, so the app can say so before the owner answers.
+// What a proposal would do to the data as it is now, found by running its changes on a copy with the
+// normal store rules. The approval screen shows that result, side effects included, and a
+// fingerprint of the values it would replace tells whether they changed since it was written.
+import { exerciseById } from './catalogue.ts'
+import { sha256Hex } from './sha256.ts'
+import { createTrainingTx, type RowBackend, rejectionOf } from './store-rules.ts'
+import { TABLE_ROWS } from './sync-wire.ts'
 import {
   CARDIO_INTENSITY_FIELDS,
+  checkedChange,
+  InvalidMutationError,
   type TrainingRow,
   type TrainingTable,
 } from './training-mutations.ts'
 
 export const PROPOSAL_DAYS = 14
+/** An approval made offline on the last day may reach the server a day later. */
+export const PROPOSAL_GRACE_DAYS = 1
 
-export const PROPOSAL_BLOCKED = {
-  expired: `This was proposed more than ${PROPOSAL_DAYS} days ago, so it can no longer be approved. Ask for a new one.`,
-  changed:
-    'Your data changed after this was written, so it can no longer be approved. Ask for a new one.',
-} as const
+const EXPIRED = `This was proposed more than ${PROPOSAL_DAYS} days ago, so it can no longer be approved. Ask for a new one.`
+const CHANGED =
+  'Your data changed after this was written, so it can no longer be approved. Ask for a new one.'
+const REFUSED = 'It no longer fits your data, so it cannot be approved now.'
 
-interface Rows {
+export interface LiveRows {
   read(table: TrainingTable, id: string): TrainingRow | undefined
   list(table: TrainingTable): TrainingRow[]
 }
-type Change = { name: string; args: Record<string, unknown> }
-/** What one change found in place of what it writes; null when there was nothing. */
-export type Before = Record<string, unknown> | null
-
-/** The table of the row a change patches or deletes by its id. */
-const ROW_TABLE: Readonly<Partial<Record<string, TrainingTable>>> = {
-  updateExercise: 'exercises',
-  deleteExercise: 'exercises',
-  updateRoutine: 'routines',
-  deleteRoutine: 'routines',
-  updateRoutineItem: 'routine_items',
-  deleteRoutineItem: 'routine_items',
-  updateWorkout: 'workouts',
-  deleteWorkout: 'workouts',
-  updateSet: 'sets',
-  deleteSet: 'sets',
-  updateSettings: 'settings',
-  updatePlan: 'plan',
-  editPlan: 'plan',
-  updateStation: 'stations',
-  deleteStation: 'stations',
-  updateGym: 'gyms',
-  deleteGym: 'gyms',
-  updateGoal: 'goals',
-  deleteGoal: 'goals',
-  updateCardioSession: 'cardio_sessions',
-  deleteCardioSession: 'cardio_sessions',
-  deletePlanVersion: 'plan_versions',
-  deleteSupplement: 'supplements',
+interface Change {
+  name: string
+  args: unknown
 }
 
-/** The table of the one row per day a change writes or removes. */
-const DAY_TABLE: Readonly<Partial<Record<string, TrainingTable>>> = {
-  setWeighIn: 'weigh_ins',
-  removeWeighIn: 'weigh_ins',
-  setMeasurement: 'measurements',
-  removeMeasurement: 'measurements',
-  setNutritionDay: 'nutrition_days',
-  clearNutritionDay: 'nutrition_days',
+/** One row a change writes: null before for a new row, null after for a deleted one. */
+export interface RowEffect {
+  table: TrainingTable
+  id: string
+  before: TrainingRow | null
+  after: TrainingRow | null
 }
 
-/** What goes with a deleted row. */
-const CHILDREN: Readonly<Partial<Record<string, readonly [TrainingTable, string]>>> = {
-  deleteRoutine: ['routine_items', 'routineId'],
-  deleteWorkout: ['sets', 'workoutId'],
+export interface ChangePreview {
+  /** The rows each change writes, in order; shorter than the changes when one is refused. */
+  steps: RowEffect[][]
+  /** Why the first refused change cannot be applied, or null when all can. */
+  error: Error | null
+}
+
+/** A store over `rows` that keeps its writes to itself. */
+function overlay(rows: LiveRows) {
+  const written = new Map<string, TrainingRow | null>()
+  const tables = new Map<TrainingTable, Map<string, TrainingRow>>()
+  let step = new Map<string, RowEffect>()
+  const live = (table: TrainingTable, id: string): TrainingRow | null => {
+    const own = written.get(`${table}:${id}`)
+    return own === undefined ? (rows.read(table, id) ?? null) : own
+  }
+  /** Each table is read once, then kept in step with the writes. */
+  const listed = (table: TrainingTable) => {
+    let found = tables.get(table)
+    if (found === undefined) {
+      found = new Map(rows.list(table).map((row) => [row.id, row]))
+      for (const [key, row] of written) {
+        const [owner, id = ''] = key.split(':')
+        if (owner !== table) continue
+        if (row === null) found.delete(id)
+        else found.set(id, row)
+      }
+      tables.set(table, found)
+    }
+    return found
+  }
+  const put = (table: TrainingTable, id: string, row: TrainingRow | null) => {
+    const key = `${table}:${id}`
+    const before = step.get(key)?.before
+    step.set(key, {
+      table,
+      id,
+      before: before === undefined ? live(table, id) : before,
+      after: row,
+    })
+    written.set(key, row)
+    if (row === null) tables.get(table)?.delete(id)
+    else tables.get(table)?.set(id, row)
+  }
+  const backend: RowBackend = {
+    get(table, id) {
+      const row = live(table, id)
+      return row === null ? undefined : { row, deletedAt: null }
+    },
+    list: (table) => [...listed(table).values()],
+    exerciseVisible: (id) => exerciseById(id) !== undefined || live('exercises', id) !== null,
+    insert: (table, row) => put(table, row.id, row),
+    write: (table, row) => put(table, row.id, row),
+    softDelete: (table, id) => put(table, id, null),
+    liveChildIds(table, parentId) {
+      const parent = table === 'sets' ? 'workoutId' : 'routineId'
+      return [...listed(table).values()]
+        .filter((row) => row[parent] === parentId)
+        .sort((a, b) => Number(a.position) - Number(b.position) || a.id.localeCompare(b.id))
+        .map((row) => row.id)
+    },
+    recordChange() {},
+  }
+  const taken = () => {
+    const effects = [...step.values()]
+    step = new Map()
+    return effects
+  }
+  return { backend, taken }
+}
+
+/** Runs the changes on a copy of the rows and says what each would write. Nothing is applied. */
+export function previewChanges(
+  rows: LiveRows,
+  changes: readonly Change[],
+  now: string,
+): ChangePreview {
+  const { backend, taken } = overlay(rows)
+  const tx = createTrainingTx(backend, now)
+  const steps: RowEffect[][] = []
+  for (const change of changes) {
+    try {
+      const checked = checkedChange(change)
+      checked.apply(tx, checked.args, undefined)
+    } catch (error) {
+      // Anything else (a push that reads too much, a bug) is not this change's fault.
+      if (rejectionOf(error) === null) throw error
+      return { steps, error: error as Error }
+    }
+    steps.push(taken())
+  }
+  return { steps, error: null }
+}
+
+/** Fields that are edited entry by entry, with how deep their entries lie. */
+const MAPS: Readonly<Record<string, number>> = {
+  nutritionTargets: 2,
+  profile: 1,
+  values: 1,
+  week: 1,
+  overrides: 1,
+  dayMarks: 1,
+  aims: 1,
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const pick = (row: Record<string, unknown>, keys: readonly string[]) =>
-  Object.fromEntries(keys.map((key) => [key, row[key] ?? null]))
-
-/**
- * Left out of a kept row: heart-rate data, since a token may read a proposal but never that, and
- * an exercise's long text, which says nothing about whether to delete it.
- */
-const HIDDEN: readonly string[] = ['id', 'instructions', 'images', ...CARDIO_INTENSITY_FIELDS]
-
-const whole = (row: TrainingRow) =>
-  Object.fromEntries(Object.entries(row).filter(([key]) => !HIDDEN.includes(key)))
-
-function beforeOf(rows: Rows, { name, args }: Change): Before {
-  const dayTable = DAY_TABLE[name]
-  if (dayTable !== undefined) {
-    const row = rows.list(dayTable).find((other) => other.day === args.day)
-    return row === undefined ? null : whole(row)
-  }
-  if (name === 'setSupplementTick') {
-    const day = rows.list('nutrition_days').find((other) => other.day === args.day)
-    const ids = Array.isArray(day?.supplementIds) ? day.supplementIds : []
-    return { taken: ids.includes(args.supplementId) }
-  }
-  if (name === 'setNutritionTarget') {
-    const targets = rows.read('settings', String(args.id))?.nutritionTargets
-    const day = isRecord(targets) ? targets[String(args.dayType)] : undefined
-    return { value: isRecord(day) ? (day[String(args.field)] ?? null) : null }
-  }
-  const table = ROW_TABLE[name]
-  const row = table && rows.read(table, String(args.id))
-  if (!row) return null
-  const { patch } = args
-  if (!isRecord(patch)) {
-    const [childTable, parent] = CHILDREN[name] ?? []
-    if (childTable === undefined || parent === undefined) return whole(row)
-    const children = rows.list(childTable).filter((child) => child[parent] === row.id)
-    return { ...whole(row), [childTable]: children.map((child) => child.id).sort() }
-  }
-  const fields = pick(row, Object.keys(patch))
-  if (name !== 'editPlan') return fields
-  // editPlan writes single days, dates and muscles, so the rest of each map is not its business.
-  return Object.fromEntries(
-    Object.entries(fields).map(([key, value]) => {
-      const edit = patch[key]
-      const map = ['week', 'overrides', 'dayMarks', 'aims'].includes(key) && isRecord(edit)
-      return [key, map ? pick(isRecord(value) ? value : {}, Object.keys(edit)) : value]
-    }),
-  )
+function entries(value: unknown, depth: number, path: string[], out: Map<string, unknown>) {
+  if (depth > 0 && isRecord(value))
+    for (const [key, field] of Object.entries(value)) entries(field, depth - 1, [...path, key], out)
+  else out.set(JSON.stringify(path), value ?? null)
 }
 
-/** What each change of a proposal finds in the data now, before any of them is applied. */
-export function proposalBefore(rows: Rows, changes: readonly Change[]): Before[] {
-  // Several changes may need one row or table; reading each once keeps a long proposal cheap.
-  const lists = new Map<TrainingTable, TrainingRow[]>()
-  const found = new Map<string, TrainingRow | undefined>()
-  const once: Rows = {
-    read(table, id) {
-      const key = `${table}:${id}`
-      if (!found.has(key)) found.set(key, rows.read(table, id))
-      return found.get(key)
-    },
-    list(table) {
-      const listed = lists.get(table) ?? rows.list(table)
-      lists.set(table, listed)
-      return listed
-    },
-  }
-  return changes.map((change) => beforeOf(once, change))
+/** A row's values by path, with the defaults its schema gives to fields it does not hold yet. */
+function valuesOf(table: TrainingTable, row: TrainingRow | null): Map<string, unknown> {
+  const out = new Map<string, unknown>()
+  if (row === null) return out
+  const parsed = TABLE_ROWS[table].safeParse(row)
+  // Ticks are added and removed one by one, so each counts for itself.
+  for (const [key, value] of Object.entries(parsed.success ? parsed.data : row))
+    if (key === 'supplementIds' && Array.isArray(value))
+      for (const id of value) out.set(JSON.stringify([key, id]), true)
+    else entries(value, MAPS[key] ?? 0, [key], out)
+  return out
 }
 
 const sorted = (value: unknown): unknown =>
@@ -149,30 +176,81 @@ const sorted = (value: unknown): unknown =>
             .map((key) => [key, sorted(value[key])]),
         )
       : value
+const text = (value: unknown) => JSON.stringify(sorted(value ?? null))
 
-/** Fields only one side has are skipped: an older or newer build may not know them. */
-function same(a: Before, b: Before): boolean {
-  if (a === null || b === null) return a === b
-  return Object.keys(a)
-    .filter((key) => Object.hasOwn(b, key))
-    .every((key) => JSON.stringify(sorted(a[key])) === JSON.stringify(sorted(b[key])))
+export interface FieldChange {
+  /** The field, then the entry inside it: `['week', 'mon']`. */
+  path: string[]
+  before: unknown
+  after: unknown
 }
 
-/** Why a waiting proposal can no longer be approved, or null when it can. */
+/** Every value a change writes over, sets or removes in one row. */
+export function fieldChanges({ table, before, after }: RowEffect): FieldChange[] {
+  const old = valuesOf(table, before)
+  const next = valuesOf(table, after)
+  return [...new Set([...old.keys(), ...next.keys()])]
+    .filter((path) => text(old.get(path)) !== text(next.get(path)))
+    .map((path) => ({
+      path: JSON.parse(path) as string[],
+      before: old.get(path) ?? null,
+      after: next.get(path) ?? null,
+    }))
+}
+
+/** What a change to these rows is about: "8 sets" means little once the exercise is another. */
+const IDENTITY = ['exerciseId', 'routineId', 'workoutId'] as const
+/**
+ * Left out of the fingerprint: heart-rate data, since a token may read a proposal but never that;
+ * where a row stands among others; and an exercise's long text.
+ */
+const UNCOMPARED: readonly string[] = ['id', 'position', 'instructions', 'images']
+
+/**
+ * A fingerprint of the values a proposal would replace, or null when it cannot be applied. A value
+ * that is not there yet is left out: when the owner sets it later, it is there and differs.
+ */
+export function proposalFingerprint(preview: ChangePreview): string | null {
+  if (preview.error !== null) return null
+  const uncompared = [...UNCOMPARED, ...CARDIO_INTENSITY_FIELDS]
+  const replaced = preview.steps.flatMap((effects, step) =>
+    effects.flatMap((effect) => {
+      const { table, before, after } = effect
+      if (before === null) return []
+      const kept = after === null ? [] : IDENTITY.map((key) => [key, before[key] ?? null])
+      const values = fieldChanges(effect)
+        .filter(({ path, before: old }) => old !== null && !uncompared.includes(path[0] ?? ''))
+        .map(({ path, before: old }) => [path, old])
+      // One row a day: the same day is the same thing, whatever its row is called.
+      const row = before.day ?? before.id
+      return values.length === 0
+        ? []
+        : [text([step, table, row, [...kept, ...values].map(text).sort()])]
+    }),
+  )
+  return sha256Hex(JSON.stringify(replaced.sort()))
+}
+
+export interface ProposalBlock {
+  reason: 'expired' | 'changed' | 'refused'
+  /** Said to the owner. */
+  message: string
+}
+
+/** Why a waiting proposal cannot be approved now, or null when it can. */
 export function proposalBlocked(
-  rows: Rows,
-  proposal: {
-    createdAt: string
-    changes: readonly Change[]
-    before: readonly Before[] | null
-  },
+  rows: LiveRows,
+  proposal: { createdAt: string; changes: readonly Change[]; fingerprint: string | null },
   now: string,
-): keyof typeof PROPOSAL_BLOCKED | null {
-  if (Date.parse(now) - Date.parse(proposal.createdAt) > PROPOSAL_DAYS * 86_400_000)
-    return 'expired'
-  // One from before this was kept has nothing to compare with.
-  const { before } = proposal
-  if (before === null) return null
-  const current = proposalBefore(rows, proposal.changes)
-  return current.every((found, i) => same(before[i] ?? null, found)) ? null : 'changed'
+  { graceDays = 0, preview = previewChanges(rows, proposal.changes, now) } = {},
+): ProposalBlock | null {
+  const age = Date.parse(now) - Date.parse(proposal.createdAt)
+  if (age > (PROPOSAL_DAYS + graceDays) * 86_400_000) return { reason: 'expired', message: EXPIRED }
+  // One from before fingerprints, or that could not be applied then, has nothing to compare with.
+  const { fingerprint } = proposal
+  if (fingerprint !== null && fingerprint !== proposalFingerprint(preview))
+    return { reason: 'changed', message: CHANGED }
+  if (preview.error === null) return null
+  const message = preview.error instanceof InvalidMutationError ? preview.error.message : REFUSED
+  return { reason: 'refused', message }
 }

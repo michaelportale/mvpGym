@@ -3,7 +3,12 @@ import { goalWeightRefusal, lossRefusalFromRows } from './goal-targets.ts'
 import { LOSS_REFUSAL_TEXT, LOW_GOAL_WEIGHT_TEXT, MIN_KCAL } from './loss-limits.ts'
 import { defineMutation } from './mutation.ts'
 import { applyPlanEdit } from './plan-edit.ts'
-import { PROPOSAL_BLOCKED, proposalBefore, proposalBlocked } from './proposal-state.ts'
+import {
+  PROPOSAL_GRACE_DAYS,
+  previewChanges,
+  proposalBlocked,
+  proposalFingerprint,
+} from './proposal-state.ts'
 import {
   bodyFatPercent,
   cardioSessionFields,
@@ -469,7 +474,7 @@ type DirectApply = (tx: TrainingTx, args: unknown, ctx: undefined) => unknown
  * A proposed change, checked against the mutation it names. Only the direct mutations can be
  * proposed: a proposal cannot approve or make proposals. Heart-rate data never travels in one.
  */
-function checkedChange(change: { name: string; args: unknown }) {
+export function checkedChange(change: { name: string; args: unknown }) {
   const definition = directMutations.find((d) => d.name === change.name)
   if (!definition) throw new InvalidMutationError(`Unknown change: ${change.name}`)
   if (ownerOnlyFields(change.name, change.args).length > 0)
@@ -566,7 +571,7 @@ const proposalMutations = [
           createdAt: tx.now,
           status: 'pending',
           version,
-          before: proposalBefore(rowsOf(tx), input.changes),
+          fingerprint: proposalFingerprint(previewChanges(rowsOf(tx), input.changes, tx.now)),
         }),
       )
       return { id: input.id }
@@ -586,8 +591,12 @@ const proposalMutations = [
       if (proposal.status !== 'pending')
         throw new InvalidMutationError('This proposal was already decided')
       if (decision === 'approve') {
-        const blocked = proposalBlocked(rowsOf(tx), proposal, tx.now)
-        if (blocked !== null) throw new InvalidMutationError(PROPOSAL_BLOCKED[blocked])
+        const blocked = proposalBlocked(rowsOf(tx), proposal, tx.now, {
+          graceDays: PROPOSAL_GRACE_DAYS,
+        })
+        // A change that is refused for itself throws its own error below.
+        if (blocked !== null && blocked.reason !== 'refused')
+          throw new InvalidMutationError(blocked.message)
         for (const change of proposal.changes) {
           const checked = checkedChange(change)
           checked.apply(tx, checked.args, undefined)

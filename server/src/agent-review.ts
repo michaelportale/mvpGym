@@ -62,8 +62,9 @@ function shortened(value: unknown): unknown {
 }
 
 /**
- * Owner review of agent (token) writes and of approved proposals. A revert restores the before-values captured when the
- * agent's mutation ran and appends them to the change feed, so every client pulls the result.
+ * Owner review of agent (token) writes and of approved proposals. A revert restores the
+ * before-values captured when the mutation ran and appends them to the change feed, so every
+ * client pulls the result.
  * It is refused if anything changed one of those rows since, or if undoing would touch a row the
  * mutation did not (for example a set later logged into a workout the agent created).
  */
@@ -139,6 +140,8 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       const state = backend.get(linked, id)
       if (!state || state.deletedAt !== null) throw conflict(linked, id)
     }
+    const parent = PARENTS[table]
+    if (parent) live(parent[0] as TrainingTable, row[parent[1]])
     if (table === 'routine_items') {
       if (!backend.exerciseVisible(String(row.exerciseId)))
         throw conflict('exercises', String(row.exerciseId))
@@ -179,13 +182,6 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
       backend.recordChange(table, id, 'put')
       return
     }
-    const parent = PARENTS[table]
-    if (deletedAt === null && parent) {
-      const [parentTable, field] = parent
-      const state = backend.get(parentTable as TrainingTable, String(row[field]))
-      if (!state || state.deletedAt !== null) throw conflict(parentTable, String(row[field]))
-    }
-    if (deletedAt === null) assertLinksLive(backend, table, row)
     db.prepare(`UPDATE ${table} SET body = ?, deleted_at = ? WHERE owner_id = ? AND id = ?`).run(
       JSON.stringify(row),
       deletedAt,
@@ -241,6 +237,18 @@ export function createAgentReview(db: DatabaseSync, now: () => number = Date.now
           const table = String(effect.table_name) as TrainingEntityTable
           const state = backend.get(table, String(effect.row_id))
           if (state && state.deletedAt === null) store.remove(table, String(effect.row_id))
+        }
+        // The links are checked once every row is back: one row may need another of the same undo.
+        for (const effect of effects) {
+          const table = String(effect.table_name) as TrainingTable
+          const rowId = String(effect.row_id)
+          const state = backend.get(table, rowId)
+          if (state && state.deletedAt === null) assertLinksLive(backend, table, state.row)
+          else if (table === 'sets') {
+            // A drop or burst logged since on a set that goes away would be left without it.
+            const child = backend.list('sets').find((row) => row.parentId === rowId)
+            if (child) throw conflict('sets', child.id)
+          }
         }
       } catch (error) {
         if (error instanceof HttpError) throw error

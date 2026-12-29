@@ -98,4 +98,12 @@ describe('failureText', () => {
     )
     expect(text).toBe('Set 1 of Sled push, 20 reps')
   })
+
+  it('says why an approval made offline was refused', () => {
+    const view = { read: () => undefined, readArchived: () => undefined, list: () => [] }
+    const approval = { name: 'decideProposal' as const, args: { id: 'p', decision: 'approve' } }
+    expect(failureText({ ...approval, error: 'invalid_input' }, view)).toBe(
+      'Decision on a proposed change: it was too old, already answered, not allowed, or your data had changed since. Nothing was applied.',
+    )
+  })
 })

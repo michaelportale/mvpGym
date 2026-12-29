@@ -416,9 +416,10 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   Reading a proposal reads the values it proposes, so
   the pull feed shows one to a token only when the token holds the read side of every write
   scope its changes need (a proposed weigh-in needs `body:read`); the owner sees all.
-- The row keeps in `before` what each change found when it was proposed
-  (`core/src/proposal-state.ts`), without heart-rate data. Approving is refused when that data
-  has changed since, or after 14 days.
+- `core/src/proposal-state.ts` tries a proposal's changes out on a copy of the rows with the
+  normal store rules. The app shows that result. The row's `fingerprint` hashes the values the
+  changes would replace, without heart-rate data; approving is refused when it no longer
+  matches, or after 14 days (15 on the server, for an approval made offline).
 - `decideProposal` needs the action `proposals:decide`, which only an owner session holds: no
   token can approve or decline, and the MCP server offers no such tool. Approving runs every
   change through its normal mutation's `apply` inside the same transaction and then marks the

@@ -104,7 +104,7 @@ describe('coach on the phone (step 8)', () => {
         status: 'pending',
         version: null,
         changes: [
-          'Routine deletion: Legs',
+          'Routine deletion: Legs A',
           'Routine edit: Legs · name: Legs A (was Legs)',
           'New routine: Push · note: none',
         ],
@@ -164,6 +164,9 @@ describe('coach on the phone (step 8)', () => {
     s.engine.mutate('updateSettings', { id: settings, patch: { noLossTargets: true } })
     const goal = { id: newId(), kind: 'lose', ratePctPerWeek: -0.5 }
     const id = propose(s, [{ name: 'createGoal', args: goal }])
+    expect(proposalCards(s.engine.view(), NOW).pending[0]?.blocked).toBe(
+      'Weight-loss targets are turned off in About you.',
+    )
     expect(decide(s.engine, id, 'approve')).toEqual({
       status: 'failed',
       message: 'Weight-loss targets are turned off in About you. Nothing was applied.',
@@ -179,9 +182,62 @@ describe('coach on the phone (step 8)', () => {
       { name: 'deleteRoutine', args: { id: legs } },
     ])
     const [first, second] = proposalCards(s.engine.view(), NOW).pending[0]?.changes ?? []
-    expect(first).toContain('Barbell Bench Press')
-    expect(first).toContain('reps: 5')
-    expect(second).toBe('Routine deletion: Legs · with its 2 exercises')
+    expect(first).toMatch(/^Exercise removed from a routine: Barbell Bench Press.* in Legs$/)
+    // The first change already took one of the two.
+    expect(second).toBe('Routine deletion: Legs · with its 1 exercise')
+  })
+
+  it('shows what approving really does: what it touches, fills in, clears and leaves alone', () => {
+    const s = onDb()
+    const line = (name: string, args: Record<string, unknown>) => {
+      const id = propose(s, [{ name, args }])
+      const card = proposalCards(s.engine.view(), NOW).pending.find((p) => p.id === id)
+      return card?.changes[0]
+    }
+    const settings = String(s.engine.view().list('settings')[0]?.id)
+    const day = '2026-12-04'
+    // Capitals in an id name the same row.
+    const legs = routine(s.engine, [{ exerciseId: BENCH }], 'Legs').routineId
+    expect(line('deleteRoutine', { id: legs.toUpperCase() })).toBe(
+      'Routine deletion: Legs · with its 1 exercise',
+    )
+    const item = String(s.engine.view().list('routine_items')[0]?.id)
+    expect(line('updateRoutineItem', { id: item, patch: { targetSets: 8 } })).toMatch(
+      /^Routine exercise edit: Barbell Bench Press.* in Legs · targetSets: 8 \(was \d\)$/,
+    )
+    // A target left out of the patch is cleared, and the owner must see that.
+    const target = { id: settings, dayType: 'training' }
+    s.engine.mutate('setNutritionTarget', { ...target, field: 'kcal', value: 2500 })
+    s.engine.mutate('setNutritionTarget', { ...target, field: 'proteinG', value: 150 })
+    const patch = { nutritionTargets: { training: { kcal: 2600 }, rest: {} } }
+    const targets = line('updateSettings', { id: settings, patch })
+    expect(targets).toContain('nutritionTargets training kcal: 2600 (was 2500)')
+    expect(targets).toContain('nutritionTargets training proteinG: none (was 150)')
+    // A value the schema fills in is not "none" before.
+    expect(line('updateSettings', { id: settings, patch: { weekStart: 'sunday' } })).toContain(
+      'weekStart: sunday (was monday)',
+    )
+    // Only the measurement it writes.
+    const measured = (values: object) => ({ id: newId(), day, unit: 'cm', values })
+    s.engine.mutate('setMeasurement', measured({ waist: 80, hips: 95 }) as never)
+    expect(line('setMeasurement', measured({ waist: 79 }))).toBe(
+      'Measurement: Fri 4 Dec · values waist: 79 (was 80)',
+    )
+    // A main goal takes that from the one that has it.
+    const goal = (kind: string) => ({ id: newId(), kind, primary: true, eventDate: '2027-06-01' })
+    s.engine.mutate('createGoal', goal('marathon') as never)
+    expect(line('createGoal', goal('half'))).toMatch(/also changes .*: primary: no \(was yes\)$/)
+    // A Health weigh-in never replaces a typed one.
+    const weighed = (value: number, source: string) => ({
+      id: newId(),
+      day,
+      load: { value, unit: 'kg' },
+      measuredAt: `${day}T07:00:00.000Z`,
+      source,
+      ...(source === 'health' ? { healthSampleId: 'sample' } : {}),
+    })
+    s.engine.mutate('setWeighIn', weighed(80, 'manual') as never)
+    expect(line('setWeighIn', weighed(70, 'health'))).toMatch(/· changes nothing$/)
   })
 
   it('a newer version takes the place of the one it replaces', () => {
@@ -239,11 +295,17 @@ describe('a proposed schedule change in words', () => {
     )
   })
 
+  it('says what a day was before', () => {
+    const s = planned()
+    s.engine.mutate('editPlan', { id: s.plan, patch: { week: { mon: s.push } } })
+    expect(lineFor(s, { week: { mon: s.pull } })).toBe('Schedule change · Mon: Pull (was Push)')
+  })
+
   it('names the mode and the rotation in order', () => {
     const s = planned()
     const loop = { routineIds: [s.pull, s.push], passStartedAt: null }
     expect(lineFor(s, { loop, mode: 'rotation' })).toBe(
-      'Schedule change · How you train: Rotation · Rotation: Pull, Push',
+      'Schedule change · How you train: Rotation (was Fixed week) · Rotation: Pull, Push',
     )
     expect(lineFor(s, { loop: { routineIds: [], passStartedAt: null } })).toBe(
       'Schedule change · Rotation: no workouts',

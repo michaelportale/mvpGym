@@ -323,7 +323,7 @@ export function listProposals(view: RowReader, status: 'pending' | 'all', now: n
       ...proposal,
       blocked:
         proposal.status === 'pending'
-          ? proposalBlocked(view, proposal, new Date(now).toISOString())
+          ? (proposalBlocked(view, proposal, new Date(now).toISOString())?.reason ?? null)
           : null,
     }))
   return { proposals }

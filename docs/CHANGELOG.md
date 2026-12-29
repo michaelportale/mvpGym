@@ -5,12 +5,14 @@ Newest first. Facts only; see git history for detail.
 ## 2026-12-29: Approving a coach's proposal is safer
 
 - Why: the approval screen cut long values and hid fields past the eighth, a proposal could overwrite newer edits, and an approval could not be undone.
-- A proposal now keeps what each of its changes found when it was written (`before`, see `core/src/proposal-state.ts`). Approving is refused when that data has changed since, or after 14 days. Declining always works. A proposal from before this has nothing to compare with, so only its age counts.
-- The screen lists deletions first, then every field in full with its old value, and says what goes with a deleted workout. A refused approval gives the real reason.
-- Approving stores before-values on the server, as an agent's write does, so the owner can undo it as one change under Proposed changes or Agent changes. An undone proposal reads as declined. The undo is refused when a row was edited since.
+- The app now tries a waiting proposal out on the data as it is (`core/src/proposal-state.ts`) and shows the result: deletions first, then every value with the old one beside it, side effects too (a new main goal takes that from the old one). If it would be refused, the card says why instead of offering Approve.
+- A proposal keeps a fingerprint of the values it would replace. Approving is refused when one of them has changed since, or after 14 days; a day more for an approval made offline. Other edits to the same row do not matter. Declining always works. A proposal from before this has no fingerprint, so only its age counts.
+- Approving stores before-values on the server, as an agent's write does, so the owner can undo it as one change under Proposed changes or Agent changes. An undone proposal reads as declined. The undo is refused when a row was edited since, and now works when the rows need each other (a workout with drop sets).
 - The coach preset is now `training:read` + `proposals:write`. Tokens made earlier keep their scopes.
-- Contract: a proposal row has a new field `before`; `GET /v1/agent-mutations` also lists approved proposals, with `tokenId` null; `list_proposals` has `blocked`. No migration.
-- `before` never holds heart-rate data. An approval made before this server version cannot be undone. Not tested on a phone.
+- Contract: a proposal row has a new field `fingerprint`; `GET /v1/agent-mutations` also lists approved proposals, with `tokenId` null; `list_proposals` has `blocked`. No migration.
+- The fingerprint leaves out heart-rate data, and the push limit counts tables a token may not read at a flat cost, so neither tells a token what it may not know.
+- Known limits: an exercise proposed for a position that was filled since lands beside the other one. Undoing an approval that made a workout leaves a schedule day pointing at it, which reads as no workout. An approval made before this server version cannot be undone. The phone and the server must run the same version of the check, or a proposal can read as changed when it is not.
+- Not tested on a phone.
 
 ## 2026-12-29: Calorie targets have limits
 

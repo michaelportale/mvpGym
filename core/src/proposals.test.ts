@@ -5,12 +5,23 @@ import {
   createTrainingTx,
   InvalidMutationError,
   planRow,
+  proposalBlocked,
   proposalRow,
+  type RowBackend,
+  type TrainingTable,
   trainingMutations,
 } from './index.ts'
 
 const id = (n: number) => `018f693a-db81-7f20-b82c-${String(n).padStart(12, '0')}`
 const NOW = '2026-12-09T10:00:00.000Z'
+
+const rowReader = (store: RowBackend) => ({
+  read(table: TrainingTable, rowId: string) {
+    const found = store.get(table, rowId)
+    return found === undefined || found.deletedAt !== null ? undefined : found.row
+  },
+  list: (table: TrainingTable) => store.list(table),
+})
 
 function world() {
   let now = NOW
@@ -61,7 +72,7 @@ describe('coach proposals (step 8b)', () => {
         why: 'Two leg days need different names.',
         citation: 'Owner preference',
         changes: [rename],
-        before: [{ name: 'Legs' }],
+        fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
         decidedAt: null,
       },
     ])
@@ -216,46 +227,6 @@ describe('coach proposals (step 8b)', () => {
     w.run('decideProposal', { id: id(11), decision: 'decline' })
   })
 
-  it('refuses to delete a routine that gained an exercise since', () => {
-    const w = world()
-    w.run('createRoutine', routine)
-    w.run('proposeChange', proposal(10, [{ name: 'deleteRoutine', args: { id: id(1) } }]))
-    w.run('addRoutineItem', {
-      id: id(3),
-      routineId: id(1),
-      position: 0,
-      exerciseId: 'Barbell_Squat',
-      targetSets: 3,
-      reps: { min: 5, max: 5 },
-      targetRir: null,
-      restSeconds: null,
-      progression: { kind: 'none' },
-      note: null,
-    })
-    expect(() => w.run('decideProposal', { id: id(10), decision: 'approve' })).toThrow(/changed/)
-  })
-
-  it('compares only the plan days it changes, and the day a weigh-in is for', () => {
-    const w = world()
-    const edit = (date: string) => ({
-      name: 'editPlan',
-      args: { id: id(90), patch: { overrides: { [date]: 'rest' } } },
-    })
-    const weigh = (value: number) => ({
-      id: id(5),
-      day: '2026-12-09',
-      load: { value, unit: 'kg' },
-      measuredAt: NOW,
-      source: 'manual',
-    })
-    w.run('proposeChange', proposal(10, [edit('2026-12-11')]))
-    w.run('editPlan', edit('2026-12-12').args)
-    w.run('decideProposal', { id: id(10), decision: 'approve' })
-    w.run('proposeChange', proposal(11, [{ name: 'setWeighIn', args: weigh(80) }]))
-    w.run('setWeighIn', weigh(82))
-    expect(() => w.run('decideProposal', { id: id(11), decision: 'approve' })).toThrow(/changed/)
-  })
-
   it('applies changes that build on each other, compared with the data before them all', () => {
     const w = world()
     w.run('createRoutine', routine)
@@ -265,19 +236,26 @@ describe('coach proposals (step 8b)', () => {
     expect(w.store.list('routines').find((r) => r.id === id(1))?.name).toBe('Legs B')
   })
 
-  it('expires after 14 days, but can still be declined', () => {
+  it('expires after 14 days, with one more for an approval made offline', () => {
     const w = world()
     w.run('createRoutine', routine)
-    w.run('proposeChange', proposal(10, [rename]))
-    w.run('proposeChange', proposal(11, [rename]))
-    w.later(14)
+    for (const n of [10, 11]) w.run('proposeChange', proposal(n, [rename]))
+    const [first] = w.proposals()
+    if (first === undefined) throw new Error('no proposal')
+    const at = (days: number) => {
+      const now = new Date(Date.parse(NOW) + days * 86_400_000).toISOString()
+      return proposalBlocked(rowReader(w.store), first, now)?.reason
+    }
+    expect([at(14), at(14.1)]).toEqual([undefined, 'expired'])
+    w.later(14.9)
     w.run('decideProposal', { id: id(10), decision: 'approve' })
-    w.later(14.1)
+    w.run('updateRoutine', { id: id(1), patch: { name: 'Legs' } })
+    w.later(15.1)
     expect(() => w.run('decideProposal', { id: id(11), decision: 'approve' })).toThrow(/14 days/)
     w.run('decideProposal', { id: id(11), decision: 'decline' })
   })
 
-  it('never keeps heart-rate data in what it compares', () => {
+  it('stores a short fingerprint, whatever it is compared with', () => {
     const w = world()
     const run = {
       id: id(7),
@@ -290,17 +268,289 @@ describe('coach proposals (step 8b)', () => {
       intensitySource: 'whoop',
     }
     w.run('logCardioSession', run)
-    w.run('proposeChange', proposal(10, [{ name: 'deleteCardioSession', args: { id: id(7) } }]))
-    expect(w.proposals()[0]?.before?.[0]).toMatchObject({ sport: 'run' })
-    expect(JSON.stringify(w.proposals())).not.toMatch(/avgHr|151/)
-    // Not even when the change names the field, which would read it back to the author.
-    const patch = { rpe: 5, avgHr: null }
-    const probe = { name: 'updateCardioSession', args: { id: id(7), patch } }
-    try {
-      w.run('proposeChange', proposal(11, [probe]))
-    } catch {
-      return // Refused outright is as good.
-    }
-    expect(JSON.stringify(w.proposals().map((p) => p.before))).not.toMatch(/avgHr|151/)
+    const remove = proposal(10, [{ name: 'deleteCardioSession', args: { id: id(7) } }])
+    w.run('proposeChange', remove)
+    const fingerprint = w.proposals()[0]?.fingerprint
+    // Heart-rate data is no part of it: a token may read a proposal, but never that.
+    w.run('updateCardioSession', { id: id(7), patch: { avgHr: 160 } })
+    w.run('proposeChange', { ...remove, id: id(11) })
+    expect(w.proposals().map((p) => p.fingerprint)).toEqual([fingerprint, fingerprint])
+    const text = { id: id(70), name: 'E', equipment: 'barbell', primary: [], secondary: [] }
+    const long = { mechanic: null, loadKind: 'external', perSide: false, images: [] }
+    w.run('createExercise', { ...text, ...long, instructions: ['x'.repeat(50_000)] })
+    const clear = { name: 'updateExercise', args: { id: id(70), patch: { instructions: [] } } }
+    w.run('proposeChange', proposal(12, Array(20).fill(clear)))
+    expect(JSON.stringify(w.proposals().at(-1)).length).toBeLessThan(4_000)
+  })
+})
+
+describe('what makes a waiting proposal out of date', () => {
+  type Step = readonly [name: string, args: unknown]
+  const DAY = '2026-12-08'
+  const legs: Step = ['createRoutine', routine]
+  const item = (n: number, position: number, exerciseId = 'Barbell_Squat') => ({
+    id: id(n),
+    routineId: id(1),
+    position,
+    exerciseId,
+    targetSets: 3,
+    reps: { min: 5, max: 5 },
+    targetRir: null,
+    restSeconds: null,
+    progression: { kind: 'none' },
+    note: null,
+  })
+  const squat: Step = ['addRoutineItem', item(3, 0)]
+  const workout: Step = [
+    'startWorkout',
+    { id: id(20), routineId: null, startedAt: NOW, endedAt: null, name: null, note: null },
+  ]
+  const set = (n: number, position: number): Step => [
+    'logSet',
+    {
+      id: id(n),
+      workoutId: id(20),
+      position,
+      exerciseId: 'Barbell_Squat',
+      kind: 'working',
+      load: { value: 100, unit: 'kg' },
+      reps: 5,
+      rir: null,
+      completedAt: NOW,
+    },
+  ]
+  const weighIn = (n: number, value: number): Step => [
+    'setWeighIn',
+    { id: id(n), day: DAY, load: { value, unit: 'kg' }, measuredAt: NOW, source: 'manual' },
+  ]
+  const measured = (n: number, values: object): Step => [
+    'setMeasurement',
+    { id: id(n), day: DAY, unit: 'cm', values },
+  ]
+  const totals = { kcal: 2000, proteinG: 100, carbsG: 1, fatG: 1, fiberG: 1 }
+  const eaten = (n: number, kcal = 2000): Step => [
+    'setNutritionDay',
+    { id: id(n), day: DAY, totals: { ...totals, kcal }, dayType: null, note: null },
+  ]
+  const creatine: Step = ['createSupplement', { id: id(30), name: 'Creatine' }]
+  const zinc: Step = ['createSupplement', { id: id(31), name: 'Zinc' }]
+  const tick = (supplement: number): Step => [
+    'setSupplementTick',
+    { id: id(32), day: DAY, supplementId: id(supplement), taken: true },
+  ]
+  const station = (n: number): Step => [
+    'createStation',
+    {
+      id: id(n),
+      name: `S${n}`,
+      equipment: 'machine',
+      exerciseIds: [],
+      loadConvention: 'total',
+      gymId: id(40),
+    },
+  ]
+  const gym: Step = ['createGym', { id: id(40), name: 'Home' }]
+  const race = (n: number, kind: string, primary: boolean): Step => [
+    'createGoal',
+    { id: id(n), kind, primary, eventDate: '2027-06-01' },
+  ]
+  const plan = (patch: object): Step => ['editPlan', { id: id(90), patch }]
+  const settings = (patch: object): Step => ['updateSettings', { id: id(91), patch }]
+  const target = (dayType: string, value: number): Step => [
+    'setNutritionTarget',
+    { id: id(91), dayType, field: 'proteinG', value },
+  ]
+  const shout = id(1).toUpperCase()
+  const of = (name: string, args: unknown): Step => [name, args]
+  const patch = (name: string, n: number, fields: object) => of(name, { id: id(n), patch: fields })
+
+  /** What was there, the proposed change, and what the owner did before answering. */
+  const cases: [string, Step[], Step, Step[], 'refused' | 'approved'][] = [
+    [
+      'id in capitals',
+      [legs],
+      of('updateRoutine', { id: shout, patch: { name: 'X' } }),
+      [patch('updateRoutine', 1, { name: 'Mine' })],
+      'refused',
+    ],
+    ['routine gained an exercise', [legs], of('deleteRoutine', { id: shout }), [squat], 'refused'],
+    [
+      'exercise of a routine edited',
+      [legs, squat],
+      of('deleteRoutine', { id: id(1) }),
+      [patch('updateRoutineItem', 3, { targetSets: 5 })],
+      'refused',
+    ],
+    [
+      'set of a workout corrected',
+      [workout, set(21, 0)],
+      of('deleteWorkout', { id: id(20) }),
+      [patch('updateSet', 21, { reps: 12 })],
+      'refused',
+    ],
+    [
+      'another set logged',
+      [workout, set(21, 0)],
+      patch('updateSet', 21, { reps: 6 }),
+      [set(22, 1)],
+      'approved',
+    ],
+    [
+      'exercise swapped under a target',
+      [legs, squat],
+      patch('updateRoutineItem', 3, { targetSets: 8 }),
+      [patch('updateRoutineItem', 3, { exerciseId: 'Barbell_Curl' })],
+      'refused',
+    ],
+    [
+      'another field of the same item',
+      [legs, squat],
+      patch('updateRoutineItem', 3, { targetSets: 8 }),
+      [patch('updateRoutineItem', 3, { note: 'slow' })],
+      'approved',
+    ],
+    [
+      'same setting',
+      [settings({ restSeconds: 120 })],
+      settings({ restSeconds: 90 }),
+      [settings({ restSeconds: 60 })],
+      'refused',
+    ],
+    [
+      'another setting on a new account',
+      [],
+      settings({ weekStart: 'sunday' }),
+      [settings({ restSeconds: 90 })],
+      'approved',
+    ],
+    [
+      'set to what it already was, then changed',
+      [],
+      settings({ restSeconds: 90 }),
+      [settings({ restSeconds: 60 })],
+      'refused',
+    ],
+    [
+      'same weekday',
+      [legs, plan({ week: { mon: id(1) } })],
+      plan({ week: { mon: null } }),
+      [['createRoutine', { id: id(2), name: 'Push', note: null }], plan({ week: { mon: id(2) } })],
+      'refused',
+    ],
+    [
+      'another weekday',
+      [legs],
+      plan({ week: { mon: id(1) } }),
+      [plan({ week: { tue: id(1) } })],
+      'approved',
+    ],
+    [
+      'same date',
+      [],
+      plan({ overrides: { '2026-12-11': 'rest' } }),
+      [legs, plan({ overrides: { '2026-12-11': id(1) } })],
+      'refused',
+    ],
+    [
+      'another date',
+      [],
+      plan({ overrides: { '2026-12-11': 'rest' } }),
+      [plan({ overrides: { '2026-12-12': 'rest' } })],
+      'approved',
+    ],
+    ['same day weighed', [], weighIn(5, 80), [weighIn(6, 82)], 'refused'],
+    [
+      'another measurement that day',
+      [measured(5, { waist: 80 })],
+      measured(6, { waist: 79 }),
+      [measured(7, { hips: 95 })],
+      'approved',
+    ],
+    [
+      'first measurement that day',
+      [],
+      measured(6, { waist: 79 }),
+      [measured(7, { hips: 95 })],
+      'approved',
+    ],
+    [
+      'same measurement',
+      [measured(5, { waist: 80 })],
+      measured(6, { waist: 79 }),
+      [measured(7, { waist: 78 })],
+      'refused',
+    ],
+    ['supplement ticked beside totals', [creatine], eaten(33), [tick(30)], 'approved'],
+    [
+      'supplement ticked beside a clearing',
+      [creatine, eaten(33)],
+      of('clearNutritionDay', { day: DAY }),
+      [tick(30)],
+      'approved',
+    ],
+    ['same totals', [eaten(33)], eaten(34, 2100), [eaten(35, 2200)], 'refused'],
+    ['another supplement ticked', [creatine, zinc], tick(30), [tick(31)], 'approved'],
+    [
+      'same nutrition target',
+      [target('training', 150)],
+      target('training', 160),
+      [target('training', 170)],
+      'refused',
+    ],
+    [
+      'another nutrition target',
+      [target('training', 150)],
+      target('training', 160),
+      [target('rest', 140)],
+      'approved',
+    ],
+    [
+      'station added to a gym',
+      [gym, station(41)],
+      of('deleteGym', { id: id(40) }),
+      [station(42)],
+      'refused',
+    ],
+    [
+      'another main goal chosen',
+      [],
+      race(50, 'half', true),
+      [race(51, 'marathon', true)],
+      'refused',
+    ],
+    [
+      'another goal that is not the main one',
+      [],
+      race(50, 'half', true),
+      [race(51, 'marathon', false)],
+      'approved',
+    ],
+  ]
+
+  it.each(cases)('%s', (_, setup, [name, args], since, outcome) => {
+    const w = world()
+    w.store.insert('settings' as never, { id: id(91), displayName: 'T', unit: 'kg' })
+    for (const step of setup) w.run(...step)
+    w.run('proposeChange', proposal(10, [{ name, args }]))
+    for (const step of since) w.run(...step)
+    const approve = () => w.run('decideProposal', { id: id(10), decision: 'approve' })
+    if (outcome === 'refused') expect(approve).toThrow(/changed after this was written/)
+    else expect(approve).not.toThrow()
+  })
+
+  it('says why a change would be refused before it is approved', () => {
+    const w = world()
+    w.run('createRoutine', routine)
+    w.run('proposeChange', proposal(10, [rename]))
+    w.run('deleteRoutine', { id: id(1) })
+    const [waiting] = w.proposals()
+    if (waiting === undefined) throw new Error('no proposal')
+    expect(proposalBlocked(rowReader(w.store), waiting, NOW)?.reason).toBe('changed')
+    // One that never could be applied has nothing to compare with, and is refused for itself.
+    w.run('proposeChange', proposal(11, [rename]))
+    const never = w.proposals().find((p) => p.id === id(11))
+    if (never === undefined) throw new Error('no proposal')
+    expect(never.fingerprint).toBeNull()
+    expect(proposalBlocked(rowReader(w.store), never, NOW)?.reason).toBe('refused')
   })
 })

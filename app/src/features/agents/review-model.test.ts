@@ -91,12 +91,10 @@ describe('agent review', () => {
       tokenName: null,
       reason: null,
     }
+    const page = { kind: 'ok' as const, status: 200, body: { mutations: [ROW, approval] } }
     const api = fakeApi({
-      'GET /v1/agent-mutations?limit=50': {
-        kind: 'ok',
-        status: 200,
-        body: { mutations: [ROW, approval] },
-      },
+      'GET /v1/agent-mutations?limit=50': page,
+      'GET /v1/agent-mutations?limit=200': page,
       'POST /v1/agent-mutations/m9/revert': { kind: 'ok', status: 200, body: {} },
     })
     const listed = await listAgentMutations(api)

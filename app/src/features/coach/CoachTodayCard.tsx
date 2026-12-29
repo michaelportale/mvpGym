@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useNow, useView } from '../../app-context.tsx'
 import { useNav } from '../../nav/nav-context.ts'
 import { Card, ListRow, Text } from '../../ui/index.ts'
@@ -14,7 +15,7 @@ export function CoachTodayCard() {
   const nav = useNav()
   const cards = coachCards(view, useRunCtx())
   const now = useNow(60_000)
-  const waiting = pendingProposals(view, new Date(now).toISOString())
+  const waiting = useMemo(() => pendingProposals(view, new Date(now).toISOString()), [view, now])
   if (cards.length === 0 && waiting === 0) return null
   return (
     <Card>

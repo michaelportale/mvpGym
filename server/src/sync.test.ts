@@ -527,11 +527,10 @@ it('a push that takes too long is refused whole, and its first mutation alone st
   ])
   // Each approval rewrites that exercise 20 times: 100 of them took over 8 seconds. The last
   // rewrite puts the name back, so the next proposal still finds what it was written against.
-  const proposals = Array.from({ length: 100 }, (_, n) => id(510_000 + n))
-  pushMutations(
-    db,
-    alice,
-    proposals.map((proposal, n) =>
+  // Proposing tries the changes out, so it costs as much: one push each.
+  const proposals = Array.from({ length: 30 }, (_, n) => id(510_000 + n))
+  for (const [n, proposal] of proposals.entries())
+    pushMutations(db, alice, [
       op(520_000 + n, 'proposeChange', {
         id: proposal,
         title: 't',
@@ -543,8 +542,7 @@ it('a push that takes too long is refused whole, and its first mutation alone st
         })),
         supersedes: null,
       }),
-    ),
-  )
+    ])
   const approvals = proposals.map((proposal, n) =>
     op(530_000 + n, 'decideProposal', { id: proposal, decision: 'approve' }),
   )

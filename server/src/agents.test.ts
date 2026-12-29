@@ -1034,6 +1034,67 @@ describe('F10 agent review and revert', () => {
       expect((await call('DELETE', `/v1/tokens/${token.id}`, alice)).status).toBe(204)
   })
 
+  it('undoes approvals whose rows need each other, and never strands a later drop', async () => {
+    const agent = await mintToken(alice, ['training:read', 'proposals:write'])
+    const approve = async (...changes: [name: string, args: object][]) => {
+      const [proposalId, mutationId] = [newId(), newId()]
+      const words = { title: 'Tidy up', why: 'One is enough.', citation: 'Owner preference' }
+      const list = changes.map(([name, args]) => ({ name, args }))
+      const args = { id: proposalId, ...words, changes: list }
+      expect((await mutate(agent.token, 'proposeChange', args)).status).toBe(200)
+      const decision = { id: proposalId, decision: 'approve' }
+      expect((await mutate(alice, 'decideProposal', decision, mutationId)).status).toBe(200)
+      return mutationId
+    }
+    const undo = async (id: string) =>
+      (await call('POST', `/v1/agent-mutations/${id}/revert`, alice)).status
+    const make = async (name: string, args: object) =>
+      expect((await mutate(alice, name, args)).status).toBe(200)
+
+    const [workout, top, drop, late] = [newId(), newId(), newId(), newId()]
+    await make('startWorkout', workoutArgs(workout))
+    await make('logSet', setArgs(top, workout))
+    const under = { kind: 'drop', parentId: top }
+    await make('logSet', { ...setArgs(drop, workout), position: 1, ...under })
+    expect(await undo(await approve(['deleteWorkout', { id: workout }]))).toBe(200)
+
+    const [routineId, station, item] = [newId(), newId(), newId()]
+    await make('createRoutine', { id: routineId, name: 'Tidy', note: null })
+    await make('createStation', {
+      id: station,
+      name: 'Tidy rack',
+      equipment: 'machine',
+      exerciseIds: [],
+      loadConvention: 'total',
+    })
+    await make('addRoutineItem', { ...routineItemArgs(item, routineId), stationId: station })
+    const both = await approve(
+      ['deleteStation', { id: station }],
+      ['deleteRoutineItem', { id: item }],
+    )
+    expect(await undo(both)).toBe(200)
+
+    const [first, second] = [newId(), newId()]
+    const race = { eventDate: '2027-06-01' }
+    await make('createGoal', { id: first, kind: 'marathon', primary: true, ...race })
+    await make('createGoal', { id: second, kind: 'half', primary: false, ...race })
+    const swap = await approve(
+      ['updateGoal', { id: second, patch: { note: 'first' } }],
+      ['updateGoal', { id: second, patch: { primary: true } }],
+    )
+    expect(await undo(swap)).toBe(200)
+
+    const added = newId()
+    const logged = await approve(['logSet', { ...setArgs(added, workout), position: 2 }])
+    const child = { kind: 'drop', parentId: added }
+    await make('logSet', { ...setArgs(late, workout), position: 3, ...child })
+    expect(await undo(logged)).toBe(409)
+    await call('DELETE', `/v1/tokens/${agent.id}`, alice)
+    for (const id of [first, second]) await make('deleteGoal', { id })
+    await make('deleteWorkout', { id: workout })
+    await make('deleteRoutine', { id: routineId })
+  })
+
   it('undoes an approved proposal as one change, and never leaves it waiting again', async () => {
     const [kept, dropped] = [newId(), newId()]
     for (const [id, name] of [

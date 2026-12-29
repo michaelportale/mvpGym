@@ -32,11 +32,14 @@ export interface AgentChangeRow {
 }
 
 export const REVIEW_LIMIT = 50
+/** The most the server lists at once: an approval may lie behind many agent writes. */
+const UNDO_LIMIT = 200
 
 export async function listAgentMutations(
   api: Api,
+  limit = REVIEW_LIMIT,
 ): Promise<{ kind: 'ok'; mutations: AgentMutation[] } | { kind: 'failed'; message: string }> {
-  const result = await api.get(`/v1/agent-mutations?limit=${REVIEW_LIMIT}`)
+  const result = await api.get(`/v1/agent-mutations?limit=${limit}`)
   if (result.kind !== 'ok') return { kind: 'failed', message: failureWords(result) }
   const list = (result.body as { mutations?: unknown } | null)?.mutations
   const mutations = (Array.isArray(list) ? list : []).flatMap((value): AgentMutation[] => {
@@ -72,7 +75,7 @@ function approvalTitle(m: AgentMutation, view: RowReader): string {
 
 /** Undoes everything one approved proposal did, together. */
 export async function undoApproval(api: Api, proposalId: string): Promise<Outcome> {
-  const listed = await listAgentMutations(api)
+  const listed = await listAgentMutations(api, UNDO_LIMIT)
   if (listed.kind === 'failed') return listed
   const approval = listed.mutations.find(
     (m) => m.name === APPROVAL && m.revertedAt === null && proposalOf(m) === proposalId,

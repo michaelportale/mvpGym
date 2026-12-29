@@ -447,7 +447,7 @@ it('executes every advertised mutation and publishes its row or tombstone', asyn
     status: 'pending',
     version: 1,
     decidedAt: null,
-    before: [null],
+    fingerprint: expect.any(String),
   }
   await verify('proposeChange', proposal, put('proposals', proposed))
   await verify(

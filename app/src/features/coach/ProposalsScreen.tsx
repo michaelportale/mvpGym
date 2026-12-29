@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useAnnouncer, useHaptics, useHost, useNow, useView } from '../../app-context.tsx'
 import { appApi } from '../../platform.ts'
 import { Button, Card, confirm, Empty, Screen, Text } from '../../ui/index.ts'
@@ -18,7 +18,11 @@ export function ProposalsScreen() {
   const haptics = useHaptics()
   const [messages, setMessages] = useState<Record<string, string>>({})
   const now = useNow(60_000)
-  const { pending, decided } = proposalCards(view, new Date(now).toISOString())
+  // Each waiting proposal is tried out on the data, so only when the data or the minute changes.
+  const { pending, decided } = useMemo(
+    () => proposalCards(view, new Date(now).toISOString()),
+    [view, now],
+  )
 
   async function answer(proposal: ProposalCard, decision: 'approve' | 'decline') {
     if (decision === 'approve') {
@@ -50,7 +54,15 @@ export function ProposalsScreen() {
       confirmLabel: 'Undo',
     })
     if (!ok) return
-    const result = await undoApproval(appApi(), proposal.id)
+    // A queued write may build on the approval, and would be refused once that is undone.
+    const unsent = host.engine.pending().some((m) => m.state === 'queued')
+    if (unsent) host.requestSync()
+    const result = unsent
+      ? {
+          kind: 'failed' as const,
+          message: 'This phone still has changes to send. Try again once they are synced.',
+        }
+      : await undoApproval(appApi(), proposal.id)
     if (result.kind === 'done') {
       announcer.success('Change undone')
       host.requestSync()

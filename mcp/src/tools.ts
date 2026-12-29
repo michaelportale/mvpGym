@@ -220,8 +220,9 @@ function readTools(): ReadTool[] {
         'Changes proposed for the owner to approve or decline, newest first: the pending ones, ' +
         'or all with how each was decided. A proposal applies nothing until the owner approves ' +
         'it in the app. One that proposes body or nutrition data is listed only for a token ' +
-        'that may read that data. `blocked` is `changed` or `expired` (14 days) for a pending one ' +
-        'that can no longer be approved: propose it again with supersedes.',
+        'that may read that data. `blocked` says why a pending one cannot be approved: `changed` ' +
+        '(the data it was written for), `expired` (14 days) or `refused`. Propose it again with ' +
+        'supersedes.',
       scopes: training,
       input: z.strictObject({ status: z.enum(['pending', 'all']).default('pending') }),
       run: (view, input, clock) =>
