@@ -10,6 +10,7 @@ import {
   previewPlanSwap,
   removeExercise,
   setStation,
+  startFromRoutine,
   swapInWorkout,
   undo,
   warmupPrompt,
@@ -40,6 +41,10 @@ function benchSession(sets = 3) {
   return { ...s, routineId, itemIds, workoutId }
 }
 
+/** The first set of an exercise's first block. */
+const firstOf = (s: Pick<Session, 'engine'>, workoutId: string, exerciseId: string) =>
+  view(s.engine, workoutId).groups.find((g) => g.exerciseId === exerciseId)?.sets[0]?.id ?? ''
+
 const rows = (s: ReturnType<typeof benchSession>) =>
   s.engine
     .view()
@@ -48,13 +53,41 @@ const rows = (s: ReturnType<typeof benchSession>) =>
     .sort((a, b) => Number(a.position) - Number(b.position))
 
 describe('explained replacements in a workout (§10)', () => {
+  it('swaps only the block it was asked for, when the exercise is there twice', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [
+      { exerciseId: BENCH, sets: 2 },
+      { exerciseId: BENCH, sets: 2 },
+    ])
+    const workoutId = startFromRoutine(s.engine, routineId, {
+      now: () => now,
+      newId,
+      store: s.store,
+    })
+    const groups = () => view(s.engine, workoutId, s.store).groups
+    const second = groups()[1]?.sets[1]?.id ?? ''
+    const result = swapInWorkout(s.engine, workoutId, second, DB_BENCH, { now, store: s.store })
+    expect(result.status).toBe('saved')
+    expect(groups().map((group) => [group.exerciseId, group.sets.length])).toEqual([
+      [BENCH, 2],
+      [DB_BENCH, 2],
+    ])
+    expect(swapInWorkout(s.engine, workoutId, newId(), CURL, { now, store: s.store })).toEqual({
+      status: 'refused',
+      reason: 'nothing_left',
+    })
+  })
+
   it('this-workout swap changes only uncompleted sets and keeps logged ones', () => {
     const s = benchSession()
     const first = view(s.engine, s.workoutId).groups[0]?.sets[0]?.id ?? ''
     expect(completeSet(s.engine, first, 'as_prescribed', { now, confirmed: true }).status).toBe(
       'logged',
     )
-    const result = swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const result = swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     expect(result.status).toBe('saved')
     const after = rows(s)
     expect(after.map((row) => row.exerciseId)).toEqual([BENCH, DB_BENCH, DB_BENCH])
@@ -80,7 +113,12 @@ describe('explained replacements in a workout (§10)', () => {
     )
     expect(addDrop(s.engine, first, { newId }, { now }).status).toBe('saved')
     const before = rows(s)
-    expect(swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })).toEqual({
+    expect(
+      swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+        now,
+        store: s.store,
+      }),
+    ).toEqual({
       status: 'refused',
       reason: 'half_logged',
     })
@@ -108,7 +146,12 @@ describe('explained replacements in a workout (§10)', () => {
         { now, confirmed: true },
       ).status,
     ).toBe('logged')
-    expect(swapInWorkout(s.engine, workoutId, split, other, { now, store: s.store })).toEqual({
+    expect(
+      swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, split), other, {
+        now,
+        store: s.store,
+      }),
+    ).toEqual({
       status: 'refused',
       reason: 'half_logged',
     })
@@ -128,7 +171,12 @@ describe('explained replacements in a workout (§10)', () => {
       ).status,
     ).toBe('logged')
     const before = rows(s)
-    expect(swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })).toEqual({
+    expect(
+      swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+        now,
+        store: s.store,
+      }),
+    ).toEqual({
       status: 'refused',
       reason: 'half_logged',
     })
@@ -156,7 +204,12 @@ describe('explained replacements in a workout (§10)', () => {
         { now, confirmed: true },
       ).status,
     ).toBe('logged')
-    expect(swapInWorkout(s.engine, workoutId, split, other, { now, store: s.store })).toEqual({
+    expect(
+      swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, split), other, {
+        now,
+        store: s.store,
+      }),
+    ).toEqual({
       status: 'refused',
       reason: 'half_logged',
     })
@@ -167,7 +220,10 @@ describe('explained replacements in a workout (§10)', () => {
     const first = rows(s)[0]?.id ?? ''
     expect(addDrop(s.engine, first, { newId }, { now }).status).toBe('saved')
     expect(
-      swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store }).status,
+      swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+        now,
+        store: s.store,
+      }).status,
     ).toBe('saved')
     expect(rows(s).map((row) => row.exerciseId)).toEqual([DB_BENCH, DB_BENCH, DB_BENCH])
   })
@@ -175,7 +231,12 @@ describe('explained replacements in a workout (§10)', () => {
   it('swapping an exercise for itself is refused and leaves its planned loads alone', () => {
     const s = benchSession()
     const before = rows(s)
-    expect(swapInWorkout(s.engine, s.workoutId, BENCH, BENCH, { now, store: s.store })).toEqual({
+    expect(
+      swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), BENCH, {
+        now,
+        store: s.store,
+      }),
+    ).toEqual({
       status: 'refused',
       reason: 'same_exercise',
     })
@@ -184,7 +245,10 @@ describe('explained replacements in a workout (§10)', () => {
 
   it('a swapped exercise opens with an empty load and a hint from the old one', () => {
     const s = benchSession()
-    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     const setId = String(rows(s)[0]?.id)
     expect(loadHint(s.engine.view(), setId, s.store, 'kg')).toBe(
       'Last on Barbell Bench Press - Medium Grip: 80 kg total',
@@ -202,7 +266,10 @@ describe('explained replacements in a workout (§10)', () => {
   it('a swap with comparable history pre-fills that load and shows no hint', () => {
     const s = benchSession()
     history(s.engine, null, [{ exerciseId: DB_BENCH, kg: 30, reps: 8 }], '2026-12-02')
-    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     const swapped = rows(s)
     expect(swapped.map((row) => row.load)).toEqual([
       { value: 30, unit: 'kg' },
@@ -215,7 +282,10 @@ describe('explained replacements in a workout (§10)', () => {
   it('undo of a swap restores every touched set', () => {
     const s = benchSession()
     const before = rows(s)
-    const result = swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const result = swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     if (result.status !== 'saved') throw new Error(result.status)
     expect(undo(s.engine, result.undo, { newId }, { now }).status).toBe('saved')
     expect(rows(s)).toEqual(before)
@@ -224,7 +294,10 @@ describe('explained replacements in a workout (§10)', () => {
   it('plan preview cancel leaves the routine unchanged and the workout swap in place', () => {
     const s = benchSession()
     const itemBefore = s.engine.view().read('routine_items', s.itemIds[0] ?? '')
-    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     const preview = previewPlanSwap(s.engine.view(), s.itemIds[0] ?? '', DB_BENCH, null)
     expect(preview?.item).toMatchObject({
       exerciseId: DB_BENCH,
@@ -373,7 +446,10 @@ describe("a station's load convention drives the set (step 3a)", () => {
     const [first] = view(s.engine, s.workoutId).groups[0]?.sets ?? []
     if (first === undefined) throw new Error('no set')
     completeSet(s.engine, first.id, 'as_prescribed', { now, confirmed: true })
-    const result = swapInWorkout(s.engine, s.workoutId, BENCH, CURL, { now, stationId: perSide })
+    const result = swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), CURL, {
+      now,
+      stationId: perSide,
+    })
     expect(result.status).toBe('saved')
     expect(rows(s).map((row) => row.loadMeans)).toEqual(['total', 'each', 'each'])
   })
@@ -398,7 +474,10 @@ describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
     expect(completeSet(s.engine, first, 'as_prescribed', { now, confirmed: true }).status).toBe(
       'logged',
     )
-    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     const groups = view(s.engine, s.workoutId, s.store).groups
     expect(groups.map((g) => g.exerciseId)).toEqual([BENCH, DB_BENCH])
     expect(groups.map((g) => g.item?.id)).toEqual([s.itemIds[0], s.itemIds[0]])
@@ -409,7 +488,10 @@ describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
 
   it('logging a swapped set starts the item rest', () => {
     const s = prescribed()
-    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     const swapped = view(s.engine, s.workoutId, s.store).groups[0]
     expect(swapped?.item?.id).toBe(s.itemIds[0])
     const id = swapped?.sets[0]?.id ?? ''
@@ -427,7 +509,10 @@ describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
 
   it('accepting "Also update plan" still maps the block to the updated item', () => {
     const s = prescribed()
-    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     const preview = previewPlanSwap(s.engine.view(), s.itemIds[0] ?? '', DB_BENCH, null)
     if (preview === null) throw new Error('no preview')
     expect(acceptPlanSwap(s.engine, preview).status).toBe('saved')
@@ -443,7 +528,10 @@ describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
 
   it('without the swap record (another device) the block has no item, as before', () => {
     const s = prescribed()
-    swapInWorkout(s.engine, s.workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, s.workoutId, firstOf(s, s.workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     expect(view(s.engine, s.workoutId).groups[0]?.item).toBeNull()
   })
 
@@ -465,7 +553,10 @@ describe('a this-workout swap keeps the prescription (rest, note, RIR)', () => {
     const workoutId = start(s.engine, routineId)
     if (swapTo !== undefined)
       expect(
-        swapInWorkout(s.engine, workoutId, exerciseId, swapTo, { now, store: s.store }),
+        swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, exerciseId), swapTo, {
+          now,
+          store: s.store,
+        }),
       ).toEqual(expect.objectContaining({ status: 'saved' }))
     const first = view(s.engine, workoutId, s.store).groups[0]
     const edited = editSet(
@@ -523,7 +614,10 @@ describe('the swap record follows the swapped rows (PR #16 review)', () => {
       { exerciseId: DB_BENCH },
     ])
     const workoutId = start(s.engine, routineId)
-    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     expect(items(s, workoutId)).toEqual([
       [DB_BENCH, BENCH],
       [CURL, CURL],
@@ -537,7 +631,10 @@ describe('the swap record follows the swapped rows (PR #16 review)', () => {
     const { routineId } = routine(s.engine, [{ exerciseId: BENCH }])
     const workoutId = start(s.engine, routineId)
     const ids = view(s.engine, workoutId).groups[0]?.sets.map((set) => set.id) ?? []
-    const swapped = swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const swapped = swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     if (swapped.status !== 'saved') throw new Error(swapped.status)
     expect(undo(s.engine, swapped.undo, { newId }, { now, store: s.store }).status).toBe('saved')
     expect(ids.map((id) => s.store.swappedFrom(id))).toEqual(ids.map(() => null))
@@ -554,7 +651,10 @@ describe('the swap record follows the swapped rows (PR #16 review)', () => {
     const s = onDb()
     const { routineId, itemIds } = routine(s.engine, [{ exerciseId: BENCH }, { exerciseId: SQUAT }])
     const workoutId = start(s.engine, routineId)
-    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     const first = view(s.engine, workoutId, s.store).groups[0]?.sets[0]?.id ?? ''
     const removed = removeExercise(s.engine, workoutId, first, { now, store: s.store })
     if (removed.status !== 'saved') throw new Error(removed.status)
@@ -572,8 +672,14 @@ describe('the swap record follows the swapped rows (PR #16 review)', () => {
       { exerciseId: CURL },
     ])
     const workoutId = start(s.engine, routineId)
-    swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
-    swapInWorkout(s.engine, workoutId, CURL, DB_BENCH, { now, store: s.store })
+    swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
+    swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, CURL), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     expect(items(s, workoutId)).toEqual([
       [DB_BENCH, BENCH],
       [SQUAT, SQUAT],
@@ -585,7 +691,10 @@ describe('the swap record follows the swapped rows (PR #16 review)', () => {
     const s = onDb()
     const { routineId } = routine(s.engine, [{ exerciseId: BENCH }])
     const workoutId = start(s.engine, routineId)
-    const swapped = swapInWorkout(s.engine, workoutId, BENCH, DB_BENCH, { now, store: s.store })
+    const swapped = swapInWorkout(s.engine, workoutId, firstOf(s, workoutId, BENCH), DB_BENCH, {
+      now,
+      store: s.store,
+    })
     if (swapped.status !== 'saved') throw new Error(swapped.status)
     const setId = view(s.engine, workoutId, s.store).groups[0]?.sets[0]?.id ?? ''
     const editor = { setId, load: { value: 30, unit: 'kg' as const }, reps: 10 }

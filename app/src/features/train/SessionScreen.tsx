@@ -1,4 +1,9 @@
-import type { PlausibilityFlag, RuleId, WarmupSet } from '@mvpgym/core'
+import {
+  type PlausibilityFlag,
+  type RuleId,
+  sessionOffsetMinutes,
+  type WarmupSet,
+} from '@mvpgym/core'
 import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { AppState, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native'
 import {
@@ -18,6 +23,7 @@ import {
   Button,
   Card,
   CheckIcon,
+  choose,
   confirm,
   Empty,
   FadeIn,
@@ -56,6 +62,7 @@ import {
   setName,
   setRowText,
   spokenLoad,
+  wallTime,
 } from './format.ts'
 import { OvernightSheet } from './OvernightSheet.tsx'
 import { ReplacementSheet } from './ReplacementSheet.tsx'
@@ -78,10 +85,13 @@ import {
   type EditorValues,
   type Entry,
   type ExerciseGroup,
+  editorKey,
   editorSetGone,
+  editorValuesOf,
   editSet,
   finishDecision,
   finishWorkout,
+  forgetCorrection,
   closeEditor as forgetEditor,
   keepDraft,
   leaveSuperset,
@@ -329,24 +339,37 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     const sets = `${decision.undone} ${decision.undone === 1 ? 'set' : 'sets'}`
     // Always asked, even with every set done, so one stray tap never ends the workout. Finish
     // from the overnight sheet was already a deliberate choice there; only deletions still ask.
-    const ok =
-      (end !== undefined && decision.undone === 0) ||
-      (await confirm(
-        decision.undone > 0
-          ? {
-              title: `${sets} not done`,
-              message: `Finishing deletes the ${sets} not done, so your history holds only the work you did. You can undo this for 10 minutes on the next screen.`,
-              confirmLabel: `Delete ${sets} and finish`,
-              destructive: true,
-            }
-          : {
-              title: 'Finish this workout?',
-              message: 'Every set is done. You can undo this for 10 minutes on the next screen.',
-              confirmLabel: 'Finish',
-            },
-      ))
-    if (!ok) return
-    const result = finishWorkout(engine, workoutId, { ...opts(), ...(end ? { end } : {}) })
+    // Hours after the last set, that set's time is offered as the end, before "now".
+    const { lastSetAt } = decision
+    const lastSet =
+      lastSetAt === undefined
+        ? null
+        : wallTime(lastSetAt, sessionOffsetMinutes(session.workout.startedAt))
+    const idle = lastSet === null ? '' : ` Your last set was at ${lastSet}.`
+    const ending = (label: string) => (lastSet === null ? label : `${label}, ending now`)
+    const deletes = `Delete ${sets} and finish`
+    const choice =
+      end !== undefined && decision.undone === 0
+        ? 'confirm'
+        : await choose(
+            decision.undone > 0
+              ? {
+                  title: `${sets} not done`,
+                  message: `Finishing deletes the ${sets} not done, so your history holds only the work you did.${idle} You can undo this for 10 minutes on the next screen.`,
+                  confirmLabel: ending(deletes),
+                  ...(lastSet === null ? {} : { otherLabel: `${deletes}, ending at ${lastSet}` }),
+                  destructive: true,
+                }
+              : {
+                  title: 'Finish this workout?',
+                  message: `Every set is done.${idle} You can undo this for 10 minutes on the next screen.`,
+                  confirmLabel: ending('Finish'),
+                  ...(lastSet === null ? {} : { otherLabel: `Finish, ending at ${lastSet}` }),
+                },
+          )
+    if (choice === null) return
+    const endAt = choice === 'other' ? lastSetAt : end
+    const result = finishWorkout(engine, workoutId, { ...opts(), ...(endAt ? { end: endAt } : {}) })
     if (result.status === 'failed') fail()
     if (result.status === 'finished') {
       setFrozen(false)
@@ -403,6 +426,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     // A refusal shown in the sheet goes with it (it was announced when it happened).
     setError(null)
     try {
+      if (editing !== null) forgetCorrection(engine.view(), store, editing)
       forgetEditor(store, workoutId)
     } catch {
       // Best effort: a stale entry is dropped on return anyway.
@@ -424,8 +448,9 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
     }
     return (
       <SetEditor
-        key={set.id}
-        set={set}
+        key={editorKey(group, set)}
+        // A correction typed before the app closed is still in the editor.
+        set={set.correction === null ? set : { ...set, draft: set.correction }}
         targetRir={group.item?.targetRir ?? null}
         exercise={group.exercise}
         unit={unit}
@@ -449,15 +474,11 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         plates={(load) => plateText(plateLineFor(view, workoutId, set.id, load), unit)}
         loadHint={loadHint(view, set.id, store, unit)}
         onChange={(entry) => {
-          // Only typed changes become a draft; untouched planned values stay as they are.
-          const base = set.draft ?? set
-          const changed =
-            entry.rir !== undefined ||
-            JSON.stringify([entry.load, entry.reps]) !== JSON.stringify([base.load, base.reps])
-          editorValues.current =
-            set.done || (!changed && set.draft === null) ? null : { setId: set.id, ...entry }
+          editorValues.current = editorValuesOf(set, entry)
         }}
         onComplete={async (entry) => {
+          // In Focus the next set's Done takes this one's place, so a double tap would log both.
+          if (focus && !guard.accept(Date.now())) return
           // In Focus the view moves on by itself once the set shows as done (FocusAdvance).
           if ((await complete(set, group, entry)) && !focus) closeEditor()
         }}
@@ -477,8 +498,10 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           }
         }}
         onSave={(edit: SetEdit, label: string) => {
-          if (settle(editSet(engine, set.id, edit, opts()), `${name} ${label}`) && !focus)
-            closeEditor()
+          if (!settle(editSet(engine, set.id, edit, opts()), `${name} ${label}`)) return
+          // Saved: leaving the app now must not keep these as a correction still to save.
+          editorValues.current = null
+          if (!focus) closeEditor()
         }}
         onDelete={() => {
           if (settle(deleteSet(engine, set.id, opts()), `${name} deleted`) && !focus) closeEditor()
@@ -493,7 +516,9 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   /** C2: swap the sets not yet done; then offer to update the routine item too (a preview). */
   async function swap(group: ExerciseGroup, toId: string, stationId: string | null) {
     const toName = lookupName(toId)
-    const result = swapInWorkout(engine, workoutId, group.exerciseId, toId, {
+    const first = group.sets.find((set) => !set.done) ?? group.sets[0]
+    if (first === undefined) return
+    const result = swapInWorkout(engine, workoutId, first.id, toId, {
       ...opts(),
       stationId,
     })
@@ -1185,6 +1210,11 @@ function ExerciseCard({
                 ),
               )}
             </Tap>
+            {set.correction !== null && (
+              <Text variant="caption" tone="secondary">
+                Edit not saved. Open the set to save it.
+              </Text>
+            )}
             {set.draft?.notSaved === true && (
               <Button
                 variant="secondary"

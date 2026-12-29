@@ -340,6 +340,10 @@ export interface SessionSet {
   locked: { load: boolean; reps: boolean }
   /** S1: typed values not logged; shown in draft style, never counted or synced. */
   draft: { load: Load | null; reps: number | null; rir: number | null; notSaved: boolean } | null
+  /** A done set's typed correction that was not saved: shown in its editor, never as the log. */
+  correction: SessionSet['draft']
+  /** The machine its load belongs to; null for free weights (core machineOf). */
+  machine: string | null
 }
 
 export interface ExerciseGroup {
@@ -561,7 +565,11 @@ export function sessionView(
         const child = row.kind === 'drop' || row.kind === 'burst'
         const sub = child ? (children.get(row.parentId ?? '') ?? 0) + 1 : null
         if (child) children.set(row.parentId ?? '', sub ?? 0)
-        const draft = row.completedAt === null ? draftOf.get(row.id) : undefined
+        const typed = draftOf.get(row.id)
+        const values =
+          typed === undefined
+            ? null
+            : { load: typed.load, reps: typed.reps, rir: typed.rir, notSaved: typed.notSaved }
         return {
           id: row.id,
           number: warmup ? warmups : number,
@@ -575,10 +583,9 @@ export function sessionView(
           basis: basisOf(row, exercise),
           done: row.completedAt !== null,
           locked: sideLock(rows, row),
-          draft:
-            draft === undefined
-              ? null
-              : { load: draft.load, reps: draft.reps, rir: draft.rir, notSaved: draft.notSaved },
+          draft: row.completedAt === null ? values : null,
+          correction: isCorrection(row.completedAt, typed) ? values : null,
+          machine: exercise === null ? null : machineOf(row, exercise),
         }
       }),
     }
@@ -806,6 +813,47 @@ export function keepDraft(
   })
 }
 
+/**
+ * A draft typed after its set was logged corrects that log. An older one was typed for the open
+ * set, which was then logged elsewhere, so it never stands in for what was logged.
+ */
+function isCorrection(
+  completedAt: unknown,
+  draft: Pick<Draft, 'updatedAtMs'> | null | undefined,
+): boolean {
+  return (
+    typeof completedAt === 'string' && draft != null && draft.updatedAtMs >= Date.parse(completedAt)
+  )
+}
+
+/** The editor was closed on purpose, or its correction saved: a done set keeps no typed values. */
+export function forgetCorrection(view: RowReader, store: SessionStore, setId: string): void {
+  if (view.read('sets', setId)?.completedAt != null) store.clearDraft(setId)
+}
+
+/**
+ * What leaving the app keeps from the open editor: typed values, or null when they are only the
+ * planned (or logged) ones.
+ */
+export function editorValuesOf(
+  set: SessionSet,
+  entry: Omit<EditorValues, 'setId'>,
+): EditorValues | null {
+  const kept = set.done ? set.correction : set.draft
+  const changed =
+    entry.rir !== undefined ||
+    JSON.stringify([entry.load, entry.reps]) !== JSON.stringify([set.load, set.reps])
+  return changed || kept !== null ? { setId: set.id, ...entry } : null
+}
+
+/**
+ * The set editor's identity: a swap, another machine or another load meaning starts it again, so
+ * numbers for the old exercise are never logged on the new one. Other changes keep what is typed.
+ */
+export function editorKey(group: Pick<ExerciseGroup, 'exerciseId'>, set: SessionSet): string {
+  return JSON.stringify([set.id, group.exerciseId, set.machine, set.basis])
+}
+
 /** Leaving the app: the open editor's values become a draft, with the UI state, in one write. */
 export function backgroundSession(
   store: SessionStore,
@@ -835,9 +883,12 @@ export function returnToSession(
   const ui = store.ui(workoutId)
   if (ui.keypadSetId === null) return { keypadSetId: null }
   const away = ui.lastSeenMs === null ? 0 : nowMs - ui.lastSeenMs
-  // Never reopen an editor for a set that is gone or already logged.
+  // Never reopen an editor for a set that is gone, or logged with no correction under way.
   const row = view?.read('sets', ui.keypadSetId)
-  const stale = view !== undefined && (row === undefined || row.completedAt != null)
+  const stale =
+    view !== undefined &&
+    (row === undefined ||
+      (row.completedAt != null && !isCorrection(row.completedAt, store.draft(ui.keypadSetId))))
   if (stale || away >= RETURN_CLOSES_EDITOR_MS) {
     store.setUi({ ...ui, keypadSetId: null })
     return { keypadSetId: null }
@@ -1557,7 +1608,14 @@ export function editSet(
       w.updateSet(setId, patch)
       for (const { id, patch: p } of carry) w.updateSet(id, p)
     })
-    if (result.status === 'saved') settleRest(engine.view(), opts.store, set.workoutId)
+    if (result.status === 'saved') {
+      settleRest(engine.view(), opts.store, set.workoutId)
+      try {
+        if (set.completedAt !== null) opts.store?.clearDraft(setId)
+      } catch {
+        // The correction is saved; a leftover copy of it is only a convenience.
+      }
+    }
     return result
   })
 }
@@ -2182,6 +2240,9 @@ export function pinExerciseNote(
   )
 }
 
+/** This long after the last set, Finish offers the last set's time as the end. */
+export const LATE_FINISH_MS = 60 * 60_000
+
 export type FinishDecision =
   /** S2: show the overnight sheet, which states the end it uses. */
   | { kind: 'frozen' }
@@ -2189,9 +2250,10 @@ export type FinishDecision =
   | { kind: 'discard' }
   /**
    * Always confirm first, so one stray tap never ends the workout. D7: when `undone` > 0 the
-   * confirm says those sets are deleted.
+   * confirm says those sets are deleted. `lastSetAt` is there when the last set was long ago
+   * (LATE_FINISH_MS): the workout most likely ended then, so the confirm offers that end.
    */
-  | { kind: 'confirm'; undone: number }
+  | { kind: 'confirm'; undone: number; lastSetAt?: string }
   /** Already finished or gone (a double tap). */
   | { kind: 'gone' }
 
@@ -2210,7 +2272,10 @@ export function finishDecision(
     return { kind: 'frozen' }
   const undone = undoneSets(workout.sets).length
   if (undone === workout.sets.length) return { kind: 'discard' }
-  return { kind: 'confirm', undone }
+  const lastSetAt = defaultFinishEnd(workout)
+  const late =
+    opts.end === undefined && Date.parse(opts.now) - Date.parse(lastSetAt) >= LATE_FINISH_MS
+  return { kind: 'confirm', undone, ...(late ? { lastSetAt } : {}) }
 }
 
 export type PrimaryAction =
@@ -2534,28 +2599,29 @@ export type SwapResult =
     }
 
 /**
- * C2 "This workout only": the not-yet-completed sets of `fromExerciseId` become `toExerciseId`
- * at `stationId`; logged sets keep the original exercise and station. S20: their loads come
+ * C2 "This workout only": the not-yet-completed sets of the block holding `setId` (never another
+ * block of the same exercise) become `toExerciseId` at `stationId`; logged sets keep the original exercise and station. S20: their loads come
  * from the new exercise's comparable history, else stay empty (the hint names the old load).
  * A per-side lift and a two-handed one never swap into each other (their rows differ).
  */
 export function swapInWorkout(
   engine: SyncEngine,
   workoutId: string,
-  fromExerciseId: string,
+  setId: string,
   toExerciseId: string,
   opts: WriteOpts & { stationId?: string | null },
 ): SwapResult {
-  if (fromExerciseId === toExerciseId) return { status: 'refused', reason: 'same_exercise' }
   const view = engine.view()
+  const block = blockOf(setRowsOf(view, workoutId), setId, recordedOf(opts.store, workoutId))
+  const fromExerciseId = block[0]?.exerciseId
+  if (fromExerciseId === undefined) return { status: 'refused', reason: 'nothing_left' }
+  if (fromExerciseId === toExerciseId) return { status: 'refused', reason: 'same_exercise' }
   const lookup = lookupOf(view)
   const to = lookup(toExerciseId)
   if (to === undefined) return { status: 'refused', reason: 'unknown_exercise' }
   if ((lookup(fromExerciseId)?.perSide ?? false) !== to.perSide)
     return { status: 'refused', reason: 'per_side' }
-  const open = setRowsOf(view, workoutId).filter(
-    (row) => row.exerciseId === fromExerciseId && row.completedAt === null,
-  )
+  const open = block.filter((row) => row.completedAt === null)
   if (open.length === 0) return { status: 'refused', reason: 'nothing_left' }
   // A child row must share its parent's exercise, and store rules check only a written row's own
   // parent, so a swap that moves one side of a parent-child link and not the other is refused.
