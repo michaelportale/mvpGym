@@ -22,6 +22,54 @@ describe('Screen and the keyboard', () => {
   })
 })
 
+describe('The set editor', () => {
+  it('nothing that can change height stands between the weight and its keypad', () => {
+    const text = source('src/features/train/SetEditor.tsx')
+    const keypad = text.indexOf("state.keypad?.field === 'load' && (")
+    expect(keypad).toBeGreaterThan(-1)
+    expect(text.indexOf('lines.plates')).toBeGreaterThan(keypad)
+    expect(text.indexOf('lines.hint')).toBeGreaterThan(keypad)
+  })
+})
+
+describe('Session screen', () => {
+  const session = source('src/features/train/SessionScreen.tsx')
+
+  it('the plan question names its button as the message does', () => {
+    const ask = /title: 'Also update your plan\?'[\s\S]*?\n {4}\}\)/.exec(session)?.[0]
+    expect(ask).toContain('Not now keeps the change')
+    expect(ask).toContain("cancelLabel: 'Not now'")
+  })
+
+  it('the bars over the Focus keypad step aside while a number is typed', () => {
+    expect(session).toContain('{last !== null && !typing && (')
+    expect(session).toContain('{alertsOff && !typing && (')
+    expect(session).toContain('setTyping(open)')
+  })
+
+  it('a second tap on Done typing does not log the set with the Done that takes its place', () => {
+    const handler = /onTyping=\{\(open\) => \{[\s\S]*?\n {12}\}\}/.exec(session)?.[0]
+    expect(handler).toContain('if (!open) guard.accept(Date.now())')
+  })
+
+  it('a folded exercise says when one of its sets has an edit that is not saved', () => {
+    const folded = /if \(finished && !open\)[\s\S]*?<\/Card>/.exec(session)?.[0]
+    expect(folded).toContain('Edit not saved')
+    expect(folded).toContain("', edit not saved'")
+  })
+})
+
+describe('Diagnostics', () => {
+  it('the long server history ID goes under its label, which it would squeeze out', () => {
+    const path = 'src/features/diagnostics/DiagnosticsScreen.tsx'
+    const row = jsxTags(path, source(path), ['ListRow']).find(
+      (tag) => attr(tag, 'title') === 'Server history',
+    )
+    expect(row && attr(row, 'detail')).toContain('historyId')
+    expect(row && attr(row, 'value')).toBeNull()
+  })
+})
+
 describe('Plan sheets', () => {
   it.each(['DaySheet', 'RotationSheet'])('a refused pick in %s pauses the next tap', (name) => {
     const finish = /function finish\([\s\S]*?\n {2}\}/.exec(

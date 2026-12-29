@@ -2,6 +2,15 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: Bugs found by trying the app in the simulator
+
+- Why: after a swap, the weight keypad moved up almost a row at the first digit, so typing 20 logged 2 kg.
+- The keypad now sits right under the number it fills in, and the plate line and the "Last on" hint keep their room below it while a weight is typed. In Focus it opens at the top of the screen, and the Undo bar steps aside so no key is covered. A double tap on Done typing does not log the set.
+- Focus shows the unit above the weight ("Weight, kg total") instead of beside it, where it wrapped. The set buttons and the Why? links moved below Done, so weight, reps and Done fit on an iPhone 17. A finished rest takes one row.
+- Today no longer counts a coach's proposals, or the owner's own approvals, as changes the coach made.
+- An answered proposal still says which set, exercise or goal it was about. It does not show the old values: Agent changes and Undo have them.
+- Smaller: the plan question after a swap has a "Not now" button, a folded exercise says when an edit is not saved, the server history label in Diagnostics is no longer squeezed out, and one set reads "1 set".
+
 ## 2026-12-29: Approving a coach's proposal is safer
 
 - Why: the approval screen cut long values and hid fields past the eighth, a proposal could overwrite newer edits, and an approval could not be undone.

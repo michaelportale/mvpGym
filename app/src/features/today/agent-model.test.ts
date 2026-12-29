@@ -32,6 +32,16 @@ describe('agent-change banner (read-only)', () => {
     expect(agentBanner([], 0)).toBeNull()
   })
 
+  it('leaves out proposals, which change nothing, and the approvals the owner made', () => {
+    const proposed = change(9, { name: 'proposeChange' })
+    const approved = change(10, { name: 'decideProposal', tokenName: null })
+    expect(agentBanner([approved, proposed], 0)).toBeNull()
+    expect(agentBanner([approved, proposed, change(7)], 0)).toEqual({
+      text: 'Coach changed 1 thing since you last looked.',
+      latestSeq: 7,
+    })
+  })
+
   it('reads the change feed with the session token and reports offline as null', async () => {
     const calls: { url: string; auth: string | undefined }[] = []
     const ok = await fetchAgentChanges({

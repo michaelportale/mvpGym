@@ -2,6 +2,7 @@ import type { Exercise } from '@mvpgym/core'
 import { useView } from '../../app-context.tsx'
 import { ListRow, Sheet, Text } from '../../ui/index.ts'
 import { ExercisePickerList } from '../exercises/ExerciseSearch.tsx'
+import { setsText } from './format.ts'
 import { lookupOf, missingItems } from './session-model.ts'
 import { useSessionStore } from './use-train.ts'
 
@@ -40,7 +41,7 @@ export function AddExerciseSheet({
           <ListRow
             key={item.id}
             title={exercise.name}
-            detail={`${item.targetSets} sets, planned from your history`}
+            detail={`${setsText(item.targetSets)}, planned from your history`}
             accessibilityHint="Adds it back after the current exercise"
             onPress={() => onPick(exercise, item.id)}
           />

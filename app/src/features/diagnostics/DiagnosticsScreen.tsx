@@ -66,7 +66,7 @@ export function DiagnosticsScreen() {
               : whenText(status.lastSyncedAt, offset)
           }
         />
-        <ListRow title="Server history" value={status.historyId ?? 'None yet'} />
+        <ListRow title="Server history" detail={status.historyId ?? 'None yet'} />
         <Button
           title={syncing ? 'Syncing…' : 'Sync now'}
           disabled={syncing || status.state === 'signed_out' || status.state === 'unbound'}

@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
-import { type AccessibilityActionEvent, StyleSheet, View } from 'react-native'
-import { colors, radii, sizes, spacing } from '../theme/tokens.ts'
+import { type AccessibilityActionEvent, StyleSheet, useWindowDimensions, View } from 'react-native'
+import {
+  colors,
+  LINE_HEIGHT,
+  radii,
+  scaledFontSize,
+  sizes,
+  spacing,
+  textStyles,
+} from '../theme/tokens.ts'
 import { createHoldRepeat } from './hold-repeat.ts'
 import { Tap } from './Tap.tsx'
 import { Text } from './Text.tsx'
@@ -10,6 +18,8 @@ export interface StepperProps {
   label: string
   /** The value in words for VoiceOver and on screen, e.g. "75 pounds" or "not set". */
   valueText: string
+  /** Shown over the value instead of `label`, e.g. with the unit; VoiceOver still reads label. */
+  caption?: string | undefined
   /** Shown instead of `valueText` when given (e.g. "75 lb"); VoiceOver still reads valueText. */
   display?: string
   onIncrement: () => void
@@ -31,6 +41,7 @@ export interface StepperProps {
  */
 export function Stepper({
   label,
+  caption,
   valueText,
   display,
   onIncrement,
@@ -42,6 +53,8 @@ export function Stepper({
 }: StepperProps) {
   const [hold] = useState(() => createHoldRepeat({ setTimeout, clearTimeout }))
   useEffect(() => () => hold.pressOut(), [hold])
+  const largeHeight =
+    LINE_HEIGHT * scaledFontSize(textStyles.display, useWindowDimensions().fontScale)
   const onAction = (event: AccessibilityActionEvent) => {
     if (event.nativeEvent.actionName === 'increment') onIncrement()
     if (event.nativeEvent.actionName === 'decrement') onDecrement()
@@ -50,9 +63,18 @@ export function Stepper({
   const value = (
     <>
       <Text variant="caption" tone="secondary">
-        {label}
+        {caption ?? label}
       </Text>
-      <Text variant={large ? 'display' : 'number'}>{display ?? valueText}</Text>
+      {large ? (
+        // One line, shrunk to fit, in a fixed height: what is below stays put while it is typed.
+        <View style={[styles.large, { minHeight: largeHeight }]}>
+          <Text variant="display" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.4}>
+            {display ?? valueText}
+          </Text>
+        </View>
+      ) : (
+        <Text variant="number">{display ?? valueText}</Text>
+      )}
     </>
   )
   return (
@@ -111,5 +133,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  large: { justifyContent: 'center' },
   value: { flex: 1, alignItems: 'center', minHeight: sizes.key, justifyContent: 'center' },
 })

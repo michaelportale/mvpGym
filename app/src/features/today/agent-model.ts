@@ -51,12 +51,17 @@ export async function fetchAgentChanges(deps: {
   }
 }
 
+/** A proposal changes nothing, and Today lists it on its own; approving one is the owner's doing. */
+const NOT_CHANGES: readonly string[] = ['proposeChange', 'decideProposal']
+
 /** "Coach changed 2 things since you last looked." for unseen, unreverted changes; else null. */
 export function agentBanner(
   changes: readonly AgentChange[],
   seenSeq: number,
 ): { text: string; latestSeq: number } | null {
-  const unseen = changes.filter((c) => c.appliedSeq > seenSeq && c.revertedAt === null)
+  const unseen = changes.filter(
+    (c) => c.appliedSeq > seenSeq && c.revertedAt === null && !NOT_CHANGES.includes(c.name),
+  )
   if (unseen.length === 0) return null
   const names = new Set(unseen.map((c) => c.tokenName))
   const [only] = names

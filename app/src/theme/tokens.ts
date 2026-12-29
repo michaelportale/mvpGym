@@ -109,6 +109,9 @@ export const textStyles = {
 
 export type TextVariant = keyof typeof textStyles
 
+/** A line's height against its font size, rounded up from what iOS gives the system font. */
+export const LINE_HEIGHT = 1.2
+
 /** The rendered size of a style at a system font multiplier, after its cap. */
 export function scaledFontSize(style: TextStyleToken, fontScale: number): number {
   return style.fontSize * Math.min(fontScale, style.maxScale)
