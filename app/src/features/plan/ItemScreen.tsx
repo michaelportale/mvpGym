@@ -2,7 +2,9 @@ import {
   type Exercise,
   MAX_ITEM_SETS,
   PYRAMID_PRESETS,
+  type Routine,
   type RoutineItem,
+  routineSlot,
   ruleValue,
 } from '@mvpgym/core'
 import { useState } from 'react'
@@ -66,12 +68,10 @@ function seconds(value: number | null, fallback: string): string {
 export function ItemScreen({ itemId }: { itemId: string }) {
   const view = useView()
   const routineId = view.read('routine_items', itemId)?.routineId
-  const stored =
-    typeof routineId === 'string'
-      ? routineOf(view, routineId)?.items.find((item) => item.id === itemId)
-      : undefined
+  const routine = typeof routineId === 'string' ? routineOf(view, routineId) : null
+  const stored = routine?.items.find((item) => item.id === itemId)
   const exercise = stored === undefined ? undefined : lookupOf(view)(stored.exerciseId)
-  if (stored === undefined || exercise === undefined)
+  if (routine === null || stored === undefined || exercise === undefined)
     return (
       <Screen title="Exercise">
         <Empty title="This exercise is no longer in the routine." />
@@ -79,11 +79,24 @@ export function ItemScreen({ itemId }: { itemId: string }) {
     )
   // Replacing the exercise remounts the editor with a fresh draft.
   return (
-    <ItemEditor key={`${itemId}:${stored.exerciseId}`} engineItem={stored} exercise={exercise} />
+    <ItemEditor
+      key={`${itemId}:${stored.exerciseId}`}
+      engineItem={stored}
+      exercise={exercise}
+      routine={routine}
+    />
   )
 }
 
-function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercise: Exercise }) {
+function ItemEditor({
+  engineItem,
+  exercise,
+  routine,
+}: {
+  engineItem: RoutineItem
+  exercise: Exercise
+  routine: Routine
+}) {
   // The row as it was opened: what syncs in meanwhile is not an edit, and Save leaves it alone.
   const [opened] = useState(engineItem)
   const host = useHost()
@@ -111,7 +124,7 @@ function ItemEditor({ engineItem, exercise }: { engineItem: RoutineItem; exercis
   const stations = stationChoices(view, exercise.id)
   const currentStation = stationName(view, item.stationId)
   const edited = isEdited(opened, draft, unit)
-  const targets = itemTargets(item, exercise, workouts)
+  const targets = itemTargets(item, exercise, workouts, routineSlot(routine, item.id))
   const restDefault =
     trainingSettings(view).restSeconds ?? ruleValue('rest-defaults', 'restSeconds')
   const restStep = ruleValue('rest-defaults', 'adjustSeconds')

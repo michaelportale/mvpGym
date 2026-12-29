@@ -127,12 +127,21 @@ describe('triple progression', () => {
     expect(plan(tripleItem(), history)).toMatchObject({ load: kg(102.5), setReps: [9, 9, 9] })
   })
 
+  it('triple holds without counting a miss when the added set was left out', () => {
+    const history = [sess([8, 8, 8]), sess([10, 10, 10]), sess([10, 10, 10])]
+    expect(plan(tripleItem(), history)).toMatchObject({
+      decision: 'hold',
+      load: kg(100),
+      setReps: [10, 10, 10, 8],
+      consecutiveMisses: 0,
+    })
+  })
+
   it('triple holds sets and aims after a miss without removing the added set', () => {
     const history = [sess([8, 8, 8]), sess([10, 10, 10])]
     for (const missed of [
       [10, 10, 10, 7],
       [10, 10, 9, 8],
-      [10, 10, 10],
     ]) {
       expect(plan(tripleItem(), [...history, sess(missed)])).toMatchObject({
         decision: 'hold',
@@ -263,11 +272,18 @@ describe('greyskull progression', () => {
     })
   })
 
+  it('greyskull holds the load when the last set was never done', () => {
+    expect(plan(greyItem(), [sess([5, 5], kg(102.5))])).toMatchObject({
+      decision: 'hold',
+      load: kg(102.5),
+      setReps: [5, 5, null],
+    })
+  })
+
   it('greyskull resets ten percent on the first miss rounded to the step', () => {
     for (const missed of [
       [5, 5, 4],
       [5, 4, 8],
-      [5, 5],
     ]) {
       expect(plan(greyItem(), [sess(missed, kg(102.5))])).toMatchObject({
         decision: 'deload',

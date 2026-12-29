@@ -1,4 +1,5 @@
 import type { Exercise, LoadKind } from './exercise.ts'
+import { cleanNumber } from './increments.ts'
 import {
   assertValidRoutineItem,
   type DeloadRule,
@@ -50,10 +51,17 @@ interface SessionSummary {
   refLoad: Load | null
   refKg: number | null
   weakestTopSetReps: number | null
+  /** The fewest reps of any set, whatever its load. */
+  weakestReps: number | null
   /** Reps of the last set logged at the reference load (Greyskull's AMRAP set). */
   lastReps: number | null
   metMin: boolean
   metMax: boolean
+  /**
+   * Fewer sets than planned, all of them good: the session was cut short, which says nothing
+   * about the load. A set below the range is a miss however many sets followed it.
+   */
+  incomplete: boolean
 }
 
 function sameRefLoad(a: number | null, b: number | null): boolean {
@@ -139,23 +147,43 @@ function summarizeSession(
   const metMin = weakestTopSetReps !== null && weakestTopSetReps >= item.reps.min
   const metMax = weakestTopSetReps !== null && weakestTopSetReps >= item.reps.max
 
-  return { refLoad, refKg, weakestTopSetReps, lastReps, metMin, metMax }
+  const incomplete =
+    sets.length < item.targetSets && sets.every((set) => (set.reps ?? 0) >= item.reps.min)
+
+  const weakestReps = sets.length > 0 ? Math.min(...sets.map((set) => set.reps ?? 0)) : null
+
+  return {
+    refLoad,
+    refKg,
+    weakestTopSetReps,
+    weakestReps,
+    lastReps,
+    metMin,
+    metMax,
+    incomplete,
+  }
 }
 
+/**
+ * One step from the load that was lifted, not to the next multiple of the step: 135 plus 10 is
+ * 145. Only a load converted from the other unit is rounded, since that number was never on a bar.
+ */
 function stepHarder(
   previous: Load,
   step: Load,
   loadKind: LoadKind,
 ): { load: Load; changed: boolean } {
   const base = convert(previous.value, previous.unit, step.unit)
+  const stepped = (value: number) =>
+    previous.unit === step.unit ? cleanNumber(value) : roundToIncrement(value, step.value)
   if (loadKind === 'assisted') {
     if (base <= 0) {
       return { load: { value: 0, unit: step.unit }, changed: false }
     }
-    const nextValue = Math.max(0, roundToIncrement(base - step.value, step.value))
+    const nextValue = Math.max(0, stepped(base - step.value))
     return { load: { value: nextValue, unit: step.unit }, changed: nextValue < base }
   }
-  const nextValue = roundToIncrement(base + step.value, step.value)
+  const nextValue = stepped(base + step.value)
   return { load: { value: nextValue, unit: step.unit }, changed: true }
 }
 
@@ -186,12 +214,12 @@ function stepDeload(
 
 function countConsecutiveMisses(sessions: readonly SessionSummary[]): number {
   const last = sessions[sessions.length - 1]
-  if (!last || last.metMin) return 0
+  if (!last) return 0
   let count = 0
   for (let i = sessions.length - 1; i >= 0; i--) {
     const session = sessions[i]
     if (!session || session.metMin || !sameRefLoad(session.refKg, last.refKg)) break
-    count++
+    if (!session.incomplete) count++ // an unfinished session neither adds a miss nor clears them
   }
   return count
 }
@@ -290,6 +318,18 @@ function recommendFlat(
   }
   const { step, deload } = item.progression
 
+  if (last.incomplete) {
+    const reached = Math.min(item.reps.max, last.weakestReps ?? item.reps.min)
+    return {
+      decision: 'hold',
+      load: last.refLoad,
+      targetReps: item.progression.kind === 'double' ? reached : item.reps.min,
+      targetSets: item.targetSets,
+      consecutiveMisses: countConsecutiveMisses(sessions),
+      previousLoad: last.refLoad,
+    }
+  }
+
   if (item.progression.kind === 'linear') {
     if (last.metMin) {
       if (last.refLoad === null) {
@@ -372,6 +412,15 @@ function recommendGreyskull(
       load: null,
       consecutiveMisses: 0,
       previousLoad: null,
+      ...prescription,
+    }
+  }
+  if (last.incomplete) {
+    return {
+      decision: 'hold',
+      load: last.refLoad,
+      consecutiveMisses: countConsecutiveMisses(sessions),
+      previousLoad: last.refLoad,
       ...prescription,
     }
   }
@@ -458,11 +507,21 @@ function recommendTriple(
     if (first === undefined) continue
     const load = first.load
     previousLoad = load
-    const onPlan =
+    const planned = state
+    const samePlan =
       sets.every((set) => sameLoad(set.load, load)) &&
-      (state.load === null || sameLoad(load, state.load)) &&
-      sets.length >= base &&
-      sets.length <= ceiling
+      (planned.load === null || sameLoad(load, planned.load))
+    // Cut short with every done set on target: the cycle waits where it was.
+    if (
+      samePlan &&
+      sets.length < planned.aims.length &&
+      sets.every((set, i) => (set.reps ?? 0) >= (planned.aims[i] ?? 0))
+    ) {
+      state = { ...state, load }
+      decision = 'hold'
+      continue
+    }
+    const onPlan = samePlan && sets.length >= base && sets.length <= ceiling
     if (!onPlan) {
       state = fresh(load)
       decision = 'hold'

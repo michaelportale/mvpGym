@@ -157,7 +157,7 @@ export function previewNextSession(view: RowReader, clock: Clock, routineId?: st
     routineName: routine.name,
     reason: chosen.reason,
     on: chosen.on,
-    exercises: previewSession(routine, exerciseLookup(view), all),
+    exercises: previewSession(routine, exerciseLookup(view), all, nowIso(clock)),
   }
 }
 

@@ -11,7 +11,7 @@ import type { HrvBand } from './readiness.ts'
 import type { RowReader } from './replica.ts'
 import { longRunCapKm, missedTraining, type RunDay } from './run-plan.ts'
 import { addDays, scheduledOn, weekStartDay, withoutSpentDates } from './schedule.ts'
-import { recommendNextTime } from './suggestions.ts'
+import { recommendNextTime, routineSlot } from './suggestions.ts'
 import { assembleRoutine, assembleWorkouts, exerciseLookup } from './training-rows.ts'
 import { cardioSessionRow, planRow, planVersionRow, settingsRow } from './training-schemas.ts'
 
@@ -154,7 +154,10 @@ export function coachStateFromRows(
     for (const item of routine.items) {
       const exercise = lookup(item.exerciseId)
       if (exercise === undefined || stalled.has(item.exerciseId)) continue
-      const next = recommendNextTime(item, exercise, workouts)
+      const next = recommendNextTime(item, exercise, workouts, undefined, undefined, {
+        slot: routineSlot(routine, item.id),
+        now: ctx.nowIso,
+      })
       if (next.reviewSuggested)
         stalled.set(item.exerciseId, {
           exerciseId: item.exerciseId,

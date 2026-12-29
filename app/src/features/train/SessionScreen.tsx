@@ -106,6 +106,7 @@ import {
   setStation,
   supersetWithNext,
   swapInWorkout,
+  timeOffNote,
   type UndoToken,
   undo,
   undoneLogOf,
@@ -1042,6 +1043,9 @@ function ExerciseCard({
     finished || typeof stationId !== 'string'
       ? null
       : machineNote(view, String(firstRow?.workoutId ?? ''), group.exerciseId, stationId)
+  const timeOff = finished
+    ? null
+    : timeOffNote(view, String(firstRow?.workoutId ?? ''), group.exerciseId)
   const nextUndone = group.sets.find((set) => !set.done)
   const superset =
     partners.length === 0 ? null : (
@@ -1084,6 +1088,11 @@ function ExerciseCard({
       {otherMachine !== null && (
         <Text variant="caption" tone="secondary">
           {otherMachine}
+        </Text>
+      )}
+      {timeOff !== null && (
+        <Text variant="caption" tone="secondary">
+          {timeOff}
         </Text>
       )}
       {holdsCurrent && (

@@ -56,6 +56,7 @@ import {
   restsAfterSet,
   rounds,
   roundToIncrement,
+  routineSlot,
   ruleValue,
   type SetKind,
   type SetLog,
@@ -247,6 +248,30 @@ export function machineNote(
 
 export const DIFFERENT_MACHINE =
   'No history on this machine yet. Loads are from a different machine.'
+
+/**
+ * Why this session's loads for an exercise are lighter, or did not go up, after time away from
+ * it. Null when time off changed nothing.
+ */
+export function timeOffNote(view: RowReader, workoutId: string, exerciseId: string): string | null {
+  const row = view.read('workouts', workoutId)
+  const exercise = lookupOf(view)(exerciseId)
+  if (row === undefined || exercise === undefined || typeof row.routineId !== 'string') return null
+  const { routineId } = row
+  const items = itemsHere(view, routineOf(view, routineId)?.items ?? [])
+  for (const item of items) {
+    if (item.exerciseId !== exerciseId || item.pyramid) continue
+    const { recommendation } = itemPlan(item, exercise, view, routineId, String(row.startedAt))
+    const { layoffDays, decision, load } = recommendation
+    if (layoffDays === null) continue
+    const weeks = Math.floor(layoffDays / 7)
+    if (decision === 'no_history') return `${weeks} weeks off: pick a light load to start again.`
+    if (decision === 'deload' && load !== null)
+      return `${weeks} weeks off: the load starts lighter.`
+    return `${weeks} weeks off: the load stays where it was.`
+  }
+  return null
+}
 
 /** One workout with its sets, without assembling the whole history. */
 export function workoutOf(view: RowReader, workoutId: string): Workout | null {
@@ -1209,11 +1234,12 @@ export function startFromRoutine(
   // are gym-agnostic, so a station at another gym than the one you are at is not linked either;
   // the block starts without a station and "Change station" offers this gym's.
   const routine = { ...stored, items: itemsHere(view, stored.items) }
-  const plan = planSession(routine, lookupOf(view), workoutsOf(view), plannedMeans(view))
+  const startedAt = deps.now()
+  const plan = planSession(routine, lookupOf(view), workoutsOf(view), plannedMeans(view), startedAt)
   const workoutId = deps.newId()
   const writes = startSessionMutations(routine, plan, {
     workoutId,
-    startedAt: deps.now(),
+    startedAt,
     newId: deps.newId,
   })
   const result = transact(engine, workoutId, (w) => {
@@ -1936,17 +1962,13 @@ function itemPlan(
   exercise: Exercise,
   view: RowReader,
   routineId: string,
+  now: string | undefined,
 ): PlannedExercise {
   const routine = routineOf(view, routineId)
-  let offset = 0
-  for (const other of routine?.items ?? []) {
-    if (other.id === item.id) break
-    if (other.exerciseId === item.exerciseId) offset += other.targetSets
-  }
   return planItem(item, exercise, workoutsOf(view), {
-    routineId,
-    offset,
+    ...(routine === null ? { routineId } : routineSlot(routine, item.id)),
     loadMeans: plannedMeans(view)(item),
+    ...(now !== undefined && { now }),
   })
 }
 
@@ -2030,7 +2052,7 @@ export function addExercise(
         : itemsHere(view, routineOf(view, routineId)?.items ?? []).find((i) => i.id === itemId)
     if (item !== undefined && exercise !== undefined && routineId !== null) {
       // Planned once, with history, so the positions match the rows (a triple can add a set).
-      const plan = itemPlan(item, exercise, view, routineId)
+      const plan = itemPlan(item, exercise, view, routineId, String(workout?.startedAt))
       return added(
         transact(engine, workoutId, (w) =>
           insertRows(

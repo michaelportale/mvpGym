@@ -2,6 +2,17 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: The next load follows the right history
+
+- Why: a heavy day and a light day of one lift read each other's loads, 135 plus 10 became 150, a session cut short counted as a failed one, months off changed nothing, and anyone who finished close to failure never got more weight.
+- An exercise in a routine now progresses from its own place in that routine. Before it has been trained there, only sessions in the same rep band count (1 to 5, 6 to 12, 13 and up); with none, no load is suggested.
+- A step is added to the weight that was lifted: 135 plus 10 is 145. It is no longer rounded to a multiple of the step.
+- A session with fewer sets than planned, all of them good, holds the load and leaves the miss count alone. A done set below the range is still a miss.
+- Time off (rule `time-off`): more than 14 days repeats the load, 28 restarts at 90%, 56 at 85%, 84 at 75%, 182 at 60%, and over a year starts fresh. The session says so. The percentages are a judgement, not a tested result.
+- Owner decision C3 is reversed: reps in reserve no longer hold the load, they only change the note beside it.
+- Estimated 1RM reads sets of up to 10 reps to failure (was 12) with at most 3 in reserve, so some old estimates disappear.
+- Not tested on a phone.
+
 ## 2026-12-29: A server restart can no longer blank the phone
 
 - Why: every server start has a new history ID, and the phone emptied its copy before loading the new one. If the server went away in between, the workout on screen was gone and logging a set failed.
