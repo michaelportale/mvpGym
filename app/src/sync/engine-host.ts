@@ -35,7 +35,7 @@ export interface EngineHost {
   status(): SyncStatus
   /**
    * True only when a sync finished cleanly since launch and none is running: then the replica
-   * holds the whole server history (a reset empties it and refills it page by page).
+   * holds the whole server history (while a new one loads, it still holds the old copy).
    */
   replicaComplete(): boolean
   /** Fires after mutate and sync. Returns the unsubscribe function. */

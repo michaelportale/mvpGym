@@ -73,11 +73,11 @@ export function DiagnosticsScreen() {
       {status.historyResetAt !== null && (
         <Card>
           <Text variant="headline" accessibilityRole="header">
-            The server was restored
+            The server restarted
           </Text>
           <Text>
-            The server was restored from a backup, so this phone rebuilt its copy from it. Changes
-            that were still waiting on this phone were kept and sent again.
+            The server restarted or was restored from a backup, so this phone loaded a fresh copy.
+            Changes that were still waiting on this phone were kept and sent again.
           </Text>
           <Button variant="secondary" title="Got it" onPress={host.acknowledgeHistoryReset} />
         </Card>

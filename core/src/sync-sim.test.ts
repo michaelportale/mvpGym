@@ -70,6 +70,8 @@ interface Scenario {
   v2Ops: number
   /** Probability that a contract-v2 op is an `editPlan`. */
   planEdits?: number
+  /** Probability per tap that the server restarts: same data, new history ID. */
+  restarts?: number
 }
 const DEFAULT: Scenario = { tapDuringPull: 0, v2Ops: 0 }
 const PLAN_EDITS: Scenario = { tapDuringPull: 0.25, v2Ops: 0.4, planEdits: 0.5 }
@@ -138,10 +140,13 @@ function createClient(
         (report) => {
           for (const id of report.quarantined) {
             const m = client.enqueued.find((e) => e.mutationId === id)
+            // The answer the server gave this phone comes first: by the time of the pull another
+            // client may have deleted more, and the same write would fail for another reason.
             const evidence =
-              m && pulledState
+              server.rejection(id) ??
+              (m && pulledState
                 ? pulledState({ id, name: m.name, args: m.args })
-                : (server.rejection(id) ?? 'no_server_evidence')
+                : 'no_server_evidence')
             client.quarantineEvidence.set(id, evidence)
           }
         },
@@ -358,6 +363,8 @@ async function simulate(seed: number, scenario: Scenario = DEFAULT) {
   for (let step = 0; step < OPS_PER_CLIENT * clients.length; step++) {
     const client = clients[step % clients.length] as Client
     nowMs += 1000
+    // Short-circuited, so the runs without restarts draw the same numbers as before.
+    if (scenario.restarts && rng() < scenario.restarts) server.restore(server.snapshot())
     randomOp(client, rng, nowMs, scenario)
     if (rng() < 0.25) {
       const sync = client.sync()
@@ -461,6 +468,15 @@ describe('deterministic sync simulator', () => {
 
   it.each(SEEDS)('seed %i converges with taps landing during pulls', async (seed) => {
     const { server, clients } = await simulate(seed, { tapDuringPull: 0.25, v2Ops: 0 })
+    assertConverged(server, clients)
+  })
+
+  it.each(SEEDS)('seed %i converges with the server restarting between taps', async (seed) => {
+    const { server, clients } = await simulate(seed, {
+      tapDuringPull: 0.25,
+      v2Ops: 0.4,
+      restarts: 0.1,
+    })
     assertConverged(server, clients)
   })
 

@@ -227,6 +227,149 @@ describe('sync engine', () => {
     ).toEqual([id(2)])
   })
 
+  describe('while a new history is still loading', () => {
+    const put = (row: { id: string }, table: Change['table'] = 'workouts'): Change => ({
+      table,
+      op: 'put',
+      id: row.id,
+      row,
+    })
+    /** A phone in the middle of workout 1, synced to cursor 7 of the old history. */
+    function midWorkout(historyId = 'old') {
+      const storage = createMemoryReplicaStorage()
+      storage.setHistoryId(historyId)
+      storage.applyChange(put(workoutArgs))
+      storage.setCursor(7)
+      return storage
+    }
+    const ack = (m: Batch[number], appliedSeq: number) => ({ id: m.id, appliedSeq })
+    const setIds = (engine: ReturnType<typeof engineWith>['engine']) =>
+      engine
+        .view()
+        .list('sets')
+        .map((s) => s.id)
+
+    it('keeps the old copy usable when the refill cannot start', async () => {
+      let down = true
+      const t = fakeTransport({
+        push: () => ({ kind: 'unavailable' }),
+        pull: (cursor) => {
+          if (cursor !== 0) return { kind: 'reset', historyId: 'new' }
+          return down
+            ? { kind: 'unavailable' }
+            : {
+                kind: 'ok',
+                historyId: 'new',
+                cursor: 1,
+                hasMore: false,
+                changes: [put(workoutArgs)],
+              }
+        },
+      })
+      const { engine, storage } = engineWith(t.transport, midWorkout())
+      expect((await engine.sync()).outcome).toBe('offline')
+      expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+      expect([storage.historyId(), storage.cursor()]).toEqual(['old', 7])
+      engine.mutate('logSet', setArgs(2)) // threw row_not_found on an emptied copy
+      expect(setIds(engine)).toEqual([id(2)])
+      down = false
+    })
+
+    it('swaps nothing in when the refill stops between pages', async () => {
+      const other = { ...workoutArgs, id: id(9) }
+      let down = true
+      const t = fakeTransport({
+        pull: (cursor) => {
+          if (cursor === 7) return { kind: 'reset', historyId: 'new' }
+          if (cursor === 0)
+            return { kind: 'ok', historyId: 'new', cursor: 1, hasMore: true, changes: [put(other)] }
+          return down
+            ? { kind: 'unavailable' }
+            : { kind: 'ok', historyId: 'new', cursor: 2, hasMore: false, changes: [] }
+        },
+      })
+      const { engine, storage } = engineWith(t.transport, midWorkout())
+      expect(await engine.sync()).toMatchObject({ outcome: 'offline', pulled: 0 })
+      expect(engine.view().list('workouts')).toEqual([workoutArgs])
+      down = false
+      expect(await engine.sync()).toMatchObject({ outcome: 'synced', pulled: 1 })
+      expect(engine.view().list('workouts')).toEqual([other])
+      expect([storage.historyId(), storage.cursor()]).toEqual(['new', 2])
+    })
+
+    it('keeps old acknowledged and newly pushed sets visible until the refill lands', async () => {
+      const storage = midWorkout()
+      storage.enqueue({
+        id: 'old-ack',
+        name: 'logSet',
+        args: setArgs(2),
+        state: 'acked',
+        appliedSeq: 9,
+        error: null,
+      })
+      let down = true
+      const t = fakeTransport({
+        push: (batch) => ({
+          kind: 'ok',
+          historyId: 'new',
+          receipts: batch.map((m) => ack(m, 3)),
+        }),
+        pull: () =>
+          down
+            ? { kind: 'unavailable' }
+            : {
+                kind: 'ok',
+                historyId: 'new',
+                cursor: 3,
+                hasMore: false,
+                changes: [put(workoutArgs), put(setArgs(2), 'sets'), put(setArgs(3), 'sets')],
+              },
+      })
+      const { engine } = engineWith(t.transport, storage)
+      engine.mutate('logSet', setArgs(3))
+      expect((await engine.sync()).outcome).toBe('offline')
+      expect(setIds(engine)).toEqual([id(2), id(3)])
+      down = false
+      expect(await engine.sync()).toMatchObject({ outcome: 'synced', quarantined: [] })
+      expect(setIds(engine)).toEqual([id(2), id(3)])
+      expect(engine.pending()).toEqual([])
+    })
+
+    it('keeps the old copy when the same history refuses the cursor and then goes away', async () => {
+      const t = fakeTransport({
+        pull: (cursor) =>
+          cursor === 0 ? { kind: 'unavailable' } : { kind: 'reset', historyId: 'old' },
+      })
+      const { engine } = engineWith(t.transport, midWorkout())
+      expect((await engine.sync()).outcome).toBe('offline')
+      expect(engine.view().read('workouts', id(1))).toEqual(workoutArgs)
+    })
+
+    it('asks again about a write whose receipt came from a history that is gone too', async () => {
+      let server = 'second'
+      const t = fakeTransport({
+        push: (batch) => {
+          const historyId = server
+          server = 'third' // it restarts again before the pull
+          return { kind: 'ok', historyId, receipts: batch.map((m) => ack(m, 2)) }
+        },
+        pull: () => ({
+          kind: 'ok',
+          historyId: 'third',
+          cursor: 2,
+          hasMore: false,
+          changes: [put(workoutArgs), put(setArgs(2), 'sets')],
+        }),
+      })
+      const { engine, storage } = engineWith(t.transport, midWorkout())
+      const { mutationId } = engine.mutate('logSet', setArgs(2))
+      expect(await engine.sync()).toMatchObject({ outcome: 'synced', quarantined: [] })
+      expect(t.pushes).toEqual([[mutationId], [mutationId]])
+      expect(engine.pending()).toEqual([])
+      expect(storage.historyId()).toBe('third')
+    })
+  })
+
   it('mutate then sync pushes once and pulls', async () => {
     const server = okServer()
     const { engine, storage } = engineWith(server.transport)
