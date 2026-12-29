@@ -13,6 +13,7 @@ export const RULE_IDS = [
   'effort-proximity',
   'weekly-volume',
   'deload-after-misses',
+  'time-off',
   'e1rm-formula',
   'rest-defaults',
   'load-increments',
@@ -216,10 +217,12 @@ export const REGISTER: Register = {
   },
   'effort-gate': {
     claim:
-      'Load goes up only when the final working set had 2 or more reps in reserve; at 0 or 1 the load holds.',
-    reason: 'A last set close to failure suggests the current load is still hard enough.',
+      'Load goes up when every set reached its reps, however hard the last one was. With fewer than 2 reps in reserve you only get a note to expect fewer reps at the new load.',
+    reason:
+      'Holding the load for a hard last set can hold it forever for anyone who always trains close to failure.',
     ...convention,
-    inference: 'The cut-off is a convention, not a measured threshold.',
+    inference:
+      'No trial tested this directly. The cut-off for the note is a convention, not a measured threshold.',
     values: { minFinalRir: 2 },
   },
   'effort-proximity': {
@@ -256,12 +259,34 @@ export const REGISTER: Register = {
     inference: 'The load is never cut automatically without a configured deload.',
     values: { reviewAfterMisses: 2 },
   },
-  'e1rm-formula': {
-    claim: 'Estimated 1-rep max uses the Epley formula, capped at 12 reps to failure.',
-    reason: 'Estimates from very high-rep sets are unreliable.',
+  'time-off': {
+    claim:
+      'After more than 14 days away from a lift its load does not go up. After 28 days it restarts at 90%, after 56 at 85%, after 84 at 75% and after 182 at 60%, rounded down by whole steps. After 365 days it starts fresh.',
+    reason:
+      'Strength fades slowly at first, then more, and soreness returns sooner than strength goes.',
     ...convention,
-    inference: 'Epley and the cap are conventions.',
-    values: { maxReps: 12 },
+    inference:
+      'Studies show the loss grows with time off. The percentages are our judgement, set lower than the measured loss alone would ask: no trial tested them.',
+    values: {
+      normalDays: 14,
+      repeatDays: 28,
+      shortDays: 56,
+      shortPercent: 90,
+      mediumDays: 84,
+      mediumPercent: 85,
+      longDays: 182,
+      longPercent: 75,
+      freshDays: 365,
+      oldPercent: 60,
+    },
+  },
+  'e1rm-formula': {
+    claim:
+      'Estimated 1-rep max uses the Epley formula, from sets of up to 10 reps to failure with at most 3 in reserve.',
+    reason: 'Estimates from high-rep sets, and from sets stopped far from failure, are unreliable.',
+    ...convention,
+    inference: 'Epley and the caps are conventions.',
+    values: { maxReps: 10, maxRir: 3 },
   },
   'rest-defaults': {
     claim:
