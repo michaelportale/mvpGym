@@ -30,6 +30,8 @@ export interface EditorSet {
   reps: number | null
   rir: number | null
   draft: { load: Load | null; reps: number | null; rir?: number | null } | null
+  /** A logged set: its draft is a correction, where no RIR means it was cleared. */
+  done?: boolean
   /** The routine item's target RIR: shown as a hint, never as the selected chip. */
   targetRir?: number | null
 }
@@ -97,7 +99,8 @@ export function initialEditor(set: EditorSet, unit: 'kg' | 'lb'): EditorState {
   if (!base.rirShown) return base
   // A RIR picked before (kept in the draft) is a touched value: Done writes it.
   const drafted = set.draft?.rir
-  if (drafted != null) return { ...withRir(base, set.kind, drafted), rirTouched: true }
+  if (drafted != null || (set.draft !== null && set.done === true && set.rir !== null))
+    return { ...withRir(base, set.kind, drafted ?? null), rirTouched: true }
   return withRir(base, set.kind, set.rir)
 }
 

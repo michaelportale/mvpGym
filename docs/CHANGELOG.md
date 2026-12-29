@@ -14,6 +14,15 @@ Newest first. Facts only; see git history for detail.
 - Known limits: an exercise proposed for a position that was filled since lands beside the other one. Undoing an approval that made a workout leaves a schedule day pointing at it, which reads as no workout. An approval made before this server version cannot be undone. The phone and the server must run the same version of the check, or a proposal can read as changed when it is not.
 - Not tested on a phone.
 
+## 2026-12-29: Logging a workout cannot record the wrong thing
+
+- Why: five ways the session screen could save numbers for the wrong set, or lose a correction.
+- In Focus, swapping an exercise (or moving it to another machine) starts the editor again. Before, the old exercise's weight stayed in it and Done logged it on the new one.
+- Done in Focus ignores a second tap within the guard time, as List does.
+- Values typed over a logged set survive leaving the app. The row says "Edit not saved" until they are saved or the editor is closed.
+- Finishing an hour or more after the last set offers that set's time as the end, next to ending now.
+- Swap changes only the block it was opened from, not another block of the same exercise, and the swapped block keeps its own rest, target RIR and note.
+
 ## 2026-12-29: Calorie targets have limits
 
 - Why: a 45 kg woman spending about 1,130 kcal a day was told to eat 640.

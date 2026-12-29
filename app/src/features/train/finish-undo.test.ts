@@ -189,7 +189,8 @@ describe('undo finish keeps the session as the user left it', () => {
       newId,
       store: s.store,
     })
-    expect(swapInWorkout(s.engine, workoutId, SQUAT, CURL, opts(s)).status).toBe('saved')
+    const open = view(s.engine, workoutId, s.store).groups[0]?.sets[0]?.id ?? ''
+    expect(swapInWorkout(s.engine, workoutId, open, CURL, opts(s)).status).toBe('saved')
     const curl = view(s.engine, workoutId, s.store).groups[0]?.sets[0]?.id as string
     completeSet(
       s.engine,

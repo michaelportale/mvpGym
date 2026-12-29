@@ -10,25 +10,31 @@ export interface ConfirmOptions {
 }
 
 /** A system alert with Cancel and a named action (F4.10); resolves true only on the action. */
-export function confirm({
+export async function confirm(options: ConfirmOptions): Promise<boolean> {
+  return (await choose(options)) === 'confirm'
+}
+
+/** `confirm` with a second way to go ahead, listed first; null on Cancel. */
+export function choose({
   title,
   message,
   confirmLabel,
+  otherLabel,
   destructive,
-}: ConfirmOptions): Promise<boolean> {
+}: ConfirmOptions & { otherLabel?: string }): Promise<'confirm' | 'other' | null> {
+  const style = destructive ? 'destructive' : 'default'
   return new Promise((resolve) => {
     Alert.alert(
       title,
       message,
       [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-        {
-          text: confirmLabel,
-          style: destructive ? 'destructive' : 'default',
-          onPress: () => resolve(true),
-        },
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+        ...(otherLabel === undefined
+          ? []
+          : [{ text: otherLabel, style, onPress: () => resolve('other') } as const]),
+        { text: confirmLabel, style, onPress: () => resolve('confirm') },
       ],
-      { cancelable: true, onDismiss: () => resolve(false) },
+      { cancelable: true, onDismiss: () => resolve(null) },
     )
   })
 }
