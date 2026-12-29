@@ -27,7 +27,9 @@ function knownFields(table: SyncedTable, row: unknown): unknown {
  * Makes a pull page from a newer server readable by this build: it drops the fields and tables
  * added since, and says whether it dropped any. Row schemas are strict, so without this one added
  * field breaks every screen and edit that reads the row, and one added table stops all syncing.
- * Nothing is lost: an edit sends only its own fields, and the server merges them into the full row.
+ * An edit sends only the top-level fields it changes and the server keeps the rest, but a nested
+ * object is sent whole, so a field left out inside one would be erased by the next edit of it. That
+ * is why new data goes in new top-level fields (`synced-shape.test.ts` holds the list).
  * What this build knows is not touched, and the page is still validated after this.
  */
 export function tolerantPage(body: unknown): { page: unknown; skipped: boolean } {

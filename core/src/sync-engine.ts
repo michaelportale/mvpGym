@@ -39,7 +39,8 @@ export type PullResult =
   /** The local cursor belongs to a different server history (server reset or restore). */
   | { kind: 'reset'; historyId: string }
   | { kind: 'unauthorized' }
-  | { kind: 'unavailable' }
+  /** `app` is set when the server answered with a page this build cannot read. */
+  | { kind: 'unavailable'; app?: AppBuilds }
 
 export interface SyncTransport {
   /** Capture the current login at bind time if the transport uses mutable credentials. */
@@ -326,7 +327,10 @@ export function createSyncEngine(deps: {
         const page = await sessionTransport.pull(cursor, MAX_PULL_PAGE)
         if (!active()) return 'unbound'
         if (page.kind === 'unauthorized') return 'unauthorized'
-        if (page.kind === 'unavailable') return 'offline'
+        if (page.kind === 'unavailable') {
+          if (page.app) report.app = page.app
+          return 'offline'
+        }
         if (cursor !== 0 && page.historyId !== historyId) {
           // The history changed between two pages: this page answers the wrong cursor.
           if (restarted) return 'offline'
@@ -359,7 +363,10 @@ export function createSyncEngine(deps: {
         const page = await sessionTransport.pull(cursor, MAX_PULL_PAGE)
         if (!active()) return 'unbound'
         if (page.kind === 'unauthorized') return 'unauthorized'
-        if (page.kind === 'unavailable') return 'offline'
+        if (page.kind === 'unavailable') {
+          if (page.app) report.app = page.app
+          return 'offline'
+        }
         if (otherHistory(page.historyId)) {
           refill = true // this page was requested using the previous history's cursor
           continue

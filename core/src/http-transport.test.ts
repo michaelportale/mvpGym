@@ -159,6 +159,12 @@ describe('http transport', () => {
       })
     })
 
+    it('still says which build the server asks for when the page cannot be read', async () => {
+      const app = { minimum: 2, recommended: 2 }
+      const unreadable = [{ ...put('workouts', known), op: 'merge' }]
+      expect(await pull(unreadable, { app })).toEqual({ kind: 'unavailable', app })
+    })
+
     it('passes on the builds the server asks for, and ignores a shape it cannot read', async () => {
       const app = { minimum: 1, recommended: 2 }
       expect(await pull([], { app })).toMatchObject({ kind: 'ok', app })

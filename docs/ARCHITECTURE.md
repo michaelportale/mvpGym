@@ -634,7 +634,9 @@ Deploy the server update before clients that require the history ID.
 fields and tables its build does not know (`core/src/tolerant-page.ts`), and the replica records
 which app version did that, so the next version reloads the full history once. Every pull also
 names the `minimum` and `recommended` app build (`core/src/app-builds.ts`). Raise `minimum` with a
-change older builds cannot read at all, such as a new value in an existing field.
+change older builds cannot read at all, such as a new value in an existing field. Never add a field
+inside a nested object, or to a weigh-in or nutrition day: an older app writes those back whole and
+would erase it (`core/src/synced-shape.test.ts` guards this).
 
 The same mutation definitions generate the OpenAPI operations and the MCP tool schemas, so the
 app, the API and the agents cannot drift apart.
@@ -1263,36 +1265,19 @@ temporary keychain in the job. Until fixed, upload locally with `build-testfligh
 
 ## Agent tooling
 
-Shared Claude Code settings live in `.claude/settings.json` and apply to every agent session in
-this repo; personal overrides go in the git-ignored `.claude/settings.local.json`.
+Shared Claude Code settings live in `.claude/settings.json`; personal overrides go in the
+git-ignored `.claude/settings.local.json`. Since 2026-12-28 those settings run none of the
+scripts in `.claude/hooks/`: nothing is formatted on edit and nothing is checked on stop, so an
+agent in Claude Code runs the formatter and `npm run check` itself. The settings point at some
+files in the owner's home folder, which other machines do not have.
 
-- **Format on edit.** `PostToolUse` on Edit, Write and MultiEdit runs `.claude/hooks/format.sh`:
-  Biome formats the one edited file if it is `.ts`, `.tsx`, `.js` or `.json` inside the repo. It
-  never blocks an edit.
-- **Checks on stop.** `Stop` runs `.claude/hooks/stop-checks.sh` on everything the branch
-  changed: `git diff` from the merge base with `origin/main` (commits made during the turn and
-  the working tree) plus untracked files, or from `HEAD` when there is no `origin/main` (it then
-  warns that only uncommitted changes are checked). Diffing
-  against `HEAD` alone let a commit made before Stop skip every check. It typechecks each touched part (`core`, `server`,
-  `scripts`, `mcp`, `app`; a `core` change typechecks every part, since all of them import it)
-  and runs `vitest related` on the changed files, with four workers at the root. A failure prints
-  the last 40 lines and exits 2, which sends the agent back to fix it. It blocks once per turn: the
-  next stop (`stop_hook_active`) checks again, and the user sees a warning if a check still fails.
-  A check whose tool is not installed also shows a warning. Measured on 2026-12-19: about 1s
-  for a server edit, 5s for an app edit, 28s for a `core` edit (the worst case, 67 related test
-  files). The full suite stays in `npm run check` and CI.
-- **Codex.** `.codex/config.toml` runs the same deny list and the same Stop checks, once the folder
-  is trusted and each hook is approved in Codex. The format hook stays in the git-ignored
-  `.codex/hooks.json`; a `Stop` entry left there runs the checks a second time.
-- **Impeccable.** The design detector runs on `SessionStart`, after Edit and Write, and as a deep
-  pass on `Stop` after the checks pass (chained in one command, because hooks for one event
-  otherwise run in parallel). Each entry does nothing when the skill is not installed.
-- **Permissions.** Allowed without a prompt: the check, typecheck, test and Biome commands, git
-  status, diff, log, commit, `switch -c` and non-force push, `git add` only as `-A`, `-u`, `.`
-  or `-- <paths>`, and `gh pr` create, view, checks and squash merge. Denied: reading `.env*`,
-  `.deploy.env`, `*.db` (health data), `*.p8` and `.work/ops/`; `git add -f` and `--force` (and
-  its abbreviations such as `--fo`); force pushes; the deploy scripts, SSH, launchd and Tailscale;
-  `gh workflow run` and `gh secret`; anything that names `/v1/tokens`, an agent token variable or
-  the host's data folders. A deny rule matches text, not parsed options, so `git add -Af .env`
-  slips past it; that is why `git add` is allowed only in the four forms above, and every other
-  form prompts. CI runs shellcheck on `.claude/hooks/*.sh`.
+- **Permissions.** Allowed without a prompt: reading commands, tests, typecheck, Biome, and
+  ordinary git and `gh pr` commands. Denied: `git reset --hard`, `git clean -f`,
+  `git stash clear`, and reading `.env*`, `*.p8` and `*.pem`. Prompted: force pushes,
+  `git add -f`, recursive deletes and branch deletes. The deploy scripts, `*.db` files and
+  `.work/ops/` are no longer denied, so the rules in `AGENTS.md` are what protects them.
+- **Codex.** `.codex/config.toml` runs `codex-guard.py`, which reads the deny list above, and
+  `stop-checks.sh`, once the folder is trusted and each hook is approved in Codex. The stop script
+  typechecks each part the branch touched and runs `vitest related`; a failure exits 2 and sends
+  the agent back once per turn. The format hook stays in the git-ignored `.codex/hooks.json`.
+- CI runs shellcheck on `.claude/hooks/*.sh`.

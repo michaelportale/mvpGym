@@ -430,6 +430,14 @@ describe('sync engine', () => {
     expect(t.pulls.map(([cursor]) => cursor)).toEqual([0, 1, 0, 1])
   })
 
+  it('reports the build the server asks for even when the page cannot be read', async () => {
+    const app = { minimum: 2, recommended: 2 }
+    const { engine } = engineWith(
+      fakeTransport({ pull: () => ({ kind: 'unavailable', app }) }).transport,
+    )
+    expect(await engine.sync()).toMatchObject({ outcome: 'offline', app })
+  })
+
   it('reports the builds the server asks for', async () => {
     const app = { minimum: 1, recommended: 2 }
     const t = fakeTransport({
