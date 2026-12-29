@@ -161,6 +161,31 @@ export function shownLoadText(state: EditorState): string {
   return state.load === null ? '' : String(state.load)
 }
 
+/**
+ * The plate line (S15) and the load hint (S20) around the weight. While a weight is typed both keep
+ * their room, whatever is typed: a line that came or went would move the keypad under the finger.
+ */
+export function loadLines({
+  typing,
+  empty,
+  takesPlates,
+  plateLine,
+  hint,
+}: {
+  /** The keypad is open on the weight. */
+  typing: boolean
+  empty: boolean
+  /** Whether any weight here gets a plate line. */
+  takesPlates: boolean
+  plateLine: string | null
+  hint: string | null
+}): { plates: string | null; hint: string | null } {
+  return {
+    plates: plateLine ?? (typing && takesPlates ? '' : null),
+    hint: typing || empty ? hint : null,
+  }
+}
+
 /** S16, S20: what still blocks Done in the editor, load first (core completeBlocker). */
 export function editorBlocker(state: EditorState, loadKind: LoadKind): CompleteBlocker | null {
   return completeBlocker(

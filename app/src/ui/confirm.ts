@@ -6,6 +6,8 @@ export interface ConfirmOptions {
   message?: string
   /** The confirming button, e.g. "Delete". */
   confirmLabel: string
+  /** The other button, when the message calls it something else, e.g. "Not now". */
+  cancelLabel?: string
   destructive?: boolean
 }
 
@@ -19,6 +21,7 @@ export function choose({
   title,
   message,
   confirmLabel,
+  cancelLabel = 'Cancel',
   otherLabel,
   destructive,
 }: ConfirmOptions & { otherLabel?: string }): Promise<'confirm' | 'other' | null> {
@@ -28,7 +31,7 @@ export function choose({
       title,
       message,
       [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+        { text: cancelLabel, style: 'cancel', onPress: () => resolve(null) },
         ...(otherLabel === undefined
           ? []
           : [{ text: otherLabel, style, onPress: () => resolve('other') } as const]),

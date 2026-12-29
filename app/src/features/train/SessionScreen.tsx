@@ -61,6 +61,7 @@ import {
   rowTag,
   setName,
   setRowText,
+  setsText,
   spokenLoad,
   wallTime,
 } from './format.ts'
@@ -201,6 +202,17 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
   const [error, setError] = useState<string | null>(null)
   /** The bottom docks' height: the scroll content ends this far up so nothing hides under them. */
   const [dockHeight, setDockHeight] = useState(0)
+  /** The Focus keypad is open: the Undo bar and the alerts note would cover its keys. */
+  const [typing, setTyping] = useState(false)
+  // Done, Skip or Undo comes up where Done typing was: a double tap there must not reach it.
+  const [touchesHeld, setTouchesHeld] = useState(false)
+  const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(touchTimer.current), [])
+  function settleTouches() {
+    clearTimeout(touchTimer.current)
+    setTouchesHeld(true)
+    touchTimer.current = setTimeout(() => setTouchesHeld(false), timing.keypadClosed)
+  }
   /** The open editor's values, written as a draft when the app leaves (S1). */
   const editorValues = useRef<EditorValues | null>(null)
   const [guard] = useState(() => createTapGuard(timing.repeatTapGuard))
@@ -510,7 +522,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
         }}
         {...(canChild && set.kind !== 'burst' ? { onAddDrop: child('drop') } : {})}
         {...(canChild && set.kind !== 'drop' ? { onAddBurst: child('burst') } : {})}
-        {...(focus ? { onSkip: focus.skip } : {})}
+        {...(focus ? { onSkip: focus.skip, onTyping: focus.typing } : {})}
       />
     )
   }
@@ -543,6 +555,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           : `Next time starts from ${loadText(preview.startLoad, unit, preview.startBasis)}.`
       } Not now keeps the change to this workout only.`,
       confirmLabel: 'Update plan',
+      cancelLabel: 'Not now',
     })
     if (!accepted) return
     if (acceptPlanSwap(engine, preview).status === 'saved') announcer.success('Plan updated')
@@ -559,7 +572,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
       title: `Remove ${group.name}?`,
       message:
         done > 0
-          ? `Its ${group.sets.length} sets are deleted, ${done} of them done. You can undo this.`
+          ? `Deletes ${setsText(group.sets.length)}, ${done} done. You can undo this.`
           : 'Its sets are deleted. You can undo this.',
       confirmLabel: 'Remove',
       destructive: true,
@@ -597,13 +610,18 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           {error}
         </Text>
       )}
-      <View style={styles.fill}>
+      {/* Kept as a real view: made only while touches are held, it would lose the scroll to the top. */}
+      <View style={styles.fill} collapsable={false} pointerEvents={touchesHeld ? 'none' : 'auto'}>
         {layout === 'focus' ? (
           <FocusView
             session={session}
             editor={editorFor}
             bottomInset={dockHeight}
             onMore={setMenuFor}
+            onTyping={(open) => {
+              if (!open) settleTouches()
+              setTyping(open)
+            }}
             footer={
               <>
                 <Button variant="secondary" title="Add exercise" onPress={() => setAdding(true)} />
@@ -689,7 +707,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
           style={styles.docks}
           onLayout={(event) => setDockHeight(event.nativeEvent.layout.height)}
         >
-          {last !== null && (
+          {last !== null && !typing && (
             <View style={styles.undo}>
               <Text variant="secondary" tone="secondary" style={styles.fill} numberOfLines={2}>
                 {last.label}
@@ -717,7 +735,7 @@ export function SessionScreen({ workoutId }: { workoutId: string }) {
               />
             </View>
           )}
-          {alertsOff && (
+          {alertsOff && !typing && (
             <Text variant="secondary" tone="secondary" accessibilityLiveRegion="polite">
               Rest alerts are off. Turn on notifications for mvpGym in Settings to get one when rest
               ends.
@@ -1077,12 +1095,13 @@ function ExerciseCard({
       </Text>
     )
   // S19: a finished exercise folds to one line; it opens again to correct a set.
+  const unsaved = group.sets.some((set) => set.correction !== null)
   if (finished && !open)
     return (
       <Card>
         <Tap
           onPress={() => setOpen(true)}
-          accessibilityLabel={`${group.name}, done, ${group.sets.length} sets`}
+          accessibilityLabel={`${group.name}, done, ${setsText(group.sets.length)}${unsaved ? ', edit not saved' : ''}`}
           accessibilityHint="Shows its sets"
           style={styles.folded}
         >
@@ -1091,9 +1110,14 @@ function ExerciseCard({
           </Text>
           <CheckIcon color={colors.accentDone} />
           <Text variant="secondary" tone="secondary">
-            {`${group.sets.length} ${group.sets.length === 1 ? 'set' : 'sets'} done`}
+            {`${setsText(group.sets.length)} done`}
           </Text>
         </Tap>
+        {unsaved && (
+          <Text variant="caption" tone="secondary">
+            Edit not saved. Open the exercise to save it.
+          </Text>
+        )}
         {superset}
       </Card>
     )
@@ -1381,10 +1405,15 @@ function ExerciseMenu({
   )
 }
 
+/** About what fits on one line of title type beside More. */
+const LONG_NAME = 20
+
 /** What the Focus view gives its inline editor. */
 interface FocusControls {
   /** Skip: move on without logging. */
   skip: () => void
+  /** The keypad opened on a field this far down the editor, or closed (null). */
+  typing: (top: number | null) => void
 }
 
 /**
@@ -1397,6 +1426,7 @@ function FocusView({
   editor,
   bottomInset,
   onMore,
+  onTyping,
   footer,
 }: {
   session: SessionView
@@ -1405,10 +1435,13 @@ function FocusView({
   bottomInset: number
   /** Opens the shown exercise's menu (the same one List uses). */
   onMore: (group: ExerciseGroup) => void
+  onTyping: (typing: boolean) => void
   /** Add exercise and the session note, below the pager. */
   footer: ReactNode
 }) {
   const [pointer, setPointer] = useState<string | null>(() => focusStart(session))
+  const scroll = useRef<ScrollViewInstance>(null)
+  const editorTop = useRef(0)
   const target = findSet(session, pointer) ?? findSet(session, focusStart(session))
   if (target === null)
     return (
@@ -1419,21 +1452,35 @@ function FocusView({
     )
   const { group, set } = target
   const index = session.order.indexOf(set.id)
-  const controls: FocusControls = { skip: () => setPointer(focusStep(session, set.id, 1)) }
+  const controls: FocusControls = {
+    skip: () => setPointer(focusStep(session, set.id, 1)),
+    // The typed field goes to the top, so its whole keypad shows; closing it goes back.
+    typing: (top) => {
+      onTyping(top !== null)
+      scroll.current?.scrollTo({ y: top === null ? 0 : editorTop.current + top, animated: false })
+    },
+  }
   const total = Math.max(0, ...group.sets.filter((s) => s.kind !== 'warmup').map((s) => s.number))
   return (
     <ScrollView
+      ref={scroll}
       style={styles.fill}
       contentContainerStyle={[styles.list, { paddingBottom: bottomInset + spacing.xl }]}
     >
       <View style={styles.focusHead}>
-        <Text variant="title" accessibilityRole="header">
-          {group.name}
-        </Text>
-        <Text variant="secondary" tone="secondary">
-          {`${setName(set)}${set.kind === 'warmup' || total === 0 ? '' : ` of ${total}`}`}
-          {set.done ? ', done' : ''}
-        </Text>
+        <View style={styles.fill}>
+          <Text
+            // A long name in large type takes two lines, which push Done under the docks.
+            variant={group.name.length > LONG_NAME ? 'headline' : 'title'}
+            accessibilityRole="header"
+          >
+            {group.name}
+          </Text>
+          <Text variant="secondary" tone="secondary">
+            {`${setName(set)}${set.kind === 'warmup' || total === 0 ? '' : ` of ${total}`}`}
+            {set.done ? ', done' : ''}
+          </Text>
+        </View>
         <Button
           variant="secondary"
           title="More"
@@ -1443,6 +1490,14 @@ function FocusView({
         />
       </View>
       <TimeOffNote group={group} />
+      <FocusAdvance key={set.id} session={session} setId={set.id} onMove={setPointer} />
+      <View
+        onLayout={(event) => {
+          editorTop.current = event.nativeEvent.layout.y
+        }}
+      >
+        {editor(target, controls)}
+      </View>
       <View style={styles.actions}>
         <Button
           variant="secondary"
@@ -1457,8 +1512,6 @@ function FocusView({
           onPress={() => setPointer(focusStep(session, set.id, 1))}
         />
       </View>
-      <FocusAdvance key={set.id} session={session} setId={set.id} onMove={setPointer} />
-      {editor(target, controls)}
       <View style={styles.actions}>
         <Button
           variant="secondary"
@@ -1478,7 +1531,6 @@ function FocusView({
   )
 }
 
-/** After the shown set is logged, Focus moves on to the next set in round order. */
 /** Why the loads are lighter, or did not go up, after time away from the lift. */
 function TimeOffNote({ group }: { group: ExerciseGroup }) {
   const view = useView()
@@ -1494,6 +1546,7 @@ function TimeOffNote({ group }: { group: ExerciseGroup }) {
   )
 }
 
+/** After the shown set is logged, Focus moves on to the next set in round order. */
 function FocusAdvance({
   session,
   setId,
@@ -1604,7 +1657,7 @@ const styles = StyleSheet.create({
   /** A drop or burst sits under its set. */
   child: { marginLeft: spacing.lg },
   folded: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: sizes.field },
-  focusHead: { gap: spacing.xs },
+  focusHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   undo: {
     flexDirection: 'row',

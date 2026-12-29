@@ -101,6 +101,19 @@ export interface ProposalCard {
 }
 
 const NAMED_TABLES = ['routines', 'exercises', 'stations', 'gyms', 'goals', 'supplements'] as const
+/** What such a row is named by: once changed, its name now is not what the change was about. */
+const NAMING = [
+  'exerciseId',
+  'routineId',
+  'position',
+  'startedAt',
+  'kind',
+  'side',
+  'eventDate',
+  'sport',
+]
+/** Rows without a name of their own. */
+const PLACED_TABLES = ['sets', 'routine_items', 'workouts', 'cardio_sessions', 'goals'] as const
 const DELETES = /^(delete|remove|clear)/
 
 /** A value in full: whatever is cut here would be approved unseen. */
@@ -234,6 +247,8 @@ function rowName(
   view: RowReader,
   nameFor: (id: string) => string | null,
   now: string,
+  /** Without a set's own weight and reps, which may not be what they were. */
+  brief = false,
 ): string | null {
   const id = (before ?? after)?.id
   const row = (id === undefined ? undefined : view.read(table, id)) ?? before ?? after
@@ -261,8 +276,8 @@ function rowName(
       return [
         named(row.exerciseId) ?? 'an exercise',
         setName(view, String(row.workoutId), String(row.id)) ?? 'a set',
-        ...(row.load == null ? [] : [plain(row.load, nameFor)]),
-        ...(typeof row.reps === 'number' ? [`${row.reps} reps`] : []),
+        ...(brief || row.load == null ? [] : [plain(row.load, nameFor)]),
+        ...(!brief && typeof row.reps === 'number' ? [`${row.reps} reps`] : []),
         on(view.read('workouts', String(row.workoutId))?.startedAt),
       ]
         .filter((part) => part !== '')
@@ -323,6 +338,19 @@ function changeLine(
         !['id', 'instructions', 'images'].includes(path[0] ?? '') || effect.after !== null,
     )
 
+  /** A row known by its place or its day, such as a set, as the phone holds it now. */
+  const unnamed = (rowId: string): string | null => {
+    const { patch } = args
+    if (typeof patch === 'object' && patch !== null && NAMING.some((key) => key in patch))
+      return null
+    for (const table of PLACED_TABLES) {
+      const row = view.read(table, rowId) ?? view.readArchived(table, rowId)
+      if (row != null)
+        return rowName({ table, id: rowId, before: null, after: row }, view, nameFor, now, true)
+    }
+    return null
+  }
+
   const id = typeof args.id === 'string' ? args.id.toLowerCase() : null
   const main =
     effects?.find((effect) => effect.id === id) ??
@@ -335,7 +363,8 @@ function changeLine(
   const added = main?.before === null && ['sets', 'routine_items'].includes(main.table)
   let target: string | null = null
   if (main !== null && !added) target = rowName(main, view, nameFor, now)
-  else if (main === null && id !== null) target = nameFor(id)
+  else if (main === null && id !== null)
+    target = nameFor(id) ?? (/^(update|delete)/.test(change.name) ? unnamed(id) : null)
   const plan = PLAN_CHANGES.includes(change.name)
   const head = target === null || plan || what.includes(target) ? what : `${what}: ${target}`
   const line = (details: string[]) => [head, ...details].join(' · ')

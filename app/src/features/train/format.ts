@@ -64,6 +64,23 @@ export function typedLoadText(typed: string, unit: Unit, basis: LoadBasis | null
 }
 
 /**
+ * The weight in Focus, whose figure is too large to share a line with its unit: "62.5" under
+ * "Weight, kg total". An empty one reads as empty reps do.
+ */
+export function largeLoad(
+  typed: string,
+  unit: Unit,
+  basis: LoadBasis | null,
+): { label: string; figure: string } {
+  const suffix = basis === 'perSide' ? ' per side' : basis === null ? '' : ` ${basis}`
+  const measure = basis === 'stack' || basis === 'setting' ? basis : `${unit}${suffix}`
+  return { label: `Weight, ${measure}`, figure: typed === '' ? 'Not set' : typed }
+}
+
+/** "1 set", "3 sets". */
+export const setsText = (n: number): string => `${n} ${n === 1 ? 'set' : 'sets'}`
+
+/**
  * A set row's figures: "100 kg × 8", or plain words for an empty field ("100 kg, reps not set",
  * "Weight and reps not set"), never a dash.
  */

@@ -59,11 +59,14 @@ export function RestDock({
               ? 'Rest done'
               : `${dock.phase === 'paused' ? 'Paused' : 'Rest'} ${shown}`}
           </Text>
-          <WhyLink title="About rest times" onPress={onWhy} />
+          {dock.phase === 'over' ? (
+            // One row once rest is over, so the next set's Done shows above it in Focus.
+            <Button variant="secondary" title="Dismiss" onPress={() => onControl('skip')} />
+          ) : (
+            <WhyLink title="About rest times" onPress={onWhy} />
+          )}
         </View>
-        {dock.phase === 'over' ? (
-          <Button variant="secondary" title="Dismiss" onPress={() => onControl('skip')} />
-        ) : (
+        {dock.phase !== 'over' && (
           <View style={styles.controls}>
             <Button
               variant="secondary"

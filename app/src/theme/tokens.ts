@@ -109,6 +109,9 @@ export const textStyles = {
 
 export type TextVariant = keyof typeof textStyles
 
+/** A line's height against its font size, rounded up from what iOS gives the system font. */
+export const LINE_HEIGHT = 1.2
+
 /** The rendered size of a style at a system font multiplier, after its cap. */
 export function scaledFontSize(style: TextStyleToken, fontScale: number): number {
   return style.fontSize * Math.min(fontScale, style.maxScale)
@@ -118,6 +121,8 @@ export function scaledFontSize(style: TextStyleToken, fontScale: number): number
 export const timing = {
   /** A second press on the one-tap Done button inside this window is a bounce, not a new set. */
   repeatTapGuard: 800,
+  /** Touches ignored after the Focus keypad closes: a bounce would hit what took its place. */
+  keypadClosed: 500,
   /** S16: holding a stepper starts repeating after this long... */
   holdRepeatDelay: 400,
   /** ...then steps about 8 times a second. */

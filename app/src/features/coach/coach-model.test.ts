@@ -226,6 +226,56 @@ describe('coach on the phone (step 8)', () => {
     expect(line(again)).toBe(`set 1 of exercise 3, ${rest}`)
   })
 
+  it('an answered change still says which set or exercise it was about', () => {
+    const s = onDb()
+    routine(s.engine, [{ exerciseId: BENCH }], 'Legs')
+    const item = String(s.engine.view().list('routine_items')[0]?.id)
+    const workoutId = newId()
+    const startedAt = '2026-12-04T10:00:00.000Z'
+    const start = { id: workoutId, routineId: null, startedAt, endedAt: null }
+    s.engine.mutate('startWorkout', { ...start, name: null, note: null } as never)
+    const set = newId()
+    s.engine.mutate('logSet', {
+      id: set,
+      workoutId,
+      position: 0,
+      exerciseId: BENCH,
+      kind: 'working',
+      load: { value: 100, unit: 'kg' },
+      reps: 8,
+      rir: null,
+      completedAt: null,
+    } as never)
+    const answered = (name: string, args: object, decision: 'approve' | 'decline') => {
+      const id = propose(s, [{ name, args }])
+      expect(decide(s.engine, id, decision)).toEqual({ status: 'done' })
+      return proposalCards(s.engine.view(), NOW).decided.find((p) => p.id === id)?.changes[0]
+    }
+    // The set's own weight and reps are left out: they may have changed again since.
+    const edit = { id: set, patch: { reps: 10 } }
+    const said = /^Set edit, 10 reps: Barbell Bench Press[^,]*, set 1, Fri 4 Dec · reps: 10$/
+    expect(answered('updateSet', edit, 'decline')).toMatch(said)
+    expect(answered('updateSet', edit, 'approve')).toMatch(said)
+    expect(
+      answered('updateRoutineItem', { id: item, patch: { targetSets: 8 } }, 'approve'),
+    ).toMatch(/^Routine exercise edit: Barbell Bench Press.* in Legs · targetSets: 8$/)
+    // Gone from the phone's lists, but still known by name and day.
+    expect(answered('deleteSet', { id: set }, 'approve')).toMatch(
+      /^Set deletion: Barbell Bench Press[^,]*, a set, Fri 4 Dec$/,
+    )
+  })
+
+  it('an approved swap is not named after the exercise it brought in', () => {
+    const s = onDb()
+    routine(s.engine, [{ exerciseId: BENCH }], 'Legs')
+    const item = String(s.engine.view().list('routine_items')[0]?.id)
+    const patch = { exerciseId: 'Barbell_Squat' }
+    const id = propose(s, [{ name: 'updateRoutineItem', args: { id: item, patch } }])
+    expect(decide(s.engine, id, 'approve')).toEqual({ status: 'done' })
+    const card = proposalCards(s.engine.view(), NOW).decided.find((p) => p.id === id)
+    expect(card?.changes[0]).toBe('Routine exercise edit · exerciseId: Barbell Squat')
+  })
+
   it('names what a change adds once', () => {
     const s = onDb()
     const { routineId } = routine(s.engine, [{ exerciseId: BENCH }], 'Legs')

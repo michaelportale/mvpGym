@@ -4,6 +4,7 @@ import {
   displayLoad,
   editedLoad,
   flagMessage,
+  largeLoad,
   loadText,
   plateText,
   prSetText,
@@ -11,6 +12,7 @@ import {
   rowTag,
   setName,
   setRowText,
+  setsText,
   spokenLoad,
   typedLoadText,
   wallTime,
@@ -151,5 +153,21 @@ describe('prSetText', () => {
       text: 'No assist × 3',
       label: 'no assistance, 3 reps',
     })
+  })
+})
+
+describe('the large weight in Focus', () => {
+  it('keeps the figure alone, with its unit and basis in the label', () => {
+    expect(largeLoad('62.5', 'kg', 'total')).toEqual({ label: 'Weight, kg total', figure: '62.5' })
+    expect(largeLoad('90', 'lb', 'perSide')).toEqual({ label: 'Weight, lb per side', figure: '90' })
+    expect(largeLoad('80', 'kg', null)).toEqual({ label: 'Weight, kg', figure: '80' })
+    expect(largeLoad('120', 'lb', 'stack')).toEqual({ label: 'Weight, stack', figure: '120' })
+    expect(largeLoad('', 'kg', 'total')).toEqual({ label: 'Weight, kg total', figure: 'Not set' })
+  })
+})
+
+describe('setsText', () => {
+  it('says one set as one', () => {
+    expect([0, 1, 3].map(setsText)).toEqual(['0 sets', '1 set', '3 sets'])
   })
 })

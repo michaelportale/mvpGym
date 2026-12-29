@@ -5,6 +5,7 @@ import {
   editorEntry,
   editorReducer,
   initialEditor,
+  loadLines,
   shownLoadText,
 } from './set-editor-model.ts'
 
@@ -143,5 +144,28 @@ describe('voice fill (step 9)', () => {
     const warmup = initialEditor({ ...set, kind: 'warmup' }, 'kg')
     const state = editorReducer(warmup, { type: 'fill', load: 40, reps: 5, rir: 2 })
     expect(state).toMatchObject({ load: 40, reps: 5, rirTouched: false })
+  })
+})
+
+describe('the lines under the weight (S15, S20)', () => {
+  const hint = 'Last on Bench Press: 80 kg'
+  const at = (over: Partial<Parameters<typeof loadLines>[0]>) =>
+    loadLines({ typing: true, empty: true, takesPlates: true, plateLine: null, hint, ...over })
+
+  it('the same lines are held from the first digit to the last, so the keypad never moves', () => {
+    const before = at({})
+    const after = at({ empty: false, plateLine: 'Bar only' })
+    expect(before).toEqual({ plates: '', hint })
+    expect(after).toEqual({ plates: 'Bar only', hint })
+    expect(at({ empty: false })).toEqual(before)
+    expect(at({ takesPlates: false })).toEqual(at({ takesPlates: false, empty: false }))
+  })
+
+  it('without the keypad only the lines that say something show', () => {
+    expect(at({ typing: false })).toEqual({ plates: null, hint })
+    expect(at({ typing: false, empty: false, plateLine: 'Bar only' })).toEqual({
+      plates: 'Bar only',
+      hint: null,
+    })
   })
 })

@@ -8,14 +8,22 @@ import {
   type VoiceOutcome,
 } from '@mvpgym/core'
 import { useEffect, useReducer, useRef, useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { type LayoutChangeEvent, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { loadWords, repsWords, rirChipLabel } from '../../a11y/labels.ts'
 import { WhyLink, WhyThisInline } from '../../components/WhyThis.tsx'
-import { colors, radii, sizes, spacing } from '../../theme/tokens.ts'
+import {
+  colors,
+  LINE_HEIGHT,
+  radii,
+  scaledFontSize,
+  sizes,
+  spacing,
+  textStyles,
+} from '../../theme/tokens.ts'
 import { Button, CheckIcon, Stepper, Tap, Text } from '../../ui/index.ts'
 import { VoiceBar } from '../voice/VoiceBar.tsx'
 import { type FilledValues, fillTracker, fitFill, saidLoad } from '../voice/voice-model.ts'
-import { loadText, typedLoadText } from './format.ts'
+import { largeLoad, loadText, typedLoadText } from './format.ts'
 import { Keypad } from './Keypad.tsx'
 import type { SessionSet, SetEdit } from './session-model.ts'
 import {
@@ -24,8 +32,12 @@ import {
   editorEntry,
   editorReducer,
   initialEditor,
+  loadLines,
   shownLoadText,
 } from './set-editor-model.ts'
+
+/** The plate line's room while a weight is typed; a long one takes two lines. */
+const HELD_LINES = 2
 
 export interface EditorEntry {
   load: Load | null
@@ -57,6 +69,7 @@ export function SetEditor({
   onAddDrop,
   onAddBurst,
   onSkip,
+  onTyping,
   large = false,
   message = null,
   history = false,
@@ -87,6 +100,8 @@ export function SetEditor({
   onAddBurst?: () => void
   /** S19 Focus: move on without logging. */
   onSkip?: () => void
+  /** The keypad opened on a field this far down the editor, or closed (null). */
+  onTyping?: (top: number | null) => void
   /** S19 Focus: large load and reps. */
   large?: boolean
   /** A refusal or failure from this editor's last action, shown here rather than behind the sheet. */
@@ -135,11 +150,54 @@ export function SetEditor({
   const plateLine = set.done ? null : plates(shownLoad)
   // Whether any load gets a plate line (a barbell in an open workout), probed with a sample load.
   const takesPlates = !set.done && plates({ value: 100, unit }) !== null
+  const typing = state.keypad?.field === 'load'
+  const lines = loadLines({
+    typing,
+    empty: shownLoad === null,
+    takesPlates,
+    plateLine,
+    hint: loadHint,
+  })
+  const heldLines =
+    HELD_LINES * LINE_HEIGHT * scaledFontSize(textStyles.secondary, useWindowDimensions().fontScale)
+  // Typed in the sheet too, the figure stands alone: with its unit, large text would wrap.
+  const big = large || typing ? largeLoad(typedText, unit, basis) : null
   const otherSide = set.side === 'left' ? 'right' : 'left'
   const actions = editorActions(set.done, history ? 'history' : 'session')
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: report the values whenever they change
   useEffect(() => onChange(entry()), [state.load, state.reps, state.rir])
+
+  const field = state.keypad?.field ?? null
+  const fieldTop = useRef({ load: 0, reps: 0 })
+  // The other field's keypad may have stood above this one, so its place is told again when it moves.
+  const placed = (name: 'load' | 'reps') => (event: LayoutChangeEvent) => {
+    fieldTop.current[name] = event.nativeEvent.layout.y
+    if (field === name) onTyping?.(fieldTop.current[name])
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only opening a field is reported
+  useEffect(() => {
+    if (field !== null) onTyping?.(fieldTop.current[field])
+  }, [field])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closing, not moving to the other field
+  useEffect(() => {
+    if (field === null) return
+    return () => onTyping?.(null)
+  }, [field !== null])
+
+  // In Focus these go below the buttons, so the weight, the reps and Done fit on one screen.
+  const aboutSteps = !set.locked.load && (
+    <WhyLink
+      title={`About load steps (${step} ${unit})`}
+      onPress={() => dispatch({ type: 'why', id: 'load-increments' })}
+    />
+  )
+  const aboutRir = state.rirShown && (
+    <WhyLink
+      title="Why reps in reserve?"
+      onPress={() => dispatch({ type: 'why', id: 'effort-gate' })}
+    />
+  )
 
   if (state.why !== null)
     return <WhyThisInline id={state.why} onBack={() => dispatch({ type: 'closeWhy' })} />
@@ -166,37 +224,20 @@ export function SetEditor({
           </Text>
         </View>
       ) : (
-        <Stepper
-          label="Weight"
-          valueText={loadWords(shownLoad, basis)}
-          display={typedLoadText(typedText, unit, basis)}
-          buttons={steppers}
-          large={large}
-          onIncrement={() => dispatch({ type: 'step', step, direction: 1 })}
-          onDecrement={() => dispatch({ type: 'step', step, direction: -1 })}
-          onPressValue={() => dispatch({ type: 'openKeypad', field: 'load' })}
-          valueHint="Double tap to type the weight"
-        />
-      )}
-      {plateLine !== null ? (
-        <Text variant="secondary" accessibilityLiveRegion="polite">
-          {plateLine}
-        </Text>
-      ) : (
-        // Hold the line's room while typing a weight, so the keypad does not move under the
-        // finger when the first digit brings the plate line in. The load hint below holds it instead.
-        state.keypad?.field === 'load' &&
-        takesPlates &&
-        loadHint === null && (
-          <Text variant="secondary" accessibilityElementsHidden importantForAccessibility="no">
-            {' '}
-          </Text>
-        )
-      )}
-      {loadHint !== null && shownLoad === null && (
-        <Text variant="secondary" tone="secondary">
-          {`${loadHint}. Enter today's weight; it is not copied across.`}
-        </Text>
+        <View onLayout={placed('load')}>
+          <Stepper
+            label="Weight"
+            valueText={loadWords(shownLoad, basis)}
+            caption={big?.label}
+            display={big?.figure ?? typedLoadText(typedText, unit, basis)}
+            buttons={steppers}
+            large={large}
+            onIncrement={() => dispatch({ type: 'step', step, direction: 1 })}
+            onDecrement={() => dispatch({ type: 'step', step, direction: -1 })}
+            onPressValue={() => dispatch({ type: 'openKeypad', field: 'load' })}
+            valueHint="Double tap to type the weight"
+          />
+        </View>
       )}
       {state.keypad?.field === 'load' && (
         <Keypad
@@ -208,26 +249,39 @@ export function SetEditor({
           onClose={() => dispatch({ type: 'closeKeypad' })}
         />
       )}
-      {!set.locked.load && (
-        <WhyLink
-          title={`About load steps (${step} ${unit})`}
-          onPress={() => dispatch({ type: 'why', id: 'load-increments' })}
-        />
+      {lines.plates !== null && (
+        <View style={typing && { minHeight: heldLines }}>
+          <Text
+            variant="secondary"
+            numberOfLines={typing ? HELD_LINES : undefined}
+            accessibilityLiveRegion="polite"
+          >
+            {lines.plates}
+          </Text>
+        </View>
       )}
+      {lines.hint !== null && (
+        <Text variant="secondary" tone="secondary">
+          {`${lines.hint}. Enter today's weight; it is not copied across.`}
+        </Text>
+      )}
+      {!large && aboutSteps}
       {set.locked.reps ? (
         <Text variant="number">{`Reps ${state.reps ?? '–'}`}</Text>
       ) : (
-        <Stepper
-          label="Reps"
-          valueText={repsWords(state.reps)}
-          display={state.reps === null ? 'Not set' : String(state.reps)}
-          buttons={steppers}
-          large={large}
-          onIncrement={() => dispatch({ type: 'stepReps', direction: 1 })}
-          onDecrement={() => dispatch({ type: 'stepReps', direction: -1 })}
-          onPressValue={() => dispatch({ type: 'openKeypad', field: 'reps' })}
-          valueHint="Double tap to type the reps"
-        />
+        <View onLayout={placed('reps')}>
+          <Stepper
+            label="Reps"
+            valueText={repsWords(state.reps)}
+            display={state.reps === null ? 'Not set' : String(state.reps)}
+            buttons={steppers}
+            large={large}
+            onIncrement={() => dispatch({ type: 'stepReps', direction: 1 })}
+            onDecrement={() => dispatch({ type: 'stepReps', direction: -1 })}
+            onPressValue={() => dispatch({ type: 'openKeypad', field: 'reps' })}
+            valueHint="Double tap to type the reps"
+          />
+        </View>
       )}
       {state.keypad?.field === 'reps' && (
         <Keypad
@@ -255,10 +309,7 @@ export function SetEditor({
               />
             ))}
           </View>
-          <WhyLink
-            title="Why reps in reserve?"
-            onPress={() => dispatch({ type: 'why', id: 'effort-gate' })}
-          />
+          {!large && aboutRir}
           {state.farFromFailure && (
             <View style={styles.note} accessibilityLiveRegion="polite">
               <Text variant="secondary">
@@ -356,6 +407,8 @@ export function SetEditor({
           )}
         </View>
       )}
+      {large && aboutSteps}
+      {large && aboutRir}
       <Button variant="destructive" title="Delete set" onPress={onDelete} />
     </View>
   )
