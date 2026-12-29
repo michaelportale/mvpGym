@@ -5,6 +5,7 @@ import {
   createTrainingTx,
   InvalidMutationError,
   planRow,
+  previewChanges,
   proposalBlocked,
   proposalRow,
   type RowBackend,
@@ -580,6 +581,15 @@ describe('what makes a waiting proposal out of date', () => {
     )
   })
 
+  it('tries every change, also after a refused one', () => {
+    const w = world()
+    w.run(...legs)
+    const taken = { name: 'createRoutine', args: { ...routine, name: 'Other' } }
+    const { steps, error } = previewChanges(rowReader(w.store), [taken, rename], NOW)
+    expect(error).not.toBeNull()
+    expect(steps.map((effects) => effects?.length ?? null)).toEqual([null, 1])
+  })
+
   // Whoever proposes may not read the owner's height, weight or age: how long proposing takes, and
   // how much it stores, must not say whether the owner's limits would refuse the change.
   it('proposes without asking whether the change is safe for this person', () => {
@@ -596,17 +606,18 @@ describe('what makes a waiting proposal out of date', () => {
       read.push(table)
       return list(table)
     }
-    const tried = [30, 75].map((value, n) => {
+    const lose = { id: id(62), kind: 'lose', ratePctPerWeek: -0.5 }
+    const goals = [30, 75].map((value) => ({
+      name: 'updateSettings',
+      args: settings({ goalWeight: { value, unit: 'kg' } })[1],
+    }))
+    const tried = [...goals, { name: 'createGoal', args: lose }].map((goal, n) => {
       read.length = 0
-      const goal = {
-        name: 'updateSettings',
-        args: settings({ goalWeight: { value, unit: 'kg' } })[1],
-      }
       w.run('proposeChange', proposal(10 + n, [goal, rename]))
       return { read: [...read], length: w.proposals().at(-1)?.fingerprint?.length }
     })
     expect(tried[0]).toEqual(tried[1])
-    expect(tried[0]?.read).not.toContain('weigh_ins')
+    for (const { read: tables } of tried) expect(tables).not.toContain('weigh_ins')
     const unsafe = w.proposals().find((p) => p.id === id(10))
     if (unsafe === undefined) throw new Error('no proposal')
     expect(proposalBlocked(rowReader(w.store), unsafe, NOW)?.reason).toBe('refused')

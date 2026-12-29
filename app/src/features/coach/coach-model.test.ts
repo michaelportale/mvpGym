@@ -187,6 +187,55 @@ describe('coach on the phone (step 8)', () => {
     expect(second).toBe('Routine deletion: Legs · with its 1 exercise')
   })
 
+  it('numbers a set as the workout screen does, and dates an older workout by its year', () => {
+    const s = onDb()
+    const start = { routineId: null, startedAt: '2023-12-04T10:00:00.000Z', endedAt: null }
+    const workoutId = newId()
+    s.engine.mutate('startWorkout', { id: workoutId, ...start, name: null, note: null } as never)
+    let position = 0
+    const log = (exerciseId: string, extra: object = {}) => {
+      const set = { id: newId(), workoutId, position: position++, exerciseId, reps: 5, rir: null }
+      const load = { value: 100, unit: 'kg' }
+      s.engine.mutate('logSet', {
+        ...set,
+        kind: 'working',
+        load,
+        completedAt: null,
+        ...extra,
+      } as never)
+      return set.id
+    }
+    const squat = 'Barbell_Squat'
+    const bench = log(BENCH)
+    const warmup = log(squat, { kind: 'warmup' })
+    const first = log(squat)
+    const second = log(squat)
+    const drop = log(squat, { kind: 'drop', parentId: second })
+    const again = log(BENCH)
+    const line = (id: string) => {
+      const proposal = propose(s, [{ name: 'deleteSet', args: { id } }])
+      const card = proposalCards(s.engine.view(), NOW).pending.find((p) => p.id === proposal)
+      return card?.changes[0]?.replace(/^Set deletion: [^,]+, /, '')
+    }
+    const rest = '100 kg, 5 reps, Mon 4 Dec 2023'
+    expect(line(warmup)).toBe(`warm-up 1, ${rest}`)
+    expect(line(first)).toBe(`set 1, ${rest}`)
+    expect(line(drop)).toBe(`set 2, drop 1, ${rest}`)
+    // The same exercise twice in one workout starts again at set 1.
+    expect(line(bench)).toBe(`set 1 of exercise 1, ${rest}`)
+    expect(line(again)).toBe(`set 1 of exercise 3, ${rest}`)
+  })
+
+  it('names what a change adds once', () => {
+    const s = onDb()
+    const { routineId } = routine(s.engine, [{ exerciseId: BENCH }], 'Legs')
+    const { id: _, ...item } = s.engine.view().list('routine_items')[0] ?? { id: '' }
+    propose(s, [{ name: 'addRoutineItem', args: { ...item, id: newId(), position: 1 } }])
+    const [line] = proposalCards(s.engine.view(), NOW).pending[0]?.changes ?? []
+    expect(line).toMatch(/^Exercise added to a routine: Barbell Bench Press[^:]* · routineId: Legs/)
+    expect(routineId).toBeDefined()
+  })
+
   it('shows what approving really does: what it touches, fills in, clears and leaves alone', () => {
     const s = onDb()
     const line = (name: string, args: Record<string, unknown>) => {
@@ -207,18 +256,6 @@ describe('coach on the phone (step 8)', () => {
     )
     expect(line('updateRoutineItem', { id: item, patch: { note: null } })).toMatch(
       /· changes nothing$/,
-    )
-    // Sets and repeated exercises are told apart, and an older workout by its year.
-    const workout = { id: newId(), routineId: null, startedAt: '2023-12-04T10:00:00.000Z' }
-    s.engine.mutate('startWorkout', { ...workout, endedAt: null, name: null, note: null } as never)
-    const sets = [100, 110].map((value, position) => {
-      const set = { id: newId(), workoutId: workout.id, position, exerciseId: BENCH, reps: 5 }
-      const rest = { kind: 'working', load: { value, unit: 'kg' }, rir: null, completedAt: null }
-      s.engine.mutate('logSet', { ...set, ...rest } as never)
-      return set.id
-    })
-    expect(line('deleteSet', { id: sets[1] })).toMatch(
-      /^Set deletion: Barbell Bench Press.*, set 2, 110 kg, 5 reps, Mon 4 Dec 2023$/,
     )
     // A target left out of the patch is cleared, and the owner must see that.
     const target = { id: settings, dayType: 'training' }
@@ -314,7 +351,8 @@ describe('a proposed schedule change in words', () => {
     const s = planned()
     const now = { aims: { chest: { days: 2, sets: 10 } }, dayMarks: { '2026-12-01': 'missed' } }
     const week = { mon: s.push, thu: s.push }
-    s.engine.mutate('editPlan', { id: s.plan, patch: { ...now, week } } as never)
+    const overrides = { '2026-11-03': s.push, '2026-12-29': s.push }
+    s.engine.mutate('editPlan', { id: s.plan, patch: { ...now, week, overrides } } as never)
     expect(lineFor(s, { aims: { chest: { sets: 12 } } })).toBe(
       'Schedule change · Chest aim: 12 sets (was 2 days, 10 sets)',
     )
@@ -322,7 +360,9 @@ describe('a proposed schedule change in words', () => {
       'Schedule change · Tue 1 Dec: mark cleared (was Missed)',
     )
     propose(s, [{ name: 'deleteRoutine', args: { id: s.push } }])
-    expect(linesOf(s.engine.view()).at(-1)).toBe('Routine deletion: Push · scheduled Mon, Thu')
+    expect(linesOf(s.engine.view()).at(-1)).toBe(
+      'Routine deletion: Push · scheduled Mon, Thu, Tue 29 Dec',
+    )
   })
 
   it('says what a day was before', () => {

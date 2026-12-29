@@ -26,6 +26,7 @@ import { describeMutation } from '../../sync/failure-text.ts'
 import { words } from '../plan/custom-exercise-model.ts'
 import { dateLabel, MODE_NAMES, planOf, weekdayLabel, weekdaysOf } from '../plan/schedule-model.ts'
 import { DAY_MARK_NAMES } from '../today/adjust-model.ts'
+import { sessionView } from '../train/session-model.ts'
 
 type Described = Parameters<typeof describeMutation>[0]
 
@@ -210,6 +211,23 @@ function planDetails(
   return details
 }
 
+/** "set 2, drop 1": a set's number as the workout screen shows it. */
+function setName(view: RowReader, workoutId: string, setId: string): string | null {
+  const groups = sessionView(view, workoutId)?.groups ?? []
+  const at = groups.findIndex((group) => group.sets.some((set) => set.id === setId))
+  const group = groups[at]
+  const set = group?.sets.find((one) => one.id === setId)
+  if (group === undefined || set === undefined) return null
+  // Each block of an exercise starts again at 1.
+  const twice = groups.filter((other) => other.exerciseId === group.exerciseId).length > 1
+  return [
+    `${set.kind === 'warmup' ? 'warm-up' : 'set'} ${set.number}`,
+    set.sub === null ? '' : `, ${set.kind} ${set.sub}`,
+    set.side === null ? '' : `, ${set.side}`,
+    twice ? ` of exercise ${at + 1}` : '',
+  ].join('')
+}
+
 /** What a row is called: as the phone shows it now, before the proposal renames it. */
 function rowName(
   { table, before, after }: RowEffect,
@@ -242,11 +260,13 @@ function rowName(
     case 'sets':
       return [
         named(row.exerciseId) ?? 'an exercise',
-        `set ${Number(row.position) + 1}`,
+        setName(view, String(row.workoutId), String(row.id)) ?? 'a set',
         ...(row.load == null ? [] : [plain(row.load, nameFor)]),
         ...(typeof row.reps === 'number' ? [`${row.reps} reps`] : []),
         on(view.read('workouts', String(row.workoutId))?.startedAt),
-      ].join(', ')
+      ]
+        .filter((part) => part !== '')
+        .join(', ')
     case 'workouts':
       return on(row.startedAt)
     case 'cardio_sessions':
@@ -259,7 +279,7 @@ function rowName(
 }
 
 /** Where the schedule uses a workout: deleting it leaves those days without one. */
-function scheduled(view: RowReader, routineId: string): string[] {
+function scheduled(view: RowReader, routineId: string, now: string): string[] {
   const plan = planOf(view)
   if (plan === null) return []
   const uses = [
@@ -267,7 +287,7 @@ function scheduled(view: RowReader, routineId: string): string[] {
       .filter((day) => plan.week[day] === routineId)
       .map(weekdayLabel),
     ...Object.keys(plan.overrides)
-      .filter((date) => plan.overrides[date] === routineId)
+      .filter((date) => plan.overrides[date] === routineId && date >= now.slice(0, 10))
       .sort()
       .map(dateLabel),
     ...(plan.loop.routineIds.includes(routineId) ? ['in the rotation'] : []),
@@ -311,8 +331,11 @@ function changeLine(
     null
   // A name this build does not know is worded as "A change".
   const what = describeMutation({ name: change.name, args } as Described, view)
-  const target =
-    main === null ? (id === null ? null : nameFor(id)) : rowName(main, view, nameFor, now)
+  // A new set or routine exercise is named by `what`, and the rest of it is listed.
+  const added = main?.before === null && ['sets', 'routine_items'].includes(main.table)
+  let target: string | null = null
+  if (main !== null && !added) target = rowName(main, view, nameFor, now)
+  else if (main === null && id !== null) target = nameFor(id)
   const plan = PLAN_CHANGES.includes(change.name)
   const head = target === null || plan || what.includes(target) ? what : `${what}: ${target}`
   const line = (details: string[]) => [head, ...details].join(' · ')
@@ -365,7 +388,8 @@ function changeLine(
       )
   }
   for (const [part, n] of parts) details.push(`with its ${count(n, part)}`)
-  if (main.table === 'routines' && main.after === null) details.push(...scheduled(view, main.id))
+  if (main.table === 'routines' && main.after === null)
+    details.push(...scheduled(view, main.id, now))
   if (details.length === 0 && main.before !== null && main.after !== null)
     details.push('changes nothing')
   return line(details)
