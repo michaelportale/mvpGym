@@ -21,6 +21,7 @@ export function estimate1RM(
   if (!Number.isFinite(weightKg) || weightKg <= 0) return null
   if (!Number.isInteger(reps) || reps < 1) return null
   if (rir !== undefined && rir !== null && (!Number.isInteger(rir) || rir < 0)) return null
+  if ((rir ?? 0) > ruleValue('e1rm-formula', 'maxRir', options?.register)) return null
   const repsToFailure = reps + (rir ?? 0)
   if (repsToFailure > maxReps) return null
   if (repsToFailure === 1) return weightKg

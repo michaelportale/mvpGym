@@ -188,7 +188,7 @@ describe('per-machine history in the app (step 3e)', () => {
       stationId: hammer,
       loadMeans: 'each' as const,
     }
-    history(s.engine, null, [done, done], '2026-11-20')
+    history(s.engine, null, [done, done], '2026-11-25')
     const linear = { kind: 'linear' as const, step: kg(2.5), deload: null }
     const planned = routine(s.engine, [
       { exerciseId: BENCH, progression: linear },

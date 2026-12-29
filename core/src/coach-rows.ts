@@ -7,11 +7,12 @@ import { type CoachState, type CoachWords, coach, type Suggestion } from './coac
 import { BASE_KIND, goalKind } from './goal-kinds.ts'
 import { bodyGoalOf, type Goal, liveGoals } from './goal-targets.ts'
 import { dayIndex, localDayOf } from './local-day.ts'
+import { plannedMeans } from './planned-means.ts'
 import type { HrvBand } from './readiness.ts'
 import type { RowReader } from './replica.ts'
 import { longRunCapKm, missedTraining, type RunDay } from './run-plan.ts'
 import { addDays, scheduledOn, weekStartDay, withoutSpentDates } from './schedule.ts'
-import { recommendNextTime } from './suggestions.ts'
+import { recommendNextTime, routineSlot } from './suggestions.ts'
 import { assembleRoutine, assembleWorkouts, exerciseLookup } from './training-rows.ts'
 import { cardioSessionRow, planRow, planVersionRow, settingsRow } from './training-schemas.ts'
 
@@ -149,12 +150,16 @@ export function coachStateFromRows(
   const liftsPlanned = weekDays.some(plannedDay) || finishedDays.some((day) => day > at - 14)
 
   const lookup = exerciseLookup(view.list('exercises'))
+  const means = plannedMeans(view)
   const stalled = new Map<string, CoachState['stalled'][number]>()
   for (const routine of routines)
     for (const item of routine.items) {
       const exercise = lookup(item.exerciseId)
       if (exercise === undefined || stalled.has(item.exerciseId)) continue
-      const next = recommendNextTime(item, exercise, workouts)
+      const next = recommendNextTime(item, exercise, workouts, undefined, means(item), {
+        slot: routineSlot(routine, item.id),
+        now: ctx.nowIso,
+      })
       if (next.reviewSuggested)
         stalled.set(item.exerciseId, {
           exerciseId: item.exerciseId,

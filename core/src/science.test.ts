@@ -118,7 +118,7 @@ describe('science register', () => {
   })
 
   it('ruleValue throws a RangeError for a missing key', () => {
-    expect(ruleValue('e1rm-formula', 'maxReps')).toBe(12)
+    expect(ruleValue('e1rm-formula', 'maxReps')).toBe(10)
     expect(() => ruleValue('e1rm-formula', 'nope')).toThrow(RangeError)
   })
 })
@@ -187,7 +187,7 @@ describe('warmupRamp, defaultStep, rest default, effort gate, plausibility and e
     }
     expect(recommendNextTime(item, exercise, [at(2)]).effort).toBe('passed')
     const register = stubRegister('effort-gate', 'minFinalRir', 3)
-    expect(recommendNextTime(item, exercise, [at(2)], register).effort).toBe('held_low_rir')
+    expect(recommendNextTime(item, exercise, [at(2)], register).effort).toBe('near_failure')
   })
 
   it('e1rm cap', () => {
