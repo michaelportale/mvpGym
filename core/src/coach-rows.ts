@@ -5,7 +5,7 @@
 import type { z } from 'zod'
 import { type CoachState, type CoachWords, coach, type Suggestion } from './coach.ts'
 import { BASE_KIND, goalKind } from './goal-kinds.ts'
-import { bodyGoalOf, type Goal, liveGoals } from './goal-targets.ts'
+import { type Goal, liveGoals, safeBodyGoal } from './goal-targets.ts'
 import { dayIndex, localDayOf } from './local-day.ts'
 import type { HrvBand } from './readiness.ts'
 import type { RowReader } from './replica.ts'
@@ -176,7 +176,7 @@ export function coachStateFromRows(
     // A session already finished today is no longer ahead.
     liftToday: plannedDay(ctx.today) && !finishedDays.includes(at),
     sleepHours: signals.sleepHours ?? null,
-    body: bodyGoalOf(liveGoals(view)),
+    body: safeBodyGoal(view, ctx.today),
     runPhase: planWeek?.phase ?? null,
     runKm: [4, 3, 2, 1].map((n) => total(thisWeek - 7 * n, thisWeek - 7 * (n - 1))),
     runKmThisWeek: total(thisWeek, at + 1),

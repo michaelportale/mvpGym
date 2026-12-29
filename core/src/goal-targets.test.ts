@@ -96,7 +96,7 @@ describe('goals read from rows', () => {
     const day = (n: number, ago: number): TrainingRow => ({
       id: id(n),
       day: back(ago),
-      totals: { kcal: 2400, proteinG: 150, carbsG: 200, fatG: 80, fiberG: 30 },
+      totals: { kcal: 2400, proteinG: 150, carbsG: 150, fatG: 80, fiberG: 30 },
       dayType: null,
       note: null,
       supplementIds: [],
@@ -113,8 +113,8 @@ describe('goals read from rows', () => {
       nutrition_days: [day(30, 1), day(31, 2), day(32, 3)],
       workouts: [workout(40, 1), workout(41, 3)],
     })
-    // 200 g on an 80 kg athlete is 2.5 g/kg on the two days that were trained.
-    expect(targetsFromRows(view, NOW, 0).energy.lowCarb).toEqual({ days: 2, meanGPerKg: 2.5 })
+    // 150 g on an 80 kg athlete is 1.9 g/kg on the two days that were trained.
+    expect(targetsFromRows(view, NOW, 0).energy.lowCarb).toEqual({ days: 2, meanGPerKg: 1.9 })
   })
 
   it('counts cardio sessions as sessions in the activity estimate', () => {

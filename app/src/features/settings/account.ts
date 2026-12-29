@@ -1,5 +1,6 @@
 import {
   convert,
+  InvalidMutationError,
   MAX_WEIGH_IN_LB,
   parseWeighInInput,
   roundToIncrement,
@@ -64,6 +65,7 @@ export function saveGoalWeight(
     engine.mutate('updateSettings', { id: settingsId, patch: { goalWeight } })
     return { status: 'saved' }
   } catch (error) {
+    if (error instanceof InvalidMutationError) return { status: 'refused', reason: error.message }
     return { status: 'failed', error }
   }
 }

@@ -22,6 +22,7 @@ import {
   roundToIncrement,
   type SyncEngine,
   settingsRow,
+  statedKcal,
   supplementNameError,
   supplementRow,
   type Unit,
@@ -123,7 +124,7 @@ export function todayCard(view: RowReader, today: string): TodayCard {
     field === 'kcal' || field === 'proteinG' || field === 'fiberG'
       ? (targets?.[field] ?? null)
       : null
-  const kcalTarget = targetOf('kcal')
+  const kcalTarget = statedKcal(targetOf('kcal'))
   return {
     ...base,
     empty: null,
@@ -261,10 +262,12 @@ export const TARGET_FIELDS: readonly TargetField[] = ['kcal', 'proteinG', 'fiber
 /** The targets as editable text ("" when unset), per day type. */
 export function targetDrafts(view: RowReader): Record<DayType, Record<TargetField, string>> {
   const targets = settingsOf(view)?.nutritionTargets
+  const text = (type: DayType, field: TargetField) => {
+    const value = targets?.[type][field] ?? null
+    return String((field === 'kcal' ? statedKcal(value) : value) ?? '')
+  }
   const of = (type: DayType) =>
-    Object.fromEntries(
-      TARGET_FIELDS.map((f) => [f, targets?.[type][f] == null ? '' : String(targets[type][f])]),
-    ) as Record<TargetField, string>
+    Object.fromEntries(TARGET_FIELDS.map((f) => [f, text(type, f)])) as Record<TargetField, string>
   return { training: of('training'), rest: of('rest') }
 }
 

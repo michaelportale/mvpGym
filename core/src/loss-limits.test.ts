@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type EnergyInput, energyNotes, energyView, goalTargets } from './energy.ts'
-import { type LossInput, lossRefusal } from './loss-limits.ts'
+import { type LossInput, lossRefusal, statedKcal } from './loss-limits.ts'
 
 const TODAY = '2026-12-09'
 const seed = (kcal: number) => ({ kcal, low: kcal, high: kcal, basis: 'seed' }) as const
@@ -135,6 +135,51 @@ describe('the energy view', () => {
     expect(view.targets).not.toBeNull()
   })
 
+  it('says so without an estimate too, and then asks for no weigh-in', () => {
+    const off = energyView(input({ weighIns: [], lossTurnedOff: true }))
+    expect(off).toMatchObject({ refused: 'turned_off', tdee: null })
+    expect(energyNotes(off).join(' ')).not.toMatch(/weigh-in/)
+    expect(energyView(input({ weighIns: [], profile: teen })).refused).toBe('under_18')
+    expect(energyView(input({ weighIns: [] })).refused).toBeNull()
+  })
+
+  it('does not talk about losing weight to someone holding it', () => {
+    const days = Array.from({ length: 21 }, (_, i) =>
+      new Date(Date.parse(TODAY) - (i + 1) * 86_400_000).toISOString().slice(0, 10),
+    )
+    const totals = { kcal: 700, proteinG: 50, carbsG: 70, fatG: 20, fiberG: 10 }
+    const view = energyView(
+      input({
+        goal: { kind: 'maintain', ratePctPerWeek: 0 },
+        profile: { sex: null, birthYear: null, heightCm: null },
+        weighIns: days.map((day) => ({ day, kg: 70 })),
+        nutritionDays: days.map((day) => ({ day, dayType: 'rest', totals })),
+      }),
+    )
+    expect(view).toMatchObject({ refused: 'low_estimate', targets: null })
+    const words = energyNotes(view).join(' ')
+    expect(words).not.toMatch(/weight-loss/)
+    expect(words).toMatch(/partly logged/)
+  })
+
+  it('does not warn about carbohydrate that meets its own target', () => {
+    const eating = (carbsG: number) =>
+      energyView(
+        input({
+          weighIns: [{ day: TODAY, kg: 80 }],
+          nutritionDays: [1, 2, 3, 4, 5, 6, 7].map((back) => ({
+            day: `2026-12-0${9 - back}`,
+            dayType: 'training',
+            totals: { kcal: 1430, proteinG: 150, carbsG, fatG: 30, fiberG: 20 },
+          })),
+        }),
+      )
+    const view = eating(150)
+    expect(view.targets?.carbsFloorG).toBeLessThan(150)
+    expect(view.lowCarb).toBeNull()
+    expect(eating(60).lowCarb).not.toBeNull()
+  })
+
   it('waits for the age and height even when the logs already give an estimate', () => {
     const days = Array.from({ length: 21 }, (_, i) =>
       new Date(Date.parse(TODAY) - (i + 1) * 86_400_000).toISOString().slice(0, 10),
@@ -150,4 +195,8 @@ describe('the energy view', () => {
     expect(view).toMatchObject({ tdee: { basis: 'adaptive' }, refused: 'missing_details' })
     expect(view.targets).toBeNull()
   })
+})
+
+it('a calorie target stored before the limits is not stated when it is under 800', () => {
+  expect([null, 640, 799, 800, 2100].map(statedKcal)).toEqual([null, null, null, 800, 2100])
 })

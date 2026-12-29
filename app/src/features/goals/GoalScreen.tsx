@@ -38,7 +38,7 @@ export function GoalScreen({ goalId }: { goalId: string | null }) {
   const existing = goalId === null ? undefined : goalsOf(view).find((goal) => goal.id === goalId)
   // The kinds on offer are fixed when the screen opens, so saving does not reshuffle them.
   const [kinds] = useState(() =>
-    existing === undefined ? addableKinds(view) : siblingKinds(existing.kind),
+    existing === undefined ? addableKinds(view, home.today) : siblingKinds(existing.kind),
   )
   const [opened] = useState(() => (existing === undefined ? undefined : goalForm(existing)))
   const [form, setForm, latestForm] = useLatest<GoalForm>(

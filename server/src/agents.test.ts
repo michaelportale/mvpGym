@@ -313,6 +313,34 @@ describe('F8 scoped agent tokens', () => {
       expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
   })
 
+  it('the weight-loss opt-out is hidden without body:read, and only the owner lifts it', async () => {
+    const set = (token: string, noLossTargets: boolean) =>
+      mutate(token, 'updateSettings', { id: aliceId, patch: { noLossTargets } })
+    expect((await set(alice, true)).status).toBe(200)
+    const shownTo = async (token: string) => {
+      const res = await call('GET', '/v1/sync/pull?limit=250', token)
+      const changes = res.body.changes as { table: string; row?: Record<string, unknown> }[]
+      return changes.findLast((c) => c.table === 'settings')?.row?.noLossTargets
+    }
+    const plain = await mintToken(alice, ['training:read'])
+    expect(await shownTo(plain.token)).toBe(false)
+    const agent = await mintToken(alice, [
+      'training:read',
+      'settings:write',
+      'body:read',
+      'body:write',
+    ])
+    expect(await shownTo(agent.token)).toBe(true)
+    expect(await set(agent.token, false)).toEqual({
+      status: 403,
+      body: { error: 'forbidden', scope: 'loss_limits:lift' },
+    })
+    expect((await set(agent.token, true)).status).toBe(200)
+    expect((await set(alice, false)).status).toBe(200)
+    for (const { id } of [plain, agent])
+      expect((await call('DELETE', `/v1/tokens/${id}`, alice)).status).toBe(204)
+  })
+
   it('a body or nutrition write needs the matching read scope', async () => {
     // A token that writes rows it cannot read learns which days hold one anyway (a kept-out
     // Health weigh-in, a reused row id, the change counter), so there is no such token.

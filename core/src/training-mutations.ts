@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { lossRefusalFromRows } from './goal-targets.ts'
-import { LOSS_REFUSAL_TEXT, MIN_KCAL } from './loss-limits.ts'
+import { goalWeightRefusal, lossRefusalFromRows } from './goal-targets.ts'
+import { LOSS_REFUSAL_TEXT, LOW_GOAL_WEIGHT_TEXT, MIN_KCAL } from './loss-limits.ts'
 import { defineMutation } from './mutation.ts'
 import { applyPlanEdit } from './plan-edit.ts'
 import {
@@ -144,6 +144,16 @@ export function ownerOnlyFields(name: string, args: unknown): string[] {
   )
 }
 
+/**
+ * True for a change that turns weight-loss targets back on. Only the owner may, in the app: an
+ * agent that could lift the limit would not be held by it. Turning them off is open to all.
+ */
+export function liftsLossLimit(name: string, args: unknown): boolean {
+  if (name !== 'updateSettings') return false
+  const patch = (args as { patch?: { noLossTargets?: unknown } | null } | null | undefined)?.patch
+  return patch?.noLossTargets === false
+}
+
 export interface TrainingTx {
   /** The transaction's clock, an ISO timestamp chosen by the store. */
   readonly now: string
@@ -172,13 +182,13 @@ function findByDay(tx: TrainingTx, table: DayTable, day: string): TrainingRow | 
   return tx.list(table).find((row) => row.day === day)
 }
 
-/**
- * A day may be at most one calendar day past the clock's UTC date, which covers every time zone
- * without trusting a device clock far into the future.
- */
+/** One calendar day past the clock's UTC date: the furthest day it can be in any time zone. */
+const latestDay = (tx: TrainingTx): string =>
+  new Date(Date.parse(tx.now) + 86_400_000).toISOString().slice(0, 10)
+
+/** Covers every time zone without trusting a device clock far into the future. */
 function assertNotFuture(tx: TrainingTx, day: string): void {
-  const limit = new Date(Date.parse(tx.now) + 86_400_000).toISOString().slice(0, 10)
-  if (day > limit) throw new InvalidMutationError('Day is in the future')
+  if (day > latestDay(tx)) throw new InvalidMutationError('Day is in the future')
 }
 
 /**
@@ -204,10 +214,29 @@ const idArgs = z.strictObject({ id: rowId })
  */
 function assertSafeGoal(tx: TrainingTx, next: TrainingRow, before?: TrainingRow): void {
   const rate = Number(next.ratePctPerWeek ?? 0)
-  if (rate >= 0 || (before !== undefined && Number(before.ratePctPerWeek ?? 0) <= rate)) return
-  const refusal = lossRefusalFromRows(tx, tx.now.slice(0, 10))
+  const already =
+    before !== undefined &&
+    Number(before.ratePctPerWeek ?? 0) <= rate &&
+    (next.kind !== 'lose' || before.kind === 'lose')
+  if (rate >= 0 || already) return
+  const refusal = lossRefusalFromRows(tx, latestDay(tx))
   if (refusal !== null && refusal !== 'missing_details')
     throw new InvalidMutationError(LOSS_REFUSAL_TEXT[refusal])
+}
+
+/** Refuses a newly set goal weight that asks for a loss this person gets no target for. */
+function assertSafeGoalWeight(tx: TrainingTx, next: TrainingRow, before: TrainingRow): void {
+  if (JSON.stringify(next.goalWeight ?? null) === JSON.stringify(before.goalWeight ?? null)) return
+  const refusal = goalWeightRefusal(tx, latestDay(tx), next)
+  if (refusal !== null)
+    throw new InvalidMutationError(
+      refusal === 'low_goal_weight' ? LOW_GOAL_WEIGHT_TEXT : LOSS_REFUSAL_TEXT[refusal],
+    )
+}
+
+function assertSafeSettings(tx: TrainingTx, next: TrainingRow, before: TrainingRow): void {
+  assertSafeCalories(tx, next, before)
+  assertSafeGoalWeight(tx, next, before)
 }
 
 const LOW_KCAL = `A daily calorie target under ${MIN_KCAL} needs medical care, so it is not saved here.`
@@ -355,7 +384,7 @@ const directMutations = [
     'settings',
     patchOf(settingsRow.omit({ id: true })),
     settingsRow,
-    assertSafeCalories,
+    assertSafeSettings,
   ),
   updateMutation(
     'updatePlan',
@@ -444,6 +473,10 @@ function checkedChange(change: { name: string; args: unknown }) {
   if (!definition) throw new InvalidMutationError(`Unknown change: ${change.name}`)
   if (ownerOnlyFields(change.name, change.args).length > 0)
     throw new InvalidMutationError('A proposal cannot carry heart-rate data')
+  if (liftsLossLimit(change.name, change.args))
+    throw new InvalidMutationError(
+      'Only the owner can turn weight-loss targets back on, in the app',
+    )
   const parsed = definition.args.safeParse(change.args)
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
@@ -469,6 +502,26 @@ export function proposalRefusal({ name, args }: { name: string; args: unknown })
   return `Propose ${whole.join(', ')} with editPlan, naming only what changes: updatePlan replaces whole fields`
 }
 
+/**
+ * Refuses to propose a goal, goal weight or calorie target that could not be saved now, so the
+ * owner is never shown one to approve. Approving checks again, against the data of that day.
+ */
+function assertSafeProposal(tx: TrainingTx, { name, args }: { name: string; args: unknown }) {
+  const { id, patch, ...rest } = args as { id: string; patch?: Record<string, unknown> }
+  if (name === 'createGoal') assertSafeGoal(tx, args as TrainingRow)
+  else if (name === 'updateGoal') {
+    const goal = tx.list('goals').find((row) => row.id === id)
+    if (goal) assertSafeGoal(tx, { ...goal, ...patch }, goal)
+  } else if (name === 'updateSettings') {
+    const settings = tx.list('settings').find((row) => row.id === id)
+    if (settings) assertSafeSettings(tx, { ...settings, ...patch }, settings)
+  } else if (name === 'setNutritionTarget') {
+    const { field, value } = rest as { field?: string; value?: number | null }
+    if (field === 'kcal' && typeof value === 'number' && value < MIN_KCAL)
+      throw new InvalidMutationError(LOW_KCAL)
+  }
+}
+
 /** Step 8b (D35). Proposing stores a pending row and changes nothing else. */
 const proposalMutations = [
   defineMutation({
@@ -481,6 +534,7 @@ const proposalMutations = [
         // Not in checkedChange: a proposal already waiting can still be approved.
         const refusal = proposalRefusal(change)
         if (refusal !== null) throw new InvalidMutationError(refusal)
+        assertSafeProposal(tx, change)
       }
       let version = 1
       if (input.supersedes !== null) {

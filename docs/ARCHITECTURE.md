@@ -251,6 +251,8 @@ Old sets have no station and are never backfilled, so they stay in the no-statio
   and where they came from), whichever way it arrived, until the owner opts in to sharing it
   with an AI (step 8). It may not write those fields either: `ownerOnlyFields` names them and
   the server answers 403 with scope `cardio:intensity`, an action only an owner session holds.
+- Turning weight-loss targets back on (`noLossTargets: false`) is the owner's alone too:
+  `liftsLossLimit`, scope `loss_limits:lift`, and never in a proposal.
 - The activity factor of the energy estimate counts days with a finished lift or cardio
   session, so a lift and a run on one day are one day.
 - `GET /v1/whoop/workouts?from&to` (owner session only, like every WHOOP route) fetches the

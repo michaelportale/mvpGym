@@ -265,6 +265,8 @@ export function lowCarbFlag(
   days: readonly { day: string; dayType: DayType | null; carbsG: number | null }[],
   weightKg: number,
   today: string,
+  /** The target's own floor, which may be lower: meeting it is no warning sign. */
+  floorG = Number.POSITIVE_INFINITY,
 ): LowCarbFlag | null {
   const end = indexOf(today) - 1
   const start = end - LOW_CARB_WINDOW_DAYS + 1
@@ -276,7 +278,9 @@ export function lowCarbFlag(
   })
   if (carbs.length < LOW_CARB_MIN_DAYS || weightKg <= 0) return null
   const mean = carbs.reduce((sum, grams) => sum + grams, 0) / carbs.length / weightKg
-  return mean < LOW_CARB_G_PER_KG ? { days: carbs.length, meanGPerKg: round(mean, 1) } : null
+  return mean < LOW_CARB_G_PER_KG && mean * weightKg < floorG
+    ? { days: carbs.length, meanGPerKg: round(mean, 1) }
+    : null
 }
 
 export type EnergyMissing = 'sex' | 'birthYear' | 'heightCm' | 'weight'
@@ -292,7 +296,7 @@ export interface EnergyView {
   tdee: TdeeEstimate | null
   /** Null without an estimate, without a body goal, or when `refused`. */
   targets: GoalTargets | null
-  /** Why a goal gets no targets though there is an estimate; null otherwise. */
+  /** Why a goal gets no targets, other than for want of an estimate; null otherwise. */
   refused: LossRefusal | null
   lowCarb: LowCarbFlag | null
 }
@@ -369,21 +373,23 @@ export function energyView(input: EnergyInput): EnergyView {
       : null
   const tdee = fromLogs !== null && (resting === null || fromLogs.kcal >= resting) ? fromLogs : seed
 
-  const barred =
-    goal && goal.ratePctPerWeek < 0 && tdee
-      ? lossRefusal({
-          birthYear: profile.birthYear,
-          heightCm: profile.heightCm,
-          weightKg,
-          goalWeightKg: input.goalWeightKg ?? null,
-          turnedOff: input.lossTurnedOff ?? false,
-          today,
-        })
-      : null
+  const losing = goal !== null && goal.ratePctPerWeek < 0
+  const refusal = losing
+    ? lossRefusal({
+        birthYear: profile.birthYear,
+        heightCm: profile.heightCm,
+        weightKg,
+        goalWeightKg: input.goalWeightKg ?? null,
+        turnedOff: input.lossTurnedOff ?? false,
+        today,
+      })
+    : null
+  // Without an estimate, `missing` already says what to add.
+  const barred = refusal === 'missing_details' && tdee === null ? null : refusal
   const wanted = goal && tdee && weightKg !== null && barred === null
   const targets = wanted ? goalTargets(goal, weightKg, tdee, profile.sex) : null
-  // The estimate itself can be under 800 for a goal that does not lose: there is no room either.
-  const refused = barred ?? (wanted && targets === null ? 'no_room' : null)
+  const noTarget = losing ? 'no_room' : 'low_estimate'
+  const refused = barred ?? (wanted && targets === null ? noTarget : null)
 
   return {
     weightKg: weightKg === null ? null : round(weightKg, 1),
@@ -404,6 +410,7 @@ export function energyView(input: EnergyInput): EnergyView {
             })),
             weightKg,
             today,
+            targets?.carbsFloorG,
           ),
   }
 }
@@ -427,7 +434,9 @@ function listOf(parts: readonly string[]): string {
 export function energyNotes(view: EnergyView): string[] {
   const notes: string[] = []
   const { tdee, targets, lowCarb } = view
-  if (tdee === null) {
+  if (tdee === null && view.refused !== null) {
+    // No goal to estimate for, so nothing to ask for.
+  } else if (tdee === null) {
     notes.push(`An estimate needs ${listOf(view.missing.map((item) => MISSING_LABEL[item]))}.`)
   } else if (tdee.basis === 'seed') {
     notes.push(

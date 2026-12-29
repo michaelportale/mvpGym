@@ -7,6 +7,7 @@ import {
   blankGoal,
   checkGoal,
   checkProfile,
+  copiedTargetNote,
   deleteGoal,
   goalForm,
   goalLines,
@@ -44,7 +45,7 @@ describe('goals model (step 4d)', () => {
 
   it('saves one goal of each family and lists them with what they mean', () => {
     const { engine } = onDb()
-    expect(addableKinds(engine.view()).map((kind) => kind.id)).toContain('lose')
+    expect(addableKinds(engine.view(), TODAY).map((kind) => kind.id)).toContain('lose')
     const body = saveGoal(engine, blankGoal('lose'), null, deps)
     const base = saveGoal(engine, blankGoal('base'), null, deps)
     const race = saveGoal(
@@ -80,7 +81,7 @@ describe('goals model (step 4d)', () => {
       },
     ])
     // The body and base slots are taken; events stay on offer.
-    const offered = addableKinds(engine.view()).map((kind) => kind.id)
+    const offered = addableKinds(engine.view(), TODAY).map((kind) => kind.id)
     expect(offered).not.toContain('gain')
     expect(offered).not.toContain('base')
     expect(offered).toContain('10k')
@@ -230,9 +231,20 @@ describe('goals model (step 4d)', () => {
     expect(targetLines(read(engine), 'kg').headline).toBeNull()
     expect(targetLines(read(engine), 'kg').notes).toContain(off)
     expect(applyTargets(engine, read(engine)).status).toBe('refused')
+    // Calories copied into Nutrition before are the owner's to clear, so say that they are there.
+    expect(copiedTargetNote(engine.view(), read(engine))).toBeNull()
+    const id = String(engine.view().list('settings')[0]?.id)
+    const target = { id, dayType: 'rest', field: 'kcal', value: 1340 }
+    engine.mutate('setNutritionTarget', target)
+    expect(copiedTargetNote(engine.view(), read(engine))).toBe(
+      'Nutrition still has a target of 1340 kcal. If it was for losing weight, clear it there.',
+    )
     expect(todayGoalsLine(engine.view(), NOW).detail).toBe('No calorie target, see Goals')
 
+    // The goal stays, but nothing presents it as something to do.
+    expect(goalLines(engine.view(), TODAY)[0]?.detail).toBe(`Paused. ${off}`)
     if (saved.status === 'saved') deleteGoal(engine, saved.id)
+    expect(addableKinds(engine.view(), TODAY)[0]?.id).toBe('maintain')
     expect(saveGoal(engine, blankGoal('lose'), null, deps)).toEqual({
       status: 'refused',
       reason: off,

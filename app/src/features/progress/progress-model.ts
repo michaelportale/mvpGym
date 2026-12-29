@@ -13,6 +13,7 @@ import {
   cleanNumber,
   convert,
   type ExerciseLookup,
+  goalWeightRefusal,
   type LiftRow,
   listWorkoutSummaries,
   loadBasis,
@@ -264,14 +265,18 @@ function memo<R>(): (deps: Deps, compute: () => R) => R {
 // ---------------------------------------------------------------------------------------------
 // Sections
 
-function settingsOf(view: RowReader): {
+function settingsOf(
+  view: RowReader,
+  today: string,
+): {
   unit: Unit
   weekStart: WeekStart
   goalKg: number | null
 } {
   const row = view.list('settings')[0]
   const settings = row === undefined ? null : settingsRow.safeParse(row)
-  const goal = settings?.success === true ? settings.data.goalWeight : null
+  const stored = settings?.success === true ? settings.data.goalWeight : null
+  const goal = stored !== null && goalWeightRefusal(view, today) === null ? stored : null
   return {
     unit: row?.unit === 'lb' ? 'lb' : 'kg',
     weekStart: row?.weekStart === 'sunday' ? 'sunday' : 'monday',
@@ -557,7 +562,7 @@ export function createProgressModel(): ProgressModel {
   const balance = memo<BalanceSection>()
   return {
     build(view, ctx) {
-      const { unit, weekStart, goalKg } = settingsOf(view)
+      const { unit, weekStart, goalKg } = settingsOf(view, ctx.today)
       const rows = {
         workouts: view.list('workouts'),
         sets: view.list('sets'),

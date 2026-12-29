@@ -4,6 +4,7 @@ import type { RowReader } from './replica.ts'
 import { type PlanResult, planRuns } from './run-plan.ts'
 import { addDays } from './schedule.ts'
 import type { TrainingRow, TrainingTable } from './training-mutations.ts'
+import { goalRow } from './training-schemas.ts'
 
 // Synthetic athletes only. Wednesday 2026-12-09; weeks start on Monday (2026-12-07).
 const id = (n: number) => `019adc00-0000-7000-8000-${String(n).padStart(12, '0')}`
@@ -283,4 +284,17 @@ describe('coach state from rows (step 8a)', () => {
       expect(coachStateFromRows(one, CTX).stalled).toEqual([])
     })
   })
+})
+
+it('the coach leaves out a loss goal this person must not have', () => {
+  const goals = [{ id: id(1), kind: 'lose', ratePctPerWeek: -0.5, primary: true }].map((row) =>
+    goalRow.parse(row),
+  )
+  const settings = (noLossTargets: boolean) => [
+    { id: id(2), displayName: 'Tester', unit: 'kg', noLossTargets },
+  ]
+  const body = (off: boolean) =>
+    coachStateFromRows(reader({ goals, settings: settings(off) }), CTX).body
+  expect(body(false)).toMatchObject({ kind: 'lose' })
+  expect(body(true)).toBeNull()
 })

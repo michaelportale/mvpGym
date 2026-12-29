@@ -21,6 +21,7 @@ export type LossRefusal =
   | 'low_goal_weight'
   | 'missing_details'
   | 'no_room'
+  | 'low_estimate'
 
 export interface LossInput {
   birthYear: number | null
@@ -34,7 +35,9 @@ export interface LossInput {
 }
 
 /** Why this person gets no weight-loss target, or null when they may have one. */
-export function lossRefusal(input: LossInput): Exclude<LossRefusal, 'no_room'> | null {
+export function lossRefusal(
+  input: LossInput,
+): Exclude<LossRefusal, 'no_room' | 'low_estimate'> | null {
   const { birthYear, heightCm, weightKg, goalWeightKg, turnedOff, today } = input
   if (turnedOff) return 'turned_off'
   // Only the birth year is known, so someone who turns 18 this year may still be 17.
@@ -59,4 +62,13 @@ export const LOSS_REFUSAL_TEXT: Readonly<Record<LossRefusal, string>> = {
     'A weight-loss target needs your birth year, height and a recent weigh-in first.',
   no_room:
     'No weight-loss target is set, because your estimated spending leaves no room for a safe deficit. Holding weight is an option.',
+  low_estimate:
+    'No calorie target is set, because the estimate comes out under 800 kcal a day. Some days are probably only partly logged.',
 }
+
+export const LOW_GOAL_WEIGHT_TEXT =
+  'This goal weight is in the underweight range for your height, so it is not saved. A doctor or dietitian can help.'
+
+/** A calorie target as it may be shown: one stored before the limits, under 800, reads as unset. */
+export const statedKcal = (kcal: number | null): number | null =>
+  kcal !== null && kcal < MIN_KCAL ? null : kcal

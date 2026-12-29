@@ -125,7 +125,7 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
         return 'ok'
       }
       const ids = (table: TrainingTable) => list(table).map((row) => row.id)
-      return { run, codeOf, list, ids }
+      return { run, codeOf, list, ids, now: tx.now }
     }
 
     it('creates, updates and deletes exercises', () => {
@@ -517,11 +517,13 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
           },
         })
       const lose = { id: id(1), kind: 'lose', ratePctPerWeek: -0.5 }
-      about({ birthYear: Number(new Date().getUTCFullYear()) - 15 })
+      about({ birthYear: 2015 })
       expect(codeOf('createGoal', lose)).toBe('invalid_input')
       about({}, { noLossTargets: true })
       expect(codeOf('createGoal', lose)).toBe('invalid_input')
-      about({}, { noLossTargets: false, goalWeight: { value: 50, unit: 'kg' } })
+      // Saved before the height was known, so nothing could refuse it then.
+      about({ heightCm: null }, { noLossTargets: false, goalWeight: { value: 50, unit: 'kg' } })
+      about({})
       expect(codeOf('createGoal', lose)).toBe('invalid_input')
       expect(list('goals')).toEqual([])
 
@@ -537,6 +539,74 @@ export function storeConformance(name: string, makeTx: () => ConformanceHarness)
       expect(
         codeOf('updateGoal', { id: id(1), patch: { kind: 'maintain', ratePctPerWeek: 0 } }),
       ).toBe('ok')
+    })
+
+    it('refuses a goal weight that asks for an unsafe loss', () => {
+      const { run, codeOf, list, now } = setup()
+      const [settings] = list('settings')
+      if (!settings) throw new Error('store has no settings row')
+      const save = (patch: Record<string, unknown>) =>
+        codeOf('updateSettings', { id: settings.id, patch })
+      const goal = (value: number) => save({ goalWeight: { value, unit: 'kg' } })
+      const weigh = (kg: number) =>
+        run('setWeighIn', {
+          id: id(90),
+          day: now.slice(0, 10),
+          load: { value: kg, unit: 'kg' },
+          measuredAt: now,
+          source: 'manual',
+        })
+      save({ profile: { ...settingsDefaults.profile, birthYear: 1990, heightCm: 180 } })
+      expect(goal(50)).toBe('invalid_input') // BMI 15.4
+      expect(goal(70)).toBe('ok')
+      weigh(80)
+      expect(save({ noLossTargets: true })).toBe('ok')
+      expect(goal(75)).toBe('invalid_input')
+      expect(goal(85)).toBe('ok')
+      // A goal above an underweight body is a step in the right direction.
+      save({ noLossTargets: false })
+      weigh(50)
+      expect(goal(55)).toBe('ok')
+      expect(goal(45)).toBe('invalid_input')
+    })
+
+    it('refuses to turn a mild recomposition into a loss goal', () => {
+      const { run, codeOf, list } = setup()
+      const [settings] = list('settings')
+      if (!settings) throw new Error('store has no settings row')
+      run('createGoal', { id: id(1), kind: 'recomp', ratePctPerWeek: -0.25 })
+      run('updateSettings', { id: settings.id, patch: { noLossTargets: true } })
+      expect(codeOf('updateGoal', { id: id(1), patch: { kind: 'lose' } })).toBe('invalid_input')
+      expect(codeOf('updateGoal', { id: id(1), patch: { note: 'slow' } })).toBe('ok')
+    })
+
+    it("refuses to propose what may not be saved, or to lift the owner's limit", () => {
+      const { run, codeOf, list } = setup()
+      const [settings] = list('settings')
+      if (!settings) throw new Error('store has no settings row')
+      run('createGoal', { id: id(1), kind: 'maintain', ratePctPerWeek: 0 })
+      run('updateSettings', { id: settings.id, patch: { noLossTargets: true } })
+      let n = 40
+      const propose = (name: string, args: Record<string, unknown>) =>
+        codeOf('proposeChange', {
+          id: id(++n),
+          title: 'A change',
+          why: 'A reason',
+          citation: 'A rule',
+          changes: [{ name, args }],
+        })
+      const kcal = { id: settings.id, dayType: 'rest', field: 'kcal' }
+      const loss = { kind: 'lose', ratePctPerWeek: -0.5 }
+      const setting = (patch: Record<string, unknown>) =>
+        propose('updateSettings', { id: settings.id, patch })
+      expect(propose('setNutritionTarget', { ...kcal, value: 500 })).toBe('invalid_input')
+      expect(propose('updateGoal', { id: id(1), patch: loss })).toBe('invalid_input')
+      expect(setting({ noLossTargets: false })).toBe('invalid_input')
+      expect(propose('setNutritionTarget', { ...kcal, value: 2000 })).toBe('ok')
+      expect(propose('updateGoal', { id: id(1), patch: { note: 'steady' } })).toBe('ok')
+      expect(setting({ noLossTargets: true })).toBe('ok')
+      run('deleteGoal', { id: id(1) })
+      expect(propose('createGoal', { id: id(2), ...loss })).toBe('invalid_input')
     })
 
     it('refuses a daily calorie target under 800, by either way of writing it', () => {
