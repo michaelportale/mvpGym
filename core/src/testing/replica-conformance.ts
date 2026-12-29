@@ -150,6 +150,22 @@ export function replicaConformance(name: string, makeStorage: () => ReplicaStora
       expect(storage.cursor()).toBe(5)
     })
 
+    it('remembers which build skipped something, and rolls that back with a transaction', () => {
+      const storage = makeStorage()
+      expect(storage.skippedBy()).toBeNull()
+      storage.setSkippedBy('1.0 (1)')
+      expect(storage.skippedBy()).toBe('1.0 (1)')
+      expect(() =>
+        storage.transaction(() => {
+          storage.setSkippedBy(null)
+          throw new Error('boom')
+        }),
+      ).toThrow('boom')
+      expect(storage.skippedBy()).toBe('1.0 (1)')
+      storage.setSkippedBy(null)
+      expect(storage.skippedBy()).toBeNull()
+    })
+
     it('starts unbound, keeps the user id it is given, and keeps it through resetBase', () => {
       const storage = makeStorage()
       expect(storage.userId()).toBeNull()

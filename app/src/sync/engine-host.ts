@@ -9,6 +9,7 @@ import {
   type SyncTransport,
   setUpAccount,
   signUp,
+  updateNeeded,
 } from '@mvpgym/core'
 import { originOf } from './session-tokens.ts'
 import type { SyncStatus } from './sync-status.ts'
@@ -147,6 +148,9 @@ export function createEngineHost(deps: {
   setTimer: (fn: () => void, ms: number) => unknown
   lastSync?: LastSyncStore
   storageFull?: StorageFullStore
+  /** This build: its number, or null when it has none, and the text that names it. */
+  appBuild?: number | null
+  appVersion?: string
 }): EngineHost {
   const { storage, tokenStore } = deps
   const baseUrl = typeof deps.baseUrl === 'string' ? () => deps.baseUrl as string : deps.baseUrl
@@ -169,7 +173,14 @@ export function createEngineHost(deps: {
     push: (batch) => httpAt(baseUrl()).push(batch),
     pull: (cursor, limit) => httpAt(baseUrl()).pull(cursor, limit),
   }
-  const inner = createSyncEngine({ storage, transport, now: deps.now, random: deps.random })
+  const inner = createSyncEngine({
+    storage,
+    transport,
+    now: deps.now,
+    random: deps.random,
+    ...(deps.appVersion !== undefined && { appVersion: deps.appVersion }),
+  })
+  let update: SyncStatus['update'] = null
   const listeners = new Set<() => void>()
   let lastSyncedAt: string | null = readLastSync(deps.lastSync)
   let lastOutcome: 'synced' | 'full' | 'offline' | null = null
@@ -265,6 +276,7 @@ export function createEngineHost(deps: {
       if (report.storageFull) setFull(key)
       else if (report.outcome === 'synced' && fullFor === key) setFull(null)
       blocked = report.blocked.length
+      if (report.app) update = updateNeeded(deps.appBuild ?? null, report.app)
       const historyAfter = storage.historyId()
       if (historyBefore !== null && historyAfter !== null && historyAfter !== historyBefore)
         historyResetAt = new Date(deps.now()).toISOString()
@@ -470,6 +482,7 @@ export function createEngineHost(deps: {
         historyResetAt,
         storageFull: isFull(),
         busy: state === 'offline' && busy,
+        update,
       }
     },
     replicaComplete: () => !running && (lastOutcome === 'synced' || lastOutcome === 'full'),

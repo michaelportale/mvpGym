@@ -18,7 +18,13 @@ import { deviceOffset, whenText } from '../../time-words.ts'
 import { Button, Card, confirm, ListRow, Screen, Text } from '../../ui/index.ts'
 import { accountFrom } from '../settings/account.ts'
 import type { ServerCheck } from './diagnostics-model.ts'
-import { discardHeld, retryHeld, statusHeadline, storageWarning } from './diagnostics-model.ts'
+import {
+  discardHeld,
+  retryHeld,
+  statusHeadline,
+  storageWarning,
+  updateNotice,
+} from './diagnostics-model.ts'
 import type { StorageCheck } from './storage-check.ts'
 
 /** F1–F3: sync detail, held writes, server and storage checks, export and the squawk log. */
@@ -31,6 +37,7 @@ export function DiagnosticsScreen() {
   const [syncing, setSyncing] = useState(false)
   const offset = deviceOffset(now)
   const warning = storageWarning(status)
+  const notice = updateNotice(status)
 
   return (
     <Screen title="Diagnostics">
@@ -43,6 +50,9 @@ export function DiagnosticsScreen() {
           <Text tone="danger" accessibilityRole="alert" accessibilityLiveRegion="polite">
             {warning}
           </Text>
+        )}
+        {notice !== null && (
+          <Text tone={status.update === 'required' ? 'danger' : 'secondary'}>{notice}</Text>
         )}
         <ListRow title="Waiting to send" value={String(status.queued)} />
         <ListRow title="Sent, not yet confirmed" value={String(status.acked)} />

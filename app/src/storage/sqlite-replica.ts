@@ -173,5 +173,10 @@ export function createSqliteReplica(db: SqlDb): ReplicaStorage {
     transaction: (fn) => db.transaction(fn),
     userId: () => getMeta('user_id'),
     setUserId: (id) => setMeta('user_id', id),
+    skippedBy: () => getMeta('skipped_by'),
+    setSkippedBy: (version) => {
+      if (version === null) db.run('DELETE FROM meta WHERE key = ?', 'skipped_by')
+      else setMeta('skipped_by', version)
+    },
   }
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { appBuildsSchema } from './app-builds.ts'
 import type { TrainingTable, trainingMutations } from './training-mutations.ts'
 import {
   cardioSessionRow,
@@ -124,6 +125,8 @@ export const pullResponseSchema = z.looseObject({
   cursor: z.number().int().nonnegative(),
   hasMore: z.boolean(),
   changes: z.array(changeSchema),
+  /** Absent from older servers. A shape this build cannot read is no reason to stop syncing. */
+  app: appBuildsSchema.optional().catch(undefined),
 })
 export type PullResponse = z.infer<typeof pullResponseSchema>
 
