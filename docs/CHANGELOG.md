@@ -2,6 +2,13 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: A coach's proposal reads in plain words
+
+- Why: the approval cards listed changes by their stored names, such as `restSeconds` and `ratePctPerWeek`, with raw values and ids.
+- Every field now has the name its own screen uses, and its value a unit: "Rest between sets: 90 s (was 120 s)". Ids read as what they point at. An empty rest reads "your default", not "none". The words are in `app/src/features/coach/change-words.ts`; its test walks core's schemas and fails on a field or choice without words.
+- What someone typed is shown as typed. Two values whose words would be the same are shown raw, so a difference is never hidden. A superset reads only "yes", without saying which exercises share it.
+- An answered change to one day now says which day. App only: no contract or server change.
+
 ## 2026-12-29: Bugs found by trying the app in the simulator
 
 - Why: after a swap, the weight keypad moved up almost a row at the first digit, so typing 20 logged 2 kg.

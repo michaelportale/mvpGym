@@ -22,7 +22,7 @@ export type CardioSession = ReturnType<typeof cardioSessionRow.parse>
 const KM_PER_MILE = 1.609344
 /** Below this share of the session, counted zone times are said to be too low. [H] */
 const ZONE_COVERAGE_MIN = 0.9
-const SPORT_NAME: Readonly<Record<CardioSport, string>> = {
+export const SPORT_NAME: Readonly<Record<CardioSport, string>> = {
   run: 'Run',
   walk: 'Walk',
   ride: 'Ride',

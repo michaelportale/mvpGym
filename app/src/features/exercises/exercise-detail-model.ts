@@ -64,7 +64,7 @@ export type ExerciseDetail =
       history: HistoryView | null
     }
 
-const LOAD_KIND_NAMES: Readonly<Record<Exercise['loadKind'], string>> = {
+export const LOAD_KIND_NAMES: Readonly<Record<Exercise['loadKind'], string>> = {
   external: 'Weighted',
   bodyweight: 'Bodyweight',
   assisted: 'Assisted',
