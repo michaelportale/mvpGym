@@ -362,7 +362,15 @@ describe('coach on the phone (step 8)', () => {
     ])
     const patch = { nutritionTargets: { training: { kcal: 2600 }, rest: {} } }
     expect(both('updateSettings', { id: settings, patch })[1]).toBe(
-      'Settings change · Training day calories: 2600 kcal · Rest day targets: none',
+      'Settings change · Training day calories: 2600 kcal · Training day protein: none · Training day fiber: none · Rest day targets: none',
+    )
+    // Leaving a target out clears it, so the answered card says so too.
+    expect(both('updateSettings', { id: settings, patch: { nutritionTargets: {} } })[1]).toBe(
+      'Settings change · Training day targets: none · Rest day targets: none',
+    )
+    const legs = routine(s.engine, [], 'Legs').routineId
+    expect(both('updateRoutine', { id: legs, patch: { name: 'Legs A' } })[1]).toBe(
+      'Routine edit: Legs · Name: Legs A',
     )
     const supplementId = newId()
     s.engine.mutate('createSupplement', { id: supplementId, name: 'Creatine' })
@@ -375,6 +383,27 @@ describe('coach on the phone (step 8)', () => {
     expect(both('setSupplementTick', { ...tick, taken: false })[0]).toBe(
       'Supplement tick: Fri 4 Dec · Creatine taken: no (was yes)',
     )
+  })
+
+  it('still opens with a change from a newer app that it cannot read', () => {
+    const s = onDb()
+    const legs = routine(s.engine, [], 'Legs').routineId
+    propose(s, [{ name: 'deleteRoutine', args: { id: legs } }])
+    const view = s.engine.view()
+    const newer = {
+      ...view,
+      read: view.read.bind(view),
+      readArchived: view.readArchived.bind(view),
+      list: (table: Parameters<RowReader['list']>[0]) =>
+        view
+          .list(table)
+          .map((row) =>
+            table === 'proposals'
+              ? { ...row, changes: [{ name: 'setDayPlan', args: { day: 'mon', restLoad: 2 } }] }
+              : row,
+          ),
+    }
+    expect(proposalCards(newer, NOW).pending[0]?.changes).toEqual(['A change: mon · Rest load: 2'])
   })
 
   it('names the workout a set belongs to, also one the same proposal starts', () => {

@@ -1,7 +1,7 @@
 // The words a proposed change is listed in: a name for every field a change can carry, and its
 // value with a unit. They follow the labels of the screens that edit the same field. The test walks
 // core's mutation schemas, so a new field or choice without words fails there.
-import { GOAL_KINDS, MOVEMENT_ROLES, MUSCLES, machineModelById } from '@mvpgym/core'
+import { dayIndex, GOAL_KINDS, MOVEMENT_ROLES, MUSCLES, machineModelById } from '@mvpgym/core'
 import { FIELD_LABEL } from '../body/measurement-model.ts'
 import { DAY_TYPE_TEXT, NUTRIENT_LABEL } from '../body/nutrition-model.ts'
 import { MACHINE_NAME, SPORT_NAME } from '../cardio/cardio-model.ts'
@@ -219,6 +219,9 @@ const NUMBER: Readonly<Record<string, (value: number) => string>> = {
   // Stored counting from 0.
   position: fromOne,
   index: fromOne,
+  // The rest timer reads 0 as no rest of its own (core rest-timer.ts).
+  'routine_items.restSeconds': (value) =>
+    value === 0 ? '0 s, which uses your default' : `${value} s`,
   restSeconds: after(' s'),
   burstRestSeconds: after(' s'),
   zoneS: after(' s'),
@@ -256,7 +259,13 @@ const EMPTY: Choices = {
   plates: 'the app’s default',
   'pyramid.restSeconds': 'as the exercise',
   'pyramid.reps': 'as many as possible',
+  targetRir: 'not set',
+  rir: 'not set',
+  rpe: 'not rated',
+  deload: 'off',
+  maxSets: 'the set target',
   stationId: 'any',
+  'sets.stationId': 'none',
   'stations.gymId': 'any',
   loadMeans: 'as the exercise does',
 }
@@ -307,6 +316,9 @@ export function fieldWords(table: string, path: readonly string[], nameFor: Name
   )
 }
 
+/** Whether the calendar has this day. A stored proposal can hold any text, and a label throws. */
+export const isDay = (day: string): boolean => dayIndex(day) !== null
+
 /** "Fri 4 Dec 2026" */
 const dateWords = (day: string) => `${dateLabel(day)} ${day.slice(0, 4)}`
 
@@ -350,9 +362,9 @@ function textWords(scope: string, key: string, value: string, nameFor: NameFor):
     const model = machineModelById(value)
     return model === undefined ? value : `${model.brand} ${model.model}`
   }
-  if (/(At|Date)$|^(start|day)$/.test(key)) {
+  if (/(At|Date)$|^(start|day)$/.test(key) && isDay(value.slice(0, 10))) {
     if (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value)) return timeWords(value)
-    if (/^\d{4}-\d\d-\d\d$/.test(value)) return dateWords(value)
+    if (value.length === 10) return dateWords(value)
   }
   return value
 }
@@ -384,8 +396,11 @@ function wordsFor(scope: string, key: string, value: unknown, context: ValueCont
     if (given === 'max,min') return min === max ? `${min}` : `${min} to ${max}`
     if (given === 'sizes,unit' && Array.isArray(sizes)) return `${sizes.join(', ')} ${unit}`
   }
+  const { kind } = value as Record<string, unknown>
   const parts = Object.entries(value).map(([field, inner]) => {
-    const said = wordsFor(key, field, inner, context)
+    // Triple always deloads: without a rule here it follows the app's own (core progression.ts).
+    const own = inner === null && field === 'deload' && kind === 'triple'
+    const said = own ? 'the app’s default' : wordsFor(key, field, inner, context)
     if (field === 'kind') return said
     return `${lower(label(key, field))} ${said.includes(', ') ? `(${said})` : said}`
   })

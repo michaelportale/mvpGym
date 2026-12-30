@@ -7,7 +7,10 @@ Newest first. Facts only; see git history for detail.
 - Why: the approval cards listed changes by their stored names, such as `restSeconds` and `ratePctPerWeek`, with raw values and ids.
 - Every field now has the name its own screen uses, and its value a unit: "Rest between sets: 90 s (was 120 s)". Ids read as what they point at. An empty rest reads "your default", not "none". The words are in `app/src/features/coach/change-words.ts`; its test walks core's schemas and fails on a field or choice without words.
 - What someone typed is shown as typed. Two values whose words would be the same are shown raw, so a difference is never hidden. A superset reads only "yes", without saying which exercises share it.
-- An answered change to one day now says which day. App only: no contract or server change.
+- An empty or zero value says what it does: Triple without a deload rule reads "the app's default", because it still deloads.
+- An answered change now says which day it was for, a new name, and the nutrition targets it clears. A stored change this build cannot read no longer risks breaking the screen over its date.
+- Known limit: an answered measurement shows the unit it was proposed in, which can differ from the unit that day is stored in.
+- App only: no contract or server change.
 
 ## 2026-12-29: Bugs found by trying the app in the simulator
 

@@ -134,6 +134,32 @@ describe('the words of a proposed change', () => {
     )
   })
 
+  it('says what an empty or zero value does, not just that it is empty', () => {
+    const step = { value: 2.5, unit: 'kg' }
+    const progression = (kind: string, more = {}) =>
+      say('routine_items', 'progression', { kind, step, deload: null, ...more })
+    // Triple deloads by the app's own rule when none is given; the others do not.
+    expect(progression('triple', { maxSets: null })).toBe(
+      'Progression: Triple, step 2.5 kg, deload the app’s default, most sets before adding load the set target',
+    )
+    expect(progression('double')).toBe('Progression: Double, step 2.5 kg, deload off')
+    // "None" would read as training to failure.
+    expect(say('routine_items', 'targetRir', null)).toBe('Reps in reserve: not set')
+    expect(say('routine_items', 'targetRir', 0)).toBe('Reps in reserve: 0')
+    expect(say('sets', 'rir', null)).toBe('Reps in reserve: not set')
+    expect(say('workouts', 'rpe', null)).toBe('Effort, 0 to 10: not rated')
+    expect(say('sets', 'stationId', null)).toBe('Station: none')
+    // The rest timer reads 0 as the default (core rest-timer.ts).
+    expect(say('routine_items', 'restSeconds', 0)).toBe(
+      'Rest between sets: 0 s, which uses your default',
+    )
+  })
+
+  it('shows a date that is not one as it is', () => {
+    expect(say('goals', 'eventDate', '2026-13-45')).toBe('Date: 2026-13-45')
+    expect(say('workouts', 'startedAt', '2026-13-45T10:00:00Z')).toBe('Start: 2026-13-45T10:00:00Z')
+  })
+
   it('says goals and settings with their units', () => {
     expect(say('goals', 'ratePctPerWeek', -0.5)).toBe(
       'Weight change: Lose 0.5% of body weight a week',

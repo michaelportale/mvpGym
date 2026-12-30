@@ -5,11 +5,13 @@
 import {
   type CoachSignals,
   coachFromRows,
+  DAY_TYPES,
   exerciseById,
   type FieldChange,
   fieldChanges,
   InvalidMutationError,
   MUSCLES,
+  NUTRITION_TARGET_FIELDS,
   type PlanEditPatch,
   previewChanges,
   proposalBlocked,
@@ -27,7 +29,7 @@ import { words } from '../plan/custom-exercise-model.ts'
 import { dateLabel, MODE_NAMES, planOf, weekdayLabel, weekdaysOf } from '../plan/schedule-model.ts'
 import { DAY_MARK_NAMES } from '../today/adjust-model.ts'
 import { sessionView } from '../train/session-model.ts'
-import { fieldWords, tableOf, valueWords } from './change-words.ts'
+import { fieldWords, isDay, tableOf, valueWords } from './change-words.ts'
 
 type Described = Parameters<typeof describeMutation>[0]
 
@@ -224,7 +226,9 @@ function setName(view: RowReader, workoutId: string, setId: string): string | nu
 
 /** "Fri 4 Dec", with its year when that is not this one. */
 const dayName = (day: string, now: string) =>
-  `${dateLabel(day)}${day.slice(0, 4) === now.slice(0, 4) ? '' : ` ${day.slice(0, 4)}`}`
+  isDay(day)
+    ? `${dateLabel(day)}${day.slice(0, 4) === now.slice(0, 4) ? '' : ` ${day.slice(0, 4)}`}`
+    : day
 
 const raw = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value))
 
@@ -320,9 +324,23 @@ function askedFor({ name, args }: Change): { path: string[]; value: unknown }[] 
           inside(entry, [...path, key], depth - 1),
         )
       : [{ path, value }]
-  return Object.entries(isMap(args.patch) ? args.patch : args)
-    .filter(([key]) => !UNSAID.includes(key))
-    .flatMap(([key, value]) => inside(value, [key], ENTRIES[key] ?? 0))
+  // The name a new row gets is in the line's first words; a new name for an old one is a change.
+  const given = isMap(args.patch)
+    ? Object.entries(args.patch)
+    : Object.entries(args).filter(([key]) => !UNSAID.includes(key))
+  return given.flatMap(([key, value]) =>
+    inside(key === 'nutritionTargets' ? wholeTargets(value) : value, [key], ENTRIES[key] ?? 0),
+  )
+}
+/** Setting the targets clears those left out, so each is listed; a day without any, once. */
+function wholeTargets(value: unknown): unknown {
+  const given = value as Record<string, Record<string, unknown> | undefined> | null
+  return Object.fromEntries(
+    DAY_TYPES.map((type) => {
+      const day = NUTRITION_TARGET_FIELDS.map((field) => [field, given?.[type]?.[field] ?? null])
+      return [type, day.every(([, target]) => target === null) ? null : Object.fromEntries(day)]
+    }),
+  )
 }
 /** Fields listed entry by entry, with how deep their entries lie. */
 const ENTRIES: Readonly<Partial<Record<string, number>>> = {
