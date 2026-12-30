@@ -105,8 +105,8 @@ describe('coach on the phone (step 8)', () => {
         version: null,
         changes: [
           'Routine deletion: Legs',
-          'Routine edit: Legs · name: Legs A (was Legs)',
-          'New routine: Push · note: none',
+          'Routine edit: Legs · Name: Legs A (was Legs)',
+          'New routine: Push · Note: none',
         ],
         deletes: true,
         blocked: null,
@@ -253,12 +253,12 @@ describe('coach on the phone (step 8)', () => {
     }
     // The set's own weight and reps are left out: they may have changed again since.
     const edit = { id: set, patch: { reps: 10 } }
-    const said = /^Set edit, 10 reps: Barbell Bench Press[^,]*, set 1, Fri 4 Dec · reps: 10$/
+    const said = /^Set edit, 10 reps: Barbell Bench Press[^,]*, set 1, Fri 4 Dec · Reps: 10$/
     expect(answered('updateSet', edit, 'decline')).toMatch(said)
     expect(answered('updateSet', edit, 'approve')).toMatch(said)
     expect(
       answered('updateRoutineItem', { id: item, patch: { targetSets: 8 } }, 'approve'),
-    ).toMatch(/^Routine exercise edit: Barbell Bench Press.* in Legs · targetSets: 8$/)
+    ).toMatch(/^Routine exercise edit: Barbell Bench Press.* in Legs · Sets: 8$/)
     // Gone from the phone's lists, but still known by name and day.
     expect(answered('deleteSet', { id: set }, 'approve')).toMatch(
       /^Set deletion: Barbell Bench Press[^,]*, a set, Fri 4 Dec$/,
@@ -273,7 +273,7 @@ describe('coach on the phone (step 8)', () => {
     const id = propose(s, [{ name: 'updateRoutineItem', args: { id: item, patch } }])
     expect(decide(s.engine, id, 'approve')).toEqual({ status: 'done' })
     const card = proposalCards(s.engine.view(), NOW).decided.find((p) => p.id === id)
-    expect(card?.changes[0]).toBe('Routine exercise edit · exerciseId: Barbell Squat')
+    expect(card?.changes[0]).toBe('Routine exercise edit · Exercise: Barbell Squat')
   })
 
   it('names what a change adds once', () => {
@@ -282,7 +282,7 @@ describe('coach on the phone (step 8)', () => {
     const { id: _, ...item } = s.engine.view().list('routine_items')[0] ?? { id: '' }
     propose(s, [{ name: 'addRoutineItem', args: { ...item, id: newId(), position: 1 } }])
     const [line] = proposalCards(s.engine.view(), NOW).pending[0]?.changes ?? []
-    expect(line).toMatch(/^Exercise added to a routine: Barbell Bench Press[^:]* · routineId: Legs/)
+    expect(line).toMatch(/^Exercise added to a routine: Barbell Bench Press[^:]* · Routine: Legs/)
     expect(routineId).toBeDefined()
   })
 
@@ -302,7 +302,7 @@ describe('coach on the phone (step 8)', () => {
     )
     const item = String(s.engine.view().list('routine_items')[0]?.id)
     expect(line('updateRoutineItem', { id: item, patch: { targetSets: 8 } })).toMatch(
-      /^Routine exercise edit: Barbell Bench Press.* in Legs · targetSets: 8 \(was \d\)$/,
+      /^Routine exercise edit: Barbell Bench Press.* in Legs · Sets: 8 \(was \d\)$/,
     )
     expect(line('updateRoutineItem', { id: item, patch: { note: null } })).toMatch(
       /· changes nothing$/,
@@ -313,22 +313,24 @@ describe('coach on the phone (step 8)', () => {
     s.engine.mutate('setNutritionTarget', { ...target, field: 'proteinG', value: 150 })
     const patch = { nutritionTargets: { training: { kcal: 2600 }, rest: {} } }
     const targets = line('updateSettings', { id: settings, patch })
-    expect(targets).toContain('nutritionTargets training kcal: 2600 (was 2500)')
-    expect(targets).toContain('nutritionTargets training proteinG: none (was 150)')
+    expect(targets).toContain('Training day calories: 2600 kcal (was 2500 kcal)')
+    expect(targets).toContain('Training day protein: none (was 150 g)')
     // A value the schema fills in is not "none" before.
     expect(line('updateSettings', { id: settings, patch: { weekStart: 'sunday' } })).toContain(
-      'weekStart: sunday (was monday)',
+      'Week starts on: Sunday (was Monday)',
     )
     // Only the measurement it writes.
     const measured = (values: object) => ({ id: newId(), day, unit: 'cm', values })
     s.engine.mutate('setMeasurement', measured({ waist: 80, hips: 95 }) as never)
     expect(line('setMeasurement', measured({ waist: 79 }))).toBe(
-      'Measurement: Fri 4 Dec · values waist: 79 (was 80)',
+      'Measurement: Fri 4 Dec · Waist: 79 cm (was 80 cm)',
     )
     // A main goal takes that from the one that has it.
     const goal = (kind: string) => ({ id: newId(), kind, primary: true, eventDate: '2027-06-01' })
     s.engine.mutate('createGoal', goal('marathon') as never)
-    expect(line('createGoal', goal('half'))).toMatch(/also changes .*: primary: no \(was yes\)$/)
+    expect(line('createGoal', goal('half'))).toMatch(
+      /also changes Marathon, Tue 1 Jun 2027: Main goal: no \(was yes\)$/,
+    )
     // A Health weigh-in never replaces a typed one.
     const weighed = (value: number, source: string) => ({
       id: newId(),
@@ -340,6 +342,105 @@ describe('coach on the phone (step 8)', () => {
     })
     s.engine.mutate('setWeighIn', weighed(80, 'manual') as never)
     expect(line('setWeighIn', weighed(70, 'health'))).toMatch(/· changes nothing$/)
+  })
+
+  it('reads the same once answered, down to single targets and ticks', () => {
+    const s = onDb()
+    const settings = String(s.engine.view().list('settings')[0]?.id)
+    const both = (name: string, args: object) => {
+      const id = propose(s, [{ name, args }])
+      const { pending } = proposalCards(s.engine.view(), NOW)
+      const waiting = pending.find((p) => p.id === id)?.changes[0]
+      expect(decide(s.engine, id, 'decline')).toEqual({ status: 'done' })
+      const { decided } = proposalCards(s.engine.view(), NOW)
+      return [waiting, decided.find((p) => p.id === id)?.changes[0]]
+    }
+    const target = { id: settings, dayType: 'training', field: 'proteinG', value: 150 }
+    expect(both('setNutritionTarget', target)).toEqual([
+      'Nutrition target · Training day protein: 150 g',
+      'Nutrition target · Training day protein: 150 g',
+    ])
+    const patch = { nutritionTargets: { training: { kcal: 2600 }, rest: {} } }
+    expect(both('updateSettings', { id: settings, patch })[1]).toBe(
+      'Settings change · Training day calories: 2600 kcal · Training day protein: none · Training day fiber: none · Rest day targets: none',
+    )
+    // Leaving a target out clears it, so the answered card says so too.
+    expect(both('updateSettings', { id: settings, patch: { nutritionTargets: {} } })[1]).toBe(
+      'Settings change · Training day targets: none · Rest day targets: none',
+    )
+    const legs = routine(s.engine, [], 'Legs').routineId
+    expect(both('updateRoutine', { id: legs, patch: { name: 'Legs A' } })[1]).toBe(
+      'Routine edit: Legs · Name: Legs A',
+    )
+    const supplementId = newId()
+    s.engine.mutate('createSupplement', { id: supplementId, name: 'Creatine' })
+    const tick = { id: newId(), day: '2026-12-04', supplementId, taken: true }
+    expect(both('setSupplementTick', tick)).toEqual([
+      'Supplement tick: Fri 4 Dec · Creatine taken: yes',
+      'Supplement tick: Fri 4 Dec · Creatine taken: yes',
+    ])
+    s.engine.mutate('setSupplementTick', tick)
+    expect(both('setSupplementTick', { ...tick, taken: false })[0]).toBe(
+      'Supplement tick: Fri 4 Dec · Creatine taken: no (was yes)',
+    )
+  })
+
+  it('still opens with a change from a newer app that it cannot read', () => {
+    const s = onDb()
+    const legs = routine(s.engine, [], 'Legs').routineId
+    propose(s, [{ name: 'deleteRoutine', args: { id: legs } }])
+    const view = s.engine.view()
+    const newer = {
+      ...view,
+      read: view.read.bind(view),
+      readArchived: view.readArchived.bind(view),
+      list: (table: Parameters<RowReader['list']>[0]) =>
+        view
+          .list(table)
+          .map((row) =>
+            table === 'proposals'
+              ? { ...row, changes: [{ name: 'setDayPlan', args: { day: 'mon', restLoad: 2 } }] }
+              : row,
+          ),
+    }
+    expect(proposalCards(newer, NOW).pending[0]?.changes).toEqual(['A change: mon · Rest load: 2'])
+  })
+
+  it('names the workout a set belongs to, also one the same proposal starts', () => {
+    const s = onDb()
+    const workout = { id: newId(), routineId: null, endedAt: null, name: null, note: null }
+    const started = { ...workout, startedAt: '2026-12-04T10:00:00.000Z' }
+    s.engine.mutate('startWorkout', started as never)
+    const set = (workoutId: string) => ({
+      name: 'logSet',
+      args: {
+        id: newId(),
+        workoutId,
+        position: 0,
+        exerciseId: BENCH,
+        kind: 'working',
+        load: { value: 100, unit: 'kg' },
+        reps: 5,
+        rir: null,
+        completedAt: null,
+      },
+    })
+    const other = { ...started, id: newId() }
+    propose(s, [set(workout.id), { name: 'startWorkout', args: other }, set(other.id)])
+    const [first, , last] = proposalCards(s.engine.view(), NOW).pending[0]?.changes ?? []
+    expect(first?.split(' · ')).toContain('Workout: Fri 4 Dec')
+    expect(last?.split(' · ')).toContain('Workout: the one added here')
+  })
+
+  it('shows two values that differ even when their words would not', () => {
+    const s = onDb()
+    const start = { id: newId(), routineId: null, endedAt: null, name: null, note: null }
+    s.engine.mutate('startWorkout', { ...start, startedAt: '2026-12-04T10:00:00.000Z' } as never)
+    const patch = { startedAt: '2026-12-04T10:00:00.500Z' }
+    propose(s, [{ name: 'updateWorkout', args: { id: start.id, patch } }])
+    expect(proposalCards(s.engine.view(), NOW).pending[0]?.changes[0]).toContain(
+      'Start: 2026-12-04T10:00:00.500Z (was 2026-12-04T10:00:00.000Z)',
+    )
   })
 
   it('a newer version takes the place of the one it replaces', () => {
@@ -485,9 +586,9 @@ describe('a proposed schedule change in words', () => {
     propose(s, [{ name: 'addRoutineItem', args: item }])
     const added = linesOf(s.engine.view()).at(-1)
     expect(added).not.toMatch(/more$|…/)
-    for (const part of ['routineId: Push', 'targetSets: 2', 'reps: 5', 'restSeconds: 120'])
+    for (const part of ['Routine: Push', 'Sets: 2', 'Reps: 5', 'Rest between sets: 120 s'])
       expect(added?.split(' · ')).toContain(part)
-    expect(added?.split(' · ')).toContain('progression: kind none')
+    expect(added?.split(' · ')).toContain('Progression: None')
   })
 
   it('an older proposal with a whole week reads the same way', () => {

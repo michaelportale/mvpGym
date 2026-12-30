@@ -5,11 +5,13 @@
 import {
   type CoachSignals,
   coachFromRows,
+  DAY_TYPES,
   exerciseById,
   type FieldChange,
   fieldChanges,
   InvalidMutationError,
   MUSCLES,
+  NUTRITION_TARGET_FIELDS,
   type PlanEditPatch,
   previewChanges,
   proposalBlocked,
@@ -27,6 +29,7 @@ import { words } from '../plan/custom-exercise-model.ts'
 import { dateLabel, MODE_NAMES, planOf, weekdayLabel, weekdaysOf } from '../plan/schedule-model.ts'
 import { DAY_MARK_NAMES } from '../today/adjust-model.ts'
 import { sessionView } from '../train/session-model.ts'
+import { fieldWords, isDay, tableOf, valueWords } from './change-words.ts'
 
 type Described = Parameters<typeof describeMutation>[0]
 
@@ -115,26 +118,6 @@ const NAMING = [
 /** Rows without a name of their own. */
 const PLACED_TABLES = ['sets', 'routine_items', 'workouts', 'cardio_sessions', 'goals'] as const
 const DELETES = /^(delete|remove|clear)/
-
-/** A value in full: whatever is cut here would be approved unseen. */
-function plain(value: unknown, nameFor: (id: string) => string | null): string {
-  if (value === null || value === undefined) return 'none'
-  if (typeof value === 'string') return nameFor(value) ?? value
-  if (typeof value === 'boolean') return value ? 'yes' : 'no'
-  if (typeof value !== 'object') return String(value)
-  if (Array.isArray(value)) return value.map((v) => plain(v, nameFor)).join(', ') || 'none'
-  const { value: amount, unit, min, max, ...rest } = value as Record<string, unknown>
-  if (Object.keys(rest).length === 0) {
-    if (amount !== undefined && unit !== undefined && min === undefined) return `${amount} ${unit}`
-    if (min !== undefined && max !== undefined && amount === undefined)
-      return min === max ? `${min}` : `${min} to ${max}`
-  }
-  const parts = Object.entries(value).map(([key, field]) => {
-    const words = plain(field, nameFor)
-    return `${key} ${typeof field === 'object' && field !== null ? `(${words})` : words}`
-  })
-  return parts.join(', ') || 'none'
-}
 
 /** The row a change points at, by name, when the phone holds it. */
 function targetName(view: RowReader, id: unknown): string | null {
@@ -241,6 +224,14 @@ function setName(view: RowReader, workoutId: string, setId: string): string | nu
   ].join('')
 }
 
+/** "Fri 4 Dec", with its year when that is not this one. */
+const dayName = (day: string, now: string) =>
+  isDay(day)
+    ? `${dateLabel(day)}${day.slice(0, 4) === now.slice(0, 4) ? '' : ` ${day.slice(0, 4)}`}`
+    : day
+
+const raw = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value))
+
 /** What a row is called: as the phone shows it now, before the proposal renames it. */
 function rowName(
   { table, before, after }: RowEffect,
@@ -254,8 +245,7 @@ function rowName(
   const row = (id === undefined ? undefined : view.read(table, id)) ?? before ?? after
   if (row === null) return null
   const named = (id: unknown) => (typeof id === 'string' ? nameFor(id) : null)
-  const date = (day: string) =>
-    `${dateLabel(day)}${day.slice(0, 4) === now.slice(0, 4) ? '' : ` ${day.slice(0, 4)}`}`
+  const date = (day: string) => dayName(day, now)
   const on = (time: unknown) => (typeof time === 'string' ? date(time.slice(0, 10)) : '')
   if (typeof row.name === 'string') return row.name
   if (typeof row.day === 'string') return date(row.day)
@@ -276,7 +266,7 @@ function rowName(
       return [
         named(row.exerciseId) ?? 'an exercise',
         setName(view, String(row.workoutId), String(row.id)) ?? 'a set',
-        ...(brief || row.load == null ? [] : [plain(row.load, nameFor)]),
+        ...(brief || row.load == null ? [] : [valueWords(table, ['load'], row.load, { nameFor })]),
         ...(!brief && typeof row.reps === 'number' ? [`${row.reps} reps`] : []),
         on(view.read('workouts', String(row.workoutId))?.startedAt),
       ]
@@ -285,9 +275,9 @@ function rowName(
     case 'workouts':
       return on(row.startedAt)
     case 'cardio_sessions':
-      return `${row.sport}, ${on(row.startedAt)}`
+      return `${valueWords(table, ['sport'], row.sport, { nameFor })}, ${on(row.startedAt)}`
     case 'goals':
-      return `${row.kind}${row.eventDate == null ? '' : `, ${date(String(row.eventDate))}`}`
+      return `${valueWords(table, ['kind'], row.kind, { nameFor })}${row.eventDate == null ? '' : `, ${date(String(row.eventDate))}`}`
     default:
       return null
   }
@@ -315,8 +305,52 @@ const PARTS: Readonly<Partial<Record<string, string>>> = { routine_items: 'exerc
 /** Fields that say nothing to a person. */
 const UNSAID: readonly string[] = ['id', 'name', 'day']
 
+/** New rows made of entries: only those given are listed, as when the day has a row already. */
+const ADDED_BY_ENTRY: readonly string[] = ['setMeasurement', 'setSupplementTick']
+
+/** What an answered change asked for, value by value, by the same paths as `fieldChanges`. */
+function askedFor({ name, args }: Change): { path: string[]; value: unknown }[] {
+  if (name === 'setNutritionTarget')
+    return [
+      { path: ['nutritionTargets', String(args.dayType), String(args.field)], value: args.value },
+    ]
+  if (name === 'setSupplementTick')
+    return [{ path: ['supplementIds', String(args.supplementId)], value: args.taken }]
+  const isMap = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+  const inside = (value: unknown, path: string[], depth: number) =>
+    depth > 0 && isMap(value) && Object.keys(value).length > 0
+      ? Object.entries(value).flatMap(([key, entry]): { path: string[]; value: unknown }[] =>
+          inside(entry, [...path, key], depth - 1),
+        )
+      : [{ path, value }]
+  // The name a new row gets is in the line's first words; a new name for an old one is a change.
+  const given = isMap(args.patch)
+    ? Object.entries(args.patch)
+    : Object.entries(args).filter(([key]) => !UNSAID.includes(key))
+  return given.flatMap(([key, value]) =>
+    inside(key === 'nutritionTargets' ? wholeTargets(value) : value, [key], ENTRIES[key] ?? 0),
+  )
+}
+/** Setting the targets clears those left out, so each is listed; a day without any, once. */
+function wholeTargets(value: unknown): unknown {
+  const given = value as Record<string, Record<string, unknown> | undefined> | null
+  return Object.fromEntries(
+    DAY_TYPES.map((type) => {
+      const day = NUTRITION_TARGET_FIELDS.map((field) => [field, given?.[type]?.[field] ?? null])
+      return [type, day.every(([, target]) => target === null) ? null : Object.fromEntries(day)]
+    }),
+  )
+}
+/** Fields listed entry by entry, with how deep their entries lie. */
+const ENTRIES: Readonly<Partial<Record<string, number>>> = {
+  nutritionTargets: 2,
+  profile: 1,
+  values: 1,
+}
+
 /**
- * "Routine edit: Legs · name: Legs A (was Legs)": what the change is, what it touches, and all it
+ * "Routine edit: Legs · Name: Legs A (was Legs)": what the change is, what it touches, and all it
  * does, found by trying it out on the data as it is now. `effects` is null for a change that was
  * decided already or cannot be tried out; it then shows what was asked for.
  */
@@ -326,12 +360,25 @@ function changeLine(
   view: RowReader,
   nameOf: (routineId: string) => string,
   nameFor: (id: string) => string | null,
+  /** Whether the same proposal adds this row. */
+  isAdded: (id: string) => boolean,
   now: string,
 ): string {
   const { args } = change
-  const show = (key: string, value: unknown) => `${key}: ${plain(value, nameFor)}`
-  const said = ({ path, before, after }: FieldChange) =>
-    `${show(path.map((part) => nameFor(part) ?? part).join(' '), after)}${before === null ? '' : ` (was ${plain(before, nameFor)})`}`
+  const show = (table: string, path: string[], value: unknown, row: RowEffect['after']) =>
+    `${fieldWords(table, path, idName)}: ${valueWords(table, path, value, { nameFor: idName, row })}`
+  const said =
+    ({ table, before: old, after: next }: RowEffect) =>
+    ({ path, before, after }: FieldChange) => {
+      if (before === null) return show(table, path, after, next)
+      const now = valueWords(table, path, after, { nameFor: idName, row: next })
+      const was = valueWords(table, path, before, { nameFor: idName, row: old })
+      const field = fieldWords(table, path, idName)
+      // Two that differ only in what the words leave out, such as half a second, are shown raw.
+      return now === was
+        ? `${field}: ${raw(after)} (was ${raw(before)})`
+        : `${field}: ${now} (was ${was})`
+    }
   const told = (effect: RowEffect) =>
     fieldChanges(effect).filter(
       ({ path }) =>
@@ -339,16 +386,24 @@ function changeLine(
     )
 
   /** A row known by its place or its day, such as a set, as the phone holds it now. */
-  const unnamed = (rowId: string): string | null => {
-    const { patch } = args
-    if (typeof patch === 'object' && patch !== null && NAMING.some((key) => key in patch))
-      return null
+  const placed = (rowId: string): string | null => {
     for (const table of PLACED_TABLES) {
       const row = view.read(table, rowId) ?? view.readArchived(table, rowId)
       if (row != null)
         return rowName({ table, id: rowId, before: null, after: row }, view, nameFor, now, true)
     }
     return null
+  }
+
+  /** What a field that points at a row is about. */
+  const idName = (rowId: string): string | null =>
+    nameFor(rowId) ?? placed(rowId) ?? (isAdded(rowId) ? 'the one added here' : null)
+  /** What an answered edit was about, unless it changed what the row is known by. */
+  const unnamed = (rowId: string): string | null => {
+    const { patch } = args
+    const renamed =
+      typeof patch === 'object' && patch !== null && NAMING.some((key) => key in patch)
+    return renamed ? null : placed(rowId)
   }
 
   const id = typeof args.id === 'string' ? args.id.toLowerCase() : null
@@ -365,6 +420,8 @@ function changeLine(
   if (main !== null && !added) target = rowName(main, view, nameFor, now)
   else if (main === null && id !== null)
     target = nameFor(id) ?? (/^(update|delete)/.test(change.name) ? unnamed(id) : null)
+  if (main === null && target === null && typeof args.day === 'string')
+    target = dayName(args.day, now)
   const plan = PLAN_CHANGES.includes(change.name)
   const head = target === null || plan || what.includes(target) ? what : `${what}: ${target}`
   const line = (details: string[]) => [head, ...details].join(' · ')
@@ -383,29 +440,32 @@ function changeLine(
     })
     if (days !== null) return line(days)
   }
-  if (effects === null) {
-    const { patch } = args
-    const given = typeof patch === 'object' && patch !== null ? patch : args
+  if (effects === null)
     return line(
-      Object.entries(given)
-        .filter(([key]) => !UNSAID.includes(key))
-        .map(([key, value]) => show(key, value)),
+      askedFor(change).map(({ path, value }) =>
+        show(tableOf(change.name), path, value, args as RowEffect['after']),
+      ),
     )
-  }
   if (main === null) return line(['changes nothing'])
 
   let details: string[]
   if (main.after === null)
     // Known by its name or date, a deleted row needs no more words; its size is told below.
     details =
-      target === null ? told(main).map(({ path, before }) => show(path.join(' '), before)) : []
+      target === null
+        ? told(main).map(({ path, before }) => show(main.table, path, before, main.before))
+        : []
   else if (main.before === null)
-    details = Object.entries(main.after)
-      .filter(
-        ([key, value]) => !UNSAID.includes(key) && (Object.hasOwn(args, key) || value !== null),
-      )
-      .map(([key, value]) => show(key, value))
-  else details = told(main).map(said)
+    details = ADDED_BY_ENTRY.includes(change.name)
+      ? told(main)
+          .filter(({ path }) => !UNSAID.includes(path[0] ?? ''))
+          .map(said(main))
+      : Object.entries(main.after)
+          .filter(
+            ([key, value]) => !UNSAID.includes(key) && (Object.hasOwn(args, key) || value !== null),
+          )
+          .map(([key, value]) => show(main.table, [key], value, main.after))
+  else details = told(main).map(said(main))
   const parts = new Map<string, number>()
   for (const effect of effects) {
     if (effect === main) continue
@@ -413,7 +473,7 @@ function changeLine(
     if (effect.after === null && part !== undefined) parts.set(part, (parts.get(part) ?? 0) + 1)
     else
       details.push(
-        `also changes ${rowName(effect, view, nameFor, now) ?? 'another entry'}: ${told(effect).map(said).join(', ')}`,
+        `also changes ${rowName(effect, view, nameFor, now) ?? 'another entry'}: ${told(effect).map(said(effect)).join(', ')}`,
       )
   }
   for (const [part, n] of parts) details.push(`with its ${count(n, part)}`)
@@ -442,10 +502,15 @@ function card(proposal: Proposal, view: RowReader, now: string): ProposalCard {
     const deleted = view.readArchived('routines', id)?.name
     return deleted === undefined ? 'a deleted workout' : `${deleted} (deleted)`
   }
+  const isAdded = (id: string) =>
+    proposal.changes.some(
+      ({ name, args }) =>
+        /^(create|add|start|log)/.test(name) && String(args.id).toLowerCase() === id.toLowerCase(),
+    )
   const deletes = (change: Change) => DELETES.test(change.name)
   const lines = proposal.changes.map((change, i) => ({
     first: deletes(change),
-    text: changeLine(change, preview?.steps[i] ?? null, view, nameOf, nameFor, now),
+    text: changeLine(change, preview?.steps[i] ?? null, view, nameOf, nameFor, isAdded, now),
   }))
   const blocked = preview === null ? null : proposalBlocked(view, proposal, now, { preview })
   return {
