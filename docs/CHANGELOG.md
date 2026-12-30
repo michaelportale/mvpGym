@@ -2,6 +2,15 @@
 
 Newest first. Facts only; see git history for detail.
 
+## 2026-12-29: A proposed superset names its exercises
+
+- Why: a coach's superset change read only "Superset: yes", so the owner could not see which exercises it would put together.
+- The card now reads "Superset: with Barbell Curl", and what it was before when there was one. It looks at the routine as the whole proposal would leave it, so the changes can come in any order.
+- Only neighbours alternate, so an exercise whose partners are not next to it reads "no exercise to alternate with". So does a warm-up, which never takes turns.
+- An answered card names the exercises it asked to group, going by the routine as it is now. It reads "yes" when it finds none, and so does a superset that the same proposal changes again.
+- Known limit: a change that only moves or removes an exercise does not say that it splits a superset.
+- App only: no contract or server change.
+
 ## 2026-12-29: A coach's proposal reads in plain words
 
 - Why: the approval cards listed changes by their stored names, such as `restSeconds` and `ratePctPerWeek`, with raw values and ids.

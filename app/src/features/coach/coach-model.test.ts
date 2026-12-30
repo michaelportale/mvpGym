@@ -5,9 +5,11 @@ import { planOf } from '../plan/schedule-model.ts'
 import {
   BENCH,
   onDb as bare,
+  CURL,
   newId,
   routine,
   type Session,
+  SQUAT,
   withSettings,
 } from '../train/train-fixtures.ts'
 import {
@@ -452,6 +454,212 @@ describe('coach on the phone (step 8)', () => {
     const { pending, decided } = proposalCards(s.engine.view(), NOW)
     expect(pending.map((p) => p.version)).toEqual(['Version 2'])
     expect(decided).toEqual([])
+  })
+})
+
+describe('a proposed superset in words', () => {
+  const bench = 'Barbell Bench Press - Medium Grip'
+  const curl = 'Barbell Curl'
+  const squat = 'Barbell Full Squat'
+  /** A routine of bench, curl and squat, in the given supersets. */
+  function day(...groups: (string | null)[]) {
+    const s = onDb()
+    const items = [BENCH, CURL, SQUAT].map((exerciseId, i) => ({
+      exerciseId,
+      group: groups[i] ?? null,
+    }))
+    const { routineId, itemIds } = routine(s.engine, items, 'Push')
+    return { ...s, routineId, ids: itemIds as [string, string, string] }
+  }
+  const edit = (id: string, patch: object) => ({ name: 'updateRoutineItem', args: { id, patch } })
+  /** The superset part of each line, in the changes' order. */
+  const parts = (lines: string[] | undefined) =>
+    lines?.map((line) => line.split(' · ').find((part) => part.startsWith('Superset')))
+  const waiting = (s: Session, changes: unknown[]) => {
+    const id = propose(s, changes)
+    return parts(proposalCards(s.engine.view(), NOW).pending.find((p) => p.id === id)?.changes)
+  }
+  const answered = (s: Session, changes: unknown[], decision: 'approve' | 'decline') => {
+    const id = propose(s, changes)
+    expect(decide(s.engine, id, decision)).toEqual({ status: 'done' })
+    return parts(proposalCards(s.engine.view(), NOW).decided.find((p) => p.id === id)?.changes)
+  }
+
+  it('names the exercises a new one groups, whichever change comes first', () => {
+    const s = day()
+    const [a, b, c] = s.ids
+    expect(waiting(s, [edit(a, { group: 'g' }), edit(b, { group: 'g' })])).toEqual([
+      `Superset: with ${curl}`,
+      `Superset: with ${bench}`,
+    ])
+    expect(
+      waiting(
+        s,
+        [a, b, c].map((id) => edit(id, { group: 'g' })),
+      )?.[0],
+    ).toBe(`Superset: with ${curl} and ${squat}`)
+  })
+
+  it('names who an exercise joins, leaves or changes to', () => {
+    const s = day('g', 'g')
+    const [a, b, c] = s.ids
+    expect(waiting(s, [edit(c, { group: 'g' })])).toEqual([`Superset: with ${bench} and ${curl}`])
+    expect(waiting(s, [edit(a, { group: null })])).toEqual([`Superset: none (was with ${curl})`])
+    expect(waiting(s, [edit(b, { group: 'h' }), edit(c, { group: 'h' })])).toEqual([
+      `Superset: with ${squat} (was with ${bench})`,
+      `Superset: with ${curl}`,
+    ])
+    // The same partners under another id: the ids would say nothing.
+    expect(waiting(s, [edit(a, { group: 'h' }), edit(b, { group: 'h' })])).toEqual([
+      `Superset: with ${curl}, as before`,
+      `Superset: with ${bench}, as before`,
+    ])
+  })
+
+  it('says when no exercise next to it shares the superset, since they would not alternate', () => {
+    const s = day()
+    const [a, , c] = s.ids
+    expect(waiting(s, [edit(a, { group: 'g' })])).toEqual([
+      'Superset: no exercise to alternate with',
+    ])
+    expect(waiting(s, [edit(a, { group: 'g' }), edit(c, { group: 'g' })])).toEqual([
+      'Superset: no exercise to alternate with',
+      'Superset: no exercise to alternate with',
+    ])
+    // Moved next to each other by the same proposal, they do.
+    expect(waiting(s, [edit(a, { group: 'g', position: 3 }), edit(c, { group: 'g' })])).toEqual([
+      `Superset: with ${squat}`,
+      `Superset: with ${bench}`,
+    ])
+  })
+
+  it('names them for an exercise the proposal adds', () => {
+    const s = day()
+    const added = {
+      id: newId(),
+      routineId: s.routineId,
+      position: 3,
+      exerciseId: BENCH,
+      targetSets: 2,
+      reps: { min: 5, max: 5 },
+      targetRir: null,
+      restSeconds: 120,
+      progression: { kind: 'none' },
+      note: null,
+      group: 'g',
+    }
+    const changes = [{ name: 'addRoutineItem', args: added }, edit(s.ids[2], { group: 'g' })]
+    const said = [`Superset: with ${squat}`, `Superset: with ${bench}`]
+    expect(waiting(s, changes)).toEqual(said)
+    expect(answered(s, changes, 'decline')).toEqual([said[0], `Superset: with ${bench}`])
+  })
+
+  it('names them once answered, and only says yes when it cannot tell', () => {
+    const s = day()
+    const [a, b] = s.ids
+    const changes = [edit(a, { group: 'g' }), edit(b, { group: 'g' })]
+    const said = [`Superset: with ${curl}`, `Superset: with ${bench}`]
+    expect(answered(s, changes, 'decline')).toEqual(said)
+    expect(answered(s, changes, 'approve')).toEqual(said)
+    expect(answered(s, [edit(b, { group: null })], 'approve')).toEqual(['Superset: none'])
+    expect(answered(s, [edit(b, { group: 'h' })], 'decline')).toEqual(['Superset: yes'])
+  })
+
+  it('names them for a change that can no longer be made', () => {
+    const s = day()
+    const [a, b] = s.ids
+    const id = propose(s, [edit(a, { group: 'g' }), edit(b, { group: 'g' })])
+    s.engine.mutate('deleteRoutineItem', { id: a })
+    const card = proposalCards(s.engine.view(), NOW).pending.find((p) => p.id === id)
+    expect(card?.blocked).not.toBeNull()
+    expect(parts(card?.changes)?.[0]).toBe(`Superset: with ${curl}`)
+  })
+
+  /** A workout with these sets in order; a drop follows the set before it. */
+  function logged(rows: [exerciseId: string, kind?: 'warmup' | 'drop'][]) {
+    const s = day()
+    const workoutId = newId()
+    s.engine.mutate('startWorkout', {
+      id: workoutId,
+      routineId: null,
+      startedAt: '2026-12-04T10:00:00.000Z',
+      endedAt: null,
+      name: null,
+      note: null,
+    })
+    const ids: string[] = []
+    rows.forEach(([exerciseId, kind = 'working'], position) => {
+      const id = newId()
+      const load = { value: 20, unit: 'kg' as const }
+      const parentId = kind === 'drop' ? (ids.at(-1) ?? null) : null
+      const rest = { kind, parentId, load, reps: 5, rir: null, completedAt: null }
+      s.engine.mutate('logSet', { id, workoutId, position, exerciseId, ...rest })
+      ids.push(id)
+    })
+    /** Puts the sets at these places in one superset. */
+    const group = (...places: number[]) =>
+      waiting(
+        s,
+        places.map((i) => ({ name: 'updateSet', args: { id: ids[i], patch: { group: 'g' } } })),
+      )
+    return group
+  }
+
+  it('names them for logged sets, not the other sets of the same exercise', () => {
+    expect(logged([[BENCH], [BENCH], [CURL]])(0, 1, 2)).toEqual([
+      `Superset: with ${curl}`,
+      `Superset: with ${curl}`,
+      `Superset: with ${bench}`,
+    ])
+  })
+
+  it('names only sets that would take turns, as the workout screen orders them', () => {
+    const none = 'Superset: no exercise to alternate with'
+    expect(logged([[BENCH], [SQUAT], [CURL]])(0, 2)).toEqual([none, none])
+    expect(logged([[BENCH, 'warmup'], [BENCH], [CURL]])(0, 2)).toEqual([none, none])
+    // A drop goes where its set goes, whatever it says itself.
+    expect(logged([[BENCH], [BENCH, 'drop'], [CURL]])(1, 2)).toEqual([none, none])
+    expect(logged([[BENCH], [BENCH, 'drop'], [CURL]])(0, 2)).toEqual([
+      `Superset: with ${curl}`,
+      `Superset: with ${bench}`,
+    ])
+  })
+
+  it('names nobody for a superset that the same proposal changes again', () => {
+    const s = day()
+    const [a, b, c] = s.ids
+    const undone = [edit(a, { group: 'g' }), edit(b, { group: 'g' }), edit(a, { group: null })]
+    expect(waiting(s, undone)).toEqual([
+      'Superset: yes',
+      'Superset: no exercise to alternate with',
+      'Superset: none (was yes)',
+    ])
+    expect(answered(s, undone, 'decline')).toEqual([
+      'Superset: yes',
+      'Superset: yes',
+      'Superset: none',
+    ])
+    const moved = [edit(b, { group: 'g' }), edit(b, { group: 'h' }), edit(c, { group: 'h' })]
+    expect(answered(s, moved, 'decline')).toEqual([
+      'Superset: yes',
+      `Superset: with ${squat}`,
+      `Superset: with ${curl}`,
+    ])
+    const deleted = [edit(a, { group: 'g' }), edit(b, { group: 'g' })]
+    const removal = { name: 'deleteRoutineItem', args: { id: a } }
+    // Deletions are listed first.
+    expect(waiting(s, [...deleted, removal])).toEqual([
+      undefined,
+      'Superset: yes',
+      'Superset: no exercise to alternate with',
+    ])
+  })
+
+  it('does not claim after the answer that exercises apart from each other alternate', () => {
+    const s = day()
+    const [a, , c] = s.ids
+    const apart = [edit(a, { group: 'g' }), edit(c, { group: 'g' })]
+    expect(answered(s, apart, 'approve')).toEqual(['Superset: yes', 'Superset: yes'])
   })
 })
 

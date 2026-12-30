@@ -349,6 +349,15 @@ interface ValueContext {
   nameFor: NameFor
   /** The row the value is in: a measurement is in that row's unit. */
   row?: Readonly<Record<string, unknown>> | null
+  /** The other exercises in the superset the value names; null when there is no telling. */
+  partners?: readonly string[] | null
+}
+
+/** "with Barbell Curl and Barbell Squat" */
+function partnerWords(ids: readonly string[], nameFor: NameFor): string {
+  const names = ids.map((id) => nameFor(id) ?? 'an exercise this phone does not have')
+  if (names.length === 0) return 'no exercise to alternate with'
+  return `with ${[names.slice(0, -1).join(', '), ...names.slice(-1)].filter((part) => part !== '').join(' and ')}`
 }
 
 function textWords(scope: string, key: string, value: string, nameFor: NameFor): string {
@@ -356,7 +365,7 @@ function textWords(scope: string, key: string, value: string, nameFor: NameFor):
   if (choices !== undefined)
     return Object.hasOwn(choices, value) ? (choices[value] ?? value) : value
   if (POINTS.includes(key)) return nameFor(value) ?? 'one this phone does not have'
-  // The id says nothing; that it is part of one does.
+  // The id says nothing; that it is part of one does, when its partners are not known.
   if (key === 'group') return 'yes'
   if (key === 'machineModelId') {
     const model = machineModelById(value)
@@ -415,5 +424,7 @@ export function valueWords(
 ): string {
   // A tick is there or it is not.
   if (path[0] === 'supplementIds' && path.length > 1) return value === true ? 'yes' : 'no'
+  if (path[0] === 'group' && value !== null && context.partners != null)
+    return partnerWords(context.partners, context.nameFor)
   return wordsFor(path.at(-2) ?? table, path.at(-1) ?? '', value, context)
 }
