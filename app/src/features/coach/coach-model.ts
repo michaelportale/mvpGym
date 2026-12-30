@@ -30,6 +30,7 @@ import { dateLabel, MODE_NAMES, planOf, weekdayLabel, weekdaysOf } from '../plan
 import { DAY_MARK_NAMES } from '../today/adjust-model.ts'
 import { sessionView } from '../train/session-model.ts'
 import { fieldWords, isDay, tableOf, valueWords } from './change-words.ts'
+import { type Supersets, supersetsOf } from './superset-partners.ts'
 
 type Described = Parameters<typeof describeMutation>[0]
 
@@ -362,18 +363,32 @@ function changeLine(
   nameFor: (id: string) => string | null,
   /** Whether the same proposal adds this row. */
   isAdded: (id: string) => boolean,
+  supersets: Supersets,
   now: string,
 ): string {
   const { args } = change
+  const worded = (
+    table: string,
+    path: string[],
+    value: unknown,
+    row: RowEffect['after'],
+    when: keyof Supersets = effects === null ? 'asked' : 'after',
+  ) => {
+    const partners =
+      path[0] === 'group' && value !== null ? supersets[when](table, row?.id, value) : null
+    return valueWords(table, path, value, { nameFor: idName, row, partners })
+  }
   const show = (table: string, path: string[], value: unknown, row: RowEffect['after']) =>
-    `${fieldWords(table, path, idName)}: ${valueWords(table, path, value, { nameFor: idName, row })}`
+    `${fieldWords(table, path, idName)}: ${worded(table, path, value, row)}`
   const said =
     ({ table, before: old, after: next }: RowEffect) =>
     ({ path, before, after }: FieldChange) => {
       if (before === null) return show(table, path, after, next)
-      const now = valueWords(table, path, after, { nameFor: idName, row: next })
-      const was = valueWords(table, path, before, { nameFor: idName, row: old })
+      const now = worded(table, path, after, next)
+      const was = worded(table, path, before, old, 'before')
       const field = fieldWords(table, path, idName)
+      // The same partners under another id, which says nothing.
+      if (path[0] === 'group' && now === was && now !== 'yes') return `${field}: ${now}, as before`
       // Two that differ only in what the words leave out, such as half a second, are shown raw.
       return now === was
         ? `${field}: ${raw(after)} (was ${raw(before)})`
@@ -508,9 +523,19 @@ function card(proposal: Proposal, view: RowReader, now: string): ProposalCard {
         /^(create|add|start|log)/.test(name) && String(args.id).toLowerCase() === id.toLowerCase(),
     )
   const deletes = (change: Change) => DELETES.test(change.name)
+  const supersets = supersetsOf(view, proposal.changes, preview?.steps ?? [])
   const lines = proposal.changes.map((change, i) => ({
     first: deletes(change),
-    text: changeLine(change, preview?.steps[i] ?? null, view, nameOf, nameFor, isAdded, now),
+    text: changeLine(
+      change,
+      preview?.steps[i] ?? null,
+      view,
+      nameOf,
+      nameFor,
+      isAdded,
+      supersets,
+      now,
+    ),
   }))
   const blocked = preview === null ? null : proposalBlocked(view, proposal, now, { preview })
   return {
